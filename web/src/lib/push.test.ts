@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   createPushMessageBody,
+  createPushSenderBody,
   endpointHost,
   pushRoleAllows,
   pushScopeAllows,
+  senderKindLabel,
   subscriptionBody,
+  type PushSender,
   urlBase64ToUint8Array,
 } from "./push";
 
@@ -71,5 +74,37 @@ describe("request bodies", () => {
     expect(createPushMessageBody({ subscriptionId: "pushsub_1", title: "T", body: "B", url: " /inbox " })).toEqual({
       subscription_id: "pushsub_1", title: "T", body: "B", url: "/inbox",
     });
+  });
+  it("carries the bound sender_id into a send body", () => {
+    expect(createPushMessageBody({ subscriptionId: "pushsub_1", senderId: "pushsnd_1", title: "T", body: "B" })).toEqual({
+      subscription_id: "pushsub_1", sender_id: "pushsnd_1", title: "T", body: "B",
+    });
+  });
+  it("builds FCM and APNs sender-create bodies", () => {
+    expect(createPushSenderBody({
+      name: " App ", kind: "fcm", config: { project_id: "p1" },
+      credentials: { service_account_email: " svc@p.iam ", private_key: "PEM" },
+    })).toEqual({
+      name: "App", kind: "fcm", config: { project_id: "p1" },
+      credentials: { private_key: "PEM", service_account_email: "svc@p.iam" },
+    });
+    expect(createPushSenderBody({
+      name: "iOS", kind: "apns", config: { team_id: "T", key_id: "K", bundle_id: "com.example.app", production: true },
+      credentials: { private_key: "PEM" },
+    })).toEqual({
+      name: "iOS", kind: "apns",
+      config: { team_id: "T", key_id: "K", bundle_id: "com.example.app", production: true },
+      credentials: { private_key: "PEM" },
+    });
+  });
+  it("labels subscription delivery paths", () => {
+    const senders: PushSender[] = [{
+      id: "pushsnd_1", kind: "fcm", name: "App", enabled: true,
+      config: { project_id: "p1" }, credentials_set: true, created_at: "", updated_at: "",
+    }];
+    expect(senderKindLabel({ sender_id: null }, senders)).toBe("WebPush");
+    expect(senderKindLabel({}, senders)).toBe("WebPush");
+    expect(senderKindLabel({ sender_id: "pushsnd_1" }, senders)).toBe("FCM");
+    expect(senderKindLabel({ sender_id: "pushsnd_unknown" }, senders)).toBe("pushsnd_unknown");
   });
 });

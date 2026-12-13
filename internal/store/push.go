@@ -49,8 +49,11 @@ type PushSubscription struct {
 	Status        string // active | gone
 	LastUsedAt    *time.Time
 	ExpiresAt     *time.Time
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// SenderID binds an FCM/APNs device subscription to its push
+	// sender; nil is an instance WebPush (VAPID) subscription.
+	SenderID  *string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // PushKeys is the plaintext inside PushSubscription.KeysEncrypted.
@@ -74,6 +77,7 @@ type PushMessage struct {
 	ID                string
 	ProjectID         string
 	SubscriptionID    *string
+	SenderID          *string
 	Title             string
 	Body              string
 	URL               *string
@@ -92,24 +96,24 @@ type PushMessage struct {
 }
 
 const pushSubscriptionColumns = `id, project_id, endpoint, keys_encrypted, user_agent, status,
-	last_used_at, expires_at, created_at, updated_at`
+	last_used_at, expires_at, created_at, updated_at, sender_id`
 
 func scanPushSubscription(row pgx.Row) (PushSubscription, error) {
 	var s PushSubscription
 	err := row.Scan(&s.ID, &s.ProjectID, &s.Endpoint, &s.KeysEncrypted, &s.UserAgent, &s.Status,
-		&s.LastUsedAt, &s.ExpiresAt, &s.CreatedAt, &s.UpdatedAt)
+		&s.LastUsedAt, &s.ExpiresAt, &s.CreatedAt, &s.UpdatedAt, &s.SenderID)
 	return s, err
 }
 
 const pushMessageColumns = `id, project_id, subscription_id, title, body, url, status, attempts,
 	next_attempt_at, provider_message_id, last_error, idempotency_key, idempotency_hash,
-	claimed_at, sent_at, metadata, created_at, updated_at`
+	claimed_at, sent_at, metadata, created_at, updated_at, sender_id`
 
 func scanPushMessage(row pgx.Row) (PushMessage, error) {
 	var m PushMessage
 	err := row.Scan(&m.ID, &m.ProjectID, &m.SubscriptionID, &m.Title, &m.Body, &m.URL, &m.Status, &m.Attempts,
 		&m.NextAttemptAt, &m.ProviderMessageID, &m.LastError, &m.IdempotencyKey, &m.IdempotencyHash,
-		&m.ClaimedAt, &m.SentAt, &m.Metadata, &m.CreatedAt, &m.UpdatedAt)
+		&m.ClaimedAt, &m.SentAt, &m.Metadata, &m.CreatedAt, &m.UpdatedAt, &m.SenderID)
 	if m.Metadata == nil {
 		m.Metadata = json.RawMessage("{}")
 	}
@@ -138,15 +142,15 @@ func (s *Store) UpsertPushSubscription(ctx context.Context, sub PushSubscription
 	if created {
 		sub.ID = id.New("pushsub")
 		out, err = scanPushSubscription(tx.QueryRow(ctx, `
-			INSERT INTO push_subscriptions (id, project_id, endpoint, keys_encrypted, user_agent)
-			VALUES ($1,$2,$3,$4,$5) RETURNING `+pushSubscriptionColumns,
-			sub.ID, sub.ProjectID, sub.Endpoint, sub.KeysEncrypted, sub.UserAgent))
+			INSERT INTO push_subscriptions (id, project_id, endpoint, keys_encrypted, user_agent, sender_id)
+			VALUES ($1,$2,$3,$4,$5,$6) RETURNING `+pushSubscriptionColumns,
+			sub.ID, sub.ProjectID, sub.Endpoint, sub.KeysEncrypted, sub.UserAgent, sub.SenderID))
 	} else {
 		out, err = scanPushSubscription(tx.QueryRow(ctx, `
-			UPDATE push_subscriptions SET keys_encrypted = $3, user_agent = $4, status = 'active',
+			UPDATE push_subscriptions SET keys_encrypted = $3, user_agent = $4, sender_id = $5, status = 'active',
 				expires_at = NULL, updated_at = now()
 			WHERE project_id = $1 AND endpoint = $2 RETURNING `+pushSubscriptionColumns,
-			sub.ProjectID, sub.Endpoint, sub.KeysEncrypted, sub.UserAgent))
+			sub.ProjectID, sub.Endpoint, sub.KeysEncrypted, sub.UserAgent, sub.SenderID))
 	}
 	if err != nil {
 		return PushSubscription{}, false, fmt.Errorf("upsert push subscription: %w", err)
@@ -194,12 +198,16 @@ func (s *Store) GetPushSubscription(ctx context.Context, projectID, subID string
 	return sub, nil
 }
 
-func (s *Store) ListPushSubscriptions(ctx context.Context, projectID string, cursor string, limit int) ([]PushSubscription, string, error) {
+func (s *Store) ListPushSubscriptions(ctx context.Context, projectID, senderID, cursor string, limit int) ([]PushSubscription, string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	args := []any{projectID}
 	where := "project_id = $1"
+	if senderID != "" {
+		args = append(args, senderID)
+		where += fmt.Sprintf(" AND sender_id = $%d", len(args))
+	}
 	if cursor != "" {
 		var exists bool
 		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM push_subscriptions WHERE project_id = $1 AND id = $2)`, projectID, cursor).Scan(&exists); err != nil {
@@ -268,8 +276,12 @@ func (s *Store) DeletePushSubscription(ctx context.Context, projectID, subID str
 // --- messages ---
 
 type CreatePushInput struct {
-	ProjectID       string
-	SubscriptionID  string
+	ProjectID      string
+	SubscriptionID string
+	// SenderID is the client-supplied sender, when any; the stored
+	// sender is always derived from the subscription and a mismatch
+	// fails with ErrPushSenderMismatch.
+	SenderID        *string
 	Title           string
 	Body            string
 	URL             *string
@@ -328,8 +340,10 @@ func (s *Store) CreatePushMessage(ctx context.Context, in CreatePushInput) (Push
 		}
 	}
 	// The subscription must exist in this project and not be known gone.
+	// The message's sender is derived from the subscription's binding.
 	var status string
-	if err := tx.QueryRow(ctx, `SELECT status FROM push_subscriptions WHERE project_id = $1 AND id = $2 FOR UPDATE`, in.ProjectID, in.SubscriptionID).Scan(&status); err != nil {
+	var subSender *string
+	if err := tx.QueryRow(ctx, `SELECT status, sender_id FROM push_subscriptions WHERE project_id = $1 AND id = $2 FOR UPDATE`, in.ProjectID, in.SubscriptionID).Scan(&status, &subSender); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return PushMessage{}, false, ErrNotFound
 		}
@@ -338,9 +352,14 @@ func (s *Store) CreatePushMessage(ctx context.Context, in CreatePushInput) (Push
 	if status == "gone" {
 		return PushMessage{}, false, ErrPushGone
 	}
+	if in.SenderID != nil && *in.SenderID != "" {
+		if subSender == nil || *subSender != *in.SenderID {
+			return PushMessage{}, false, ErrPushSenderMismatch
+		}
+	}
 	m := PushMessage{
 		ID: id.New("push"), ProjectID: in.ProjectID, Title: in.Title, Body: in.Body, URL: in.URL,
-		Status: "queued", NextAttemptAt: time.Now(), Metadata: in.Metadata,
+		Status: "queued", NextAttemptAt: time.Now(), Metadata: in.Metadata, SenderID: subSender,
 	}
 	subID := in.SubscriptionID
 	m.SubscriptionID = &subID
@@ -353,10 +372,10 @@ func (s *Store) CreatePushMessage(ctx context.Context, in CreatePushInput) (Push
 	}
 	err = tx.QueryRow(ctx, `
 		INSERT INTO push_messages (id, project_id, subscription_id, title, body, url, status, next_attempt_at,
-			idempotency_key, idempotency_hash, metadata)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,now(),$8,$9,$10)
+			idempotency_key, idempotency_hash, metadata, sender_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,now(),$8,$9,$10,$11)
 		RETURNING created_at, updated_at`, m.ID, m.ProjectID, subID, m.Title, m.Body, in.URL, m.Status,
-		idemKey, in.IdempotencyHash, string(m.Metadata)).Scan(&m.CreatedAt, &m.UpdatedAt)
+		idemKey, in.IdempotencyHash, string(m.Metadata), m.SenderID).Scan(&m.CreatedAt, &m.UpdatedAt)
 	if isUniqueViolation(err) && idemKey != nil {
 		_ = tx.Rollback(ctx)
 		w, found, ferr := s.FindIdempotentPush(ctx, in.ProjectID, *idemKey, in.IdempotencyHash)
@@ -398,6 +417,7 @@ func (s *Store) GetPushMessage(ctx context.Context, projectID, messageID string)
 type PushFilter struct {
 	Status         string
 	SubscriptionID string
+	SenderID       string
 }
 
 func (s *Store) ListPushMessages(ctx context.Context, projectID string, f PushFilter, cursor string, limit int) ([]PushMessage, string, error) {
@@ -413,6 +433,10 @@ func (s *Store) ListPushMessages(ctx context.Context, projectID string, f PushFi
 	if f.SubscriptionID != "" {
 		args = append(args, f.SubscriptionID)
 		where += fmt.Sprintf(" AND subscription_id = $%d", len(args))
+	}
+	if f.SenderID != "" {
+		args = append(args, f.SenderID)
+		where += fmt.Sprintf(" AND sender_id = $%d", len(args))
 	}
 	if cursor != "" {
 		var exists bool

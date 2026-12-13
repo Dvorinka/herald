@@ -42,6 +42,7 @@ var AuditTypes = []string{
 	"sms_sender.created", "sms_sender.updated", "sms_sender.deleted", "sms_sender.token_rotated",
 	"sms.canceled",
 	"push_subscription.created", "push_subscription.updated", "push_subscription.deleted",
+	"push_sender.created", "push_sender.updated", "push_sender.deleted",
 	"push.canceled",
 	"settings.retention_changed", "settings.tracking_changed", "settings.rate_limits_changed", "settings.alert_thresholds_changed",
 }

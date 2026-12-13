@@ -63,6 +63,7 @@ export default function PushMessageDetail() {
       </div>
       <dl className="card grid gap-2 p-5 text-sm" data-testid="push-facts">
         <div className="flex justify-between gap-4"><dt className="text-fg-subtle">{t("Subscription")}</dt><dd className="font-mono">{m.subscription_id ?? "—"}</dd></div>
+        <div className="flex justify-between gap-4"><dt className="text-fg-subtle">{t("Sender")}</dt><dd className="font-mono">{m.sender_id ?? t("WebPush (instance)")}</dd></div>
         <div className="flex justify-between gap-4"><dt className="text-fg-subtle">{t("Attempts")}</dt><dd>{m.attempts}</dd></div>
         <div className="flex justify-between gap-4"><dt className="text-fg-subtle">{t("Created")}</dt><dd title={m.created_at}>{formatRelative(m.created_at)}</dd></div>
         {m.sent_at && <div className="flex justify-between gap-4"><dt className="text-fg-subtle">{t("Sent at")}</dt><dd title={m.sent_at}>{formatRelative(m.sent_at)}</dd></div>}

@@ -4162,9 +4162,11 @@ paths:
       description: >-
         Requires the `push:read` scope (legacy read does NOT imply it; only
         admin or the exact scope passes). Subscription keys are secrets and
-        are never returned.
+        are never returned. Filter by `sender_id` to list one FCM/APNs
+        sender's device subscriptions.
       x-herald-since: v1.0
       parameters:
+        - { name: sender_id, in: query, schema: { type: string }, description: "Only subscriptions bound to this push sender" }
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
       responses:
@@ -4177,16 +4179,25 @@ paths:
     post:
       tags: [push]
       operationId: createPushSubscription
-      summary: Register or refresh a browser push subscription
+      summary: Register or refresh a push subscription
       description: >-
         Requires the `push:write` scope. Upserts on (project, endpoint):
         a new endpoint answers 201; a re-subscribe of the same endpoint
-        refreshes the sealed keys and user_agent, revives a gone
-        subscription, and answers 200 with the existing row. `keys` are
-        stored sealed (endpoint+keys grant send capability) and are
-        never returned. Events: push_subscription.created on create,
-        push_subscription.updated on refresh (both audit-catalogued).
-        Registering does not require VAPID config; sending does.
+        refreshes the sealed keys, sender binding and user_agent, revives
+        a gone subscription, and answers 200 with the existing row.
+        `keys` are stored sealed (endpoint+keys grant send capability)
+        and are never returned. Events: push_subscription.created on
+        create, push_subscription.updated on refresh (both
+        audit-catalogued). Registering does not require VAPID config;
+        sending to a WebPush subscription does. Two shapes: (1) WebPush —
+        `endpoint` is an https push-service URL, `keys` are required,
+        `sender_id` must be absent/null; (2) FCM/APNs device — `endpoint`
+        is the opaque device token (FCM registration token or APNs device
+        token, no whitespace), `sender_id` is required and must name an
+        enabled push sender in this project (its kind decides delivery),
+        `keys` are ignored. A sender_id/endpoint-kind mismatch answers
+        400 invalid_request; an unknown sender answers 404
+        push_sender_not_found.
       x-herald-since: v1.0
       requestBody:
         required: true
@@ -4262,11 +4273,12 @@ paths:
       summary: Push messages in this project, newest first
       description: >-
         Requires the `push:read` scope. Filters: status,
-        subscription_id. Cursor/limit like the other lists.
+        subscription_id, sender_id. Cursor/limit like the other lists.
       x-herald-since: v1.0
       parameters:
         - { name: status, in: query, schema: { type: string, enum: [queued, sending, sent, failed, canceled] } }
         - { name: subscription_id, in: query, schema: { type: string } }
+        - { name: sender_id, in: query, schema: { type: string } }
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
       responses:
@@ -4284,19 +4296,25 @@ paths:
         Requires the `push:send` scope (legacy send does NOT imply it).
         Unconfigured VAPID (no usable
         HERALD_VAPID_PUBLIC_KEY/HERALD_VAPID_PRIVATE_KEY) answers 400
-        push_not_configured before anything queues. `title` is 1–200
+        push_not_configured before anything queues — only for WebPush
+        subscriptions; FCM/APNs subscriptions route through their bound
+        sender instead and never need VAPID. `title` is 1–200
         characters, `body` 1–2000; `url` is an optional http(s) URL or
         absolute path opened when the notification is clicked. Unknown
         subscription answers 404 push_subscription_not_found; a gone
-        subscription (push service answered 404/410) answers 409
-        push_subscription_gone. Idempotency: the Idempotency-Key header
+        subscription answers 409 push_subscription_gone. The optional
+        `sender_id` must, when sent, equal the subscription's bound
+        sender (a mismatch answers 400 invalid_request); the stored
+        message's sender_id is always derived from the subscription.
+        Idempotency: the Idempotency-Key header
         takes precedence over the body's idempotency_key; a replay with
         the same payload returns 200 with the original message, a
         different payload under the same key returns 409
-        idempotency_conflict. Delivery is WebPush (RFC 8292/8291): 2xx
-        sent, 404/410 marks the subscription gone, 429/5xx retries with
-        backoff (30s doubling to 15m, 3 attempts). Events: push.queued,
-        push.sent, push.failed, push.subscription_gone.
+        idempotency_conflict. Delivery: WebPush (RFC 8292/8291) for
+        sender-less subscriptions, FCM HTTP v1 or APNs HTTP/2 for device
+        subscriptions; gone tokens mark the subscription gone, 429/5xx
+        retries with backoff (30s doubling to 15m, 3 attempts). Events:
+        push.queued, push.sent, push.failed, push.subscription_gone.
       x-herald-since: v1.0
       parameters:
         - { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 255 }, description: "Dedupe key; takes precedence over the body's idempotency_key." }
@@ -4349,6 +4367,131 @@ paths:
               schema: { $ref: "#/components/schemas/PushMessage" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/push/senders:
+    get:
+      tags: [push]
+      operationId: listPushSenders
+      summary: Push senders in this project, without credentials
+      description: >-
+        Requires the `push:read` scope. Credentials are write-only and
+        never returned; `credentials_set` says whether any are stored.
+      x-herald-since: v1.0
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushSenderList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [push]
+      operationId: createPushSender
+      summary: Create an FCM or APNs push sender
+      description: >-
+        Requires the `push:write` scope. An `fcm` sender needs
+        `config.project_id` and credentials `service_account_email`
+        (alias `client_email`) plus `private_key` (PEM RSA service-
+        account key; optional `token_uri`, default
+        https://oauth2.googleapis.com/token). An `apns` sender needs
+        `config.team_id`, `config.key_id`, `config.bundle_id` (optional
+        boolean `config.production`, default false = sandbox) and
+        credentials `private_key` (PEM EC (.p8) key). Credentials are
+        sealed and never returned. Events: push_sender.created
+        (audit-catalogued).
+      x-herald-since: v1.0
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreatePushSenderRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushSender" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/push/senders/{id}:
+    get:
+      tags: [push]
+      operationId: getPushSender
+      summary: One push sender, without credentials
+      description: Requires the `push:read` scope.
+      x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushSender" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [push]
+      operationId: updatePushSender
+      summary: Update a push sender (partial)
+      description: >-
+        Requires the `push:write` scope. Fields sent replace stored
+        values; `config` merges key-wise (a null value deletes the key);
+        `credentials` fields merge likewise, so an empty-string field
+        clears it. The kind never changes. The merged config and
+        credentials are re-validated for the sender's kind. Events:
+        push_sender.updated (audit-catalogued).
+      x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdatePushSenderRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushSender" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [push]
+      operationId: deletePushSender
+      summary: Delete a push sender
+      description: >-
+        Requires the `push:write` scope. Refused with 409
+        push_sender_in_use while queued or sending messages reference
+        the sender, or while subscriptions are still bound to it;
+        terminal history keeps no FK (sender_id is set null).
+      x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/push/senders/{id}/test:
+    post:
+      tags: [push]
+      operationId: testPushSender
+      summary: Probe a push sender without sending
+      description: >-
+        Requires the `push:write` scope. For `fcm` this exchanges the
+        service-account JWT for an OAuth2 access token (no message is
+        sent); for `apns` this only parses the .p8 key and signs an
+        ES256 JWT locally (Apple is not contacted, so a passing probe
+        proves the key and ids, not reachability). Answers 200
+        {id, kind, ok} on success.
+      x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushSenderTestResult" }
+        default: { $ref: "#/components/responses/Error" }
 
   /v1/providers:
     get:
@@ -8123,6 +8266,9 @@ components:
         - push_subscription.created
         - push_subscription.updated
         - push_subscription.deleted
+        - push_sender.created
+        - push_sender.updated
+        - push_sender.deleted
 
     Event:
       type: object
@@ -8132,7 +8278,7 @@ components:
         type: { $ref: "#/components/schemas/EventType" }
         subject_type:
           type: string
-          enum: [email, inbound, domain, webhook_endpoint, contact, broadcast, project_invite, user, api_key, project, inbound_source, provider, sms_message, sms_sender, sms_inbound, push_message, push_subscription]
+          enum: [email, inbound, domain, webhook_endpoint, contact, broadcast, project_invite, user, api_key, project, inbound_source, provider, sms_message, sms_sender, sms_inbound, push_message, push_subscription, push_sender]
         subject_id: { type: string }
         created_at: { type: string, format: date-time }
         detail:
@@ -9123,7 +9269,8 @@ components:
       required: [id, endpoint, status, created_at, updated_at]
       properties:
         id: { type: string, examples: [pushsub_01J] }
-        endpoint: { type: string, description: Push service URL; the subscription keys are sealed and never returned }
+        endpoint: { type: string, description: "Push service URL for WebPush subscriptions; the opaque FCM registration token or APNs device token for device subscriptions. Keys are sealed and never returned" }
+        sender_id: { type: ["string", "null"], description: "Bound push sender (pushsnd_...) for FCM/APNs device subscriptions; null for WebPush" }
         user_agent: { type: string }
         status: { type: string, enum: [active, gone], description: "gone once the push service answers 404/410" }
         last_used_at: { type: string, format: date-time, description: Last successful send }
@@ -9147,11 +9294,65 @@ components:
 
     CreatePushSubscriptionRequest:
       type: object
-      required: [endpoint, keys]
+      required: [endpoint]
       properties:
-        endpoint: { type: string, description: "https push service URL (http only for loopback)" }
-        keys: { $ref: "#/components/schemas/PushSubscriptionKeys" }
+        endpoint: { type: string, description: "WebPush: https push service URL (http only for loopback). FCM/APNs (sender_id set): the opaque device token, no whitespace" }
+        keys: { $ref: "#/components/schemas/PushSubscriptionKeys", description: "Required for WebPush subscriptions; ignored for FCM/APNs device subscriptions" }
+        sender_id: { type: string, description: "Bound push sender for FCM/APNs device subscriptions; must be absent/null for WebPush subscriptions" }
         user_agent: { type: string, maxLength: 512 }
+
+    PushSender:
+      type: object
+      required: [id, kind, name, enabled, config, credentials_set, created_at, updated_at]
+      properties:
+        id: { type: string, examples: [pushsnd_01J] }
+        kind: { type: string, enum: [fcm, apns] }
+        name: { type: string }
+        enabled: { type: boolean }
+        config: { type: object, additionalProperties: true, description: "fcm: {project_id}; apns: {team_id, key_id, bundle_id, production}" }
+        credentials_set: { type: boolean, description: Whether any sealed credentials are stored; values are never returned }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    PushSenderList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/PushSender" } }
+
+    PushSenderCredentials:
+      type: object
+      properties:
+        service_account_email: { type: string, description: "FCM: service-account client email (alias client_email accepted on write)" }
+        client_email: { type: string, description: "FCM: alias for service_account_email on write" }
+        private_key: { type: string, description: "Write-only PEM private key (FCM RSA service-account key, or APNs EC .p8 key); sealed, never returned" }
+        token_uri: { type: string, description: "FCM only: OAuth2 token endpoint override (default https://oauth2.googleapis.com/token)" }
+
+    CreatePushSenderRequest:
+      type: object
+      required: [name, kind]
+      properties:
+        name: { type: string, maxLength: 120 }
+        kind: { type: string, enum: [fcm, apns] }
+        enabled: { type: boolean }
+        credentials: { $ref: "#/components/schemas/PushSenderCredentials" }
+        config: { type: object, additionalProperties: true, description: "fcm: {project_id} (required); apns: {team_id, key_id, bundle_id, production?} (all but production required)" }
+
+    UpdatePushSenderRequest:
+      type: object
+      properties:
+        name: { type: string, maxLength: 120 }
+        enabled: { type: boolean }
+        credentials: { $ref: "#/components/schemas/PushSenderCredentials" }
+        config: { type: object, additionalProperties: true }
+
+    PushSenderTestResult:
+      type: object
+      required: [id, kind, ok]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [fcm, apns] }
+        ok: { type: boolean }
 
     PushVapidPublicKey:
       type: object
@@ -9165,6 +9366,7 @@ components:
       properties:
         id: { type: string, examples: [push_01J] }
         subscription_id: { type: [string, "null"] }
+        sender_id: { type: ["string", "null"], description: "Sender that delivered (or will deliver) this message; null for instance WebPush" }
         title: { type: string }
         body: { type: string }
         url: { type: string, description: Deep link opened on click }
@@ -9192,6 +9394,7 @@ components:
       required: [subscription_id, title, body]
       properties:
         subscription_id: { type: string }
+        sender_id: { type: string, description: "Optional; must equal the subscription's bound sender when sent (400 on mismatch). The stored sender is always derived from the subscription" }
         title: { type: string, minLength: 1, maxLength: 200 }
         body: { type: string, minLength: 1, maxLength: 2000 }
         url: { type: string, description: "http(s) URL or absolute path like /inbox" }

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 
 import type { components } from "../src/api/schema";
 import type { ContactProperties } from "../src/lib/contacts";
-import type { PushMessage, PushSubscription } from "../src/lib/push";
+import type { PushMessage, PushSender, PushSubscription } from "../src/lib/push";
 import type { SmsInboundMessage, SmsMessage, SmsSender } from "../src/lib/sms";
 
 type S = components["schemas"];
@@ -54,6 +54,7 @@ export interface ProjectStore {
   smsInboundMessages: SmsInboundMessage[];
   pushSubscriptions: PushSubscription[];
   pushMessages: PushMessage[];
+  pushSenders: PushSender[];
   /** Mock-only device tokens: the API returns a token only on create/rotate. */
   smsDeviceTokens: Map<string, string>;
   /** Mock-only credential store: the API never returns these, only credentials_set. */
@@ -1319,6 +1320,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     smsInboundMessages: [],
     pushSubscriptions: [],
     pushMessages: [],
+    pushSenders: [],
     smsDeviceTokens: new Map(),
     providerCreds: new Map(),
     inboundSources: [],
@@ -1843,10 +1845,33 @@ function seedSms(store: ProjectStore) {
 
 
 export const PUSH_SUB_ID = "pushsub_7MockBrowser1";
+export const PUSH_FCM_SENDER_ID = "pushsnd_7MockFcm12345";
 export const PUSH_VAPID_PUBLIC_KEY = "BMockVapidPublicKeyForPushFixturesOnly00000000000000000";
 
 /** Push fixtures: one active browser subscription and one gone, mixed-status messages. */
 function seedPush(store: ProjectStore) {
+  store.pushSenders.push(
+    {
+      id: PUSH_FCM_SENDER_ID, kind: "fcm", name: "Acme mobile app (FCM)", enabled: true,
+      config: { project_id: "acme-mobile-mock" }, credentials_set: true,
+      created_at: iso(T0 - 9 * DAY), updated_at: iso(T0 - 9 * DAY),
+    },
+    {
+      id: "pushsnd_8MockApns1234", kind: "apns", name: "Acme iOS app (APNs)", enabled: true,
+      config: { team_id: "MOCKTEAM01", key_id: "MOCKKEY0001", bundle_id: "com.example.acme", production: false },
+      credentials_set: true,
+      created_at: iso(T0 - 8 * DAY), updated_at: iso(T0 - 8 * DAY),
+    },
+  );
+  store.pushSubscriptions.push(
+    {
+      id: "pushsub_9MockFcm12345", endpoint: "fcm-mock-registration-token-1",
+      sender_id: PUSH_FCM_SENDER_ID,
+      user_agent: "Acme Android app 3.2 (FCM fixture)", status: "active",
+      last_used_at: iso(T0 - 30 * MIN), expires_at: null,
+      created_at: iso(T0 - 6 * DAY), updated_at: iso(T0 - 30 * MIN),
+    },
+  );
   store.pushSubscriptions.push(
     {
       id: PUSH_SUB_ID, endpoint: "https://fcm.googleapis.com/fcm/send/mock-endpoint-1",
@@ -1871,6 +1896,7 @@ function seedPush(store: ProjectStore) {
     msg({ id: "push_2SentMock12345", title: "Invoice ready", body: "Your invoice INV-2026-0142 is ready", status: "sent" }),
     msg({ id: "push_3QueuedMock12", title: "Delivery code", body: "Your delivery code is 482 913", status: "queued", attempts: 0, provider_message_id: null, sent_at: null, created_at: iso(T0 - 5 * MIN), updated_at: iso(T0 - 5 * MIN) }),
     msg({ id: "push_4FailedMock1", title: "Appointment tomorrow", body: "Your appointment is tomorrow at 9:00", status: "failed", attempts: 3, provider_message_id: null, last_error: "push service HTTP 400", sent_at: null, created_at: iso(T0 - 26 * HOUR), updated_at: iso(T0 - 25 * HOUR) }),
+    msg({ id: "push_5FcmMock1234", subscription_id: "pushsub_9MockFcm12345", sender_id: PUSH_FCM_SENDER_ID, title: "Order shipped", body: "Your Acme order is on its way", status: "sent", provider_message_id: "projects/acme-mobile-mock/messages/mock-fcm-1" }),
   );
 }
 

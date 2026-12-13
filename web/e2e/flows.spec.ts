@@ -1789,3 +1789,26 @@ test("push subscriptions list and send a push through the mock", async ({ page }
   await expect(page.getByTestId("push-detail")).toContainText("Hello from the push flow");
   await expect(page.getByTestId("push-detail")).toContainText("/inbox");
 });
+
+test("create and test an FCM push sender through the mock", async ({ page }) => {
+  await page.goto(`${P}/push/senders`);
+  await expect(page.getByTestId("push-senders-table")).toContainText("Acme mobile app (FCM)");
+  await expect(page.getByTestId("push-senders-table")).toContainText("acme-mobile-mock");
+
+  const name = `E2E FCM ${Date.now().toString(36)}`;
+  await page.getByTestId("open-create-push-sender").click();
+  await expect(page.getByTestId("create-push-sender-dialog")).toBeVisible();
+  await page.getByTestId("push-sender-name").fill(name);
+  await page.getByTestId("push-fcm-project").fill("e2e-mobile");
+  await page.getByTestId("push-fcm-email").fill("svc@e2e.iam.gserviceaccount.com");
+  await page.getByTestId("push-sender-private-key").fill("-----BEGIN PRIVATE KEY-----\nmock\n-----END PRIVATE KEY-----");
+  await page.getByTestId("create-push-sender-submit").click();
+  await expect(page.getByTestId("create-push-sender-dialog")).toBeHidden();
+  const row = page.getByTestId("push-sender-row").filter({ hasText: name });
+  await expect(row).toContainText("e2e-mobile");
+  await expect(row).toContainText("Stored");
+
+  // Seeded FCM subscription shows its sender kind on the subscriptions screen.
+  await page.goto(`${P}/push/subscriptions`);
+  await expect(page.getByTestId("push-subscription-row").filter({ hasText: "fcm-mock-registration-token-1" })).toContainText("FCM");
+});

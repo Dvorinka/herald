@@ -53,6 +53,9 @@ const SUMMARY: Record<Ev["type"], [summary: string, status: string]> = {
   "push_subscription.created": ["Push subscription created", "neutral"],
   "push_subscription.updated": ["Push subscription refreshed", "neutral"],
   "push_subscription.deleted": ["Push subscription deleted", "neutral"],
+  "push_sender.created": ["Push sender created", "neutral"],
+  "push_sender.updated": ["Push sender updated", "neutral"],
+  "push_sender.deleted": ["Push sender deleted", "neutral"],
 };
 
 // Routine bookkeeping reads quieter than the steps that matter.

@@ -31,6 +31,7 @@ func (h *handlers) pushConfigured() bool {
 func pushSubscriptionJSON(s store.PushSubscription) gin.H {
 	out := gin.H{
 		"id": s.ID, "endpoint": s.Endpoint, "status": s.Status,
+		"sender_id":  nullablePtr(s.SenderID),
 		"created_at": s.CreatedAt, "updated_at": s.UpdatedAt,
 	}
 	if s.UserAgent != nil {
@@ -47,7 +48,7 @@ func pushSubscriptionJSON(s store.PushSubscription) gin.H {
 
 func pushMessageJSON(m store.PushMessage) gin.H {
 	out := gin.H{
-		"id": m.ID, "subscription_id": nullablePtr(m.SubscriptionID),
+		"id": m.ID, "subscription_id": nullablePtr(m.SubscriptionID), "sender_id": nullablePtr(m.SenderID),
 		"title": m.Title, "body": m.Body, "status": m.Status, "attempts": m.Attempts,
 		"next_attempt_at": m.NextAttemptAt, "created_at": m.CreatedAt, "updated_at": m.UpdatedAt,
 	}
@@ -78,7 +79,31 @@ type createPushSubscriptionRequest struct {
 		P256DH string `json:"p256dh"`
 		Auth   string `json:"auth"`
 	} `json:"keys"`
+	SenderID  *string `json:"sender_id"`
 	UserAgent *string `json:"user_agent"`
+}
+
+// validDeviceToken accepts an opaque FCM/APNs device token: bounded
+// length, no whitespace or control characters (tokens are single
+// opaque strings; URLs fall in the WebPush shape instead).
+func validDeviceToken(s string) bool {
+	if s == "" || len(s) > 2048 {
+		return false
+	}
+	for _, r := range s {
+		if r <= 32 || r == 127 {
+			return false
+		}
+	}
+	return true
+}
+
+func looksLikePushURL(s string) bool {
+	if len(s) == 0 || len(s) > 2048 {
+		return false
+	}
+	u, err := url.Parse(s)
+	return err == nil && u.Host != "" && (u.Scheme == "https" || u.Scheme == "http")
 }
 
 func validPushEndpoint(raw string) bool {
@@ -109,26 +134,72 @@ func (h *handlers) createPushSubscription(c *gin.Context) {
 		return
 	}
 	endpoint := strings.TrimSpace(req.Endpoint)
-	if !validPushEndpoint(endpoint) {
-		fail(c, http.StatusBadRequest, "invalid_request", "endpoint must be an https URL (http is allowed only for a loopback push service).")
-		return
+	senderID := ""
+	if req.SenderID != nil {
+		senderID = strings.TrimSpace(*req.SenderID)
 	}
-	keys, err := pushprovider.ValidateSubscriptionKeys(req.Keys.P256DH, req.Keys.Auth)
-	if err != nil {
-		fail(c, http.StatusBadRequest, "invalid_request", err.Error())
-		return
-	}
-	// Seal the keys: endpoint+keys grant send capability, so treat them
-	// as credentials like provider secrets, never store plaintext.
-	plainKeys := store.PushKeys{
-		P256DH: base64.RawURLEncoding.EncodeToString(keys.P256DH),
-		Auth:   base64.RawURLEncoding.EncodeToString(keys.Auth),
-	}
-	plain, _ := plainKeys.Marshal()
-	sealed, err := secret.Seal(h.secretKey, plain)
-	if err != nil {
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the subscription keys. Try again shortly.")
-		return
+	var sealed []byte
+	var senderPtr *string
+	if looksLikePushURL(endpoint) {
+		// WebPush shape: https endpoint + sealed browser keys, no sender.
+		if senderID != "" {
+			fail(c, http.StatusBadRequest, "invalid_request", "sender_id must be absent for WebPush subscriptions (an https endpoint); send it only with an FCM registration token or APNs device token as endpoint.")
+			return
+		}
+		if !validPushEndpoint(endpoint) {
+			fail(c, http.StatusBadRequest, "invalid_request", "endpoint must be an https URL (http is allowed only for a loopback push service).")
+			return
+		}
+		keys, err := pushprovider.ValidateSubscriptionKeys(req.Keys.P256DH, req.Keys.Auth)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		// Seal the keys: endpoint+keys grant send capability, so treat them
+		// as credentials like provider secrets, never store plaintext.
+		plainKeys := store.PushKeys{
+			P256DH: base64.RawURLEncoding.EncodeToString(keys.P256DH),
+			Auth:   base64.RawURLEncoding.EncodeToString(keys.Auth),
+		}
+		plain, _ := plainKeys.Marshal()
+		sealed, err = secret.Seal(h.secretKey, plain)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the subscription keys. Try again shortly.")
+			return
+		}
+	} else {
+		// Device shape: endpoint is the opaque FCM/APNs token and the
+		// sender binding decides delivery; browser keys do not apply.
+		if senderID == "" {
+			fail(c, http.StatusBadRequest, "invalid_request", "endpoint is not an https URL, so this must be an FCM/APNs device subscription: sender_id is required (name an enabled push sender in this project).")
+			return
+		}
+		if !validDeviceToken(endpoint) {
+			fail(c, http.StatusBadRequest, "invalid_request", "endpoint must be an FCM registration token or APNs device token (a single opaque string without whitespace).")
+			return
+		}
+		snd, err := h.store.GetPushSender(c.Request.Context(), keyOf(c).ProjectID, senderID)
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "push_sender_not_found", "No such push sender in this project.")
+			return
+		}
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the push sender. Try again shortly.")
+			return
+		}
+		if !snd.Enabled {
+			fail(c, http.StatusBadRequest, "invalid_request", "That push sender is disabled.")
+			return
+		}
+		senderPtr = &snd.ID
+		// keys_encrypted stays NOT NULL; device subscriptions carry no
+		// browser keys, so seal an empty key object as the placeholder.
+		plain, _ := store.PushKeys{}.Marshal()
+		sealed, err = secret.Seal(h.secretKey, plain)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the subscription keys. Try again shortly.")
+			return
+		}
 	}
 	var ua *string
 	if req.UserAgent != nil {
@@ -142,7 +213,7 @@ func (h *handlers) createPushSubscription(c *gin.Context) {
 		}
 	}
 	sub, created, err := h.store.UpsertPushSubscription(c.Request.Context(), store.PushSubscription{
-		ProjectID: keyOf(c).ProjectID, Endpoint: endpoint, KeysEncrypted: sealed, UserAgent: ua,
+		ProjectID: keyOf(c).ProjectID, Endpoint: endpoint, KeysEncrypted: sealed, UserAgent: ua, SenderID: senderPtr,
 	}, actorOf(c))
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "upsert push subscription", "error", err, "request_id", c.GetString(ctxRequestID))
@@ -157,7 +228,7 @@ func (h *handlers) createPushSubscription(c *gin.Context) {
 }
 
 func (h *handlers) listPushSubscriptions(c *gin.Context) {
-	subs, next, err := h.store.ListPushSubscriptions(c.Request.Context(), keyOf(c).ProjectID, c.Query("cursor"), pageLimit(c))
+	subs, next, err := h.store.ListPushSubscriptions(c.Request.Context(), keyOf(c).ProjectID, c.Query("sender_id"), c.Query("cursor"), pageLimit(c))
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
 		return
@@ -214,6 +285,7 @@ func (h *handlers) getPushVapidPublicKey(c *gin.Context) {
 
 type sendPushRequest struct {
 	SubscriptionID string          `json:"subscription_id"`
+	SenderID       *string         `json:"sender_id"`
 	Title          string          `json:"title"`
 	Body           string          `json:"body"`
 	URL            *string         `json:"url"`
@@ -221,14 +293,14 @@ type sendPushRequest struct {
 	Metadata       json.RawMessage `json:"metadata"`
 }
 
-func pushBodyHash(subID, title, body string, urlPtr *string, metadata json.RawMessage) []byte {
+func pushBodyHash(subID, senderID, title, body string, urlPtr *string, metadata json.RawMessage) []byte {
 	var meta any
 	_ = json.Unmarshal(metadata, &meta)
 	u := ""
 	if urlPtr != nil {
 		u = *urlPtr
 	}
-	canonical, _ := json.Marshal(map[string]any{"subscription_id": subID, "title": title, "body": body, "url": u, "metadata": meta})
+	canonical, _ := json.Marshal(map[string]any{"subscription_id": subID, "sender_id": senderID, "title": title, "body": body, "url": u, "metadata": meta})
 	h := sha256.Sum256(canonical)
 	return h[:]
 }
@@ -250,10 +322,9 @@ func (h *handlers) sendPush(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid push JSON.")
 		return
 	}
-	if !h.pushConfigured() {
-		fail(c, http.StatusBadRequest, "push_not_configured", "Push is not configured on this instance: set HERALD_VAPID_PUBLIC_KEY and HERALD_VAPID_PRIVATE_KEY (a stable keypair; herald never generates one) before sending.")
-		return
-	}
+	// VAPID is only required for WebPush subscriptions; FCM/APNs
+	// subscriptions route through their bound sender. The check runs
+	// against the loaded subscription below, not up front.
 	subID := strings.TrimSpace(req.SubscriptionID)
 	title := strings.TrimSpace(req.Title)
 	if subID == "" {
@@ -297,7 +368,11 @@ func (h *handlers) sendPush(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_idempotency_key", "Idempotency-Key may be at most 255 characters.")
 		return
 	}
-	hash := pushBodyHash(subID, title, req.Body, urlPtr, metadata)
+	requestedSender := ""
+	if req.SenderID != nil {
+		requestedSender = strings.TrimSpace(*req.SenderID)
+	}
+	hash := pushBodyHash(subID, requestedSender, title, req.Body, urlPtr, metadata)
 	projectID := keyOf(c).ProjectID
 	ctx := c.Request.Context()
 	if idemKey != "" {
@@ -313,8 +388,50 @@ func (h *handlers) sendPush(c *gin.Context) {
 			return
 		}
 	}
+	// Route by the subscription's bound sender: WebPush needs the
+	// instance VAPID keypair; a device sender must still exist and be
+	// enabled, and a client-supplied sender_id must agree with it.
+	sub, err := h.store.GetPushSubscription(ctx, projectID, subID)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "push_subscription_not_found", "No such push subscription in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the push subscription. Try again shortly.")
+		return
+	}
+	var senderPtr *string
+	if sub.SenderID == nil {
+		if requestedSender != "" {
+			fail(c, http.StatusBadRequest, "invalid_request", "sender_id does not match this subscription: it is a WebPush subscription with no bound sender.")
+			return
+		}
+		if !h.pushConfigured() {
+			fail(c, http.StatusBadRequest, "push_not_configured", "Push is not configured on this instance: set HERALD_VAPID_PUBLIC_KEY and HERALD_VAPID_PRIVATE_KEY (a stable keypair; herald never generates one) before sending.")
+			return
+		}
+	} else {
+		if requestedSender != "" && requestedSender != *sub.SenderID {
+			fail(c, http.StatusBadRequest, "invalid_request", "sender_id does not match the subscription's bound push sender.")
+			return
+		}
+		snd, err := h.store.GetPushSender(ctx, projectID, *sub.SenderID)
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusBadRequest, "invalid_request", "The subscription's push sender no longer exists.")
+			return
+		}
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the push sender. Try again shortly.")
+			return
+		}
+		if !snd.Enabled {
+			fail(c, http.StatusBadRequest, "invalid_request", "That push sender is disabled.")
+			return
+		}
+		senderPtr = &snd.ID
+	}
 	created, duplicate, err := h.store.CreatePushMessage(ctx, store.CreatePushInput{
-		ProjectID: projectID, SubscriptionID: subID, Title: title, Body: req.Body, URL: urlPtr,
+		ProjectID: projectID, SubscriptionID: subID, SenderID: senderPtr, Title: title, Body: req.Body, URL: urlPtr,
 		IdempotencyKey: idemKey, IdempotencyHash: hash, Metadata: metadata, Actor: actorOf(c),
 	})
 	if errors.Is(err, store.ErrNotFound) {
@@ -327,6 +444,10 @@ func (h *handlers) sendPush(c *gin.Context) {
 	}
 	if errors.Is(err, store.ErrIdempotencyConflict) {
 		fail(c, http.StatusConflict, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.")
+		return
+	}
+	if errors.Is(err, store.ErrPushSenderMismatch) {
+		fail(c, http.StatusBadRequest, "invalid_request", "sender_id does not match the subscription's bound push sender.")
 		return
 	}
 	if err != nil {
@@ -342,7 +463,7 @@ func (h *handlers) sendPush(c *gin.Context) {
 }
 
 func (h *handlers) listPushMessages(c *gin.Context) {
-	f := store.PushFilter{Status: c.Query("status"), SubscriptionID: c.Query("subscription_id")}
+	f := store.PushFilter{Status: c.Query("status"), SubscriptionID: c.Query("subscription_id"), SenderID: c.Query("sender_id")}
 	msgs, next, err := h.store.ListPushMessages(c.Request.Context(), keyOf(c).ProjectID, f, c.Query("cursor"), pageLimit(c))
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
@@ -399,4 +520,5 @@ func (h *handlers) registerPushRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/push/messages", need(apikey.PushRead), h.listPushMessages)
 	v1.GET("/push/messages/:id", need(apikey.PushRead), h.getPushMessage)
 	v1.POST("/push/messages/:id/cancel", need(apikey.PushSend), h.cancelPushMessage)
+	h.registerPushSenderRoutes(v1)
 }
