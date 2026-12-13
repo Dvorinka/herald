@@ -689,6 +689,8 @@ never imply them; only legacy `admin` passes). A sender is one of:
   like its email siblings rather than the webhook SSRF guard. A 2xx with
   no `id` falls back to the herald message id; 429/5xx are transient,
   other 4xx permanent (401/403 suppress nothing — that is credentials).
+  Generic HTTP senders have **no delivery-receipt callback** (there is
+  no standard one to receive), so `sent` is their terminal state.
 - **`android`** — an enrolled Android device. Creating the sender mints
   a device token (`smsd_…`, shown once, stored as a hash like inbound
   source tokens). The device long-polls `POST /v1/sms-gateway/poll`
@@ -706,8 +708,29 @@ dedupes sends; claims carry a 2-minute lease — an expired claim requeues
 with attempts unchanged, so a device that died after the radio sent can
 double-send (documented, preferred over loss); provider/device failures
 retry with backoff (30s doubling to 15m) up to 3 attempts, then `failed`.
-Events are `sms.queued`, `sms.sent`, `sms.failed`, `sms.suppressed`,
-`sms.canceled`.
+A finished message (`sent`, `delivered`, `failed`) can be resent at
+`POST /v1/sms/messages/{id}/resend` (`sms:send`): a new message copying
+to/body/sender/metadata with `metadata.resend_of` naming the source,
+through the same suppression pre-check and assignment as a fresh send
+(queued/sending/suppressed/canceled answer 409 `sms_not_resendable`).
+Events are `sms.queued`, `sms.sent`, `sms.delivered`, `sms.failed`,
+`sms.suppressed`, `sms.canceled`.
+
+Delivery receipts are Twilio-only: point the message StatusCallback at
+`POST /v1/sms-gateway/twilio/{sender_id}/status`, authenticated exactly
+like the inbound webhook (path sender, `X-Twilio-Signature` HMAC-SHA1;
+unknown/disabled sender 404, bad signature 401). The message resolves
+by `(sender_id, provider_message_id = MessageSid)`; an unknown sid is
+answered 200 and ignored (signature-verified callback races are
+normal, and a non-2xx would only make Twilio retry). Mapping:
+`delivered` → status `delivered` + `delivered_at` + `sms.delivered`;
+`failed`/`undelivered` → status `failed` + `sms.failed` (detail from
+`ErrorCode`/`ErrorMessage`; permanent recipient codes 30006, 30007,
+21610, 21614 also suppress the number); `sent` stamps `sent_at` only;
+`queued`/`sending`/unknown are no-ops. Terminal states
+(`delivered`, `failed`, `suppressed`, `canceled`) are sticky and
+duplicates are idempotent. Android devices cannot report carrier
+delivery either, so for android (and http) senders `sent` is terminal.
 
 Inbound SMS lands in `sms_inbound_messages`, read at `GET /v1/sms/inbound`
 (`sms:read`; filters `sender_id`, `from_number`, `action`). Two ways in:

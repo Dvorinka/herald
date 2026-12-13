@@ -201,36 +201,37 @@ func twilioSignatureValid(authToken, fullURL, signature string, params url.Value
 	return hmac.Equal([]byte(expected), []byte(signature))
 }
 
-// twilioSMSInbound receives Twilio's inbound-SMS webhook for one twilio
-// sender (the sender id in the path names whose sealed auth_token verifies
-// X-Twilio-Signature). Stored (and keyword-processed) before the 200; a
-// storage failure answers 503 so Twilio retries.
-func (h *handlers) twilioSMSInbound(c *gin.Context) {
+// twilioVerifiedForm resolves the path sender_id to an enabled twilio
+// sender and verifies X-Twilio-Signature against its sealed auth_token
+// (unknown/non-twilio/disabled sender 404, bad signature 401). Shared by
+// the inbound webhook and the status callback so both authenticate
+// identically. ok is false when the handler already answered.
+func (h *handlers) twilioVerifiedForm(c *gin.Context, what string) (store.SMSSender, url.Values, bool) {
 	ctx := c.Request.Context()
 	snd, err := h.store.SMSSenderByID(ctx, c.Param("sender_id"))
 	if errors.Is(err, store.ErrNotFound) || (err == nil && (snd.Kind != "twilio" || !snd.Enabled)) {
 		fail(c, http.StatusNotFound, "not_found", "There is no enabled twilio SMS sender with that id.")
-		return
+		return snd, nil, false
 	}
 	if err != nil {
-		h.log.ErrorContext(ctx, "twilio sms inbound sender lookup", "error", err, "request_id", c.GetString(ctxRequestID))
+		h.log.ErrorContext(ctx, "twilio sms "+what+" sender lookup", "error", err, "request_id", c.GetString(ctxRequestID))
 		fail(c, http.StatusServiceUnavailable, "unavailable", "The sender could not be read. Try again shortly.")
-		return
+		return snd, nil, false
 	}
 	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid_request", "The request body could not be read.")
-		return
+		return snd, nil, false
 	}
 	params, err := url.ParseQuery(string(raw))
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid_request", "The request body is not valid form data.")
-		return
+		return snd, nil, false
 	}
 	creds, err := h.openSMSCreds(snd)
 	if err != nil || creds.AuthToken == "" {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "The sender credentials cannot be read with this instance key.")
-		return
+		return snd, nil, false
 	}
 	scheme := "http"
 	if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
@@ -242,6 +243,19 @@ func (h *handlers) twilioSMSInbound(c *gin.Context) {
 	}
 	if !twilioSignatureValid(creds.AuthToken, fullURL, c.GetHeader("X-Twilio-Signature"), params) {
 		fail(c, http.StatusUnauthorized, "unauthorized", "The Twilio webhook signature is missing or wrong.")
+		return snd, nil, false
+	}
+	return snd, params, true
+}
+
+// twilioSMSInbound receives Twilio's inbound-SMS webhook for one twilio
+// sender (the sender id in the path names whose sealed auth_token verifies
+// X-Twilio-Signature). Stored (and keyword-processed) before the 200; a
+// storage failure answers 503 so Twilio retries.
+func (h *handlers) twilioSMSInbound(c *gin.Context) {
+	ctx := c.Request.Context()
+	snd, params, ok := h.twilioVerifiedForm(c, "inbound")
+	if !ok {
 		return
 	}
 	from := normalizeInboundNumber(params.Get("From"))
@@ -274,6 +288,39 @@ func (h *handlers) twilioSMSInbound(c *gin.Context) {
 	c.Status(http.StatusOK)
 }
 
+// twilioSMSStatus receives Twilio's message-status callback for one
+// twilio sender (same sender resolution and signature verification as
+// the inbound webhook). The transition is applied (store-side, where
+// terminal stickiness lives) before the 200; a storage failure answers
+// 503 so Twilio retries. An unknown MessageSid is a verified callback
+// herald holds no message for — answered 200 and ignored (documented in
+// the spec): callback/outcome races and same-account sends outside
+// herald are normal, and a non-2xx would only buy retries.
+func (h *handlers) twilioSMSStatus(c *gin.Context) {
+	ctx := c.Request.Context()
+	snd, params, ok := h.twilioVerifiedForm(c, "status")
+	if !ok {
+		return
+	}
+	sid := strings.TrimSpace(params.Get("MessageSid"))
+	status := strings.ToLower(strings.TrimSpace(params.Get("MessageStatus")))
+	if sid == "" || utf8.RuneCountInString(sid) > 255 || status == "" {
+		fail(c, http.StatusBadRequest, "invalid_request", "MessageSid and MessageStatus are required.")
+		return
+	}
+	if _, _, err := h.store.ApplySMSProviderStatus(ctx, store.SMSProviderStatusInput{
+		SenderID: snd.ID, ProviderMessageID: sid, Status: status,
+		ErrorCode:    strings.TrimSpace(params.Get("ErrorCode")),
+		ErrorMessage: strings.TrimSpace(params.Get("ErrorMessage")),
+	}); err != nil {
+		h.log.ErrorContext(ctx, "apply twilio sms status", "error", err, "request_id", c.GetString(ctxRequestID), "sender_id", snd.ID, "provider_message_id", sid)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "The status could not be stored. Try again shortly.")
+		return
+	}
+	c.Status(http.StatusOK)
+}
+
 func (h *handlers) registerSMSTwilioInboundRoute(r *gin.Engine) {
 	r.POST("/v1/sms-gateway/twilio/:sender_id", h.twilioSMSInbound)
+	r.POST("/v1/sms-gateway/twilio/:sender_id/status", h.twilioSMSStatus)
 }

@@ -3,7 +3,9 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/store"
@@ -41,6 +43,43 @@ func TestCreateProjectAndAuthenticate(t *testing.T) {
 	}
 	if !used {
 		t.Fatal("last_used_at not set after authenticating")
+	}
+	if got.LastUsedAt == nil {
+		t.Fatal("returned key must reflect the last_used_at bump")
+	}
+
+	// Within the minute the conditional update must not write again; once
+	// stale it must bump, and the returned key must say so.
+	var before any
+	if err := pool.QueryRow(ctx, `SELECT last_used_at FROM api_keys WHERE id = $1`, k.ID).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Authenticate(ctx, apikey.Hash(key)); err != nil {
+		t.Fatal(err)
+	}
+	var after1 any
+	if err := pool.QueryRow(ctx, `SELECT last_used_at FROM api_keys WHERE id = $1`, k.ID).Scan(&after1); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(before) != fmt.Sprint(after1) {
+		t.Fatalf("last_used_at bumped within the minute: %v -> %v", before, after1)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE api_keys SET last_used_at = now() - interval '2 minutes' WHERE id = $1`, k.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.Authenticate(ctx, apikey.Hash(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var after2 time.Time
+	if err := pool.QueryRow(ctx, `SELECT last_used_at FROM api_keys WHERE id = $1`, k.ID).Scan(&after2); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(after2) > time.Minute {
+		t.Fatalf("last_used_at not bumped once stale: %v", after2)
+	}
+	if got.LastUsedAt == nil || time.Since(*got.LastUsedAt) > time.Minute {
+		t.Fatalf("returned key not refreshed once stale: %v", got.LastUsedAt)
 	}
 
 	if _, err := s.Authenticate(ctx, apikey.Hash(key+"x")); !errors.Is(err, store.ErrNotFound) {

@@ -1,8 +1,8 @@
 # Development setup
 
-> **Status note:** herald is pre-alpha. The server skeleton, dashboard and
-> landing page are in place; the current release's features land on top in
-> the order of [PROMPT.md](../PROMPT.md) and [ROADMAP.md](../ROADMAP.md).
+> **Status note:** herald is at v1.0 (tagged releases through `v1.0.2` on
+> `main`, plus SMS from #309). New work follows [PROMPT.md](../PROMPT.md)
+> and [ROADMAP.md](../ROADMAP.md).
 
 ## Prerequisites
 

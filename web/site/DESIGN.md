@@ -7,14 +7,15 @@ components instead of copying them.
 
 ## Brief
 
-- **Subject:** herald, an open-source, self-hosted email control plane. Pre-alpha: the
-  contract, the dashboard and the server skeleton exist; the v0.1 pipeline is being built.
+- **Subject:** herald, an open-source, self-hosted email control plane. v1.0 is shipped
+  (tagged through v1.0.2, plus SMS): contract-first API, dashboard (EN+CS, WCAG 2.2 AA),
+  audiences, inbound routing, deliverability metrics and server-side resend.
 - **Audience:** developers and small teams who send transactional mail from their own app
   and want to own the API, inbound storage and events instead of renting them.
 - **Job:** explain what herald is and is not in one screen, show the real dashboard, and get
   the visitor to the repo or to `docker compose up`.
 - **Constraints:** monochrome brand; colour only for status (tinctures); no fake metrics,
-  logos or testimonials; honest about pre-alpha. Inter + IBM Plex Mono, self-hosted.
+  logos or testimonials; honest about what is shipped versus still open (see ROADMAP exit criteria). Inter + IBM Plex Mono, self-hosted.
 
 ## Concept
 

@@ -2193,6 +2193,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sms/messages/{id}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resend a finished SMS message as a new message
+         * @description Requires the `sms:send` scope. Creates a NEW sms_message copying to, body, sender and metadata from the stored one, with `metadata.resend_of` set to the original message id (the rest of the metadata carries over). The copy goes through the same send path as POST /v1/sms/messages: suppression is checked first (a suppressed number still returns 201 with status suppressed), and an Idempotency-Key header dedupes a repeated resend. Only a finished message can be resent — sent, delivered or failed; queued, sending, suppressed and canceled answer 409 sms_not_resendable (a suppressed original is recorded-only; use the opt-in flow before resending to that number). Events: sms.queued (or sms.suppressed) on the new message, actor-recorded.
+         */
+        post: operations["resendSMSMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms-gateway/twilio/{sender_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Twilio message-status callback for one twilio sender
+         * @description Public webhook: set the Messages API StatusCallback (per message or on the number/messaging service) to this URL. Auth mirrors the inbound webhook exactly: the sender_id names the twilio SMS sender whose sealed auth_token verifies X-Twilio-Signature (base64(HMAC-SHA1(auth_token, url + sorted form params)) over the full request URL; missing/wrong signature 401; unknown, non-twilio or disabled sender 404). Form fields MessageSid and MessageStatus are required; ErrorCode/ErrorMessage are optional. The message is resolved by (sender_id, provider_message_id = MessageSid) and the transition is stored before the 200 (a storage failure answers 503 so Twilio retries). Mapping: delivered -> status delivered, delivered_at stamped, sms.delivered event; failed/undelivered -> status failed (sms.failed event, error detail recorded; a permanent recipient error code — 30006, 30007, 21610, 21614 — also creates a type=sms suppression for the number); sent -> stays sent (stamps sent_at when missing); queued/sending and unknown statuses -> no-op. Terminal states are sticky: delivered, failed, suppressed and canceled never regress, and duplicate callbacks are idempotent (one event). An unknown MessageSid answers 200 and is ignored: a signature-verified callback for a message herald does not hold (callback raced ahead of the send outcome, or for a message sent outside herald on the same account) is normal noise, and a non-2xx would only make Twilio retry it. Generic http senders have no standard callback and android devices cannot report carrier delivery, so their messages stay sent as the terminal state. The supplied URL must be the public URL Twilio called (Host + X-Forwarded-Proto handling as on the inbound webhook).
+         */
+        post: operations["twilioSMSStatusWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/push/subscriptions": {
         parameters: {
             query?: never;
@@ -4815,7 +4855,7 @@ export interface components {
             brand_name?: string | null;
         };
         /** @enum {string} */
-        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled" | "sms.queued" | "sms.sent" | "sms.failed" | "sms.suppressed" | "sms.canceled" | "sms.opted_out" | "sms.opted_in" | "sms_sender.created" | "sms_sender.updated" | "sms_sender.deleted" | "sms_sender.token_rotated" | "push.queued" | "push.sent" | "push.failed" | "push.canceled" | "push.subscription_gone" | "push_subscription.created" | "push_subscription.updated" | "push_subscription.deleted";
+        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled" | "sms.queued" | "sms.sent" | "sms.delivered" | "sms.failed" | "sms.suppressed" | "sms.canceled" | "sms.opted_out" | "sms.opted_in" | "sms_sender.created" | "sms_sender.updated" | "sms_sender.deleted" | "sms_sender.token_rotated" | "push.queued" | "push.sent" | "push.failed" | "push.canceled" | "push.subscription_gone" | "push_subscription.created" | "push_subscription.updated" | "push_subscription.deleted";
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
@@ -10617,6 +10657,64 @@ export interface operations {
         };
         responses: {
             /** @description Stored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resendSMSMessage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Dedupe key for a repeated resend; replays return the resend message. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new message (a replayed idempotency key returns 200 instead) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSMessage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    twilioSMSStatusWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The twilio SMS sender id */
+                sender_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    MessageSid: string;
+                    /** @enum {string} */
+                    MessageStatus: "queued" | "sending" | "sent" | "delivered" | "failed" | "undelivered";
+                    ErrorCode?: string;
+                    ErrorMessage?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Recorded (or a documented no-op/ignore) */
             200: {
                 headers: {
                     [name: string]: unknown;

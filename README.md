@@ -7,7 +7,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange.svg)](ROADMAP.md)
+[![release: v1.0](https://img.shields.io/badge/release-v1.0-blue.svg)](ROADMAP.md)
 
 Self-hosted email, done properly. **Send** transactional and bulk mail through SES, any SMTP relay or the provider you already use. **Receive** inbound mail as raw RFC822, whichever way you route it: pushed over HTTPS with port 25 closed, or straight to herald on port 25. **Track** every delivery transition, and **notify** your app with signed webhooks. One Go binary and PostgreSQL, nothing else. See [how it fits together](docs/architecture.md).
 
@@ -15,7 +15,7 @@ Self-hosted email, done properly. **Send** transactional and bulk mail through S
 
 ## Start here
 
-Herald is pre-alpha: the API contract ([`api/openapi.yaml`](api/openapi.yaml)), the server skeleton, dashboard and landing page are in place, and the v0.1 features are being built on top. [First run](docs/development.md#first-run) gets a local instance up in a few commands — `just first-send` proves the send path against a local Mailpit sink without external credentials. [First send](docs/first-send.md) walks a new operator from an empty machine to a verified domain and a sent email using only the docs and the API. The fastest way in depends on who you are:
+Herald is at v1.0: the full pipeline - send, receive, audiences, broadcasts, templates, suppressions, metrics and the dashboard (English and Czech, WCAG 2.2 AA) - is shipped and tagged on `main`. The API contract is [`api/openapi.yaml`](api/openapi.yaml). [First run](docs/development.md#first-run) gets a local instance up in a few commands — `just first-send` proves the send path against a local Mailpit sink without external credentials. [First send](docs/first-send.md) walks a new operator from an empty machine to a verified domain and a sent email using only the docs and the API. The fastest way in depends on who you are:
 
 1. **Build it with an agent.** Clone the repo, open it in your coding agent, and paste:
 
@@ -28,7 +28,7 @@ Herald is pre-alpha: the API contract ([`api/openapi.yaml`](api/openapi.yaml)), 
 
 2. **Contribute as a human.** Pick anything unchecked in [ROADMAP.md](ROADMAP.md), or bring your own idea. Say hello in an issue so nobody builds the same thing twice; we answer every one. [CONTRIBUTING.md](CONTRIBUTING.md) has the two rules that matter: small diffs, and the clean-room license policy.
 
-3. **Just watching.** Star the repo and check back — the first consumer is a production application, so v0.1 ships when it's proven, not before.
+3. **Just watching.** Star the repo and check [Releases](https://github.com/Dvorinka/herald/releases) - the 1.x line is additive-only on `/v1` (see [api-stability.md](docs/api-stability.md)).
 
 ## What it does
 
@@ -37,6 +37,10 @@ Herald is pre-alpha: the API contract ([`api/openapi.yaml`](api/openapi.yaml)), 
 - **Suppress** — bounce/complaint list enforced before every send, not after
 - **Notify** — signed outbound webhooks (`email.*`, `inbound.*`) using the Standard Webhooks signature scheme
 - **Verify** — domains with the DNS records herald can know exactly, plus provider-managed setup instructions when SES owns DKIM
+- **Reach audiences** — contacts, topics, segments, broadcasts and triggered sends, with one-click unsubscribe (v0.3)
+- **Measure** — per-project stats and rollups, domain health, DMARC/TLS-RPT reports, alerts, and Prometheus `/metrics`
+- **Swap in for Resend** — a `/resend/*` compatibility layer, so existing Resend SDKs work by changing base URL and key
+- **Text** — SMS behind the same event and suppression model (#309: Twilio, generic HTTP and Android-device gateway senders)
 
 ## Your route, your choice
 
@@ -127,7 +131,7 @@ static host; see [docs/site/README.md](docs/site/README.md).
 - [Transports](docs/transports.md) - every way mail gets in and out, and how to add one
 - [Inbound pusher examples](examples/) - Cloudflare Email Worker (R2-first) and SES → Lambda (S3-first)
 - [Competitors](docs/competitors/README.md) - Resend, Plunk, useSend, Nightmail, Reloop and Cloudflare, and where herald differs
-- [API surface](docs/api.md) — v0.1 endpoints and payload shapes
+- [API surface](docs/api.md) — endpoints and payload shapes, current through v1.0 (plus SMS)
 - [API stability](docs/api-stability.md) — the v1 guarantee: `/v1` additive-only, deprecation policy, versioning
 - [Development setup](docs/development.md) — stack, layout, testing philosophy, the dashboard
 - [Backup and restore](docs/backup.md) — what to back up (database, env/secrets, bucket), restore order, and `herald backup verify`

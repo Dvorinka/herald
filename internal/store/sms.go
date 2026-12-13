@@ -19,6 +19,10 @@ var ErrSMSNotCancellable = errors.New("sms message is not cancellable")
 // ErrSMSInUse means queued/sending messages still reference the sender.
 var ErrSMSInUse = errors.New("sms sender has active messages")
 
+// ErrSMSNotResendable means the message is not in a finished state
+// (sent, delivered or failed) that resend accepts.
+var ErrSMSNotResendable = errors.New("sms message is not resendable")
+
 // SMSRetryMaxAttempts bounds provider and device send attempts before a
 // message lands in failed (simplified email retry semantics).
 const SMSRetryMaxAttempts = 3
@@ -128,6 +132,7 @@ type SMSMessage struct {
 	IdempotencyHash   []byte
 	ClaimedAt         *time.Time
 	SentAt            *time.Time
+	DeliveredAt       *time.Time
 	Metadata          json.RawMessage
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
@@ -150,13 +155,13 @@ func scanSMSSender(row pgx.Row) (SMSSender, error) {
 
 const smsMessageColumns = `id, project_id, sender_id, to_number, body, status, attempts,
 	next_attempt_at, provider_message_id, last_error, idempotency_key, idempotency_hash,
-	claimed_at, sent_at, metadata, created_at, updated_at`
+	claimed_at, sent_at, delivered_at, metadata, created_at, updated_at`
 
 func scanSMSMessage(row pgx.Row) (SMSMessage, error) {
 	var m SMSMessage
 	err := row.Scan(&m.ID, &m.ProjectID, &m.SenderID, &m.ToNumber, &m.Body, &m.Status, &m.Attempts,
 		&m.NextAttemptAt, &m.ProviderMessageID, &m.LastError, &m.IdempotencyKey, &m.IdempotencyHash,
-		&m.ClaimedAt, &m.SentAt, &m.Metadata, &m.CreatedAt, &m.UpdatedAt)
+		&m.ClaimedAt, &m.SentAt, &m.DeliveredAt, &m.Metadata, &m.CreatedAt, &m.UpdatedAt)
 	if m.Metadata == nil {
 		m.Metadata = json.RawMessage("{}")
 	}
@@ -467,6 +472,14 @@ func (s *Store) CreateSMSMessage(ctx context.Context, in CreateSMSInput) (SMSMes
 	if in.SenderID != nil {
 		data["sender_id"] = *in.SenderID
 	}
+	// A resend copies its source's metadata with resend_of rewritten to
+	// the source id; surface that link on the audit event too.
+	var metaObj map[string]any
+	if json.Unmarshal(m.Metadata, &metaObj) == nil {
+		if ro, ok := metaObj["resend_of"].(string); ok && ro != "" {
+			data["resend_of"] = ro
+		}
+	}
 	if _, err := insertEventActorTx(ctx, tx, in.ProjectID, typ, "sms_message", m.ID, data, in.Actor); err != nil {
 		return SMSMessage{}, false, err
 	}
@@ -728,11 +741,8 @@ func (s *Store) RecordSMSOutcome(ctx context.Context, oc SMSOutcome) error {
 		}
 	}
 	if oc.Permanent && oc.Suppress {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO suppressions (id, project_id, type, address, reason)
-			VALUES ($1, $2, 'sms', $3, $4)
-			ON CONFLICT DO NOTHING`, id.New("sup"), m.ProjectID, m.ToNumber, smsSuppressReason(oc.ErrorDetail)); err != nil {
-			return fmt.Errorf("suppress sms number: %w", err)
+		if err := insertSMSSuppressionTx(ctx, tx, m.ProjectID, m.ToNumber, oc.ErrorDetail); err != nil {
+			return err
 		}
 	}
 	data := map[string]any{"to": m.ToNumber, "attempts": attempts, "status": status}
@@ -756,6 +766,19 @@ func smsSuppressReason(detail string) string {
 		return "sms provider permanent rejection: " + detail
 	}
 	return "sms provider permanent rejection"
+}
+
+// insertSMSSuppressionTx records a type='sms' suppression for a number
+// (shared by the worker's permanent-rejection path and provider status
+// callbacks reporting a permanent recipient error).
+func insertSMSSuppressionTx(ctx context.Context, tx pgx.Tx, projectID, number, detail string) error {
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO suppressions (id, project_id, type, address, reason)
+		VALUES ($1, $2, 'sms', $3, $4)
+		ON CONFLICT DO NOTHING`, id.New("sup"), projectID, number, smsSuppressReason(detail)); err != nil {
+		return fmt.Errorf("suppress sms number: %w", err)
+	}
+	return nil
 }
 
 // MarkSMSSuppressed lands a claimed message in suppressed (+event) when
@@ -866,4 +889,153 @@ func (s *Store) CompleteSMSDeviceResult(ctx context.Context, senderID, messageID
 		m.SentAt = sentAt
 	}
 	return m, nil
+}
+
+// --- provider delivery receipts (Twilio status callbacks) ---
+
+// smsPermanentTwilioCodes are Twilio's documented delivery error codes
+// that mean the destination itself can never receive this message
+// (unknown/invalid handset class), kept conservative: codes that are
+// transient (30001 queue overflow, 30003 unreachable handset) or
+// account-level (30002 suspended) suppress nothing. A callback carrying
+// one of these creates a type='sms' suppression, mirroring the worker's
+// send-time permanent path (21211-class codes).
+var smsPermanentTwilioCodes = map[string]bool{
+	"30006": true, // unknown destination handset
+	"30007": true, // message to an invalid destination number
+	"21610": true, // destination opted out (STOP) on a long code
+	"21614": true, // destination is not a mobile number
+}
+
+// SMSProviderStatusInput is one provider status callback, already
+// signature-verified and sender-resolved by the handler. Status is the
+// provider's raw value (Twilio: queued, sending, sent, delivered,
+// failed, undelivered).
+type SMSProviderStatusInput struct {
+	SenderID          string
+	ProviderMessageID string
+	Status            string
+	ErrorCode         string
+	ErrorMessage      string
+}
+
+// ApplySMSProviderStatus resolves the message by (sender_id,
+// provider_message_id) and applies the receipt transition in one
+// transaction. found is false when no message matches (the handler
+// answers 200 and ignores it — callback races are normal).
+//
+// Mapping (terminal states delivered/failed/suppressed/canceled are
+// sticky; nothing regresses out of them, and duplicates emit no second
+// event):
+//   - delivered: sent/sending/queued -> delivered (+delivered_at,
+//     sms.delivered event); already delivered/failure-terminal ignored.
+//   - failed/undelivered: non-terminal -> failed (+sms.failed event
+//     with the error detail; a permanent recipient code also suppresses
+//     the number); already failed/delivered ignored.
+//   - sent: stamps sent_at when missing and nothing else — the worker's
+//     outcome owns the sending->sent edge, so a racing sent callback
+//     must not steal it.
+//   - queued/sending/unknown: no-op.
+func (s *Store) ApplySMSProviderStatus(ctx context.Context, in SMSProviderStatusInput) (SMSMessage, bool, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return SMSMessage{}, false, fmt.Errorf("begin sms provider status: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	m, err := scanSMSMessage(tx.QueryRow(ctx, `SELECT `+smsMessageColumns+` FROM sms_messages
+		WHERE sender_id = $1 AND provider_message_id = $2 FOR UPDATE`, in.SenderID, in.ProviderMessageID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SMSMessage{}, false, nil
+	}
+	if err != nil {
+		return SMSMessage{}, false, fmt.Errorf("read sms message by provider id: %w", err)
+	}
+	now := time.Now()
+	terminal := func(st string) bool {
+		switch st {
+		case "delivered", "failed", "suppressed", "canceled":
+			return true
+		}
+		return false
+	}
+	detail := ""
+	switch {
+	case in.ErrorCode != "" && in.ErrorMessage != "":
+		detail = "twilio " + in.ErrorCode + ": " + in.ErrorMessage
+	case in.ErrorCode != "":
+		detail = "twilio " + in.ErrorCode
+	case in.ErrorMessage != "":
+		detail = "twilio: " + in.ErrorMessage
+	}
+	switch in.Status {
+	case "delivered":
+		if terminal(m.Status) {
+			break
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE sms_messages SET status = 'delivered', delivered_at = COALESCE(delivered_at, $2),
+				sent_at = COALESCE(sent_at, $2), claimed_at = NULL, updated_at = now()
+			WHERE id = $1`, m.ID, now); err != nil {
+			return SMSMessage{}, false, fmt.Errorf("mark sms delivered: %w", err)
+		}
+		if _, err := insertEventTx(ctx, tx, m.ProjectID, "sms.delivered", "sms_message", m.ID, map[string]any{
+			"to": m.ToNumber, "status": "delivered", "sender_id": in.SenderID,
+			"provider_message_id": in.ProviderMessageID,
+		}); err != nil {
+			return SMSMessage{}, false, err
+		}
+		m.Status = "delivered"
+		m.DeliveredAt = &now
+		if m.SentAt == nil {
+			m.SentAt = &now
+		}
+	case "failed", "undelivered":
+		if terminal(m.Status) {
+			break
+		}
+		var errPtr *string
+		if detail != "" {
+			errPtr = &detail
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE sms_messages SET status = 'failed', last_error = $2, claimed_at = NULL, updated_at = now()
+			WHERE id = $1`, m.ID, errPtr); err != nil {
+			return SMSMessage{}, false, fmt.Errorf("mark sms failed by provider: %w", err)
+		}
+		if smsPermanentTwilioCodes[in.ErrorCode] {
+			if err := insertSMSSuppressionTx(ctx, tx, m.ProjectID, m.ToNumber, detail); err != nil {
+				return SMSMessage{}, false, err
+			}
+		}
+		data := map[string]any{
+			"to": m.ToNumber, "status": "failed", "sender_id": in.SenderID,
+			"provider_message_id": in.ProviderMessageID, "provider_status": in.Status,
+		}
+		if detail != "" {
+			data["error"] = detail
+		}
+		if in.ErrorCode != "" {
+			data["error_code"] = in.ErrorCode
+		}
+		if _, err := insertEventTx(ctx, tx, m.ProjectID, "sms.failed", "sms_message", m.ID, data); err != nil {
+			return SMSMessage{}, false, err
+		}
+		m.Status = "failed"
+		m.LastError = errPtr
+	case "sent":
+		if terminal(m.Status) || m.SentAt != nil {
+			break
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE sms_messages SET sent_at = $2, updated_at = now() WHERE id = $1`, m.ID, now); err != nil {
+			return SMSMessage{}, false, fmt.Errorf("stamp sms sent_at: %w", err)
+		}
+		m.SentAt = &now
+	default:
+		// queued/sending/unknown: acknowledged, no state change.
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return SMSMessage{}, false, fmt.Errorf("commit sms provider status: %w", err)
+	}
+	return m, true, nil
 }

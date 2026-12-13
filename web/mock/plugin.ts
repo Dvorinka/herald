@@ -2511,6 +2511,28 @@ const routes: Route[] = [
     s.smsMessages.unshift(m);
     return [201, m];
   }],
+  ["POST", /^\/v1\/sms\/messages\/([\w-]+)\/resend$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const src = find(s.smsMessages, id, "SMS message");
+    if (src.status !== "sent" && src.status !== "delivered" && src.status !== "failed") {
+      throw new HttpError(409, "sms_not_resendable", "Only a sent, delivered or failed SMS message can be resent.");
+    }
+    const sender = s.smsSenders.find((x) => x.id === src.sender_id) ?? s.smsSenders.find((x) => x.enabled);
+    const now = iso(Date.now());
+    const viaDevice = sender?.kind === "android";
+    const m = {
+      ...src,
+      id: newId("sms_"), sender_id: sender?.id ?? src.sender_id,
+      status: viaDevice ? "queued" : "sent",
+      attempts: viaDevice ? 0 : 1,
+      provider_message_id: viaDevice ? null : `SMmock${Date.now().toString(36)}`,
+      last_error: null, sent_at: viaDevice ? null : now, delivered_at: null,
+      metadata: { ...src.metadata, resend_of: src.id },
+      created_at: now, updated_at: now,
+    };
+    s.smsMessages.unshift(m);
+    return [201, m];
+  }],
   ["POST", /^\/v1\/sms\/messages\/([\w-]+)\/cancel$/, ([, id = ""], req) => {
     const s = storeFor(req);
     const m = find(s.smsMessages, id, "SMS message");
@@ -2731,6 +2753,40 @@ const routes: Route[] = [
       suppression_id: suppressionId, provider_message_id: params.get("MessageSid") ?? null,
       received_at: now, created_at: now,
     });
+    return [200, "", "text/plain"];
+  }],
+  ["POST", /^\/v1\/sms-gateway\/twilio\/([\w-]+)\/status$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const sender = s.smsSenders.find((x) => x.id === id);
+    if (!sender || sender.kind !== "twilio" || !sender.enabled) throw new HttpError(404, "not_found", "There is no enabled twilio SMS sender with that id.");
+    if (!req.headers["x-twilio-signature"]) throw new HttpError(401, "unauthorized", "The Twilio webhook signature is missing or wrong.");
+    const params = new URLSearchParams(await readText(req));
+    const sid = (params.get("MessageSid") ?? "").trim();
+    const status = (params.get("MessageStatus") ?? "").trim().toLowerCase();
+    if (!sid || !status) throw new HttpError(400, "invalid_request", "MessageSid and MessageStatus are required.");
+    const m = s.smsMessages.find((x) => x.sender_id === id && x.provider_message_id === sid);
+    // Unknown MessageSid: 200 ignored (callback races are normal), as on the server.
+    if (!m) return [200, "", "text/plain"];
+    const terminal = m.status === "delivered" || m.status === "failed" || m.status === "suppressed" || m.status === "canceled";
+    const now = iso(Date.now());
+    if (!terminal && status === "delivered") {
+      m.status = "delivered";
+      m.delivered_at = now;
+      m.sent_at = m.sent_at ?? now;
+      m.updated_at = now;
+    } else if (!terminal && (status === "failed" || status === "undelivered")) {
+      const code = (params.get("ErrorCode") ?? "").trim();
+      const detail = (params.get("ErrorMessage") ?? "").trim();
+      m.status = "failed";
+      m.last_error = detail ? `twilio ${code}: ${detail}` : code ? `twilio ${code}` : "twilio reported a delivery failure";
+      m.updated_at = now;
+      if (["30006", "30007", "21610", "21614"].includes(code) && !s.suppressions.some((x) => x.type === "sms" && x.address === m.to)) {
+        s.suppressions.unshift({ id: newId("sup_"), type: "sms", address: m.to, domain: null, reason: `sms provider permanent rejection: ${m.last_error}`, notes: null, created_at: now });
+      }
+    } else if (!terminal && status === "sent" && !m.sent_at) {
+      m.sent_at = now;
+      m.updated_at = now;
+    }
     return [200, "", "text/plain"];
   }],
   ["GET", /^\/v1\/providers$/, (_m, req) => {

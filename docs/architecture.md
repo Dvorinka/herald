@@ -43,7 +43,7 @@ Rules:
   move to AGPL — do not do this silently.
 - Dependency choices stay permissive (MIT/Apache/BSD).
 
-## Components (v0.1)
+## Components
 
 One Go service (`api`) + PostgreSQL. No message queue, no cache, no second
 service — a `deliveries` outbox table drained by a worker goroutine is enough
@@ -59,7 +59,8 @@ client ──HTTPS──> api (Gin) ──> Postgres (goose migrations, pgx/v5)
 
 Later transports are more goroutines in the same binary, not more services:
 an SMTP listener for the MX and for submission (v0.2), an IMAP poller (v0.4),
-and the `direct` delivery queue (v0.5). The loops can also run as their own
+and the `direct` delivery queue (v0.5). All of these ship today, alongside
+the SMS senders (#309) behind the same event/suppression model. The loops can also run as their own
 process — `herald worker` with `herald serve --no-worker` — for operators who
 want the API and the workers scaled or restarted independently; claims use
 `FOR UPDATE SKIP LOCKED`, so the split needs no extra coordination.
@@ -82,15 +83,15 @@ client -> POST /v1/emails
 ```
 
 Per-domain provider selection (`emails.provider_id` -> domain default ->
-global default) is modeled now, configurable in v0.2. Every provider type
+global default) is configurable over the API and dashboard (v0.2). Every provider type
 implements the same interface (send, return the provider's id, class each
 error as transient or permanent), so `http:*`, `cloudflare` and `direct`
 (v0.5) slot in without touching the worker.
 
 ## Inbound path — the important one
 
-Port 25 is optional. In v0.1 senders and providers push raw RFC822 to
-`POST /v1/inbound`. Later sources reach the same accept path:
+Port 25 is optional. Senders and providers push raw RFC822 to
+`POST /v1/inbound`; every other source reaches the same accept path:
 
 ```
 SES receipt rule -> S3 -> SNS -> Lambda ──┐

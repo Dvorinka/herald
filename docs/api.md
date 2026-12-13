@@ -1,4 +1,4 @@
-# Herald API — v0.1 surface
+# Herald API — current surface (v1.0)
 
 Base URL: `https://<herald-host>/v1` · Auth: `Authorization: Bearer hk_live_...`
 (or `hk_test_...` for test-mode keys, see below)
@@ -9,8 +9,13 @@ RFC 3339.
 
 The machine-readable contract is [`api/openapi.yaml`](../api/openapi.yaml)
 (OpenAPI 3.1). A running herald serves the same contract unauthenticated at
-`/openapi.json`. It also carries the endpoints the dashboard needs beyond v0.1;
-each operation says which with `x-herald-since: v0.1` or `proposed`. The
+`/openapi.json`. It also carries the endpoints the dashboard needs; each operation says
+when it shipped with `x-herald-since: v0.1` … `v1.0` (or the historical
+`proposed` label on the first Resend-compat operations, all of which are
+implemented — see §Resend compatibility below). Dashboard, auth/SSO,
+organizations, audiences (v0.3), inbound routing/IMAP (v0.4), deliverability
+(v0.5), SMS and server-side resend (`POST /v1/emails/{id}/resend`) are all
+in the spec and the router. The
 dashboard's TypeScript client is generated from it, never written by hand.
 Like `/healthz` and `/readyz`, the dashboard itself is not an operation in
 the spec (see below). What may and may not change in `/v1` within a major

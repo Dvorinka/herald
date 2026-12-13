@@ -49,11 +49,16 @@ func (s *Store) Authenticate(ctx context.Context, hash []byte) (APIKey, error) {
 	if err != nil {
 		return APIKey{}, fmt.Errorf("authenticate: %w", err)
 	}
-	// A write per request is wasted work; minute precision is plenty.
-	if k.LastUsedAt == nil || time.Since(*k.LastUsedAt) > time.Minute {
-		if _, err := s.db.Exec(ctx, `UPDATE api_keys SET last_used_at = now() WHERE id = $1`, k.ID); err != nil {
-			return APIKey{}, fmt.Errorf("mark key used: %w", err)
-		}
+	// Minute precision is plenty, and the staleness test belongs in the
+	// UPDATE: concurrent requests with a stale last_used_at would otherwise
+	// all pass a Go-side check and stampede writes. Marking is best-effort —
+	// a failed write must not 503 an otherwise-valid key.
+	tag, err := s.db.Exec(ctx, `
+		UPDATE api_keys SET last_used_at = now()
+		WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')`, k.ID)
+	if err == nil && tag.RowsAffected() == 1 {
+		now := time.Now()
+		k.LastUsedAt = &now
 	}
 	return k, nil
 }
