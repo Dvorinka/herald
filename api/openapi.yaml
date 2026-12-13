@@ -6956,6 +6956,10 @@ components:
           type: string
           maxLength: 512
           description: Required for `mailgun` (the Mailgun API key, sent as the password of HTTP Basic Auth with user `api`), for `brevo` (the Brevo transactional API key, sent as the `api-key` header) and for `scaleway` (the Scaleway IAM secret key, sent as `X-Auth-Token`). Write-only; stored encrypted, never returned.
+        public_key:
+          type: string
+          maxLength: 1024
+          description: SendGrid only. Optional Event Webhook verification key (ECDSA P-256 public key, base64 DER or PEM); when stored, `/v1/providers/sendgrid/webhook/{id}` requires a valid SendGrid signature. Write-only; stored encrypted, never returned.
         signing_key:
           type: string
           maxLength: 512
@@ -7008,6 +7012,7 @@ components:
         webhook_username: { type: string, maxLength: 512, description: Postmark, brevo and scaleway only. Write-only Basic Auth username replacement; empty clears it (both webhook fields must be set or both empty) }
         webhook_password: { type: string, maxLength: 512, description: Postmark, brevo and scaleway only. Write-only Basic Auth password replacement; empty clears it (both webhook fields must be set or both empty) }
         api_key: { type: string, maxLength: 512, description: Mailgun, brevo and scaleway only. Write-only replacement; an empty value is refused (a mailgun, brevo or scaleway provider needs an API key) }
+        public_key: { type: string, maxLength: 1024, description: SendGrid only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) }
         signing_key: { type: string, maxLength: 512, description: Mailgun only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) }
         project_id: { type: string, maxLength: 128, description: Scaleway only. Write-only replacement; an empty value is refused (a scaleway provider needs a project_id) }
         domain: { type: string, maxLength: 253, description: Mailgun only. Sending domain for the API path; an empty value clears it back to deriving from the sender address }

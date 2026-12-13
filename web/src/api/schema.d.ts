@@ -4095,6 +4095,8 @@ export interface components {
             webhook_password?: string;
             /** @description Required for `mailgun` (the Mailgun API key, sent as the password of HTTP Basic Auth with user `api`), for `brevo` (the Brevo transactional API key, sent as the `api-key` header) and for `scaleway` (the Scaleway IAM secret key, sent as `X-Auth-Token`). Write-only; stored encrypted, never returned. */
             api_key?: string;
+            /** @description SendGrid only. Optional Event Webhook verification key (ECDSA P-256 public key, base64 DER or PEM); when stored, `/v1/providers/sendgrid/webhook/{id}` requires a valid SendGrid signature. Write-only; stored encrypted, never returned. */
+            public_key?: string;
             /** @description Mailgun only. Optional webhook signing key; when stored, `/v1/providers/mailgun/webhook/{id}` requires a valid Mailgun signature. Write-only; stored encrypted, never returned. */
             signing_key?: string;
             /** @description Required for `scaleway` (the Scaleway project ID billed for TEM sends). Write-only; stored encrypted, never returned. */
@@ -4136,6 +4138,8 @@ export interface components {
             webhook_password?: string;
             /** @description Mailgun */
             api_key?: string;
+            /** @description SendGrid only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) */
+            public_key?: string;
             /** @description Mailgun only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) */
             signing_key?: string;
             /** @description Scaleway only. Write-only replacement; an empty value is refused (a scaleway provider needs a project_id) */
