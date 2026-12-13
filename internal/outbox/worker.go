@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/mail"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -46,11 +47,14 @@ type Worker struct {
 // mark-sent) strictly sequentially, so a single worker sustained only
 // ~46-64 sends/s on a 16-core host: the chain is database-commit-bound,
 // not provider-bound (docs/load-testing.md). Delivering a claimed batch
-// concurrently overlaps those commits and handoffs without changing any
-// per-email transaction boundary. Eight matches the loop count that
+// concurrently overlaps those handoffs. Eight matches the loop count that
 // cleared 100/s in the load harness while staying conservative for the
 // 2 vCPU reference host; like DirectPerDestinationConcurrency it is a
-// named constant with no env override.
+// named constant with no env override. The batch outcome commit
+// (CommitSendOutcomes) is what bounds the commit count per batch: one
+// transaction for every outcome write of the batch, with each email
+// staying 'sending' until it lands so a lost commit replays through
+// the lease instead of losing a decided outcome.
 const defaultDeliveryConcurrency = 8
 
 // WorkerOption customizes a Worker at construction.
@@ -123,10 +127,17 @@ func (w *Worker) claimLabel() string {
 }
 
 // deliverClaimed runs one claimed email through suppression recheck,
-// provider resolution and handoff, exactly as the sequential worker
-// always has: send records each attempt, event and status in its own
-// transactions, so concurrent delivery changes no durability boundary.
-func (w *Worker) deliverClaimed(ctx context.Context, e store.Email, label string) error {
+// provider resolution and handoff, and returns the outcome it decided
+// without writing it: the caller commits the whole delivery batch's
+// outcomes in one transaction (CommitSendOutcomes), so a batch costs one
+// commit for its outcome writes instead of two or three per email. Until
+// that commit the email stays 'sending', so a crash or a failed commit
+// leaves it reclaimable through the lease — a handoff that succeeded in
+// the batch may be replayed, which delivery already allowed. A non-nil
+// error is an abort before any outcome was decided (a store read
+// failure, a cancelled handoff): the outcome is discarded and the row
+// likewise stays 'sending' for reclaim.
+func (w *Worker) deliverClaimed(ctx context.Context, e store.Email, label string) (store.SendOutcome, error) {
 	// One span per claimed email covers the suppression recheck, provider
 	// resolution and the handoff itself; the provider inherits this
 	// context. The no-op tracer (tracing unconfigured) ends spans that
@@ -141,12 +152,13 @@ func (w *Worker) deliverClaimed(ctx context.Context, e store.Email, label string
 			attribute.Int("herald.attempts", e.Attempts),
 		)
 	}
-	if err := w.send(ctx, e); err != nil {
+	oc, err := w.send(ctx, e)
+	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		span.RecordError(err)
-		return err
+		return store.SendOutcome{}, err
 	}
-	return nil
+	return oc, nil
 }
 
 // processOne is the sequential path: claim one email and deliver it.
@@ -159,10 +171,11 @@ func (w *Worker) processOne(ctx context.Context) (bool, error) {
 	if !claimed {
 		return false, nil
 	}
-	if err := w.deliverClaimed(ctx, e, label); err != nil {
+	oc, err := w.deliverClaimed(ctx, e, label)
+	if err != nil {
 		return true, err
 	}
-	return true, nil
+	return true, w.store.CommitSendOutcomes(ctx, []store.SendOutcome{oc})
 }
 
 // ProcessOnce claims one batch of due emails — up to the worker's
@@ -175,7 +188,11 @@ func (w *Worker) processOne(ctx context.Context) (bool, error) {
 // the batch's own earlier picks, exactly as repeated sequential claims
 // would; a claimed email's own failover chain is still walked in order
 // inside its goroutine, and the suppression check still precedes every
-// handoff. The pass is exactly one batch: Run loops ProcessOnce while
+// handoff. Outcome writes (events, terminal transitions, health
+// mirrors) are committed once for the whole batch after the pool
+// drains; until then the claimed rows stay 'sending', so a cancelled
+// or crashed batch replays through the lease exactly as an uncommitted
+// claim always has. The pass is exactly one batch: Run loops ProcessOnce while
 // it reports claimed work, as it did with the claiming loop. Cancelling
 // ctx aborts the batch claim and the in-flight handoffs; emails claimed
 // but not yet handed off stay in 'sending' and become claimable again
@@ -196,18 +213,29 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var errs []error
+	var outcomes []store.SendOutcome
 	for _, e := range batch {
 		wg.Add(1)
 		go func(e store.Email) {
 			defer wg.Done()
-			if err := w.deliverClaimed(ctx, e, label); err != nil {
-				mu.Lock()
+			oc, err := w.deliverClaimed(ctx, e, label)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
 				errs = append(errs, err)
-				mu.Unlock()
+				return
 			}
+			// Completion order, so the batch commit applies provider
+			// health mirrors in the order the handoffs finished.
+			outcomes = append(outcomes, oc)
 		}(e)
 	}
 	wg.Wait()
+	if len(outcomes) > 0 {
+		if err := w.store.CommitSendOutcomes(ctx, outcomes); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	return true, errors.Join(errs...)
 }
 
@@ -340,10 +368,11 @@ func (w *Worker) resolveCandidates(ctx context.Context, e store.Email, senderDom
 	return []providerCandidate{{resolvedProvider: resolvedProvider{name: label, domain: dom}, err: fmt.Errorf("%w: no outbound provider is configured for this domain", errProviderUnusable)}}, nil
 }
 
-// recordFailover writes one chain-attempt event to the email timeline:
-// why this candidate did not (or will not) deliver, and what happens
-// next. The winning candidate is named by the email.sent event itself.
-func (w *Worker) recordFailover(ctx context.Context, e store.Email, cand providerCandidate, position int, outcome, detail string, cause error) error {
+// failoverEvent builds the chain-attempt event for one candidate that
+// did not (or will not) deliver: why, and what happens next. The winning
+// candidate is named by the email.sent event itself. send appends it to
+// the outcome; the batch commit writes it with the rest of the timeline.
+func failoverEvent(e store.Email, cand providerCandidate, position int, outcome, detail string, cause error) store.PendingEvent {
 	data := map[string]any{
 		"detail":         detail,
 		"attempt":        e.Attempts,
@@ -357,10 +386,7 @@ func (w *Worker) recordFailover(ctx context.Context, e store.Email, cand provide
 	if cause != nil {
 		data["response"] = cause.Error()
 	}
-	if _, err := w.store.RecordEvent(ctx, e.ProjectID, "email.failover", "email", e.ID, data); err != nil {
-		return fmt.Errorf("record failover: %w", err)
-	}
-	return nil
+	return store.PendingEvent{Type: "email.failover", Data: data}
 }
 
 func (w *Worker) buildProvider(row store.Provider) (provider.Provider, error) {
@@ -605,19 +631,53 @@ func retryAt(attempts int) (time.Time, bool) {
 	return time.Now().Add(retrySchedule[attempts-1]), true
 }
 
-func (w *Worker) send(ctx context.Context, e store.Email) error {
+// send walks one claimed email to its outcome without writing any of
+// it. Every decision the old per-send commit chain made — the terminal
+// transition the MarkEmail* family would have written, failover and
+// suppression_checked events, recipient suppressions, provider-health
+// mirrors, bounce suppressions — is accumulated in the returned
+// SendOutcome for the caller's batch commit (see deliverClaimed).
+// Reads stay immediate: the suppression recheck still runs before every
+// handoff, and the in-memory health tracker still updates the moment a
+// handoff succeeds or fails, so failover and cooldown decisions inside
+// this claim see exactly what they saw before. A non-nil error aborts
+// before an outcome is decided (store read failure); the caller
+// discards the outcome and the row stays 'sending' for lease reclaim.
+func (w *Worker) send(ctx context.Context, e store.Email) (store.SendOutcome, error) {
+	oc := store.SendOutcome{EmailID: e.ID, ProjectID: e.ProjectID}
+	terminal := func(status, detail, response string, providerName, providerMessageID *string, next *time.Time) (store.SendOutcome, error) {
+		oc.HasTerminal = true
+		oc.Status = status
+		oc.Detail = detail
+		oc.Response = response
+		oc.Provider = providerName
+		oc.ProviderMessageID = providerMessageID
+		oc.NextAttempt = next
+		return oc, nil
+	}
+	failed := func(detail, response string) (store.SendOutcome, error) {
+		return terminal("failed", detail, response, nil, nil, nil)
+	}
+	providerFailed := func(name, detail, response string) (store.SendOutcome, error) {
+		return terminal("failed", detail, response, &name, nil, nil)
+	}
 	envelopeFrom, senderDomain, err := envelopeSender(e.Sender)
 	if err != nil {
-		return w.store.MarkEmailFailed(ctx, e.ID, "The From address is not valid RFC 5322.", "invalid_sender")
+		return failed("The From address is not valid RFC 5322.", "invalid_sender")
 	}
 	all := append(append([]string{}, recipientAddrs(e.Recipients, "to")...), append(recipientAddrs(e.Recipients, "cc"), recipientAddrs(e.Recipients, "bcc")...)...)
 	hits, err := w.store.SuppressedAddresses(ctx, e.ProjectID, all)
 	if err != nil {
-		return err
+		return store.SendOutcome{}, err
 	}
 	if len(hits) > 0 {
-		if err := w.store.SuppressRecipients(ctx, e.ID, hits); err != nil {
-			return err
+		addrs := make([]string, 0, len(hits))
+		for addr := range hits {
+			addrs = append(addrs, addr)
+		}
+		sort.Strings(addrs)
+		for _, addr := range addrs {
+			oc.SuppressedRecipients = append(oc.SuppressedRecipients, store.SuppressedRecipientWrite{Address: addr, Reason: hits[addr].Reason})
 		}
 		kept := make([]store.Recipient, 0, len(e.Recipients))
 		for _, r := range e.Recipients {
@@ -632,17 +692,17 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 	bcc := recipientAddrs(e.Recipients, "bcc")
 	recipientCount := len(to) + len(cc) + len(bcc)
 	if recipientCount == 0 {
-		return w.store.MarkEmailSuppressed(ctx, e.ID, "Every recipient is on the suppression list; the provider was never called")
+		return terminal("suppressed", "Every recipient is on the suppression list; the provider was never called", "", nil, nil, nil)
 	}
 	candidates, err := w.resolveCandidates(ctx, e, senderDomain)
 	if err != nil {
-		return err
+		return store.SendOutcome{}, err
 	}
 	// Mail queued or scheduled before the operator disabled sending for this
 	// domain fails permanently here instead of being handed to a provider.
 	// Test-mode rows are never claimed, so they are unaffected.
 	if dom := candidates[0].domain; dom != nil && !dom.Sending {
-		return w.store.MarkEmailProviderFailed(ctx, e.ID, candidates[0].name, "Sending is disabled for the domain "+dom.Name+".", "domain_sending_disabled")
+		return providerFailed(candidates[0].name, "Sending is disabled for the domain "+dom.Name+".", "domain_sending_disabled")
 	}
 	if w.bounceDomain != "" && recipientCount == 1 {
 		recipient := ""
@@ -654,8 +714,9 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 		envelopeFrom = bounce.Address(w.secretKey, e.ProjectID, e.ID, recipient, w.bounceDomain)
 	}
 	// One claim walks the candidate list in order (§4.3 failover). The
-	// suppression check above ran once for this claim; its event is
-	// recorded before every actual handoff, naming that candidate. Only
+	// suppression check above ran once for this claim and still precedes
+	// every handoff; its event is accumulated here and written with the
+	// batch outcome, naming that candidate. Only
 	// transient, non-recipient failures fail over: hard rejections are
 	// the message's fault and never reach the next provider. A chain
 	// holds at most MaxProviderChainLength entries, so the pass is capped.
@@ -669,18 +730,14 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 		if cand.err != nil {
 			lastName, lastErr, lastRetryable = cand.name, cand.err, false
 			if inChain {
-				if err := w.recordFailover(ctx, e, cand, i, "unusable", "This provider in the domain's chain is not usable; trying the next provider in the chain.", cand.err); err != nil {
-					return err
-				}
+				oc.Events = append(oc.Events, failoverEvent(e, cand, i, "unusable", "This provider in the domain's chain is not usable; trying the next provider in the chain.", cand.err))
 			}
 			continue
 		}
 		if inChain && w.health.degraded(cand.id) {
 			cause := fmt.Errorf("provider %s is degraded after consecutive transient failures", cand.id)
 			lastName, lastErr, lastRetryable = cand.name, cause, true
-			if err := w.recordFailover(ctx, e, cand, i, "skipped_cooldown", "Provider skipped: degraded after consecutive transient failures and cooling down; trying the next provider in the chain.", cause); err != nil {
-				return err
-			}
+			oc.Events = append(oc.Events, failoverEvent(e, cand, i, "skipped_cooldown", "Provider skipped: degraded after consecutive transient failures and cooling down; trying the next provider in the chain.", cause))
 			continue
 		}
 		suppressionData := map[string]any{
@@ -691,9 +748,7 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 		if cand.id != "" {
 			suppressionData["provider_id"] = cand.id
 		}
-		if _, err := w.store.RecordEvent(ctx, e.ProjectID, "email.suppression_checked", "email", e.ID, suppressionData); err != nil {
-			return fmt.Errorf("record suppression check: %w", err)
-		}
+		oc.Events = append(oc.Events, store.PendingEvent{Type: "email.suppression_checked", Data: suppressionData})
 		if !built {
 			// A forwarded inbound copy (RawMIME set) goes out byte for
 			// byte: tracking rewrites and MIME rebuilding would both
@@ -708,7 +763,7 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 				e = w.applyTracking(ctx, e)
 				raw, err = provider.BuildMIME(e, to, cc)
 				if err != nil {
-					return w.store.MarkEmailFailed(ctx, e.ID, err.Error(), "invalid_message")
+					return failed(err.Error(), "invalid_message")
 				}
 			}
 			built = true
@@ -718,20 +773,18 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 		// fault, so it never fails over.
 		signed, err := w.signIfDomain(ctx, e, raw, cand.resolvedProvider)
 		if err != nil {
-			return w.store.MarkEmailFailed(ctx, e.ID, "The domain signing key could not be used.", "dkim_error")
+			return failed("The domain signing key could not be used.", "dkim_error")
 		}
 		providerMessageID, sendErr := cand.provider.Send(ctx, provider.Message{ID: e.ID, From: envelopeFrom, To: to, CC: cc, BCC: bcc, Raw: signed})
 		if sendErr == nil {
 			w.health.recordSuccess(cand.id)
 			if cand.id != "" {
-				if err := w.store.RecordProviderSuccess(ctx, e.ProjectID, cand.id); err != nil {
-					w.log.ErrorContext(ctx, "record provider health success", "provider_id", cand.id, "error", err)
-				}
+				oc.Health = append(oc.Health, store.ProviderHealthWrite{ProjectID: e.ProjectID, ProviderID: cand.id, Success: true})
 			}
 			if providerMessageID == "" {
 				providerMessageID = cand.name + ":" + e.ID
 			}
-			return w.store.MarkEmailSent(ctx, e.ID, cand.name, providerMessageID, providerMessageID)
+			return terminal("sent", "The provider accepted the message", providerMessageID, &cand.name, &providerMessageID, nil)
 		}
 		lastName, lastErr = cand.name, sendErr
 		if provider.IsTransient(sendErr) {
@@ -745,47 +798,49 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 			}
 			failures, until := w.health.recordFailure(cand.id)
 			if cand.id != "" {
-				if err := w.store.RecordProviderFailure(ctx, e.ProjectID, cand.id, failures, until); err != nil {
-					w.log.ErrorContext(ctx, "record provider health failure", "provider_id", cand.id, "error", err)
-				}
+				oc.Health = append(oc.Health, store.ProviderHealthWrite{ProjectID: e.ProjectID, ProviderID: cand.id, ConsecutiveFailures: failures, CooldownUntil: until})
 			}
 			if i+1 < len(candidates) {
-				if err := w.recordFailover(ctx, e, cand, i, "transient_failure", "This provider failed transiently; trying the next provider in the domain's chain.", sendErr); err != nil {
-					return err
-				}
+				oc.Events = append(oc.Events, failoverEvent(e, cand, i, "transient_failure", "This provider failed transiently; trying the next provider in the domain's chain.", sendErr))
 				continue
 			}
 			break
 		}
 		lastRetryable = false
 		if recipient := provider.RejectedRecipient(sendErr); recipient != "" {
-			if err := w.autoSuppressBounce(ctx, e.ProjectID, recipient, sendErr.Error()); err != nil {
-				w.log.ErrorContext(ctx, "create bounce suppression", "email_id", e.ID, "error", err)
-			}
+			oc.Suppressions = append(oc.Suppressions, bounceSuppression(e.ProjectID, recipient, sendErr.Error()))
 		}
-		return w.store.MarkEmailProviderFailed(ctx, e.ID, cand.name, "The provider rejected the message.", sendErr.Error())
+		return providerFailed(cand.name, "The provider rejected the message.", sendErr.Error())
 	}
 	// No candidate delivered. A transient exhaustion (or every candidate
 	// cooling down) follows the normal retry schedule named by the last
 	// candidate; configuration failures with nothing usable left fail
 	// permanently exactly as the single-provider path did.
+	lastResponse := ""
+	if lastErr != nil {
+		lastResponse = lastErr.Error()
+	}
 	if lastRetryable {
 		if next, ok := retryAt(e.Attempts); ok {
-			return w.store.MarkEmailRetry(ctx, e.ID, lastName, lastErr.Error(), next)
+			return terminal("queued", "The provider could not be reached; herald will retry", lastResponse, &lastName, nil, &next)
 		}
-		return w.store.MarkEmailProviderFailed(ctx, e.ID, lastName, "The provider could not be reached after every retry.", lastErr.Error())
+		return providerFailed(lastName, "The provider could not be reached after every retry.", lastResponse)
 	}
-	return w.store.MarkEmailProviderFailed(ctx, e.ID, lastName, "No usable outbound provider is configured for this domain.", lastErr.Error())
+	return providerFailed(lastName, "No usable outbound provider is configured for this domain.", lastResponse)
 }
 
-func (w *Worker) autoSuppressBounce(ctx context.Context, projectID, recipient, response string) error {
+// bounceSuppression builds the suppression a hard recipient rejection
+// earns. The batch commit inserts it with the outcome (an existing
+// suppression is a no-op there, as CreateSuppression's ErrExists was
+// for the old immediate call).
+func bounceSuppression(projectID, recipient, response string) store.OutcomeSuppression {
 	recipient = strings.ToLower(recipient)
 	notes := bounceSuppressionNotes(response)
-	_, err := w.store.CreateSuppression(ctx, projectID, "bounce", &recipient, nil, "Hard bounce reported by the provider during recipient handoff", &notes)
-	if errors.Is(err, store.ErrExists) {
-		return nil
+	reason := "Hard bounce reported by the provider during recipient handoff"
+	return store.OutcomeSuppression{
+		ProjectID: projectID, Type: "bounce", Address: &recipient,
+		Reason: reason, Notes: &notes,
 	}
-	return err
 }
 
 func bounceSuppressionNotes(response string) string {
