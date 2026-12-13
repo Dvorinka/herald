@@ -13,6 +13,34 @@ Self-hosted email, done properly. **Send** transactional and bulk mail through S
 
 ![herald — the town crier for your application's mail](assets/hero.png)
 
+## Quickstart
+
+Install the binary (dashboard embedded; Postgres is still required — the
+[compose stack](docker-compose.yml) below runs it):
+
+```sh
+# Linux/macOS
+curl -fsSL https://raw.githubusercontent.com/Dvorinka/herald/main/scripts/install.sh | sh
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/Dvorinka/herald/main/scripts/install.ps1 | iex
+```
+
+Or with Docker Compose (Postgres included):
+
+```sh
+cp .env.example .env   # fill in HERALD_SECRET_KEY and provider credentials
+docker compose up -d
+```
+
+Then create the first project and send your first email:
+[`herald init <slug>`](docs/deploy.md) → [First send](docs/first-send.md).
+
+Pin a version: `HERALD_VERSION=v1.2.3` before the install script, or
+`install.sh --version v1.2.3` (see [`scripts/install.sh`](scripts/install.sh)).
+
 ## Start here
 
 Herald is at v1.0: the full pipeline - send, receive, audiences, broadcasts, templates, suppressions, metrics and the dashboard (English and Czech, WCAG 2.2 AA) - is shipped and tagged on `main`. The API contract is [`api/openapi.yaml`](api/openapi.yaml). [First run](docs/development.md#first-run) gets a local instance up in a few commands — `just first-send` proves the send path against a local Mailpit sink without external credentials. [First send](docs/first-send.md) walks a new operator from an empty machine to a verified domain and a sent email using only the docs and the API. The fastest way in depends on who you are:

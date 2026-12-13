@@ -5,12 +5,25 @@ How herald artifacts are built and published. Both channels are produced by
 
 ## Static binaries (GoReleaser)
 
-`.goreleaser.yaml` builds CGO-free `herald` and `herald-mcp` (the MCP
-server, see `docs/mcp.md`) binaries for linux/darwin × amd64/arm64, each
-stamped with the release version (`-X main.version=<tag>`, runnable as
-`herald version`), packaged together as tar.gz with
+`.goreleaser.yaml` builds CGO-free `herald` binaries for
+linux/darwin × amd64/arm64 (tar.gz) and windows × amd64/arm64 (zip),
+each stamped with the release version
+(`-X main.version=<tag>`, runnable as `herald version`), packaged with
 `LICENSE`/`README.md`, plus a sha256 `checksums.txt`.
 Verify a download with `sha256sum -c checksums.txt` (or `shasum -a 256 -c`).
+Asset names are `herald_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows),
+e.g. `herald_1.0.3_linux_amd64.tar.gz` under tag `v1.0.3`.
+
+**Recommended install:** the one-liners in [`scripts/install.sh`](../scripts/install.sh)
+(Linux/macOS) and [`scripts/install.ps1`](../scripts/install.ps1) (Windows)
+detect OS/arch, download the matching asset from GitHub Releases, verify it
+against `checksums.txt` when published, and install `herald` to
+`$PREFIX/bin`, `~/.local/bin`, or `%LOCALAPPDATA%\Programs\herald`
+(Windows, user PATH updated). Pin with `HERALD_VERSION=vX.Y.Z`;
+`install.sh --dry-run` prints the chosen asset URL without downloading.
+The scripts only install the binary+embedded dashboard; Postgres is still
+required (see `docker-compose.yml`). Windows binaries ship from the first
+release cut with the windows build in `.goreleaser.yaml`.
 
 Local checks:
 

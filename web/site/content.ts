@@ -155,6 +155,7 @@ export const RETRIES: { label: string; after: number }[] = [
 ];
 
 export const RUN = [
+  "curl -fsSL https://raw.githubusercontent.com/Dvorinka/herald/main/scripts/install.sh | sh",
   "git clone https://github.com/Dvorinka/herald.git",
   "cd herald && cp .env.example .env",
   "docker compose up -d --build --wait",

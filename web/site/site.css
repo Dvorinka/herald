@@ -494,6 +494,7 @@ section h2 { font-size: var(--h2); line-height: 1.02; font-weight: 640; letter-s
 
 .run { padding: var(--sec-y) 0; }
 .run-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; row-gap: 56px; }
+.run-grid > *, .run-main > * { min-width: 0; }
 .run-main { grid-column: 1 / span 7; display: grid; gap: 24px; align-content: start; justify-items: start; }
 .run-main .folio { margin-bottom: 0; }
 .run-main .term { width: 100%; }
@@ -502,7 +503,7 @@ section h2 { font-size: var(--h2); line-height: 1.02; font-weight: 640; letter-s
 .term .code-bar { padding: 14px 12px 0 22px; }
 .term pre { padding: 14px 22px 24px; font-size: 14px; line-height: 1.85; }
 .term .ps { color: var(--fg-subtle); user-select: none; }
-.term .cmd, .term .out, .term .prompt { display: block; width: fit-content; }
+.term .cmd, .term .out, .term .prompt { display: block; width: fit-content; max-width: 100%; }
 .term .out { color: var(--fg-muted); }
 .term .prompt { display: none; }
 /* Typed out once, line by line, the first time the terminal is in view. */
