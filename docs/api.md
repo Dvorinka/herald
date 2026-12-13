@@ -13,7 +13,10 @@ The machine-readable contract is [`api/openapi.yaml`](../api/openapi.yaml)
 each operation says which with `x-herald-since: v0.1` or `proposed`. The
 dashboard's TypeScript client is generated from it, never written by hand.
 Like `/healthz` and `/readyz`, the dashboard itself is not an operation in
-the spec (see below).
+the spec (see below). What may and may not change in `/v1` within a major
+version — additive-only changes, the 6-month deprecation rule, error-code
+stability, and what is outside the guarantee — is
+[api-stability.md](api-stability.md).
 
 ## Dashboard
 
