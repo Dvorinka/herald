@@ -3106,7 +3106,9 @@ paths:
         domain, empty derives it from the sender address), `signing_key`
         (optional Mailgun webhook signing key) and `host` (optional
         Mailgun API base-URL override, for example an EU endpoint) are
-        optional. For `brevo`, `api_key` is required;
+        optional. For `sesv2`, `region`, `access_key_id` and
+        `secret_access_key` are required (the SES v2 HTTP API, SigV4-signed;
+        `host` is an optional API base-URL override). For `brevo`, `api_key` is required;
         `webhook_username`/`webhook_password` (optional HTTP Basic Auth
         pair for the Brevo event webhook) and `host` (optional Brevo API
         base-URL override, for example a test fake) are optional. Secret
@@ -6765,7 +6767,7 @@ components:
           pattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
         provider:
           type: string
-          enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct]
+          enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, sesv2]
           description: The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
         provider_id:
           type: string
@@ -6826,7 +6828,7 @@ components:
 
     ProviderType:
       type: string
-      enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct]
+      enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, sesv2]
 
     Provider:
       type: object
@@ -6909,7 +6911,7 @@ components:
         host:
           type: string
           maxLength: 253
-          description: Required for `smtp` (the relay host). Ignored for `ses`. For `postmark`, `mailgun` and `brevo`, an optional API base-URL override (for example an EU endpoint or a test fake).
+          description: Required for `smtp` (the relay host). Ignored for `ses`. For `postmark`, `mailgun`, `brevo` and `sesv2`, an optional API base-URL override (for example an EU endpoint or a test fake).
         port:
           type: integer
           minimum: 1

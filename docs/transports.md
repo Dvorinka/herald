@@ -354,6 +354,30 @@ project. A repeated Brevo event — same `uuid` when the payload carries
 one, else the same message id for the same event kind — does not apply
 twice. Unknown event types are accepted and ignored.
 
+#### `sesv2` (v0.5, shipped)
+
+Amazon SES v2 through its HTTP API (`POST /v2/email/outbound-emails`)
+instead of the SES SMTP interface the `ses` type uses. Requests are
+SigV4-signed (service `ses`) with the provider row's sealed
+`region`/`access_key_id`/`secret_access_key`; the outbox's raw MIME is
+sent base64-encoded as the `Raw` content, so attachments, headers and
+herald's own MIME composition pass through unchanged. The herald email
+id rides in the `herald-email-id` email tag. An optional `host` value
+overrides the API base URL (for example a test fake). SES signs with
+Easy DKIM itself, so herald adds no signature for `sesv2` domains.
+HTTP `429`, `5xx`, throttling messages and network failures are
+transient; other `4xx` responses are permanent, and a permanent
+response naming an envelope recipient auto-suppresses it. The
+`test-connection` probe calls
+`GET /v2/email/account-sending-enabled` with the stored credentials
+and sends no mail.
+
+Delivery events need no new route: SES v2 publishes the same SNS
+notifications as the SMTP interface, so events arrive at the existing
+SES feedback route and correlate by the SES `MessageId` the send
+returns (hard bounces and complaints suppress, soft bounces count
+toward the threshold).
+
 ### `cloudflare`: Email Service (v0.5)
 
 Cloudflare's sending service (public beta since April 2026) through its REST

@@ -44,7 +44,7 @@ export function verifyCopy(d: Domain, records: Rec[]): VerifyCopy {
   if (left.length === 0) {
     return {
       title: `${d.name} is verified`,
-      text: d.sending ? (d.provider === "ses" ? `All ${n} records herald can check resolve. SES signs after its identity and Easy DKIM setup are complete in AWS.` : d.provider === "postmark" ? `All ${n} records herald can check resolve. Postmark signs after its sender-domain setup is complete in Postmark.` : d.provider === "mailgun" ? `All ${n} records herald can check resolve. Mailgun signs after its sender-domain setup is complete in Mailgun.` : d.provider === "brevo" ? `All ${n} records herald can check resolve. Brevo signs after its sender-domain setup is complete in Brevo.` : `All ${n} required records resolve, so herald can sign and send from ${d.name}.`) : `The MX record resolves, so mail to ${d.name} reaches herald.`,
+      text: d.sending ? ((d.provider === "ses" || d.provider === "sesv2") ? `All ${n} records herald can check resolve. SES signs after its identity and Easy DKIM setup are complete in AWS.` : d.provider === "postmark" ? `All ${n} records herald can check resolve. Postmark signs after its sender-domain setup is complete in Postmark.` : d.provider === "mailgun" ? `All ${n} records herald can check resolve. Mailgun signs after its sender-domain setup is complete in Mailgun.` : d.provider === "brevo" ? `All ${n} records herald can check resolve. Brevo signs after its sender-domain setup is complete in Brevo.` : `All ${n} required records resolve, so herald can sign and send from ${d.name}.`) : `The MX record resolves, so mail to ${d.name} reaches herald.`,
     };
   }
   if (d.status === "failing") {
@@ -61,7 +61,7 @@ export function verifyCopy(d: Domain, records: Rec[]): VerifyCopy {
       ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the Mailgun sender-domain setup below before sending. Most hosts publish within minutes, some take up to a day.`
       : d.provider === "postmark" && d.sending
       ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the Postmark sender-domain setup below before sending. Most hosts publish within minutes, some take up to a day.`
-      : d.provider === "ses" && d.sending
+      : (d.provider === "ses" || d.provider === "sesv2") && d.sending
       ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the SES identity and Easy DKIM steps below before sending. Most hosts publish within minutes, some take up to a day.`
       : `Add ${left.length === 1 ? "it" : "them"} at your DNS host. ${goal} as soon as all ${n} resolve. Most hosts publish within minutes, some take up to a day.`,
   };

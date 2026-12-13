@@ -1611,7 +1611,7 @@ export interface paths {
         put?: never;
         /**
          * Configure an outbound provider with encrypted credentials
-         * @description Requires the `admin` scope. For `ses`, `region`, `access_key_id` and `secret_access_key` are required. For `smtp`, `host` is required and `port` (default 587), `username`, `password`, `security` (default `starttls`) and `helo` are optional. For `postmark`, `server_token` is required; `message_stream` (default Postmark outbound stream), `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Postmark event webhook) and `host` (optional Postmark API base-URL override, for example an EU endpoint) are optional. For `mailgun`, `api_key` is required; `domain` (the Mailgun sending domain, empty derives it from the sender address), `signing_key` (optional Mailgun webhook signing key) and `host` (optional Mailgun API base-URL override, for example an EU endpoint) are optional. For `brevo`, `api_key` is required; `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Brevo event webhook) and `host` (optional Brevo API base-URL override, for example a test fake) are optional. Secret fields are encrypted at rest with the instance key and are never returned afterwards.
+         * @description Requires the `admin` scope. For `ses`, `region`, `access_key_id` and `secret_access_key` are required. For `smtp`, `host` is required and `port` (default 587), `username`, `password`, `security` (default `starttls`) and `helo` are optional. For `postmark`, `server_token` is required; `message_stream` (default Postmark outbound stream), `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Postmark event webhook) and `host` (optional Postmark API base-URL override, for example an EU endpoint) are optional. For `mailgun`, `api_key` is required; `domain` (the Mailgun sending domain, empty derives it from the sender address), `signing_key` (optional Mailgun webhook signing key) and `host` (optional Mailgun API base-URL override, for example an EU endpoint) are optional. For `sesv2`, `region`, `access_key_id` and `secret_access_key` are required (the SES v2 HTTP API, SigV4-signed; `host` is an optional API base-URL override). For `brevo`, `api_key` is required; `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Brevo event webhook) and `host` (optional Brevo API base-URL override, for example a test fake) are optional. Secret fields are encrypted at rest with the instance key and are never returned afterwards.
          */
         post: operations["createProvider"];
         delete?: never;
@@ -3971,7 +3971,7 @@ export interface components {
              * @description The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
              * @enum {string}
              */
-            provider?: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct";
+            provider?: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "sesv2";
             /** @description A provider in this project (`/v1/providers`) whose encrypted credentials deliver this domain's mail. Omit it to use the instance provider. */
             provider_id?: string;
             /** @description Ordered failover chain of provider row ids, first entry primary (must agree with `provider_id` when both are sent; duplicates are dropped, order preserved). Omit for the legacy single-provider selection. */
@@ -3996,7 +3996,7 @@ export interface components {
             mta_sts_mode?: "off" | "testing" | "enforce";
         };
         /** @enum {string} */
-        ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct";
+        ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "sesv2";
         Provider: {
             /** @example pv_01JE6Z */
             id: string;
@@ -4057,7 +4057,7 @@ export interface components {
             signing_key?: string;
             /** @description Mailgun only. The Mailgun sending domain in the `/v3/{domain}/messages` path; omitted or empty derives it from the sender address. Stored encrypted with the other credentials, never returned. */
             domain?: string;
-            /** @description Required for `smtp` (the relay host). Ignored for `ses`. For `postmark`, `mailgun` and `brevo`, an optional API base-URL override (for example an EU endpoint or a test fake). */
+            /** @description Required for `smtp` (the relay host). Ignored for `ses`. For `postmark`, `mailgun`, `brevo` and `sesv2`, an optional API base-URL override (for example an EU endpoint or a test fake). */
             host?: string;
             /**
              * @description SMTP only.

@@ -59,6 +59,7 @@ export const emptyProviderForm: ProviderForm = {
 /** One-line routing summary: the SES region, the Postmark API, or the SMTP host, port and security. */
 export function routingSummary(p: Provider): string {
   if (p.type === "ses") return p.region ?? "SES";
+  if (p.type === "sesv2") return p.region ? `SESv2 (${p.region})` : "SESv2";
   if (p.type === "postmark") return p.host ? `Postmark API (${p.host})` : "Postmark API";
   if (p.type === "mailgun") return p.host ? `Mailgun API (${p.host})` : "Mailgun API";
   if (p.type === "brevo") return p.host ? `Brevo API (${p.host})` : "Brevo API";
@@ -73,9 +74,9 @@ const portOf = (s: string): number | undefined => {
 /** Create payload: routing fields trimmed, empty optional credentials omitted, secrets sent as typed. */
 export function createProviderBody(f: ProviderForm): Schemas["CreateProviderRequest"] {
   const name = f.name.trim();
-  if (f.type === "ses") {
+  if (f.type === "ses" || f.type === "sesv2") {
     // SAFETY: port/security are required by the generated type but ignored for ses by the API.
-    return { name, type: "ses", region: f.region.trim(), access_key_id: f.accessKeyId, secret_access_key: f.secretAccessKey, port: 587, security: "starttls" };
+    return { name, type: f.type, region: f.region.trim(), access_key_id: f.accessKeyId, secret_access_key: f.secretAccessKey, port: 587, security: "starttls", ...(f.type === "sesv2" && f.host.trim() !== "" ? { host: f.host.trim() } : {}) };
   }
   if (f.type === "postmark") {
     // SAFETY: port/security are required by the generated type but ignored for postmark by the API.
@@ -115,7 +116,8 @@ export function createProviderBody(f: ProviderForm): Schemas["CreateProviderRequ
 export function updateProviderBody(p: Provider, f: ProviderForm): Schemas["UpdateProviderRequest"] {
   const out: Schemas["UpdateProviderRequest"] = {};
   if (f.name.trim() !== "" && f.name.trim() !== p.name) out.name = f.name.trim();
-  if (p.type === "ses") {
+  if (p.type === "ses" || p.type === "sesv2") {
+    if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
     if (f.region.trim() !== "" && f.region.trim() !== (p.region ?? "")) out.region = f.region.trim();
     if (f.accessKeyId !== "") out.access_key_id = f.accessKeyId;
     if (f.secretAccessKey !== "") out.secret_access_key = f.secretAccessKey;
@@ -293,7 +295,7 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
     }
   };
 
-  const canSubmit = !pending && form.name.trim() !== "" && (editing || (form.type === "ses"
+  const canSubmit = !pending && form.name.trim() !== "" && (editing || (form.type === "ses" || form.type === "sesv2"
     ? form.region.trim() !== "" && form.accessKeyId.trim() !== "" && form.secretAccessKey.trim() !== ""
     : form.type === "postmark"
       ? form.serverToken.trim() !== ""
@@ -323,10 +325,10 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
           ) : (
             <div className="field">
               <span className="field-label">Type</span>
-              <Seg label="Provider type" value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "mailgun", label: "Mailgun" }, { value: "brevo", label: "Brevo" }]} />
+              <Seg label="Provider type" value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "mailgun", label: "Mailgun" }, { value: "brevo", label: "Brevo" }, { value: "sesv2", label: "SES v2" }]} />
             </div>
           )}
-          {form.type === "ses" ? (
+          {form.type === "ses" || form.type === "sesv2" ? (
             <>
               <Field id="provider-region" label="Region">
                 <Input id="provider-region" required={!editing} maxLength={64} value={form.region} onChange={(e) => set({ region: e.target.value })} placeholder="eu-west-1" data-testid="provider-region" />
@@ -337,6 +339,11 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
               <Field id="provider-secret-access-key" label="Secret access key" help={credHelp}>
                 <Input id="provider-secret-access-key" type="password" required={!editing} autoComplete="new-password" value={form.secretAccessKey} onChange={(e) => set({ secretAccessKey: e.target.value })} data-testid="provider-secret-access-key" />
               </Field>
+              {form.type === "sesv2" ? (
+                <Field id="provider-host" label="API base URL (optional)" help="Blank uses the regional SES endpoint.">
+                  <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://email.eu-west-1.amazonaws.com" data-testid="provider-host" />
+                </Field>
+              ) : null}
             </>
           ) : form.type === "postmark" ? (
             <>

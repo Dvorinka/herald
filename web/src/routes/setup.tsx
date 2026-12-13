@@ -112,7 +112,7 @@ function Records({ id, onBack, onContinue }: { id: string; onBack: () => void; o
   const { domain: d, records: recs, instructions } = records.data;
   const left = outstanding(recs);
   const done = left.length === 0;
-  const ses = d.provider === "ses";
+  const ses = d.provider === "ses" || d.provider === "sesv2";
   const postmark = d.provider === "postmark";
   const mailgun = d.provider === "mailgun";
   const brevo = d.provider === "brevo";

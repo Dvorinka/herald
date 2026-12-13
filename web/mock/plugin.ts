@@ -610,7 +610,7 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
   const typeRaw = strField(v, "type");
   const name = nameRaw === undefined ? undefined : nameRaw.trim();
   const type = typeRaw === undefined ? undefined : typeRaw.trim().toLowerCase();
-  if (type !== undefined && type !== "ses" && type !== "smtp" && type !== "postmark" && type !== "mailgun" && type !== "brevo") throw new HttpError(400, "invalid_request", "name and a type of ses, smtp, postmark, mailgun or brevo are required.");
+  if (type !== undefined && type !== "ses" && type !== "smtp" && type !== "postmark" && type !== "mailgun" && type !== "brevo" && type !== "sesv2") throw new HttpError(400, "invalid_request", "name and a type of ses, sesv2, smtp, postmark, mailgun or brevo are required.");
   if (!partial && (name === undefined || name === "" || [...(name ?? "")].length > 120 || type === undefined)) {
     throw new HttpError(400, "invalid_request", "name and a type of ses or smtp are required.");
   }
@@ -620,14 +620,14 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
   const kind = existing?.type ?? type;
   const out: ParsedProvider = { creds: {} };
   if (name !== undefined) out.name = name;
-  if (type === "ses" || type === "smtp" || type === "postmark" || type === "mailgun" || type === "brevo") out.type = type;
+  if (type === "ses" || type === "smtp" || type === "postmark" || type === "mailgun" || type === "brevo" || type === "sesv2") out.type = type;
   const opt = (k: string, max: number, msg: string): string | undefined => {
     const raw = strField(v, k);
     if (raw === undefined) return undefined;
     if ([...raw].length > max) throw new HttpError(400, "invalid_request", msg);
     return raw;
   };
-  if (kind === "ses") {
+  if (kind === "ses" || kind === "sesv2") {
     const region = strField(v, "region");
     if (region !== undefined) {
       if ([...region.trim()].length > 64) throw new HttpError(400, "invalid_request", "region must be at most 64 characters.");
@@ -638,7 +638,13 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
     if (access !== undefined) out.creds.access_key_id = access;
     if (secret !== undefined) out.creds.secret_access_key = secret;
     if (!partial && ((out.region ?? "") === "" || (access ?? "").trim() === "" || (secret ?? "").trim() === "")) {
-      throw new HttpError(400, "invalid_request", "An ses provider needs region, access_key_id and secret_access_key.");
+      throw new HttpError(400, "invalid_request", "An ses or sesv2 provider needs region, access_key_id and secret_access_key.");
+    }
+    const host = strField(v, "host");
+    if (host !== undefined) {
+      const trimmed = host.trim();
+      if ([...trimmed].length > 253 || /[ \t\r\n]/.test(trimmed)) throw new HttpError(400, "invalid_request", "host must be a SESv2 API base URL without spaces.");
+      out.host = trimmed;
     }
   } else if (kind === "postmark") {
     const token = opt("server_token", 512, "server_token must be at most 512 characters.");
@@ -1870,7 +1876,7 @@ const routes: Route[] = [
     const rawProvider = isObj(body) ? field(body, "provider") : undefined;
     const requestedProvider = typeof rawProvider === "string" ? rawProvider.trim().toLowerCase() : rawProvider;
     if (requestedProvider !== undefined) {
-      if (requestedProvider !== "ses" && requestedProvider !== "smtp" && requestedProvider !== "postmark" && requestedProvider !== "mailgun" && requestedProvider !== "brevo") throw new HttpError(400, "invalid_provider", "provider must be ses, smtp, postmark, mailgun or brevo.");
+      if (requestedProvider !== "ses" && requestedProvider !== "smtp" && requestedProvider !== "postmark" && requestedProvider !== "mailgun" && requestedProvider !== "brevo" && requestedProvider !== "sesv2") throw new HttpError(400, "invalid_provider", "provider must be ses, sesv2, smtp, postmark, mailgun or brevo.");
       if (requestedProvider !== "ses") throw new HttpError(422, "provider_mismatch", "This mock instance sends through ses; per-domain providers arrive in v0.2.");
     }
     const rawRegion = isObj(body) ? field(body, "region") : undefined;
@@ -1906,7 +1912,7 @@ const routes: Route[] = [
     if (selected) {
       created.provider_id = selected.id;
       created.provider = selected.type;
-      if (selected.type === "ses") created.region = selected.region ?? created.region;
+      if (selected.type === "ses" || selected.type === "sesv2") created.region = selected.region ?? created.region;
     }
     return [201, created];
   }],
@@ -1973,7 +1979,7 @@ const routes: Route[] = [
         if (!p) throw new HttpError(400, "invalid_provider_id", "provider_id does not name a provider in this project.");
         d.provider_id = p.id;
         d.provider = p.type;
-        if (p.type === "ses") d.region = p.region ?? d.region;
+        if (p.type === "ses" || p.type === "sesv2") d.region = p.region ?? d.region;
       }
       // Mirror the server: a provider switch returns the domain to pending.
       d.status = "pending";
@@ -1985,7 +1991,7 @@ const routes: Route[] = [
         if (first) {
           d.provider_id = first.id;
           d.provider = first.type;
-          if (first.type === "ses") d.region = first.region ?? d.region;
+          if (first.type === "ses" || first.type === "sesv2") d.region = first.region ?? d.region;
           d.status = "pending";
           d.checked_at = iso(Date.now());
         }
@@ -2012,8 +2018,8 @@ const routes: Route[] = [
       id: newId("pv_"),
       name: parsed.name ?? "",
       type: parsed.type ?? "smtp",
-      region: parsed.type === "ses" ? parsed.region ?? null : null,
-      host: parsed.type === "smtp" || parsed.type === "postmark" || parsed.type === "mailgun" || parsed.type === "brevo" ? parsed.host ?? null : null,
+      region: parsed.type === "ses" || parsed.type === "sesv2" ? parsed.region ?? null : null,
+      host: parsed.type === "smtp" || parsed.type === "postmark" || parsed.type === "mailgun" || parsed.type === "brevo" || parsed.type === "sesv2" ? parsed.host ?? null : null,
       port: parsed.type === "smtp" ? parsed.port ?? 587 : null,
       security: parsed.type === "smtp" ? parsed.security ?? "starttls" : null,
       helo: parsed.type === "smtp" || parsed.type === "direct" ? parsed.helo ?? null : null,
@@ -2046,7 +2052,7 @@ const routes: Route[] = [
     if (parsed.type !== undefined && parsed.type !== p.type) throw new HttpError(400, "invalid_request", "A provider's type cannot be changed; create a new provider instead.");
     if (parsed.name !== undefined && s.providers.some((x) => x.id !== p.id && x.name === parsed.name)) throw new HttpError(409, "provider_exists", "A provider with that name already exists in this project.");
     const creds = { ...s.providerCreds.get(p.id), ...parsed.creds };
-    if (p.type === "ses") {
+    if (p.type === "ses" || p.type === "sesv2") {
       if ((parsed.region ?? p.region ?? "") === "") throw new HttpError(400, "invalid_request", "An ses provider needs a region.");
       if (!creds.access_key_id || !creds.secret_access_key) throw new HttpError(400, "invalid_request", "An ses provider needs access_key_id and secret_access_key.");
     } else if (p.type === "postmark") {
