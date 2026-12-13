@@ -38,13 +38,13 @@ func SMSBackoff(attempt int) time.Duration {
 }
 
 // SMSSender is one SMS sending identity in a project: a provider account
-// (twilio/http/sns) or an enrolled Android device. CredentialsEncrypted is
-// sealed plaintext (see SMSCredentials) and never returned by the API;
-// device TokenHash authenticates /v1/sms-gateway/* only.
+// (twilio/http/sns/vonage) or an enrolled Android device.
+// CredentialsEncrypted is sealed plaintext (see SMSCredentials) and never
+// returned by the API; device TokenHash authenticates /v1/sms-gateway/* only.
 type SMSSender struct {
 	ID                   string
 	ProjectID            string
-	Kind                 string // twilio | http | android | sns
+	Kind                 string // twilio | http | android | sns | vonage
 	Name                 string
 	Enabled              bool
 	FromNumber           *string
@@ -66,11 +66,12 @@ type SMSSender struct {
 // ConfigJSON auth_style is "bearer" or unset) or Username/Password
 // (basic, when auth_style is "basic"); sns uses AccessKeyID /
 // SecretAccessKey (+ optional SessionToken for temporary credentials);
-// android stores none.
+// vonage uses APIKey/APISecret (Basic Auth); android stores none.
 type SMSCredentials struct {
 	AccountSID      string `json:"account_sid,omitempty"`
 	AuthToken       string `json:"auth_token,omitempty"`
 	APIKey          string `json:"api_key,omitempty"`
+	APISecret       string `json:"api_secret,omitempty"` // vonage only: SMS API secret
 	Username        string `json:"username,omitempty"`
 	Password        string `json:"password,omitempty"`
 	AccessKeyID     string `json:"access_key_id,omitempty"`
@@ -101,6 +102,7 @@ type SMSConfig struct {
 	Region             string `json:"region,omitempty"`               // sns only: AWS region of the SNS endpoint
 	SMSType            string `json:"sms_type,omitempty"`             // sns only: transactional (default) | promotional
 	MaxPrice           string `json:"max_price,omitempty"`            // sns only: optional AWS.SNS.SMS.MaxPrice passthrough (USD per message, e.g. "0.25")
+	CallbackSecret     string `json:"callback_secret,omitempty"`      // vonage only: when set, the DLR callback must carry ?secret=<value>
 }
 
 func ParseSMSConfig(raw json.RawMessage) SMSConfig {
@@ -122,7 +124,7 @@ func (snd SMSSender) MinInterval() time.Duration {
 }
 
 func validSMSKind(k string) bool {
-	return k == "twilio" || k == "http" || k == "android" || k == "sns"
+	return k == "twilio" || k == "http" || k == "android" || k == "sns" || k == "vonage"
 }
 
 // SMSMessage is one queued SMS in the outbox. SenderID is nullable until
@@ -901,7 +903,7 @@ func (s *Store) CompleteSMSDeviceResult(ctx context.Context, senderID, messageID
 	return m, nil
 }
 
-// --- provider delivery receipts (Twilio status callbacks) ---
+// --- provider delivery receipts (Twilio/Vonage status callbacks) ---
 
 // smsPermanentTwilioCodes are Twilio's documented delivery error codes
 // that mean the destination itself can never receive this message
@@ -918,15 +920,25 @@ var smsPermanentTwilioCodes = map[string]bool{
 }
 
 // SMSProviderStatusInput is one provider status callback, already
-// signature-verified and sender-resolved by the handler. Status is the
+// authenticated and sender-resolved by the handler. Status is the
 // provider's raw value (Twilio: queued, sending, sent, delivered,
-// failed, undelivered).
+// failed, undelivered; Vonage: accepted, buffered, delivered, expired,
+// failed, rejected, unknown — the handler maps rejected/expired to
+// failed before calling, and the store accepts those aliases too).
 type SMSProviderStatusInput struct {
 	SenderID          string
 	ProviderMessageID string
 	Status            string
 	ErrorCode         string
 	ErrorMessage      string
+	// Provider names the callback source in error detail ("vonage");
+	// empty means twilio (the original callback's detail prefix).
+	Provider string
+	// SuppressRecipient asks the store to suppress the number when a
+	// failed transition carries it: the handler's provider-specific
+	// permanent-recipient err-code judgement (Vonage DLR err-codes).
+	// Twilio's permanent codes are judged store-side as before.
+	SuppressRecipient bool
 }
 
 // ApplySMSProviderStatus resolves the message by (sender_id,
@@ -939,10 +951,12 @@ type SMSProviderStatusInput struct {
 // event):
 //   - delivered: sent/sending/queued -> delivered (+delivered_at,
 //     sms.delivered event); already delivered/failure-terminal ignored.
-//   - failed/undelivered: non-terminal -> failed (+sms.failed event
-//     with the error detail; a permanent recipient code also suppresses
-//     the number); already failed/delivered ignored.
-//   - sent: stamps sent_at when missing and nothing else — the worker's
+//   - failed/undelivered (Vonage aliases rejected/expired): non-terminal
+//     -> failed (+sms.failed event with the error detail; a permanent
+//     recipient code also suppresses the number); already
+//     failed/delivered ignored.
+//   - sent (Vonage alias accepted): stamps sent_at when missing and
+//     nothing else — the worker's
 //     outcome owns the sending->sent edge, so a racing sent callback
 //     must not steal it.
 //   - queued/sending/unknown: no-op.
@@ -968,14 +982,18 @@ func (s *Store) ApplySMSProviderStatus(ctx context.Context, in SMSProviderStatus
 		}
 		return false
 	}
+	provider := in.Provider
+	if provider == "" {
+		provider = "twilio"
+	}
 	detail := ""
 	switch {
 	case in.ErrorCode != "" && in.ErrorMessage != "":
-		detail = "twilio " + in.ErrorCode + ": " + in.ErrorMessage
+		detail = provider + " " + in.ErrorCode + ": " + in.ErrorMessage
 	case in.ErrorCode != "":
-		detail = "twilio " + in.ErrorCode
+		detail = provider + " " + in.ErrorCode
 	case in.ErrorMessage != "":
-		detail = "twilio: " + in.ErrorMessage
+		detail = provider + ": " + in.ErrorMessage
 	}
 	switch in.Status {
 	case "delivered":
@@ -999,7 +1017,7 @@ func (s *Store) ApplySMSProviderStatus(ctx context.Context, in SMSProviderStatus
 		if m.SentAt == nil {
 			m.SentAt = &now
 		}
-	case "failed", "undelivered":
+	case "failed", "undelivered", "rejected", "expired":
 		if terminal(m.Status) {
 			break
 		}
@@ -1012,7 +1030,7 @@ func (s *Store) ApplySMSProviderStatus(ctx context.Context, in SMSProviderStatus
 			WHERE id = $1`, m.ID, errPtr); err != nil {
 			return SMSMessage{}, false, fmt.Errorf("mark sms failed by provider: %w", err)
 		}
-		if smsPermanentTwilioCodes[in.ErrorCode] {
+		if in.SuppressRecipient || smsPermanentTwilioCodes[in.ErrorCode] {
 			if err := insertSMSSuppressionTx(ctx, tx, m.ProjectID, m.ToNumber, detail); err != nil {
 				return SMSMessage{}, false, err
 			}
@@ -1032,7 +1050,7 @@ func (s *Store) ApplySMSProviderStatus(ctx context.Context, in SMSProviderStatus
 		}
 		m.Status = "failed"
 		m.LastError = errPtr
-	case "sent":
+	case "sent", "accepted":
 		if terminal(m.Status) || m.SentAt != nil {
 			break
 		}

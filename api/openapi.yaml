@@ -3598,7 +3598,7 @@ paths:
     post:
       tags: [sms]
       operationId: createSMSSender
-      summary: Configure an SMS sender (twilio, http, sns, or an Android device)
+      summary: Configure an SMS sender (twilio, http, sns, vonage, or an Android device)
       description: >-
         Requires the `sms:admin` scope. `twilio` needs
         credentials.account_sid, credentials.auth_token and from_number.
@@ -3609,14 +3609,18 @@ paths:
         (credentials.session_token optional for temporary credentials),
         config.region and from_number; config.sms_type (transactional,
         the default, or promotional) and config.max_price are sns-only
-        passthroughs. `android`
+        passthroughs. `vonage` needs credentials.api_key,
+        credentials.api_secret and from_number (Basic Auth to Vonage's
+        SMS API; config.callback_secret optionally requires a
+        ?secret= query value on delivery-receipt callbacks).
+        `android`
         needs neither credentials nor from_number; its device enrollment
         token is returned once in `token` (like an inbound source token)
         and only its hash and prefix are stored. config for android may
         set min_interval_seconds (default 6). from_number rules are
-        per kind: twilio and sns accept an E.164 number or an
+        per kind: twilio, sns and vonage accept an E.164 number or an
         alphanumeric Sender ID of 1–11 characters (sns must start with
-        a letter; twilio must contain a letter); http accepts E.164 or
+        a letter; twilio and vonage must contain a letter); http accepts E.164 or
         a short sender-id string up to 32 characters; android accepts
         E.164 only. An alphanumeric Sender ID is one-way — there is no
         number to reply to, so inbound keyword opt-outs do not apply.
@@ -4086,6 +4090,66 @@ paths:
                 MessageStatus: { type: string, enum: [queued, sending, sent, delivered, failed, undelivered] }
                 ErrorCode: { type: string }
                 ErrorMessage: { type: string }
+      responses:
+        "200": { description: Recorded (or a documented no-op/ignore) }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sms-gateway/vonage/{sender_id}/status:
+    post:
+      tags: [sms-gateway]
+      operationId: vonageSMSStatusWebhook
+      summary: Vonage delivery-receipt callback for one vonage sender
+      description: >-
+        Public webhook: point the Vonage application's delivery receipt
+        webhook URL at this URL (the sender_id names the vonage SMS
+        sender). Vonage receipt webhooks are unsigned by default, so
+        auth is the house path-credential pattern: the unguessable
+        sender id in the path is the credential (unknown, non-vonage or
+        disabled sender 404). When the sender sets
+        config.callback_secret, the callback must also carry
+        ?secret=<value> (constant-time compared; missing/wrong answers
+        401) — append it to the webhook URL configured in Vonage. Form
+        fields (or query parameters) messageId and status are required;
+        err-code is optional. The message is resolved by (sender_id,
+        provider_message_id = messageId) and the transition is stored
+        before the 200 (a storage failure answers 503 so Vonage
+        retries). Mapping: delivered -> status delivered, delivered_at
+        stamped, sms.delivered event; failed/rejected/expired -> status
+        failed (sms.failed event, error detail from err-code recorded;
+        a permanent-recipient err-code — 3 absent subscriber permanent,
+        4 call barred, 9 illegal number — also creates a type=sms
+        suppression for the number); accepted -> stays sent (stamps
+        sent_at when missing); buffered and unknown statuses -> no-op.
+        Terminal states are sticky: delivered, failed, suppressed and
+        canceled never regress, and duplicate callbacks are idempotent
+        (one event). An unknown messageId answers 200 and is ignored: a
+        callback for a message herald does not hold (callback raced
+        ahead of the send outcome, or for a message sent outside herald
+        on the same account) is normal noise, and a non-2xx would only
+        make Vonage retry it. Generic http senders have no standard
+        callback and android devices cannot report carrier delivery, so
+        their messages stay sent as the terminal state.
+      x-herald-since: v1.0
+      parameters:
+        - { name: sender_id, in: path, required: true, schema: { type: string }, description: The vonage SMS sender id }
+        - { name: secret, in: query, required: false, schema: { type: string }, description: "Required only when the sender sets config.callback_secret: must equal it exactly." }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [messageId, status]
+              properties:
+                messageId: { type: string }
+                status: { type: string, enum: [accepted, buffered, delivered, expired, failed, rejected, unknown] }
+                "err-code": { type: string }
+                msisdn: { type: string }
+                to: { type: string }
+                "network-code": { type: string }
+                price: { type: string }
+                scts: { type: string }
+                "message-timestamp": { type: string }
       responses:
         "200": { description: Recorded (or a documented no-op/ignore) }
         default: { $ref: "#/components/responses/Error" }
@@ -8812,7 +8876,7 @@ components:
 
     SMSSenderKind:
       type: string
-      enum: [twilio, http, android, sns]
+      enum: [twilio, http, android, sns, vonage]
 
     SMSConfig:
       type: object
@@ -8827,7 +8891,10 @@ components:
           description: http kind only; bearer (default) sends credentials.api_key, basic sends username/password
         base_url:
           type: string
-          description: twilio and sns kinds only — API base URL override (twilio default https://api.twilio.com; sns default https://sns.{region}.amazonaws.com)
+          description: twilio, sns and vonage kinds only — API base URL override (twilio default https://api.twilio.com; sns default https://sns.{region}.amazonaws.com; vonage default https://rest.nexmo.com)
+        callback_secret:
+          type: string
+          description: vonage kind only — when set, the Vonage delivery-receipt callback must carry ?secret=<value> or it answers 401; when unset, the unguessable sender id in the callback path is the only credential (same optional-auth stance as other provider callbacks)
         min_interval_seconds:
           type: integer
           minimum: 0
@@ -8848,7 +8915,8 @@ components:
       properties:
         account_sid: { type: string, description: twilio only }
         auth_token: { type: string, description: twilio only }
-        api_key: { type: string, description: http bearer auth }
+        api_key: { type: string, description: "http bearer auth; vonage: the Vonage API key" }
+        api_secret: { type: string, description: vonage only — the Vonage API secret (Basic Auth with api_key) }
         username: { type: string, description: http basic auth }
         password: { type: string, description: http basic auth }
         access_key_id: { type: string, description: sns only — AWS access key ID }
@@ -8866,7 +8934,7 @@ components:
         from_number:
           type: [string, "null"]
           description: >-
-            E.164 number or alphanumeric Sender ID, per kind (twilio/sns:
+            E.164 number or alphanumeric Sender ID, per kind (twilio/sns/vonage:
             1–11 characters, letters/digits/spaces, e.g. INVICO; http: up
             to 32 characters; android: E.164 only); null for android
             senders without one. An alphanumeric Sender ID cannot receive
@@ -8902,9 +8970,9 @@ components:
         from_number:
           type: string
           description: >-
-            Required for twilio, http and sns. E.164, or an alphanumeric
-            Sender ID per kind (twilio/sns 1–11 characters; http up to
-            32). For android, E.164 only when set.
+            Required for twilio, http, sns and vonage. E.164, or an
+            alphanumeric Sender ID per kind (twilio/sns/vonage 1–11
+            characters; http up to 32). For android, E.164 only when set.
         credentials: { $ref: "#/components/schemas/SMSSenderCredentials" }
         config: { $ref: "#/components/schemas/SMSConfig" }
 
@@ -8917,8 +8985,8 @@ components:
           type: [string, "null"]
           description: >-
             Empty string clears it. Validated per kind like on create
-            (twilio/sns E.164 or 1–11 char Sender ID; http E.164 or up
-            to 32 chars; android E.164 only)
+            (twilio/sns/vonage E.164 or 1–11 char Sender ID; http E.164
+            or up to 32 chars; android E.164 only)
         credentials: { $ref: "#/components/schemas/SMSSenderCredentials" }
         config:
           type: object
@@ -8949,7 +9017,7 @@ components:
         provider_message_id: { type: string }
         last_error: { type: string }
         sent_at: { type: string, format: date-time }
-        delivered_at: { type: string, format: date-time, description: When the provider reported delivery (Twilio status callback), absent until then }
+        delivered_at: { type: string, format: date-time, description: When the provider reported delivery (Twilio or Vonage status callback), absent until then }
         metadata: { type: object, additionalProperties: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

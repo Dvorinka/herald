@@ -1,5 +1,5 @@
 // Package smsprovider is the SMS outbound seam for provider-kind senders
-// (twilio, http, sns). Android devices are not adapters here: they pull work
+// (twilio, http, sns, vonage). Android devices are not adapters here: they pull work
 // through /v1/sms-gateway/*. The package is separate from
 // internal/provider because that seam carries raw MIME email; SMS carries
 // a structured {to, from, body} and its own small error classification,
@@ -80,7 +80,7 @@ func defaultClient(c *http.Client) *http.Client {
 }
 
 // New builds the adapter for a sender row from its decrypted credentials
-// and config. kind must be twilio, http or sns (android has no adapter).
+// and config. kind must be twilio, http, sns or vonage (android has no adapter).
 // BaseURL/HTTPClient are injectable for httptest, mirroring the email
 // provider adapters; the http adapter's endpoint comes from config and
 // is operator-configured (like a provider host), so it uses a plain
@@ -105,6 +105,11 @@ func New(kind string, creds store.SMSCredentials, cfg store.SMSConfig, from stri
 			SessionToken: creds.SessionToken, BaseURL: cfg.BaseURL,
 			SMSType: cfg.SMSType, MaxPrice: cfg.MaxPrice,
 			HTTPClient: client, From: from,
+		})
+	case "vonage":
+		return NewVonage(VonageConfig{
+			APIKey: creds.APIKey, APISecret: creds.APISecret,
+			BaseURL: cfg.BaseURL, HTTPClient: client, From: from,
 		})
 	default:
 		return nil, fmt.Errorf("smsprovider: no adapter for kind %q", kind)

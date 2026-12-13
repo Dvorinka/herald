@@ -227,6 +227,208 @@ func TestSMSTwilioStatusCallbackFailedAndUnknown(t *testing.T) {
 	}
 }
 
+func createVonageSender(t *testing.T, r http.Handler, key string, callbackSecret string) smsSenderResp {
+	t.Helper()
+	body := map[string]any{
+		"name": "vonage", "kind": "vonage", "from_number": "INVICO",
+		"credentials": map[string]any{"api_key": "vn-key", "api_secret": "vn-secret-value"},
+	}
+	if callbackSecret != "" {
+		body["config"] = map[string]any{"callback_secret": callbackSecret}
+	}
+	rec := jsonRequest(t, r, "POST", "/v1/sms/senders", key, body, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create vonage sender: %d %s", rec.Code, rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), "vn-secret-value") || strings.Contains(rec.Body.String(), callbackSecret) && callbackSecret != "" {
+		t.Fatalf("credentials leaked in create response: %s", rec.Body)
+	}
+	var out smsSenderResp
+	decodeSMS(t, rec, &out)
+	return out
+}
+
+func postVonageStatus(t *testing.T, r http.Handler, senderID, secret string, params url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	path := "/v1/sms-gateway/vonage/" + senderID + "/status"
+	if secret != "" {
+		path += "?secret=" + secret
+	}
+	req := httptest.NewRequest("POST", "http://example.com"+path, strings.NewReader(params.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestSMSVonageStatusCallbackDelivered(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	sender := createVonageSender(t, r, key, "cbsecret")
+	msg := seedSentTwilioSMS(t, d, r, key, sender.ID, "0B00000127FDBC63", "+420777123457", nil)
+
+	params := url.Values{}
+	params.Set("messageId", "0B00000127FDBC63")
+	params.Set("status", "delivered")
+	params.Set("err-code", "0")
+	params.Set("msisdn", "420777123457")
+
+	// Wrong or missing callback secret: 401, no state change, no event.
+	for _, secret := range []string{"wrong", ""} {
+		rec := postVonageStatus(t, r, sender.ID, secret, params)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("bad secret %q status callback: %d %s", secret, rec.Code, rec.Body)
+		}
+	}
+	got := getSMSDLR(t, r, key, msg.ID)
+	if got.Status != "sent" || got.DeliveredAt != nil {
+		t.Fatalf("state after bad secret: %+v", got)
+	}
+	if n := smsEventCount(t, d, msg.ID, "sms.delivered"); n != 0 {
+		t.Fatalf("delivered events after bad secret = %d, want 0", n)
+	}
+
+	// Unknown sender: 404.
+	rec := postVonageStatus(t, r, "smsnd_nope1234", "cbsecret", params)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown sender status callback: %d %s", rec.Code, rec.Body)
+	}
+
+	// Valid: delivered + delivered_at + one event. Duplicate: idempotent.
+	for i := 0; i < 2; i++ {
+		rec = postVonageStatus(t, r, sender.ID, "cbsecret", params)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("delivered callback %d: %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	got = getSMSDLR(t, r, key, msg.ID)
+	if got.Status != "delivered" || got.DeliveredAt == nil || *got.DeliveredAt == "" {
+		t.Fatalf("after delivered callback: %+v", got)
+	}
+	if n := smsEventCount(t, d, msg.ID, "sms.delivered"); n != 1 {
+		t.Fatalf("delivered events = %d, want 1 (duplicate idempotent)", n)
+	}
+
+	// Terminal stickiness: a late rejected callback (even with a
+	// suppressing err-code) must not move it or suppress anything.
+	p := url.Values{}
+	p.Set("messageId", "0B00000127FDBC63")
+	p.Set("status", "rejected")
+	p.Set("err-code", "9")
+	rec = postVonageStatus(t, r, sender.ID, "cbsecret", p)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rejected callback after delivered: %d %s", rec.Code, rec.Body)
+	}
+	got = getSMSDLR(t, r, key, msg.ID)
+	if got.Status != "delivered" {
+		t.Fatalf("delivered regressed to %q", got.Status)
+	}
+	var sup int
+	if err := d.DB.QueryRow(context.Background(), `SELECT count(*) FROM suppressions WHERE type = 'sms' AND address = '+420777123457'`).Scan(&sup); err != nil {
+		t.Fatal(err)
+	}
+	if sup != 0 {
+		t.Fatalf("suppressions from ignored callback = %d, want 0", sup)
+	}
+}
+
+func TestSMSVonageStatusCallbackFailedAndNoSecret(t *testing.T) {
+	ctx := context.Background()
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	// No callback_secret configured: the path sender id is the only
+	// credential (documented optional-auth stance).
+	sender := createVonageSender(t, r, key, "")
+	msg := seedSentTwilioSMS(t, d, r, key, sender.ID, "0B00000127FDBC64", "+420777123458", nil)
+
+	// Unknown messageId: 200 ignored, no state change anywhere.
+	p := url.Values{}
+	p.Set("messageId", "0Bnope999999")
+	p.Set("status", "delivered")
+	rec := postVonageStatus(t, r, sender.ID, "", p)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unknown messageId callback: %d %s", rec.Code, rec.Body)
+	}
+	if got := getSMSDLR(t, r, key, msg.ID); got.Status != "sent" {
+		t.Fatalf("unknown messageId changed state: %+v", got)
+	}
+
+	// buffered is a no-op.
+	p.Set("messageId", "0B00000127FDBC64")
+	p.Set("status", "buffered")
+	rec = postVonageStatus(t, r, sender.ID, "", p)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("buffered callback: %d %s", rec.Code, rec.Body)
+	}
+	if got := getSMSDLR(t, r, key, msg.ID); got.Status != "sent" {
+		t.Fatalf("buffered callback changed state: %+v", got)
+	}
+
+	// rejected with err-code 9 (illegal number): failed + event +
+	// suppression, detail prefixed with the provider name.
+	p = url.Values{}
+	p.Set("messageId", "0B00000127FDBC64")
+	p.Set("status", "rejected")
+	p.Set("err-code", "9")
+	for i := 0; i < 2; i++ {
+		rec = postVonageStatus(t, r, sender.ID, "", p)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("rejected callback %d: %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	got := getSMSDLR(t, r, key, msg.ID)
+	if got.Status != "failed" || got.LastError == nil || !strings.Contains(*got.LastError, "vonage 9") {
+		t.Fatalf("after rejected: %+v", got)
+	}
+	if n := smsEventCount(t, d, msg.ID, "sms.failed"); n != 1 {
+		t.Fatalf("failed events = %d, want 1", n)
+	}
+	var sup int
+	if err := d.DB.QueryRow(ctx, `SELECT count(*) FROM suppressions WHERE type = 'sms' AND address = '+420777123458'`).Scan(&sup); err != nil {
+		t.Fatal(err)
+	}
+	if sup != 1 {
+		t.Fatalf("suppressions after err-code 9 = %d, want 1", sup)
+	}
+
+	// Failed is terminal: a late delivered callback is ignored.
+	p = url.Values{}
+	p.Set("messageId", "0B00000127FDBC64")
+	p.Set("status", "delivered")
+	rec = postVonageStatus(t, r, sender.ID, "", p)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("late delivered callback: %d %s", rec.Code, rec.Body)
+	}
+	if got := getSMSDLR(t, r, key, msg.ID); got.Status != "failed" {
+		t.Fatalf("failed resurrected to %q", got.Status)
+	}
+
+	// accepted stamps sent_at on a sent message that lacks one.
+	msg2 := seedSentTwilioSMS(t, d, r, key, sender.ID, "0B00000127FDBC65", "+420777123459", nil)
+	if _, err := d.DB.Exec(ctx, `UPDATE sms_messages SET sent_at = NULL WHERE id = $1`, msg2.ID); err != nil {
+		t.Fatal(err)
+	}
+	p = url.Values{}
+	p.Set("messageId", "0B00000127FDBC65")
+	p.Set("status", "accepted")
+	rec = postVonageStatus(t, r, sender.ID, "", p)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("accepted callback: %d %s", rec.Code, rec.Body)
+	}
+	type sentResp struct {
+		Status string  `json:"status"`
+		SentAt *string `json:"sent_at"`
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/sms/messages/"+msg2.ID, key, nil, nil)
+	var sr sentResp
+	decodeSMS(t, rec, &sr)
+	if sr.Status != "sent" || sr.SentAt == nil || *sr.SentAt == "" {
+		t.Fatalf("after accepted: %+v", sr)
+	}
+}
+
 func TestSMSResend(t *testing.T) {
 	ctx := context.Background()
 	d := deps(testdb.New(t))
