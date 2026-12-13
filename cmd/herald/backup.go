@@ -55,6 +55,7 @@ var coreTables = []string{
 	"event_daily_rollups",
 	"organizations", "organization_memberships",
 	"sms_senders", "sms_messages", "sms_inbound_messages",
+	"push_subscriptions", "push_messages",
 }
 
 // backupCheck is one named PASS/FAIL line of a verify report.

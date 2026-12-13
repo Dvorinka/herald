@@ -35,6 +35,7 @@ const SUMMARY: Record<Ev["type"], [summary: string, status: string]> = {
   "webhook.endpoint_disabled": ["Endpoint switched off after continuous failure", "disabled"],
   "sms.queued": ["SMS accepted from the API", "queued"],
   "sms.sent": ["SMS handed off / sent by device", "sent"],
+  "sms.delivered": ["SMS delivered by the carrier", "delivered"],
   "sms.failed": ["SMS send failed", "failed"],
   "sms.suppressed": ["SMS not sent: the number is suppressed", "suppressed"],
   "sms.canceled": ["SMS canceled before send", "canceled"],
@@ -44,6 +45,14 @@ const SUMMARY: Record<Ev["type"], [summary: string, status: string]> = {
   "sms_sender.updated": ["SMS sender updated", "neutral"],
   "sms_sender.deleted": ["SMS sender deleted", "neutral"],
   "sms_sender.token_rotated": ["SMS device token rotated", "neutral"],
+  "push.queued": ["Push accepted from the API", "queued"],
+  "push.sent": ["Push handed to the push service", "sent"],
+  "push.failed": ["Push send failed", "failed"],
+  "push.canceled": ["Push canceled before send", "canceled"],
+  "push.subscription_gone": ["Push subscription gone", "failed"],
+  "push_subscription.created": ["Push subscription created", "neutral"],
+  "push_subscription.updated": ["Push subscription refreshed", "neutral"],
+  "push_subscription.deleted": ["Push subscription deleted", "neutral"],
 };
 
 // Routine bookkeeping reads quieter than the steps that matter.

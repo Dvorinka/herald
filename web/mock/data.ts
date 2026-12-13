@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 
 import type { components } from "../src/api/schema";
 import type { ContactProperties } from "../src/lib/contacts";
+import type { PushMessage, PushSubscription } from "../src/lib/push";
 import type { SmsInboundMessage, SmsMessage, SmsSender } from "../src/lib/sms";
 
 type S = components["schemas"];
@@ -51,6 +52,8 @@ export interface ProjectStore {
   smsSenders: SmsSender[];
   smsMessages: SmsMessage[];
   smsInboundMessages: SmsInboundMessage[];
+  pushSubscriptions: PushSubscription[];
+  pushMessages: PushMessage[];
   /** Mock-only device tokens: the API returns a token only on create/rotate. */
   smsDeviceTokens: Map<string, string>;
   /** Mock-only credential store: the API never returns these, only credentials_set. */
@@ -1314,6 +1317,8 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     smsSenders: [],
     smsMessages: [],
     smsInboundMessages: [],
+    pushSubscriptions: [],
+    pushMessages: [],
     smsDeviceTokens: new Map(),
     providerCreds: new Map(),
     inboundSources: [],
@@ -1805,10 +1810,12 @@ function seedSms(store: ProjectStore) {
     id: newId("sms_"), sender_id: SMS_TWILIO_ID, to: "+420 777 000 111", body: "Your invoice is ready",
     status: "sent", attempts: 1, provider_message_id: "SM_mock_001", last_error: null,
     created_at: iso(T0 - 2 * HOUR), updated_at: iso(T0 - 2 * HOUR), sent_at: iso(T0 - 2 * HOUR + 8_000),
+    delivered_at: null,
     ...over,
   });
   store.smsMessages.push(
     msg({ id: "sms_2xK9fQ7mRw4k", body: "Your invoice INV-2026-0142 is ready", status: "sent", provider_message_id: "SM8f2xK9mock", created_at: iso(T0 - 3 * HOUR), updated_at: iso(T0 - 3 * HOUR), sent_at: iso(T0 - 3 * HOUR + 5_000) }),
+    msg({ id: "sms_7DeliveredM1", body: "Your invoice INV-2026-0142 is ready", status: "delivered", provider_message_id: "SM7DeliveredMock", created_at: iso(T0 - 4 * HOUR), updated_at: iso(T0 - 4 * HOUR + 125_000), sent_at: iso(T0 - 4 * HOUR + 5_000), delivered_at: iso(T0 - 4 * HOUR + 125_000) }),
     msg({ id: "sms_3QueuedMock1", sender_id: SMS_ANDROID_ID, body: "Delivery code 482 913", status: "queued", attempts: 0, provider_message_id: null, sent_at: null, created_at: iso(T0 - 6 * MIN), updated_at: iso(T0 - 6 * MIN) }),
     msg({ id: "sms_4FailedMock1", body: "Your appointment is tomorrow at 9:00", status: "failed", attempts: 3, provider_message_id: null, last_error: "Twilio 21211: the destination number is invalid", sent_at: null, created_at: iso(T0 - 26 * HOUR), updated_at: iso(T0 - 25 * HOUR) }),
     msg({ id: "sms_5SendingMock1", sender_id: SMS_ANDROID_ID, body: "Gate code changed to 5519", status: "sending", attempts: 1, provider_message_id: null, sent_at: null, created_at: iso(T0 - 90_000), updated_at: iso(T0 - 60_000) }),
@@ -1827,6 +1834,39 @@ function seedSms(store: ProjectStore) {
   );
 }
 
+
+export const PUSH_SUB_ID = "pushsub_7MockBrowser1";
+export const PUSH_VAPID_PUBLIC_KEY = "BMockVapidPublicKeyForPushFixturesOnly00000000000000000";
+
+/** Push fixtures: one active browser subscription and one gone, mixed-status messages. */
+function seedPush(store: ProjectStore) {
+  store.pushSubscriptions.push(
+    {
+      id: PUSH_SUB_ID, endpoint: "https://fcm.googleapis.com/fcm/send/mock-endpoint-1",
+      user_agent: "Mock Browser 126 (Push fixture)", status: "active",
+      last_used_at: iso(T0 - HOUR), expires_at: null,
+      created_at: iso(T0 - 7 * DAY), updated_at: iso(T0 - HOUR),
+    },
+    {
+      id: "pushsub_8GoneMock12345", endpoint: "https://updates.push.services.mozilla.com/wpush/v2/mock-gone",
+      user_agent: "Mock Browser 125 (gone fixture)", status: "gone",
+      last_used_at: null, expires_at: iso(T0 - DAY),
+      created_at: iso(T0 - 30 * DAY), updated_at: iso(T0 - DAY),
+    },
+  );
+  const msg = (over: Partial<PushMessage>): PushMessage => ({
+    id: newId("push_"), subscription_id: PUSH_SUB_ID, title: "Your invoice is ready", body: "INV-2026-0142 is available",
+    url: null, status: "sent", attempts: 1, provider_message_id: "mock-location-1", last_error: null,
+    sent_at: iso(T0 - HOUR), created_at: iso(T0 - HOUR), updated_at: iso(T0 - HOUR),
+    ...over,
+  });
+  store.pushMessages.push(
+    msg({ id: "push_2SentMock12345", title: "Invoice ready", body: "Your invoice INV-2026-0142 is ready", status: "sent" }),
+    msg({ id: "push_3QueuedMock12", title: "Delivery code", body: "Your delivery code is 482 913", status: "queued", attempts: 0, provider_message_id: null, sent_at: null, created_at: iso(T0 - 5 * MIN), updated_at: iso(T0 - 5 * MIN) }),
+    msg({ id: "push_4FailedMock1", title: "Appointment tomorrow", body: "Your appointment is tomorrow at 9:00", status: "failed", attempts: 3, provider_message_id: null, last_error: "push service HTTP 400", sent_at: null, created_at: iso(T0 - 26 * HOUR), updated_at: iso(T0 - 25 * HOUR) }),
+  );
+}
+
 function seedAcme(): ProjectStore {
   const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4, created_at: iso(T0 - 200 * DAY), joined_at: iso(T0 - 200 * DAY) }, iso(T0 - 200 * DAY));
   seedEmails(s);
@@ -1835,6 +1875,7 @@ function seedAcme(): ProjectStore {
   seedTlsrpt(s);
   seedProviders(s);
   seedSms(s);
+  seedPush(s);
   seedInboundSources(s);
   s.members = [
     { ...member("Sam Ortiz", "sam.ortiz@example.com", "owner", 200), id: me.user.id },

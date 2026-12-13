@@ -2193,6 +2193,178 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sms/messages/{id}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resend a finished SMS message as a new message
+         * @description Requires the `sms:send` scope. Creates a NEW sms_message copying to, body, sender and metadata from the stored one, with `metadata.resend_of` set to the original message id (the rest of the metadata carries over). The copy goes through the same send path as POST /v1/sms/messages: suppression is checked first (a suppressed number still returns 201 with status suppressed), and an Idempotency-Key header dedupes a repeated resend. Only a finished message can be resent — sent, delivered or failed; queued, sending, suppressed and canceled answer 409 sms_not_resendable (a suppressed original is recorded-only; use the opt-in flow before resending to that number). Events: sms.queued (or sms.suppressed) on the new message, actor-recorded.
+         */
+        post: operations["resendSMSMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms-gateway/twilio/{sender_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Twilio message-status callback for one twilio sender
+         * @description Public webhook: set the Messages API StatusCallback (per message or on the number/messaging service) to this URL. Auth mirrors the inbound webhook exactly: the sender_id names the twilio SMS sender whose sealed auth_token verifies X-Twilio-Signature (base64(HMAC-SHA1(auth_token, url + sorted form params)) over the full request URL; missing/wrong signature 401; unknown, non-twilio or disabled sender 404). Form fields MessageSid and MessageStatus are required; ErrorCode/ErrorMessage are optional. The message is resolved by (sender_id, provider_message_id = MessageSid) and the transition is stored before the 200 (a storage failure answers 503 so Twilio retries). Mapping: delivered -> status delivered, delivered_at stamped, sms.delivered event; failed/undelivered -> status failed (sms.failed event, error detail recorded; a permanent recipient error code — 30006, 30007, 21610, 21614 — also creates a type=sms suppression for the number); sent -> stays sent (stamps sent_at when missing); queued/sending and unknown statuses -> no-op. Terminal states are sticky: delivered, failed, suppressed and canceled never regress, and duplicate callbacks are idempotent (one event). An unknown MessageSid answers 200 and is ignored: a signature-verified callback for a message herald does not hold (callback raced ahead of the send outcome, or for a message sent outside herald on the same account) is normal noise, and a non-2xx would only make Twilio retry it. Generic http senders have no standard callback and android devices cannot report carrier delivery, so their messages stay sent as the terminal state. The supplied URL must be the public URL Twilio called (Host + X-Forwarded-Proto handling as on the inbound webhook).
+         */
+        post: operations["twilioSMSStatusWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/push/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Push subscriptions in this project (keys never returned)
+         * @description Requires the `push:read` scope (legacy read does NOT imply it; only admin or the exact scope passes). Subscription keys are secrets and are never returned.
+         */
+        get: operations["listPushSubscriptions"];
+        put?: never;
+        /**
+         * Register or refresh a browser push subscription
+         * @description Requires the `push:write` scope. Upserts on (project, endpoint): a new endpoint answers 201; a re-subscribe of the same endpoint refreshes the sealed keys and user_agent, revives a gone subscription, and answers 200 with the existing row. `keys` are stored sealed (endpoint+keys grant send capability) and are never returned. Events: push_subscription.created on create, push_subscription.updated on refresh (both audit-catalogued). Registering does not require VAPID config; sending does.
+         */
+        post: operations["createPushSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/push/subscriptions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One push subscription, without keys
+         * @description Requires the `push:read` scope.
+         */
+        get: operations["getPushSubscription"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a push subscription
+         * @description Requires the `push:write` scope. Refused with 409 push_subscription_in_use while queued or sending messages reference the subscription; terminal history keeps no FK (subscription_id is set null).
+         */
+        delete: operations["deletePushSubscription"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/push/vapid-public-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The instance VAPID public key for browser subscribing
+         * @description Requires the `push:read` scope (dashboard sessions with a developer+ role carry it; API keys need the exact scope). Returns the configured public key as base64url, or 404 push_not_configured when the instance has no usable VAPID keypair (HERALD_VAPID_PUBLIC_KEY / HERALD_VAPID_PRIVATE_KEY unset or invalid). Herald never generates a keypair: keys must be stable across restarts or every browser subscription breaks.
+         */
+        get: operations["getPushVapidPublicKey"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/push/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Push messages in this project, newest first
+         * @description Requires the `push:read` scope. Filters: status, subscription_id. Cursor/limit like the other lists.
+         */
+        get: operations["listPushMessages"];
+        put?: never;
+        /**
+         * Queue a push notification to one subscription
+         * @description Requires the `push:send` scope (legacy send does NOT imply it). Unconfigured VAPID (no usable HERALD_VAPID_PUBLIC_KEY/HERALD_VAPID_PRIVATE_KEY) answers 400 push_not_configured before anything queues. `title` is 1–200 characters, `body` 1–2000; `url` is an optional http(s) URL or absolute path opened when the notification is clicked. Unknown subscription answers 404 push_subscription_not_found; a gone subscription (push service answered 404/410) answers 409 push_subscription_gone. Idempotency: the Idempotency-Key header takes precedence over the body's idempotency_key; a replay with the same payload returns 200 with the original message, a different payload under the same key returns 409 idempotency_conflict. Delivery is WebPush (RFC 8292/8291): 2xx sent, 404/410 marks the subscription gone, 429/5xx retries with backoff (30s doubling to 15m, 3 attempts). Events: push.queued, push.sent, push.failed, push.subscription_gone.
+         */
+        post: operations["sendPushMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/push/messages/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One push message
+         * @description Requires the `push:read` scope.
+         */
+        get: operations["getPushMessage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/push/messages/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a queued push message
+         * @description Requires the `push:send` scope. Only a queued message can be canceled; anything else answers 409 push_not_cancellable.
+         */
+        post: operations["cancelPushMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/providers": {
         parameters: {
             query?: never;
@@ -4622,7 +4794,7 @@ export interface components {
             prefix: string;
             mode: components["schemas"]["Mode"];
             /** @description Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained `<resource>:<action>` scopes (v1.0). Legacy bundles keep their original rights exactly: `admin` passes every check, `read` passes every `:read` check, `send` passes `emails:send`, `templates:send` and `events:send`, and `inbound` passes `inbound:write` (inbound reads stay gated by `read`, as before v1.0). A key holding only granular scopes gets exactly those actions. There are no wildcards; unknown scope strings are rejected with `400 invalid_request`. */
-            scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin")[];
+            scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin" | "push:read" | "push:send" | "push:write")[];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -4636,7 +4808,7 @@ export interface components {
         CreateApiKeyRequest: {
             name: string;
             /** @description Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained `<resource>:<action>` scopes (v1.0). Legacy bundles keep their original rights exactly: `admin` passes every check, `read` passes every `:read` check, `send` passes `emails:send`, `templates:send` and `events:send`, and `inbound` passes `inbound:write` (inbound reads stay gated by `read`, as before v1.0). A key holding only granular scopes gets exactly those actions. There are no wildcards; unknown scope strings are rejected with `400 invalid_request`. */
-            scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin")[];
+            scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin" | "push:read" | "push:send" | "push:write")[];
             /**
              * @description `test` mints a test-mode key (`hk_test_...`); omitted or `live` mints a live key.
              * @default live
@@ -4667,7 +4839,7 @@ export interface components {
             slug: string;
             name: string;
             /** @description Scopes for the first key. Defaults to `[admin]`. */
-            scopes?: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin")[];
+            scopes?: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin" | "push:read" | "push:send" | "push:write")[];
         };
         CreateProjectResponse: {
             project: components["schemas"]["ProjectRecord"];
@@ -4683,12 +4855,12 @@ export interface components {
             brand_name?: string | null;
         };
         /** @enum {string} */
-        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled" | "sms.queued" | "sms.sent" | "sms.failed" | "sms.suppressed" | "sms.canceled" | "sms.opted_out" | "sms.opted_in" | "sms_sender.created" | "sms_sender.updated" | "sms_sender.deleted" | "sms_sender.token_rotated";
+        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled" | "sms.queued" | "sms.sent" | "sms.delivered" | "sms.failed" | "sms.suppressed" | "sms.canceled" | "sms.opted_out" | "sms.opted_in" | "sms_sender.created" | "sms_sender.updated" | "sms_sender.deleted" | "sms_sender.token_rotated" | "push.queued" | "push.sent" | "push.failed" | "push.canceled" | "push.subscription_gone" | "push_subscription.created" | "push_subscription.updated" | "push_subscription.deleted";
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
             /** @enum {string} */
-            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint" | "contact" | "broadcast" | "project_invite" | "user" | "api_key" | "project" | "inbound_source" | "provider" | "sms_message" | "sms_sender" | "sms_inbound";
+            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint" | "contact" | "broadcast" | "project_invite" | "user" | "api_key" | "project" | "inbound_source" | "provider" | "sms_message" | "sms_sender" | "sms_inbound" | "push_message" | "push_subscription";
             subject_id: string;
             /** Format: date-time */
             created_at: string;
@@ -5187,6 +5359,11 @@ export interface components {
             last_error?: string;
             /** Format: date-time */
             sent_at?: string;
+            /**
+             * Format: date-time
+             * @description When the provider reported delivery (Twilio status callback)
+             */
+            delivered_at?: string;
             metadata?: {
                 [key: string]: unknown;
             };
@@ -5276,6 +5453,94 @@ export interface components {
              * @description When the device received it; defaults to now
              */
             received_at?: string;
+        };
+        PushSubscription: {
+            /** @example pushsub_01J */
+            id: string;
+            /** @description Push service URL; the subscription keys are sealed and never returned */
+            endpoint: string;
+            user_agent?: string;
+            /**
+             * @description gone once the push service answers 404/410
+             * @enum {string}
+             */
+            status: "active" | "gone";
+            /**
+             * Format: date-time
+             * @description Last successful send
+             */
+            last_used_at?: string;
+            /**
+             * Format: date-time
+             * @description When the subscription was marked gone
+             */
+            expires_at?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        PushSubscriptionList: {
+            data: components["schemas"]["PushSubscription"][];
+            next_cursor?: string | null;
+        };
+        PushSubscriptionKeys: {
+            /** @description Base64url 65-byte uncompressed P-256 point (browser PushSubscription keys.p256dh) */
+            p256dh: string;
+            /** @description Base64url auth secret (at least 16 bytes) */
+            auth: string;
+        };
+        CreatePushSubscriptionRequest: {
+            /** @description https push service URL (http only for loopback) */
+            endpoint: string;
+            keys: components["schemas"]["PushSubscriptionKeys"];
+            user_agent?: string;
+        };
+        PushVapidPublicKey: {
+            /** @description Base64url uncompressed P-256 public key for PushManager.subscribe */
+            public_key: string;
+        };
+        PushMessage: {
+            /** @example push_01J */
+            id: string;
+            subscription_id?: string | null;
+            title: string;
+            body: string;
+            /** @description Deep link opened on click */
+            url?: string;
+            /** @enum {string} */
+            status: "queued" | "sending" | "sent" | "failed" | "canceled";
+            attempts: number;
+            /** Format: date-time */
+            next_attempt_at: string;
+            /** @description Push service Location/id on a 2xx */
+            provider_message_id?: string;
+            last_error?: string;
+            /** Format: date-time */
+            sent_at?: string;
+            metadata?: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        PushMessageList: {
+            data: components["schemas"]["PushMessage"][];
+            next_cursor?: string | null;
+        };
+        SendPushRequest: {
+            subscription_id: string;
+            title: string;
+            body: string;
+            /** @description http(s) URL or absolute path like /inbox */
+            url?: string;
+            /** @description Dedupe key; the Idempotency-Key header takes precedence when both are sent */
+            idempotency_key?: string;
+            metadata?: {
+                [key: string]: unknown;
+            };
         };
         /** @enum {string} */
         ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "resend" | "sesv2" | "cloudflare" | "mailjet" | "sparkpost";
@@ -10402,6 +10667,280 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resendSMSMessage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Dedupe key for a repeated resend; replays return the resend message. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new message (a replayed idempotency key returns 200 instead) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSMessage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    twilioSMSStatusWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The twilio SMS sender id */
+                sender_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    MessageSid: string;
+                    /** @enum {string} */
+                    MessageStatus: "queued" | "sending" | "sent" | "delivered" | "failed" | "undelivered";
+                    ErrorCode?: string;
+                    ErrorMessage?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Recorded (or a documented no-op/ignore) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listPushSubscriptions: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushSubscriptionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePushSubscriptionRequest"];
+            };
+        };
+        responses: {
+            /** @description Created (a refresh of an existing endpoint answers 200) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushSubscription"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushSubscription"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deletePushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPushVapidPublicKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushVapidPublicKey"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listPushMessages: {
+        parameters: {
+            query?: {
+                status?: "queued" | "sending" | "sent" | "failed" | "canceled";
+                subscription_id?: string;
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushMessageList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    sendPushMessage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Dedupe key; takes precedence over the body's idempotency_key. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendPushRequest"];
+            };
+        };
+        responses: {
+            /** @description Queued; a replayed idempotency key returns 200 instead */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushMessage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPushMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushMessage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelPushMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushMessage"];
+                };
             };
             default: components["responses"]["Error"];
         };

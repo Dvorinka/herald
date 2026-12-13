@@ -1,5 +1,7 @@
 import { ApiError, csrfToken, scoped } from "@/api/client";
 
+import type { JsonValue } from "./contacts";
+
 /**
  * SMS channel client (v1.0). The generated client in `api/client.ts` follows
  * api/openapi.yaml; the SMS backend slice lands the spec operations, so until
@@ -11,7 +13,7 @@ import { ApiError, csrfToken, scoped } from "@/api/client";
  */
 
 export type SmsSenderKind = "twilio" | "http" | "android";
-export type SmsMessageStatus = "queued" | "sending" | "sent" | "failed" | "canceled";
+export type SmsMessageStatus = "queued" | "sending" | "sent" | "delivered" | "failed" | "suppressed" | "canceled";
 
 /** Sender configuration: flat provider settings (endpoint, auth style, device facts). */
 export type SmsConfigValue = string | number | boolean | null;
@@ -48,6 +50,9 @@ export interface SmsMessage {
   created_at: string;
   updated_at: string;
   sent_at: string | null;
+  /** Stamped when a provider delivery receipt reports the message delivered (Twilio status callback). */
+  delivered_at?: string | null;
+  metadata?: { [key: string]: JsonValue };
 }
 
 export interface SmsList<T> {
@@ -300,4 +305,8 @@ export async function getSmsInbound(project: string, id: string): Promise<SmsInb
 
 export async function cancelSmsMessage(project: string, id: string): Promise<SmsMessage> {
   return request<SmsMessage>(project, "POST", `/v1/sms/messages/${id}/cancel`, {});
+}
+
+export async function resendSmsMessage(project: string, id: string): Promise<SmsMessage> {
+  return request<SmsMessage>(project, "POST", `/v1/sms/messages/${id}/resend`, {});
 }

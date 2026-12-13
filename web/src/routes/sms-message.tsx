@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { RotateCw } from "lucide-react";
 import { useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ErrorState, Loading } from "@/components/common";
@@ -9,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { formatDateTime, formatRelative } from "@/lib/format";
 import { t, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
-import { cancelSmsMessage, getSmsMessage } from "@/lib/sms";
+import { cancelSmsMessage, getSmsMessage, resendSmsMessage } from "@/lib/sms";
 import { SmsStatusWord, canSendSms, errorText, senderName, useProjectRole, useSmsSenders } from "./sms-shared";
 
 export default function SmsMessageDetail() {
@@ -17,11 +18,14 @@ export default function SmsMessageDetail() {
   const project = useProject();
   const { id = "" } = useParams();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const role = useProjectRole();
   const senders = useSmsSenders();
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [confirmResend, setConfirmResend] = useState(false);
   const [busy, setBusy] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [resendError, setResendError] = useState<string | null>(null);
   const msg = useQuery({
     queryKey: ["sms-message", project, id],
     queryFn: () => getSmsMessage(project, id),
@@ -31,6 +35,22 @@ export default function SmsMessageDetail() {
   if (msg.isError) return <ErrorState error={msg.error} retry={() => void msg.refetch()} />;
   const m = msg.data;
   const cancellable = m.status === "queued";
+  const resendable = m.status === "sent" || m.status === "delivered" || m.status === "failed";
+  const runResend = async () => {
+    setBusy(true);
+    setResendError(null);
+    try {
+      const fresh = await resendSmsMessage(project, m.id);
+      void qc.invalidateQueries({ queryKey: ["sms-messages", project] });
+      toast.success(t("Sent again"), { description: fresh.id });
+      setConfirmResend(false);
+      void navigate(`/p/${project}/sms/${fresh.id}`);
+    } catch (err) {
+      setResendError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
   const runCancel = async () => {
     setBusy(true);
     setCancelError(null);
@@ -49,7 +69,8 @@ export default function SmsMessageDetail() {
   const timeline: { label: string; at: string | null; done: boolean }[] = [
     { label: t("Queued"), at: m.created_at, done: true },
     { label: t("Sending"), at: m.attempts > 0 ? m.updated_at : null, done: m.attempts > 0 },
-    { label: t("Sent"), at: m.sent_at, done: m.status === "sent" },
+    { label: t("Sent"), at: m.sent_at, done: m.sent_at != null },
+    { label: t("Delivered"), at: m.delivered_at ?? null, done: m.status === "delivered" },
   ];
   return (
     <div className="grid gap-5">
@@ -64,6 +85,12 @@ export default function SmsMessageDetail() {
         {cancellable && canSendSms(role) && (
           <Button variant="danger" size="sm" onClick={() => setConfirmCancel(true)} data-testid="sms-cancel">
             {t("Cancel")}
+          </Button>
+        )}
+        {resendable && canSendSms(role) && (
+          <Button variant="secondary" size="sm" onClick={() => setConfirmResend(true)} data-testid="sms-resend" title={t("Creates a new SMS with the same content")}>
+            <RotateCw />
+            {t("Send again")}
           </Button>
         )}
       </div>
@@ -114,6 +141,7 @@ export default function SmsMessageDetail() {
         <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Provider message id")}</span><span className="font-mono">{m.provider_message_id ?? "—"}</span></div>
         <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Created")}</span><span>{formatDateTime(m.created_at)}</span></div>
         <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Sent at")}</span><span>{m.sent_at ? formatDateTime(m.sent_at) : "—"}</span></div>
+        <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Delivered at")}</span><span>{m.delivered_at ? formatDateTime(m.delivered_at) : "—"}</span></div>
         <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Updated")}</span><span>{formatDateTime(m.updated_at)}</span></div>
       </div>
 
@@ -128,6 +156,22 @@ export default function SmsMessageDetail() {
             <Button variant="secondary" onClick={() => setConfirmCancel(false)}>{t("Keep it")}</Button>
             <Button variant="danger" disabled={busy} onClick={() => void runCancel()} data-testid="sms-cancel-confirm">
               {t("Cancel SMS")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={confirmResend} onOpenChange={setConfirmResend}>
+        <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="sms-resend-dialog">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-semibold">{t("Send this SMS again?")}</DialogTitle>
+            <DialogDescription>{t("herald creates a new SMS to {to} with the same content. Suppressed numbers are still skipped.", { to: m.to })}</DialogDescription>
+          </DialogHeader>
+          {resendError && <p className="text-sm text-gules-text" role="alert" data-testid="sms-resend-error">{resendError}</p>}
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => setConfirmResend(false)}>{t("Cancel")}</Button>
+            <Button disabled={busy} onClick={() => void runResend()} data-testid="sms-resend-confirm">
+              {busy ? t("Sending") : t("Send again")}
             </Button>
           </DialogFooter>
         </DialogContent>

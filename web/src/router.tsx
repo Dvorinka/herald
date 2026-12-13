@@ -37,6 +37,9 @@ const SmsMessages = lazy(() => import("@/routes/sms"));
 const SmsMessageDetail = lazy(() => import("@/routes/sms-message"));
 const SmsSenders = lazy(() => import("@/routes/sms-senders"));
 const SmsInbound = lazy(() => import("@/routes/sms-inbound"));
+const PushMessages = lazy(() => import("@/routes/push"));
+const PushMessageDetail = lazy(() => import("@/routes/push-message"));
+const PushSubscriptions = lazy(() => import("@/routes/push-subscriptions"));
 const Setup = lazy(() => import("@/routes/setup"));
 const Login = lazy(() => import("@/routes/login"));
 const Bootstrap = lazy(() => import("@/routes/bootstrap"));
@@ -129,6 +132,9 @@ export const router = createBrowserRouter([
           { path: "sms/senders", element: <SmsSenders /> },
           { path: "sms/inbound", element: <SmsInbound /> },
           { path: "sms/:id", element: <SmsMessageDetail /> },
+          { path: "push", element: <PushMessages /> },
+          { path: "push/subscriptions", element: <PushSubscriptions /> },
+          { path: "push/:id", element: <PushMessageDetail /> },
           { path: "*", element: <NotFound /> },
         ],
       },
