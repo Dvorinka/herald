@@ -468,7 +468,7 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 **Exit criteria**
 - [ ] Invico's supplier-invoice intake runs entirely on herald routing rules, no app-side mail parsing
 
-### v0.5 — Deliverability and insight *(current)*
+### v0.5 — Deliverability and insight
 
 - [x] Analytics: volume, delivery rate, bounce rate, complaint rate over time per project/domain/tag
 - [x] Domain health page: DNS records live-checked daily, alerts on drift
@@ -485,7 +485,7 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 - [x] OpenTelemetry traces (opt-in)
 - [x] MCP server: read-only + send tools so AI agents can use herald under an API key's scopes
 
-### v1.0 — Production-grade
+### v1.0 — Production-grade *(current)*
 
 Stable promises, not new surface.
 
