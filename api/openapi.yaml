@@ -863,6 +863,37 @@ paths:
               schema: { $ref: "#/components/schemas/Stats" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/stats/rollups:
+    get:
+      tags: [stats]
+      operationId: getStatsRollups
+      summary: Materialized daily event rollups
+      description: >-
+        Per-UTC-day distinct-subject counts for the same event types
+        `GET /v1/stats` aggregates live, served from the materialized
+        `event_daily_rollups` table instead of scanning events. The nightly
+        retention sweeper refreshes the trailing window (including today)
+        from the immutable event log, so rows are eventually consistent,
+        never authoritative over events. `from`/`to` are inclusive
+        YYYY-MM-DD dates (default: the 30 days ending today, at most 366
+        days apart). Only days with materialized rows are returned.
+      x-herald-since: v0.5
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: from
+          in: query
+          schema: { type: string, format: date, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }
+        - name: to
+          in: query
+          schema: { type: string, format: date, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatsRollups" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/dmarc/reports:
     get:
       tags: [dmarc]
@@ -4978,6 +5009,23 @@ components:
                 required: [start]
                 properties:
                   start: { type: string, format: date-time }
+
+    StatsRollups:
+      type: object
+      required: [from, to, days]
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        days:
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/StatsCounts"
+              - type: object
+                required: [day, received]
+                properties:
+                  day: { type: string, format: date }
+                  received: { type: integer }
 
     DmarcRecord:
       type: object

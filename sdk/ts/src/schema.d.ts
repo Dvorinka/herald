@@ -410,6 +410,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/stats/rollups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Materialized daily event rollups
+         * @description Per-UTC-day distinct-subject counts for the same event types `GET /v1/stats` aggregates live, served from the materialized `event_daily_rollups` table instead of scanning events. The nightly retention sweeper refreshes the trailing window (including today) from the immutable event log, so rows are eventually consistent, never authoritative over events. `from`/`to` are inclusive YYYY-MM-DD dates (default: the 30 days ending today, at most 366 days apart). Only days with materialized rows are returned.
+         */
+        get: operations["getStatsRollups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/dmarc/reports": {
         parameters: {
             query?: never;
@@ -2763,6 +2783,17 @@ export interface components {
             buckets: (components["schemas"]["StatsCounts"] & {
                 /** Format: date-time */
                 start: string;
+            })[];
+        };
+        StatsRollups: {
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+            days: (components["schemas"]["StatsCounts"] & {
+                /** Format: date */
+                day: string;
+                received: number;
             })[];
         };
         /** @description One `<record>` row of a DMARC aggregate report, as stored. `count` is how many messages the row averages over; `spf`/`dkim` are the report's alignment results for the row (`pass` when any DKIM result passed); `disposition`/`policy` are the evaluated disposition and the policy it was evaluated against. */
@@ -5605,6 +5636,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Stats"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getStatsRollups: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatsRollups"];
                 };
             };
             default: components["responses"]["Error"];
