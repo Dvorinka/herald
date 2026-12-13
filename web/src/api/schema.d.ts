@@ -701,13 +701,13 @@ export interface paths {
         };
         /**
          * Inbound sources in this project, without their secrets
-         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. A `ses` source's token names the SNS endpoint `/v1/inbound/ses/{token}` an SES receipt rule (S3 action + SNS topic) publishes to. An `imap` source is polled by the worker (or held open with IDLE when the server advertises it; `INBOX`, unseen mail flagged `\Seen` after it is stored), signing in with a mailbox password or with OAuth2 XOAUTH2 when refresh-token credentials are stored. `smtp` and `provider` rows hold the encrypted configuration their transports consume (MX listener, provider adapters).
+         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. A `ses` source's token names the SNS endpoint `/v1/inbound/ses/{token}` an SES receipt rule (S3 action + SNS topic) publishes to. A `sendgrid` source's token names the Inbound Parse endpoint `/v1/inbound/sendgrid/{token}` SendGrid posts multipart mail to. An `imap` source is polled by the worker (or held open with IDLE when the server advertises it; `INBOX`, unseen mail flagged `\Seen` after it is stored), signing in with a mailbox password or with OAuth2 XOAUTH2 when refresh-token credentials are stored. `smtp` and `provider` rows hold the encrypted configuration their transports consume (MX listener, provider adapters).
          */
         get: operations["listInboundSources"];
         put?: never;
         /**
          * Create an inbound source
-         * @description Requires the `admin` scope. An `imap` source needs `host`, `username` and either `credentials.password` (the mailbox or app password) or the OAuth2 trio `credentials.oauth_client_id`, `credentials.oauth_client_secret` and `credentials.oauth_refresh_token` (with optional `credentials.oauth_provider`, `google` or `microsoft`, inferred from the host when omitted); `port` defaults to 993. Herald polls the INBOX over TLS — or holds it open with IDLE when the server advertises it, falling back to the poll interval — stores unseen mail, then flags it `\Seen` as the acknowledgement. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. For a `push` or `ses` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+         * @description Requires the `admin` scope. An `imap` source needs `host`, `username` and either `credentials.password` (the mailbox or app password) or the OAuth2 trio `credentials.oauth_client_id`, `credentials.oauth_client_secret` and `credentials.oauth_refresh_token` (with optional `credentials.oauth_provider`, `google` or `microsoft`, inferred from the host when omitted); `port` defaults to 993. Herald polls the INBOX over TLS — or holds it open with IDLE when the server advertises it, falling back to the poll interval — stores unseen mail, then flags it `\Seen` as the acknowledgement. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. A `sendgrid` source may store `credentials.public_key` (an ECDSA P-256 public key, base64 DER or PEM) verifying the Inbound Parse signature; without one the token alone authenticates. For a `push`, `ses` or `sendgrid` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
          */
         post: operations["createInboundSource"];
         delete?: never;
@@ -759,7 +759,7 @@ export interface paths {
         head?: never;
         /**
          * Update an inbound source
-         * @description Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets, except that an `imap` source's `password` and OAuth2 fields and a `ses` source's fields merge onto the stored blob (omitted fields keep their values); sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
+         * @description Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets, except that an `imap` source's `password` and OAuth2 fields, a `ses` source's fields and a `sendgrid` source's `public_key` (empty clears it) merge onto the stored blob (omitted fields keep their values); sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
          */
         patch: operations["updateInboundSource"];
         trace?: never;
@@ -774,8 +774,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Replace a push or ses source's token
-         * @description Requires the `admin` scope. Push and ses sources only. The old token stops working at once; the new one is shown only in this response.
+         * Replace a push, ses or sendgrid source's token
+         * @description Requires the `admin` scope. Push, ses and sendgrid sources only. The old token stops working at once; the new one is shown only in this response.
          */
         post: operations["rotateInboundSourceToken"];
         delete?: never;
@@ -818,6 +818,26 @@ export interface paths {
          * @description The endpoint an SES receipt rule's SNS topic subscription points at for one `ses` inbound source: the token in the path must be that source's (`ins_...`, shown once at creation or rotation), and every request must carry a valid SNS signature. `SubscriptionConfirmation` messages are signature-checked and confirmed automatically. A `Notification` whose SES payload is a `Received` receipt with an S3 action (`receipt.action.bucketName`/`objectKey`) makes herald fetch the raw message from that bucket with the source's AWS credentials and store it through the one inbound accept path (source `ses`, envelope recipients `receipt.recipients`) before answering `200`; an S3 fetch failure answers `503` so SNS retries, and nothing is stored. The SES setup-test notification is answered `200` and ignored. Unknown, disabled or non-ses tokens answer `404`.
          */
         post: operations["sesInboundNotification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound/sendgrid/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * SendGrid Inbound Parse post for one sendgrid source
+         * @description The endpoint a SendGrid Inbound Parse route (hostname, URL ending in this path) posts to for one `sendgrid` inbound source: the token in the path must be that source's (`ins_...`, shown once at creation or rotation). SendGrid posts `multipart/form-data`; with the raw option enabled the `email` field carries the full RFC 822 message and is stored byte-identical, while attachment parts posted alongside it are ignored (the raw MIME already carries them). Without a raw `email` field herald reassembles a message from the parsed fields (`from`/`to`/`cc`/`subject`/`text`/`html` plus any attachment parts). Envelope recipients come from the `to` field (and `cc` when present), parsed to addresses, falling back to the raw message's To/Cc headers. When the source stores `credentials.public_key`, the `X-Twilio-Email-Event-Webhook-Signature`/ `-Timestamp` signature over timestamp+body must verify against it before anything is stored; without a key the token alone authenticates. The message is stored through the one inbound accept path (source `sendgrid`) before answering `200`, so a storage failure answers `503` and SendGrid retries; a duplicate post answers `200` with one stored row. Unknown, disabled or non-sendgrid tokens answer `404`.
+         */
+        post: operations["sendgridInboundParse"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3730,8 +3750,8 @@ export interface components {
         /** @enum {string} */
         SuppressionType: "bounce" | "complaint" | "manual";
         /** @enum {string} */
-        InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses";
-        /** @description Write-only secrets for the source's transport (mailbox password, OAuth2 client credentials, provider API key, webhook signing secret, SES S3 access key). Sealed at rest and never returned. */
+        InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses" | "sendgrid";
+        /** @description Write-only secrets for the source's transport (mailbox password, OAuth2 client credentials, provider API key, webhook signing secret, SES S3 access key, SendGrid Inbound Parse public key). Sealed at rest and never returned. */
         InboundSourceCredentials: {
             /** @description Mailbox or app password for an `imap` source; not needed when the OAuth2 trio below is set */
             password?: string;
@@ -3754,6 +3774,8 @@ export interface components {
             secret_access_key?: string;
             /** @description AWS region of the receipt bucket for a `ses` source; default `us-east-1` */
             region?: string;
+            /** @description SendGrid only. Optional ECDSA P-256 public key (base64 DER or PEM) verifying the Inbound Parse signature (`X-Twilio-Email-Event-Webhook-Signature`/`-Timestamp` over timestamp+body); when stored herald requires a valid signature */
+            public_key?: string;
         };
         InboundSource: {
             id: string;
@@ -3765,7 +3787,7 @@ export interface components {
             port?: number | null;
             username?: string | null;
             credentials_set: boolean;
-            /** @description Display prefix of a push or ses source's token; the token itself is never returned after creation or rotation */
+            /** @description Display prefix of a push */
             token_prefix?: string | null;
             /** @description The transport's resume position */
             cursor: string;
@@ -3790,7 +3812,7 @@ export interface components {
             credentials?: components["schemas"]["InboundSourceCredentials"];
         };
         CreateInboundSourceResponse: components["schemas"]["InboundSource"] & {
-            /** @description A push or ses source's token */
+            /** @description A push */
             token: string | null;
         };
         UpdateInboundSourceRequest: {
@@ -6560,7 +6582,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Created; a push or ses source's `token` is shown only in this response */
+            /** @description Created; a push, ses or sendgrid source's `token` is shown only in this response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -6753,6 +6775,58 @@ export interface operations {
         };
         responses: {
             /** @description Confirmed, stored, or ignored (setup test / non-Received) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                        /** @description Stored inbound message id */
+                        id?: string;
+                        duplicate?: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    sendgridInboundParse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sendgrid source's token (`ins_...`). */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** @description Full RFC 822 message when SendGrid's raw option is on; preferred over the parsed fields */
+                    email?: string;
+                    /** @description Parsed sender field */
+                    from?: string;
+                    /** @description Parsed recipients field; envelope recipients (with `cc` when present) */
+                    to?: string;
+                    /** @description Parsed Cc field; envelope recipients when present */
+                    cc?: string;
+                    subject?: string;
+                    /** @description Plain-text body field used when no raw `email` arrives */
+                    text?: string;
+                    /** @description HTML body field used when no raw `email` arrives */
+                    html?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Stored (or already stored) */
             200: {
                 headers: {
                     [name: string]: unknown;

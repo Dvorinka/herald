@@ -155,7 +155,7 @@ the commit.
 | Amazon SES | A receipt rule writes to S3 and notifies SNS. Herald reads the object from S3, so no Lambda is needed. |
 | Mailgun | A route forwards to a URL ending in `mime`, which posts the full message as `body-mime`. |
 | Postmark | The inbound webhook carries the raw message when the server's raw-content option is on. |
-| SendGrid | Inbound Parse with the raw option posts the full message as one field. |
+| SendGrid | Inbound Parse with the raw option posts the full message as the `email` field. |
 | Cloudflare | Email Routing to a Worker, which is the `push` source with a template. |
 
 Each adapter ships only when it has been tested against the provider's real
@@ -172,6 +172,26 @@ stores it (source `ses`, envelope recipients `receipt.recipients`) before
 answering `200`. A failed S3 fetch answers `503` so SNS retries; the SES
 setup-test notification is answered and ignored. Unknown or disabled tokens
 answer `404`.
+
+The SendGrid adapter shipped in v0.4 as its own `sendgrid` source type
+(not `provider`): create one with an optional ECDSA public key
+(`credentials.public_key`, base64 DER or PEM, sealed at rest) and a
+per-source token shown once. Point the Inbound Parse route at
+`POST /v1/inbound/sendgrid/{token}` with the raw option on: herald
+stores the `email` field (the full RFC 822 message) byte-identical
+through the one accept path (source `sendgrid`, envelope recipients
+parsed from the `to` field and `cc` when present) before answering
+`200`, so a storage failure answers `503` and SendGrid retries.
+Attachment parts posted alongside the raw field are ignored — the raw
+MIME already carries them. Without a raw `email` field herald
+reassembles a message from the parsed fields (`from`/`to`/`cc`/
+`subject`/`text`/`html` plus any attachment parts). When a public key
+is configured, the `X-Twilio-Email-Event-Webhook-Signature`/
+`-Timestamp` signature over timestamp+body must verify before
+anything is stored; without one the unguessable token in the path is
+the only credential, the same optional-auth stance as the SendGrid
+event webhook. Unknown, disabled or non-sendgrid tokens answer `404`;
+a duplicate post answers `200` with one stored row.
 
 ### `imap`: pull from a mailbox (v0.4)
 
