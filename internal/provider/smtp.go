@@ -23,9 +23,15 @@ type SMTPConfig struct {
 	rootCAs *x509.CertPool
 }
 
+// smtpPoolSize bounds idle pooled connections per SMTP provider. The
+// outbox delivers concurrently (pool of 8), so a handful of warm
+// connections covers it without holding sockets open indefinitely.
+const smtpPoolSize = 8
+
 type SMTP struct {
 	name string
 	cfg  SMTPConfig
+	idle chan *smtpConn
 }
 
 func NewSMTP(name string, cfg SMTPConfig) (*SMTP, error) {
@@ -44,26 +50,68 @@ func NewSMTP(name string, cfg SMTPConfig) (*SMTP, error) {
 	if cfg.HELO == "" {
 		cfg.HELO = "localhost"
 	}
-	return &SMTP{name: name, cfg: cfg}, nil
+	return &SMTP{name: name, cfg: cfg, idle: make(chan *smtpConn, smtpPoolSize)}, nil
 }
 
 func (s *SMTP) Name() string { return s.name }
 
 func (s *SMTP) Send(ctx context.Context, msg Message) (string, error) {
-	c, err := s.connect(ctx)
+	c, err := s.acquire(ctx)
 	if err != nil {
 		return "", err
 	}
-	defer c.close()
-	if err := c.mail(msg.From); err != nil {
+	// Any failure leaves the session in an unknown state (partial
+	// MAIL/RCPT/DATA), so the connection is closed, never pooled. Only a
+	// DATA completed with a 250 returns the connection to the pool,
+	// where the next Send starts a fresh MAIL transaction on it,
+	// skipping dial/EHLO/STARTTLS/AUTH per message.
+	fail := func(err error) (string, error) {
+		c.close()
 		return "", err
+	}
+	if err := c.mail(msg.From); err != nil {
+		return fail(err)
 	}
 	for _, rcpt := range append(append(append([]string{}, msg.To...), msg.CC...), msg.BCC...) {
 		if err := c.rcpt(rcpt); err != nil {
-			return "", err
+			return fail(err)
 		}
 	}
-	return c.data(msg.Raw)
+	id, err := c.data(msg.Raw)
+	if err != nil {
+		return fail(err)
+	}
+	s.release(c)
+	return id, nil
+}
+
+// acquire returns a pooled connection when one is idle, else a fresh
+// one. A pooled connection gets a fresh deadline; if the server has
+// already dropped it, the first command fails and the caller closes
+// it — the send is classified transient and retried on a new
+// connection, exactly as a dial failure is today.
+func (s *SMTP) acquire(ctx context.Context) (*smtpConn, error) {
+	if s.idle != nil {
+		select {
+		case c := <-s.idle:
+			_ = c.conn.SetDeadline(time.Now().Add(30 * time.Second))
+			return c, nil
+		default:
+		}
+	}
+	return s.connect(ctx)
+}
+
+func (s *SMTP) release(c *smtpConn) {
+	if s.idle == nil {
+		c.close()
+		return
+	}
+	select {
+	case s.idle <- c:
+	default:
+		c.close()
+	}
 }
 
 // TestConnection runs the same connect path Send uses (dial, greeting,
