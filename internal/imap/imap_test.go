@@ -734,6 +734,14 @@ func TestIDLEWakeupIngestsWithoutWaitingFullInterval(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	elapsed := time.Since(start)
+	// The flag lands right after the store commits, in the same ingest
+	// pass; cancelling before it would race the ack (the message would
+	// be deduped and flagged by the next poll instead). Wait for the
+	// ack itself, then cancel.
+	flagDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(flagDeadline) && !srv.isSeen(91) {
+		time.Sleep(10 * time.Millisecond)
+	}
 	cancel()
 	select {
 	case <-done:
