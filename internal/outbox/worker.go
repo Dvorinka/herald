@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/mail"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/emersion/go-msgauth/dkim"
@@ -36,7 +37,21 @@ type Worker struct {
 	interval     time.Duration
 	health       *providerHealth
 	tracer       trace.Tracer
+	concurrency  int
 }
+
+// defaultDeliveryConcurrency bounds how many claimed emails one worker
+// delivers at the same time. One claim loop used to walk the whole
+// per-message commit chain (claim, suppression recheck, handoff,
+// mark-sent) strictly sequentially, so a single worker sustained only
+// ~46-64 sends/s on a 16-core host: the chain is database-commit-bound,
+// not provider-bound (docs/load-testing.md). Delivering a claimed batch
+// concurrently overlaps those commits and handoffs without changing any
+// per-email transaction boundary. Eight matches the loop count that
+// cleared 100/s in the load harness while staying conservative for the
+// 2 vCPU reference host; like DirectPerDestinationConcurrency it is a
+// named constant with no env override.
+const defaultDeliveryConcurrency = 8
 
 // WorkerOption customizes a Worker at construction.
 type WorkerOption func(*Worker)
@@ -45,6 +60,18 @@ type WorkerOption func(*Worker)
 // provider rows that carry no HELO of their own (the row's helo wins).
 func WithDirectHELO(helo string) WorkerOption {
 	return func(w *Worker) { w.directHELO = helo }
+}
+
+// WithDeliveryConcurrency bounds how many claimed emails ProcessOnce
+// delivers at once. Values below 1 are clamped to 1, which restores the
+// exact sequential one-email-at-a-time behaviour.
+func WithDeliveryConcurrency(n int) WorkerOption {
+	return func(w *Worker) {
+		if n < 1 {
+			n = 1
+		}
+		w.concurrency = n
+	}
 }
 
 // WithTracerProvider traces each claimed email's send (see ProcessOnce).
@@ -59,7 +86,7 @@ func WithTracerProvider(tp trace.TracerProvider) WorkerOption {
 }
 
 func NewWorker(st *store.Store, p provider.Provider, log *slog.Logger, secretKey secret.Key, bounceDomain string, publicURL string, opts ...WorkerOption) *Worker {
-	w := &Worker{store: st, provider: p, log: log, secretKey: secretKey, bounceDomain: bounceDomain, publicURL: publicURL, interval: time.Second, health: newProviderHealth(), tracer: trace.NewNoopTracerProvider().Tracer("herald/outbox")}
+	w := &Worker{store: st, provider: p, log: log, secretKey: secretKey, bounceDomain: bounceDomain, publicURL: publicURL, interval: time.Second, health: newProviderHealth(), tracer: trace.NewNoopTracerProvider().Tracer("herald/outbox"), concurrency: defaultDeliveryConcurrency}
 	for _, opt := range opts {
 		opt(w)
 	}
@@ -85,21 +112,21 @@ func (w *Worker) Run(ctx context.Context) {
 	}
 }
 
-// ProcessOnce handles at most one due email. It reports whether one was claimed.
-func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
-	// The instance provider may be nil when every domain selects its own
-	// provider row; the claim label is then only a fallback default.
-	label := "none"
+// claimLabel is the provider name recorded on the claim: the instance
+// provider's, or "none" when every domain selects its own provider row
+// and the label is only a fallback default.
+func (w *Worker) claimLabel() string {
 	if w.provider != nil {
-		label = w.provider.Name()
+		return w.provider.Name()
 	}
-	e, claimed, err := w.store.ClaimEmail(ctx, label)
-	if err != nil {
-		return false, err
-	}
-	if !claimed {
-		return false, nil
-	}
+	return "none"
+}
+
+// deliverClaimed runs one claimed email through suppression recheck,
+// provider resolution and handoff, exactly as the sequential worker
+// always has: send records each attempt, event and status in its own
+// transactions, so concurrent delivery changes no durability boundary.
+func (w *Worker) deliverClaimed(ctx context.Context, e store.Email, label string) error {
 	// One span per claimed email covers the suppression recheck, provider
 	// resolution and the handoff itself; the provider inherits this
 	// context. The no-op tracer (tracing unconfigured) ends spans that
@@ -117,9 +144,87 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 	if err := w.send(ctx, e); err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		span.RecordError(err)
+		return err
+	}
+	return nil
+}
+
+// processOne is the sequential path: claim one email and deliver it.
+func (w *Worker) processOne(ctx context.Context) (bool, error) {
+	label := w.claimLabel()
+	e, claimed, err := w.store.ClaimEmail(ctx, label)
+	if err != nil {
+		return false, err
+	}
+	if !claimed {
+		return false, nil
+	}
+	if err := w.deliverClaimed(ctx, e, label); err != nil {
 		return true, err
 	}
 	return true, nil
+}
+
+// ProcessOnce claims due emails and delivers them concurrently,
+// reporting whether any email was claimed. At most the worker's
+// delivery concurrency are ever in flight: this goroutine claims the
+// next email only when a delivery slot is free, handing each claim to
+// a goroutine immediately, so claims (sequential, one committed
+// ClaimEmail at a time) overlap in-flight deliveries. Sequential
+// claims keep the store's ordering (transactional before broadcast,
+// FIFO within a class) and the direct per-destination cap evaluated
+// against every earlier claim exactly as under sequential delivery; a
+// claimed email's own failover chain is still walked in order inside
+// its goroutine, and the suppression check still precedes every
+// handoff. The pass ends when a claim finds nothing due, as the
+// sequential loop's did. Cancelling ctx stops further claims
+// (including a claim waiting for a free slot); emails claimed but not
+// yet handed off stay in 'sending' and become claimable again through
+// the existing two-minute lease reclaim in ClaimEmail, unchanged. With
+// concurrency 1 this is processOne.
+func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
+	if w.concurrency <= 1 {
+		return w.processOne(ctx)
+	}
+	label := w.claimLabel()
+	slots := make(chan struct{}, w.concurrency)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var errs []error
+	claimedAny := false
+claimLoop:
+	for {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			break claimLoop
+		}
+		e, claimed, err := w.store.ClaimEmail(ctx, label)
+		if err != nil {
+			<-slots
+			mu.Lock()
+			errs = append(errs, err)
+			mu.Unlock()
+			break
+		}
+		if !claimed {
+			<-slots
+			break
+		}
+		claimedAny = true
+		wg.Add(1)
+		go func(e store.Email) {
+			defer wg.Done()
+			defer func() { <-slots }()
+			if err := w.deliverClaimed(ctx, e, label); err != nil {
+				mu.Lock()
+				errs = append(errs, err)
+				mu.Unlock()
+			}
+		}(e)
+	}
+	wg.Wait()
+	return claimedAny, errors.Join(errs...)
 }
 
 func recipientAddrs(recs []store.Recipient, kinds ...string) []string {
