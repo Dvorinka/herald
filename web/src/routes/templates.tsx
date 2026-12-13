@@ -657,17 +657,17 @@ export default function Templates() {
       ) : (
         <>
           <nav className="switcher" aria-label={t("Templates")}>
-            {list.map((t) => (
+            {list.map((x) => (
               <button
-                key={t.id}
+                key={x.id}
                 type="button"
                 className="chip"
-                aria-pressed={t.id === id}
-                onClick={() => void navigate(`/p/${project}/templates/${t.id}`, { replace: true })}
+                aria-pressed={x.id === id}
+                onClick={() => void navigate(`/p/${project}/templates/${x.id}`, { replace: true })}
                 data-testid="template-chip"
               >
-                {t.name}
-                <span className="sub">v{t.version}</span>
+                {x.name}
+                <span className="sub">v{x.version}</span>
               </button>
             ))}
             <button type="button" className="chip add" onClick={() => setCreating(true)} data-testid="template-new-chip">
@@ -675,7 +675,7 @@ export default function Templates() {
               {t("New template")}
             </button>
           </nav>
-          {id && list.some((t) => t.id === id) ? (
+          {id && list.some((x) => x.id === id) ? (
             <Detail key={id} summaryId={id} />
           ) : id ? (
             <ErrorState error={new Error(t("This template is not in this project."))} />

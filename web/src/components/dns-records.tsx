@@ -78,8 +78,8 @@ export function DnsActions({ id, records, checkedAt, every, size }: { id: string
   // While records are outstanding and the page is open, herald checks on a schedule.
   useEffect(() => {
     if (every === null) return;
-    const t = setInterval(() => mutate(id), every);
-    return () => clearInterval(t);
+    const timer = setInterval(() => mutate(id), every);
+    return () => clearInterval(timer);
   }, [id, every, mutate]);
   const check = () =>
     verify.mutate(id, {

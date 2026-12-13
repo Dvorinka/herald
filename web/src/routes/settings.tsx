@@ -767,7 +767,7 @@ export default function Settings() {
         label={t("Settings sections")}
         idPrefix="settings-sections"
         value={tab}
-        onChange={(t) => setSearchParams(t === "project" ? {} : { tab: t })}
+        onChange={(next) => setSearchParams(next === "project" ? {} : { tab: next })}
         tabs={[
           { value: "project", label: t("Project") },
           { value: "members", label: t("Members") },

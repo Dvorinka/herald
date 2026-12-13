@@ -32,6 +32,8 @@ export interface VerifyCopy {
   text: string;
 }
 
+const itWord = (n2: number) => (n2 === 1 ? t("it") : t("them"));
+
 /** The headline and explanation for where verification stands, in plain words. */
 export function verifyCopy(d: Domain, records: Rec[]): VerifyCopy {
   const failed = records.filter((r) => r.required && r.state === "error");
@@ -44,7 +46,6 @@ export function verifyCopy(d: Domain, records: Rec[]): VerifyCopy {
   const left = outstanding(records);
   const n = records.filter((r) => r.required).length;
   const goal = d.sending ? t("herald starts sending from {name}", { name: d.name }) : t("Mail to {name} reaches herald", { name: d.name });
-  const itWord = (n2: number) => (n2 === 1 ? t("it") : t("them"));
   if (left.length === 0) {
     return {
       title: t("{name} is verified", { name: d.name }),

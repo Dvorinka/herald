@@ -27,9 +27,11 @@ export function formatPercent(fraction: number): string {
   return new Intl.NumberFormat(intlLocale(), { maximumFractionDigits: digits }).format(p);
 }
 
+const bytesUnit = (v: number, suffix: string) =>
+  `${new Intl.NumberFormat(intlLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(v)} ${suffix}`;
+
 export function formatBytes(n: number): string {
-  const unit = (v: number, suffix: string) =>
-    `${new Intl.NumberFormat(intlLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(v)} ${suffix}`;
+  const unit = bytesUnit;
   if (n < 1024) return `${nf().format(n)} B`;
   if (n < 1024 * 1024) return unit(n / 1024, "KB");
   return unit(n / 1024 / 1024, "MB");

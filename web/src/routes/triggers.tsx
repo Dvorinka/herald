@@ -236,12 +236,12 @@ export default function Triggers() {
   const [deleting, setDeleting] = useState<Trigger | null>(null);
 
   const rows = useMemo(() => triggersQ.data?.data ?? [], [triggersQ.data]);
-  const shown = rows.filter((t) => draft === "" || t.name.toLowerCase().includes(draft.toLowerCase()) || t.event_name.toLowerCase().includes(draft.toLowerCase()));
+  const shown = rows.filter((x) => draft === "" || x.name.toLowerCase().includes(draft.toLowerCase()) || x.event_name.toLowerCase().includes(draft.toLowerCase()));
   const templates = templatesQ.data?.data ?? [];
   const topics = topicsQ.data?.data ?? [];
   const [sel, setSel] = useListKeys(shown.length, (i) => {
-    const t = shown[i];
-    if (t) void navigate(`/p/${project}/triggers/${t.id}`);
+    const trig = shown[i];
+    if (trig) void navigate(`/p/${project}/triggers/${trig.id}`);
   }, search);
 
   const toggle = async (trig: Trigger) => {

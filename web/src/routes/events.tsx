@@ -76,7 +76,7 @@ const TYPES: { value: string; label: string }[] = [
 
 /** The `type` URL param, narrowed to a facet the screen offers. */
 export function eventTypeParam(v: string | null): string {
-  return TYPES.some((t) => t.value === v) ? (v ?? "") : "";
+  return TYPES.some((x) => x.value === v) ? (v ?? "") : "";
 }
 
 export default function EventLog() {
@@ -176,9 +176,9 @@ export default function EventLog() {
           />
         </form>
         <div className="facets basis-full" role="group" aria-label={t("Event type")}>
-          {TYPES.map((t) => (
-            <button key={t.label} type="button" className="chip" aria-pressed={type === t.value} onClick={() => setFilter("type", t.value)}>
-              {tText(t.label)}
+          {TYPES.map((x) => (
+            <button key={x.label} type="button" className="chip" aria-pressed={type === x.value} onClick={() => setFilter("type", x.value)}>
+              {tText(x.label)}
             </button>
           ))}
         </div>

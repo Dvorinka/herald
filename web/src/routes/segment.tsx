@@ -17,7 +17,7 @@ export default function SegmentContacts() {
   const members = useSegmentContacts(id);
   const topics = useTopics();
   const rows = useMemo(() => members.data?.pages.flatMap((p) => p.data) ?? [], [members.data]);
-  const topicNameOf = (tid: string) => topics.data?.data.find((t) => t.id === tid)?.name ?? tid;
+  const topicNameOf = (tid: string) => topics.data?.data.find((x) => x.id === tid)?.name ?? tid;
 
   if (segment.isError) return <ErrorState error={segment.error} retry={() => void segment.refetch()} />;
   if (members.isError) return <ErrorState error={members.error} retry={() => void members.refetch()} />;

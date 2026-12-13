@@ -118,7 +118,7 @@ export function parseSuppressionCsv(text: string, defaultReason = "Imported from
 
     if (address !== "" && domain !== "") return reject(t("Give exactly one of address or domain."));
     if (address === "" && domain === "") return reject(t("Give exactly one of address or domain."));
-    const type = TYPES.find((t) => t === typeRaw);
+    const type = TYPES.find((x) => x === typeRaw);
     if (typeRaw !== "" && type === undefined) return reject(t("type must be bounce, complaint or manual."));
 
     const base: SuppressionEntry = { type: type ?? "manual", reason, ...(notes ? { notes } : {}) };

@@ -35,7 +35,7 @@ const TYPE_META: Record<SuppressionType, { status: string; label: string; help: 
   manual: { status: "suppressed", label: "Manual", help: "An operator added this entry." },
 };
 const TYPES: SuppressionType[] = ["bounce", "complaint", "manual"];
-const isType = (v: string | null): v is SuppressionType => TYPES.some((t) => t === v);
+const isType = (v: string | null): v is SuppressionType => TYPES.some((x) => x === v);
 const targetOf = (s: Suppression) => s.address ?? s.domain ?? "";
 const errorText = (err: unknown) => (err instanceof ApiError ? `${err.message} (${err.code})` : t("The request failed."));
 

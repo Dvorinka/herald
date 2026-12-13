@@ -30,9 +30,9 @@ const end = (key: string, label: string, status: string, tincture: Tincture, met
 
 /** The journey of one email, from its status and events (ui.md section 3.4). */
 export function emailJourney(e: Email, events: Ev[]): JourneyStep[] {
-  const at = (t: Ev["type"]) => events.find((x) => x.type === t);
-  const time = (t: Ev["type"]) => {
-    const x = at(t);
+  const at = (evType: Ev["type"]) => events.find((x) => x.type === evType);
+  const time = (evType: Ev["type"]) => {
+    const x = at(evType);
     return x ? formatTime(x.created_at) : undefined;
   };
   const accepted = e.status === "scheduled" ? done("acc", t("Scheduled"), "scheduled", e.scheduled_at ? t("for {when}", { when: formatDateTime(e.scheduled_at) }) : undefined) : done("acc", t("Accepted"), "ok", time("email.queued"));
@@ -69,7 +69,7 @@ function Diagnosis({ e, events, project }: { e: Email; events: Ev[]; project: st
   const to = e.to[0] ?? t("the recipient");
   const hostRaw = to.split("@")[1];
   const host = hostRaw ?? t("The receiving server");
-  const last = (t: Ev["type"]) => events.filter((x) => x.type === t).at(-1);
+  const last = (evType: Ev["type"]) => events.filter((x) => x.type === evType).at(-1);
   // Removal stays on the Suppressions screen, where the complaint warning
   // lives; the notice only carries the reader to the matching row.
   const viewSuppression = (q: string) => (

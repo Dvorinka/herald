@@ -82,8 +82,8 @@ function ModeSwitch() {
   );
 }
 
-function isTyping(t: EventTarget | null) {
-  return t instanceof HTMLElement && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
+function isTyping(target: EventTarget | null) {
+  return target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 }
 
 const SHORTCUTS: { keys: string[]; action: string }[] = [
@@ -148,8 +148,8 @@ export function AppShell() {
   }, [navigate, project, mode]);
 
   useEffect(() => {
-    const t = window.setTimeout(() => void Promise.all([loadPalette(), loadSendTest()]), 1200);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(() => void Promise.all([loadPalette(), loadSendTest()]), 1200);
+    return () => window.clearTimeout(timer);
   }, []);
 
   // A new page starts at the top, and the tab title names the screen (2.4.2).

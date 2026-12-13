@@ -98,8 +98,8 @@ export function Swatch({ tincture }: { tincture: Tincture }) {
 export function TickStrip({ ticks, label }: { ticks: { key: string; tincture: Tincture | "none"; title: string }[]; label: string }) {
   return (
     <div className="ticks" role="img" aria-label={label}>
-      {ticks.map((t) => (
-        <i key={t.key} className={`t-${t.tincture}`} title={t.title} />
+      {ticks.map((tick) => (
+        <i key={tick.key} className={`t-${tick.tincture}`} title={tick.title} />
       ))}
     </div>
   );

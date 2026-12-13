@@ -54,32 +54,32 @@ export function Tabs<T extends string>({ value, tabs, onChange, label, idPrefix 
     const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
     if (!d) return;
     const next = (i + d + tabs.length) % tabs.length;
-    const t = tabs[next];
-    if (t) onChange(t.value);
+    const tab = tabs[next];
+    if (tab) onChange(tab.value);
     refs.current[next]?.focus();
   };
   return (
     <div className="tabs" role="tablist" aria-label={label}>
-      {tabs.map((t, i) => (
+      {tabs.map((tab, i) => (
         <button
-          key={t.value}
+          key={tab.value}
           ref={(el) => {
             refs.current[i] = el;
           }}
           className="tab"
           role="tab"
           type="button"
-          id={`${id}-${t.value}`}
-          aria-controls={`${id}-panel-${t.value}`}
-          aria-selected={t.value === value}
-          tabIndex={t.value === value ? 0 : -1}
+          id={`${id}-${tab.value}`}
+          aria-selected={tab.value === value}
+          tabIndex={tab.value === value ? 0 : -1}
+          onClick={() => onChange(tab.value)}
           onClick={() => onChange(t.value)}
           onKeyDown={(e) => onKey(e, i)}
-          data-testid={`tab-${t.value}`}
+          data-testid={`tab-${tab.value}`}
         >
-          {t.label}
-          {t.count !== undefined && <span className="n">{t.count}</span>}
-          {t.value === value && <motion.span layoutId={`tab-${id}`} className="tab-line" transition={springLayout} />}
+          {tab.label}
+          {tab.count !== undefined && <span className="n">{tab.count}</span>}
+          {tab.value === value && <motion.span layoutId={`tab-${id}`} className="tab-line" transition={springLayout} />}
         </button>
       ))}
     </div>

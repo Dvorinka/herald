@@ -138,8 +138,12 @@ function interpolate(template: string, params: Params | undefined): string {
 }
 
 function lookup(locale: Locale, key: string): string | undefined {
-  if (locale === "cs") return cs[key as MessageKey] ?? en[key as MessageKey];
-  return en[key as MessageKey];
+  // SAFETY: keys reaching lookup are catalogue keys (typed t/tn call sites)
+  // or runtime label values already used as catalogue keys; a miss is
+  // handled by the en/key fallbacks in t/tn.
+  const k = key as MessageKey;
+  if (locale === "cs") return cs[k] ?? en[k];
+  return en[k];
 }
 
 /** Translates a catalogue key in the current locale; `{name}` params interpolate. */

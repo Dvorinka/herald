@@ -10,7 +10,7 @@ afterEach(() => {
 
 describe("message catalogue", () => {
   it("has exactly the same keys in Czech as in English", () => {
-    expect(Object.keys(cs).sort()).toEqual(Object.keys(en).sort());
+    expect(Object.keys(cs).toSorted()).toEqual(Object.keys(en).toSorted());
   });
 
   it("gives every plural base one/few/other forms in both locales", () => {

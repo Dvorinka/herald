@@ -45,8 +45,8 @@ export function slots(deliveries: Delivery[], now: number) {
   for (let i = 95; i >= 0; i--) {
     const from = now - (i + 1) * SLOT;
     const inSlot = deliveries.filter((d) => {
-      const t = new Date(d.created_at).getTime();
-      return t > from && t <= from + SLOT;
+      const at = new Date(d.created_at).getTime();
+      return at > from && at <= from + SLOT;
     });
     const failing = inSlot.filter((d) => d.status !== "delivered").length;
     out.push({
@@ -131,7 +131,7 @@ function Strip({ ep, deliveries }: { ep: Endpoint; deliveries: Delivery[] }) {
   );
 }
 
-const gap = (t: number) => (t < 60_000 ? `+${Math.round(t / 1000)} s` : t < 3_600_000 ? `+${Math.round(t / 60_000)} m` : `+${Math.round(t / 3_600_000)} h`);
+const gap = (ms: number) => (ms < 60_000 ? `+${Math.round(ms / 1000)} s` : ms < 3_600_000 ? `+${Math.round(ms / 60_000)} m` : `+${Math.round(ms / 3_600_000)} h`);
 
 function Ladder({ d, now }: { d: Delivery; now: number }) {
   useLocale();

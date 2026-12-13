@@ -32,8 +32,8 @@ type Segment = Schemas["Segment"];
 function useDebounced<T>(value: T, ms: number): T {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {
-    const t = setTimeout(() => setDebounced(value), ms);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setDebounced(value), ms);
+    return () => clearTimeout(timer);
   }, [value, ms]);
   return debounced;
 }
@@ -338,7 +338,7 @@ export default function Segments() {
   const segmentsQ = useSegments();
   const topics = useMemo(() => topicsQ.data?.data ?? [], [topicsQ.data]);
   const segments = useMemo(() => segmentsQ.data?.data ?? [], [segmentsQ.data]);
-  const topicNameOf = (id: string) => topics.find((t) => t.id === id)?.name ?? id;
+  const topicNameOf = (id: string) => topics.find((x) => x.id === id)?.name ?? id;
 
   const [topicDialog, setTopicDialog] = useState<Topic | "new" | null>(null);
   const [deletingTopic, setDeletingTopic] = useState<Topic | null>(null);
@@ -346,12 +346,12 @@ export default function Segments() {
   const [deletingSegment, setDeletingSegment] = useState<Segment | null>(null);
 
   const shownSegments = segments.filter((s) => draft === "" || s.name.toLowerCase().includes(draft.toLowerCase()));
-  const shownTopics = topics.filter((t) => draft === "" || t.name.toLowerCase().includes(draft.toLowerCase()));
+  const shownTopics = topics.filter((x) => draft === "" || x.name.toLowerCase().includes(draft.toLowerCase()));
   const shown = tab === "topics" ? shownTopics : shownSegments;
   const [sel, setSel] = useListKeys(shown.length, (i) => {
     if (tab === "topics") {
-      const t = shownTopics[i];
-      if (t) setTopicDialog(t);
+      const topic = shownTopics[i];
+      if (topic) setTopicDialog(topic);
     } else {
       const s = shownSegments[i];
       if (s) void navigate(`/p/${project}/segments/${s.id}`);

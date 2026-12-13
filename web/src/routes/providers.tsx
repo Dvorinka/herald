@@ -729,7 +729,7 @@ function InboundSourceDialog({
               <Seg
                 label={t("Inbound source type")}
                 value={form.type}
-                onChange={(t) => set({ type: t })}
+                onChange={(next) => set({ type: next })}
                 options={[
                   { value: "push", label: "Push" },
                   { value: "smtp", label: "SMTP" },
@@ -1120,7 +1120,7 @@ export default function Providers() {
         label={t("Provider direction")}
         idPrefix="provider-direction"
         value={tab}
-        onChange={(t) => setSearchParams(t === "inbound" ? { tab: "inbound" } : {})}
+        onChange={(next) => setSearchParams(next === "inbound" ? { tab: "inbound" } : {})}
         tabs={[
           { value: "outbound", label: t("Outbound") },
           { value: "inbound", label: t("Inbound") },

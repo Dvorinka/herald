@@ -29,8 +29,8 @@ const step = (key: string, label: string, state: JourneyStep["state"], status: s
 
 /** Received, stored, parsed, routed: where this message got to (ui.md section 3.4). */
 export function inboundJourney(m: Msg, events: Ev[]): JourneyStep[] {
-  const time = (t: Ev["type"]) => {
-    const x = events.find((e) => e.type === t);
+  const time = (evType: Ev["type"]) => {
+    const x = events.find((e) => e.type === evType);
     return x ? formatTime(x.created_at) : undefined;
   };
   const received = m.status === "duplicate"
