@@ -1789,6 +1789,7 @@ function seedContacts(store: ProjectStore) {
 
 export const SMS_TWILIO_ID = "smss_7TwilioAcme1";
 export const SMS_ANDROID_ID = "smss_7AndroidPh1";
+export const SMS_VONAGE_ID = "smss_7VonageInv1";
 
 /** SMS fixtures mirroring the fixed gateway contract: one provider sender, one online device, mixed-status messages. */
 function seedSms(store: ProjectStore) {
@@ -1796,6 +1797,11 @@ function seedSms(store: ProjectStore) {
     {
       id: SMS_TWILIO_ID, kind: "twilio", name: "Twilio (US)", enabled: true,
       from_number: "+15551234567", credentials_set: true, config: {},
+      last_seen_at: null, created_at: iso(T0 - 9 * DAY), updated_at: iso(T0 - 9 * DAY),
+    },
+    {
+      id: SMS_VONAGE_ID, kind: "vonage", name: "Vonage (INVICO)", enabled: true,
+      from_number: "INVICO", credentials_set: true, config: {},
       last_seen_at: null, created_at: iso(T0 - 9 * DAY), updated_at: iso(T0 - 9 * DAY),
     },
     {
@@ -1820,6 +1826,7 @@ function seedSms(store: ProjectStore) {
     msg({ id: "sms_4FailedMock1", body: "Your appointment is tomorrow at 9:00", status: "failed", attempts: 3, provider_message_id: null, last_error: "Twilio 21211: the destination number is invalid", sent_at: null, created_at: iso(T0 - 26 * HOUR), updated_at: iso(T0 - 25 * HOUR) }),
     msg({ id: "sms_5SendingMock1", sender_id: SMS_ANDROID_ID, body: "Gate code changed to 5519", status: "sending", attempts: 1, provider_message_id: null, sent_at: null, created_at: iso(T0 - 90_000), updated_at: iso(T0 - 60_000) }),
     msg({ id: "sms_6CancelMock1", body: "This one was cancelled before sending", status: "canceled", attempts: 0, provider_message_id: null, sent_at: null, created_at: iso(T0 - DAY), updated_at: iso(T0 - DAY + 120_000) }),
+    msg({ id: "sms_7VonageSent1", sender_id: SMS_VONAGE_ID, body: "Your invoice INV-2026-0142 is ready", status: "sent", provider_message_id: "0B00000127FDBC63", created_at: iso(T0 - 30 * MIN), updated_at: iso(T0 - 30 * MIN), sent_at: iso(T0 - 30 * MIN + 4_000) }),
   );
   const inbound = (over: Partial<SmsInboundMessage>): SmsInboundMessage => ({
     id: newId("smsin_"), sender_id: SMS_TWILIO_ID, from_number: "+420 777 000 222", to_number: "+15551234567",

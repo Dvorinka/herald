@@ -1704,6 +1704,18 @@ test("create an android SMS sender, see its token once, and send an SMS through 
   await expect(snsRow).toContainText("AWS SNS");
   await expect(snsRow).toContainText("INVICO");
 
+  // A Vonage sender with an alphanumeric Sender ID can be created too.
+  await page.getByTestId("open-create-sms-sender").click();
+  await page.getByRole("button", { name: "Vonage" }).click();
+  await page.getByTestId("sms-vonage-api-key").fill("vnkey");
+  await page.getByTestId("sms-vonage-api-secret").fill("vnsecret");
+  await page.getByTestId("sms-sender-name").fill("INVICO Vonage");
+  await page.getByTestId("sms-vonage-from").fill("INVICO");
+  await page.getByTestId("create-sms-sender-submit").click();
+  const vonageRow = page.getByTestId("sms-sender-row").filter({ hasText: "INVICO Vonage" });
+  await expect(vonageRow).toContainText("Vonage");
+  await expect(vonageRow).toContainText("INVICO");
+
   await page.getByTestId("open-create-sms-sender").click();
   await page.getByRole("button", { name: "Android device" }).click();
   await page.getByTestId("sms-sender-name").fill(device);

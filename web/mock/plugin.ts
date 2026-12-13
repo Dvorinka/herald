@@ -190,7 +190,7 @@ function smsFromMockError(kind: string, raw: string): string | null {
   const e164 = /^\+[1-9][0-9]{6,14}$/.test(trimmed.replace(/[\s\-().]/g, "").replace(/^00/, "+"));
   if (e164) return null;
   if (kind === "android") return "from_number must be an E.164 number; an Android device sends from its SIM number and cannot use an alphanumeric Sender ID.";
-  if (kind === "twilio") {
+  if (kind === "twilio" || kind === "vonage") {
     return raw === trimmed && /^[A-Za-z0-9][A-Za-z0-9 ]{0,10}$/.test(raw) && /[A-Za-z]/.test(raw)
       ? null
       : "from_number must be an E.164 number or an alphanumeric Sender ID of 1–11 characters (letters, digits and spaces, at least one letter, e.g. INVICO).";
@@ -203,6 +203,13 @@ function smsFromMockError(kind: string, raw: string): string | null {
   return trimmed.length >= 1 && trimmed.length <= 32 && /^[A-Za-z0-9][A-Za-z0-9 ._-]*$/.test(trimmed)
     ? null
     : "from_number must be E.164 or a short sender-id string (up to 32 characters).";
+}
+
+/** A sender as the API returns it: callback_secret is a credential, never returned. */
+function smsSenderView(sender: SmsSender): SmsSender {
+  const config = { ...sender.config };
+  delete config.callback_secret;
+  return { ...sender, config, token: undefined };
 }
 
 function stringMap(v: unknown): Record<string, string> | undefined {
@@ -2424,14 +2431,14 @@ const routes: Route[] = [
   // --- SMS channel (fixed contract; spec operations land with the backend slice) ---
   ["GET", /^\/v1\/sms\/senders$/, (_m, req) => {
     const s = storeFor(req);
-    return [200, { data: s.smsSenders.map((x) => ({ ...x, token: undefined })) }];
+    return [200, { data: s.smsSenders.map(smsSenderView) }];
   }],
   ["POST", /^\/v1\/sms\/senders$/, async (_m, req) => {
     const s = storeFor(req);
     const v = await readJson(req);
     if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
     const kind = field(v, "kind");
-    if (kind !== "twilio" && kind !== "http" && kind !== "android" && kind !== "sns") throw new HttpError(400, "invalid_request", "kind must be twilio, http, sns or android.");
+    if (kind !== "twilio" && kind !== "http" && kind !== "android" && kind !== "sns" && kind !== "vonage") throw new HttpError(400, "invalid_request", "kind must be twilio, http, sns, vonage or android.");
     const name = field(v, "name");
     if (typeof name !== "string" || name.trim() === "") throw new HttpError(400, "invalid_request", "An SMS sender needs a name.");
     const fromRaw = field(v, "from_number");
@@ -2441,6 +2448,15 @@ const routes: Route[] = [
       if (fromErr) throw new HttpError(400, "invalid_request", fromErr);
     }
     if (kind === "twilio" && fromStr.trim() === "") throw new HttpError(400, "invalid_request", "A twilio sender needs from_number.");
+    if (kind === "vonage") {
+      const credsObj = field(v, "credentials");
+      const credStr = (k: string) => {
+        const raw = isObj(credsObj) ? field(credsObj, k) : undefined;
+        return typeof raw === "string" ? raw : "";
+      };
+      if (fromStr.trim() === "") throw new HttpError(400, "invalid_request", "A vonage sender needs from_number.");
+      if (credStr("api_key").trim() === "" || credStr("api_secret").trim() === "") throw new HttpError(400, "invalid_request", "A vonage sender needs credentials.api_key, credentials.api_secret and from_number.");
+    }
     if (kind === "sns") {
       const cfgObj = field(v, "config");
       const credsObj = field(v, "credentials");
@@ -2476,7 +2492,7 @@ const routes: Route[] = [
       s.smsDeviceTokens.set(sender.id, token);
     }
     s.smsSenders.push(sender);
-    return [201, token ? { ...sender, token } : sender];
+    return [201, token ? { ...smsSenderView(sender), token } : smsSenderView(sender)];
   }],
   ["POST", /^\/v1\/sms\/senders\/([\w-]+)\/rotate-token$/, ([, id = ""], req) => {
     const s = storeFor(req);
@@ -2495,7 +2511,7 @@ const routes: Route[] = [
   }],
   ["GET", /^\/v1\/sms\/senders\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
-    return [200, { ...find(s.smsSenders, id, "SMS sender"), token: undefined }];
+    return [200, smsSenderView(find(s.smsSenders, id, "SMS sender"))];
   }],
   ["PATCH", /^\/v1\/sms\/senders\/([\w-]+)$/, async ([, id = ""], req) => {
     const s = storeFor(req);
@@ -2517,7 +2533,7 @@ const routes: Route[] = [
     if (configField) sender.config = { ...sender.config, ...configField };
     if (isObj(field(v, "credentials"))) sender.credentials_set = true;
     sender.updated_at = iso(Date.now());
-    return [200, { ...sender, token: undefined }];
+    return [200, smsSenderView(sender)];
   }],
   ["DELETE", /^\/v1\/sms\/senders\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
@@ -2528,6 +2544,41 @@ const routes: Route[] = [
     s.smsSenders = s.smsSenders.filter((x) => x.id !== id);
     s.smsDeviceTokens.delete(id);
     return [204, "", "text/plain"];
+  }],
+  ["POST", /^\/v1\/sms-gateway\/vonage\/([\w-]+)\/status$/, async ([, id = ""], req, url) => {
+    const s = storeFor(req);
+    const sender = s.smsSenders.find((x) => x.id === id);
+    if (!sender || sender.kind !== "vonage" || !sender.enabled) throw new HttpError(404, "not_found", "There is no enabled vonage SMS sender with that id.");
+    const params = new URLSearchParams(url.search);
+    const bodyText = await readText(req);
+    for (const [k, v] of new URLSearchParams(bodyText)) params.set(k, v);
+    const secret = sender.config.callback_secret;
+    if (secret && params.get("secret") !== secret) throw new HttpError(401, "unauthorized", "The Vonage callback secret is missing or wrong.");
+    const messageId = (params.get("messageId") ?? "").trim();
+    const status = (params.get("status") ?? "").trim().toLowerCase();
+    const errCode = (params.get("err-code") ?? "").trim();
+    if (!messageId || !status) throw new HttpError(400, "invalid_request", "messageId and status are required.");
+    const m = s.smsMessages.find((x) => x.sender_id === id && x.provider_message_id === messageId);
+    if (!m) return [200, "", "text/plain"];
+    const terminal = ["delivered", "failed", "suppressed", "canceled"].includes(m.status);
+    const now = iso(Date.now());
+    if (!terminal && status === "delivered") {
+      m.status = "delivered";
+      m.delivered_at = now;
+      m.sent_at = m.sent_at ?? now;
+      m.updated_at = now;
+    } else if (!terminal && (status === "failed" || status === "rejected" || status === "expired")) {
+      m.status = "failed";
+      m.last_error = errCode ? `vonage ${errCode}` : "vonage: delivery failed";
+      m.updated_at = now;
+      if (errCode === "3" || errCode === "4" || errCode === "9") {
+        s.suppressions.unshift({ id: newId("sup_"), type: "sms", address: m.to, domain: null, reason: m.last_error, notes: `vonage err-code ${errCode}`, created_at: now });
+      }
+    } else if (!terminal && (status === "sent" || status === "accepted") && !m.sent_at) {
+      m.sent_at = now;
+      m.updated_at = now;
+    }
+    return [200, "", "text/plain"];
   }],
   ["GET", /^\/v1\/sms\/messages$/, (_m, req, url) => {
     const s = storeFor(req);

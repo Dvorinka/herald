@@ -87,6 +87,23 @@ describe("create bodies", () => {
       config: { region: "eu-west-1", sms_type: "transactional" },
     });
   });
+  it("builds a vonage sender with api credentials and an optional callback secret", () => {
+    expect(createSmsSenderBody({
+      kind: "vonage", name: "Vonage", fromNumber: "INVICO",
+      apiKey: " vnkey ", apiSecret: "vnsecret", callbackSecret: " cbsecret ",
+    })).toEqual({
+      kind: "vonage", name: "Vonage", from_number: "INVICO",
+      credentials: { api_key: "vnkey", api_secret: "vnsecret" },
+      config: { callback_secret: "cbsecret" },
+    });
+    expect(createSmsSenderBody({
+      kind: "vonage", name: "Vonage", fromNumber: "+420777123456",
+      apiKey: "vnkey", apiSecret: "vnsecret",
+    })).toEqual({
+      kind: "vonage", name: "Vonage", from_number: "+420777123456",
+      credentials: { api_key: "vnkey", api_secret: "vnsecret" },
+    });
+  });
   it("builds an android sender with a name alone", () => {
     expect(createSmsSenderBody({ kind: "android", name: "Pixel", fromNumber: "+1555" }))
       .toEqual({ kind: "android", name: "Pixel" });

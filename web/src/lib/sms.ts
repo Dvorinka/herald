@@ -12,7 +12,7 @@ import type { JsonValue } from "./contacts";
  * the generated client without changing any call site here.
  */
 
-export type SmsSenderKind = "twilio" | "http" | "android" | "sns";
+export type SmsSenderKind = "twilio" | "http" | "android" | "sns" | "vonage";
 export type SmsMessageStatus = "queued" | "sending" | "sent" | "delivered" | "failed" | "suppressed" | "canceled";
 
 /** Sender configuration: flat provider settings (endpoint, auth style, device facts). */
@@ -109,6 +109,8 @@ export interface CreateSmsSenderForm {
   sessionToken?: string;
   smsType?: string;
   maxPrice?: string;
+  apiSecret?: string;
+  callbackSecret?: string;
 }
 
 export interface CreateSmsMessageForm {
@@ -171,6 +173,14 @@ export function createSmsSenderBody(form: CreateSmsSenderForm): CreateSmsSenderB
     if (form.accountSid?.trim()) credentials.account_sid = form.accountSid.trim();
     if (form.authToken?.trim()) credentials.auth_token = form.authToken.trim();
     if (Object.keys(credentials).length > 0) body.credentials = credentials;
+    return body;
+  }
+  if (form.kind === "vonage") {
+    const credentials: Record<string, string> = {};
+    if (form.apiKey?.trim()) credentials.api_key = form.apiKey.trim();
+    if (form.apiSecret?.trim()) credentials.api_secret = form.apiSecret.trim();
+    if (Object.keys(credentials).length > 0) body.credentials = credentials;
+    if (form.callbackSecret?.trim()) body.config = { callback_secret: form.callbackSecret.trim() };
     return body;
   }
   if (form.kind === "sns") {
