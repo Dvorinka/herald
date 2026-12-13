@@ -9,8 +9,10 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { LocaleSwitcher } from "@/components/locale-switcher";
 import { authGate } from "@/lib/auth";
 import { setDisplayTimeZone } from "@/lib/format";
+import { t, tText, useLocale } from "@/lib/i18n";
 import { modeSuffix, useMode, type Mode } from "@/lib/mode";
 import { ProjectContext } from "@/lib/project";
 import { hydratePreferences, useDensity, useTheme } from "@/lib/theme";
@@ -27,12 +29,13 @@ const Palette = lazy(() => loadPalette().then((m) => ({ default: m.Palette })));
 const SendTestDialog = lazy(() => loadSendTest().then((m) => ({ default: m.SendTestDialog })));
 
 function Crumbs() {
+  useLocale();
   const { pathname } = useLocation();
   const [, , project = "", section = "", id] = pathname.split("/");
   const nav = ALL_NAV.find((n) => n.path === section);
-  const label = nav?.label ?? "";
+  const label = nav ? tText(nav.label) : "";
   return (
-    <nav className="crumbs min-w-0" aria-label="Breadcrumb">
+    <nav className="crumbs min-w-0" aria-label={t("Breadcrumb")}>
       {id ? (
         <>
           <Link to={`/p/${project}/${section}`} className="hide-sm">{label}</Link>
@@ -48,6 +51,7 @@ function Crumbs() {
 
 /** Live/Test switch (ui.md section 1.3): traffic selection lives in the URL. */
 function ModeSwitch() {
+  useLocale();
   const mode = useMode();
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -67,12 +71,12 @@ function ModeSwitch() {
   };
   return (
     <Seg
-      label="Traffic mode"
+      label={t("Traffic mode")}
       value={mode}
       onChange={setMode}
       options={[
-        { value: "live", label: "Live" },
-        { value: "test", label: "Test" },
+        { value: "live", label: t("Live") },
+        { value: "test", label: t("Test") },
       ]}
     />
   );
@@ -95,6 +99,7 @@ const SHORTCUTS: { keys: string[]; action: string }[] = [
 ];
 
 export function AppShell() {
+  const { locale } = useLocale();
   const me = useMe();
   const { project = "" } = useParams();
   const [palette, setPalette] = useState(false);
@@ -152,26 +157,26 @@ export function AppShell() {
     document.querySelector("main")?.scrollTo({ top: 0 });
     const parts = location.pathname.split("/");
     const section = parts[3] ?? "";
-    const navLabel = ALL_NAV.find((n) => n.path === section)?.label ?? "";
+    const navLabel = ALL_NAV.find((n) => n.path === section)?.label ? tText(ALL_NAV.find((n) => n.path === section)?.label ?? "") : "";
     const detailTitle = (s: string): string | undefined => {
       switch (s) {
-        case "emails": return "Email";
-        case "inbound": return "Inbound message";
-        case "broadcasts": return "Broadcast";
-        case "triggers": return "Trigger";
-        case "webhooks": return "Webhook";
-        case "domains": return "Domain";
-        case "providers": return "Provider";
-        case "templates": return "Template";
-        case "organizations": return "Organization";
-        case "segments": return "Segment";
-        case "projects": return "Project";
+        case "emails": return t("Email");
+        case "inbound": return t("Inbound message");
+        case "broadcasts": return t("Broadcast");
+        case "triggers": return t("Trigger");
+        case "webhooks": return t("Webhook");
+        case "domains": return t("Domain");
+        case "providers": return t("Provider");
+        case "templates": return t("Template");
+        case "organizations": return t("Organization");
+        case "segments": return t("Segment");
+        case "projects": return t("Project");
         default: return undefined;
       }
     };
-    const named = parts[4] ? (section === "broadcasts" && parts[4] === "new" ? "New broadcast" : (detailTitle(section) ?? navLabel)) : navLabel;
+    const named = parts[4] ? (section === "broadcasts" && parts[4] === "new" ? t("New broadcast") : (detailTitle(section) ?? navLabel)) : navLabel;
     document.title = named ? `${named} · herald` : "herald";
-  }, [location.pathname]);
+  }, [location.pathname, locale]);
 
   // Once mounted, a dialog stays mounted so it can animate closed.
   const [mounted, setMounted] = useState({ palette: false, sendTest: false });
@@ -196,21 +201,22 @@ export function AppShell() {
           <Sidebar />
           <div className="main-col">
             <header className="topbar">
-              <Button variant="ghost" size="icon" className="menu-btn hidden max-[760px]:inline-flex" aria-label="Open navigation" onClick={() => setMenu(true)}>
+              <Button variant="ghost" size="icon" className="menu-btn hidden max-[760px]:inline-flex" aria-label={t("Open navigation")} onClick={() => setMenu(true)}>
                 <Menu />
               </Button>
               <Crumbs />
               <div className="topbar-actions">
                 <ModeSwitch />
-                <Button variant="ghost" size="icon" aria-label="Search or jump to" onClick={() => setPalette(true)}>
+                <Button variant="ghost" size="icon" aria-label={t("Search or jump to")} onClick={() => setPalette(true)}>
                   <Search />
                 </Button>
-                <Button variant="ghost" size="icon" aria-label={density === "compact" ? "Switch to comfortable density" : "Switch to compact density"} onClick={toggleDensity} data-testid="density-toggle">
+                <Button variant="ghost" size="icon" aria-label={density === "compact" ? t("Switch to comfortable density") : t("Switch to compact density")} onClick={toggleDensity} data-testid="density-toggle">
                   <Rows3 />
                 </Button>
-                <Button variant="ghost" size="icon" aria-label={resolved === "dark" ? "Switch to light theme" : "Switch to dark theme"} onClick={toggle} data-testid="theme-toggle">
+                <Button variant="ghost" size="icon" aria-label={resolved === "dark" ? t("Switch to light theme") : t("Switch to dark theme")} onClick={toggle} data-testid="theme-toggle">
                   {resolved === "dark" ? <Sun /> : <Moon />}
                 </Button>
+                <LocaleSwitcher />
               </div>
             </header>
             {mode === "test" && <div className="test-band" data-testid="test-band" />}
@@ -225,7 +231,7 @@ export function AppShell() {
         </div>
         <Sheet open={menu} onOpenChange={setMenu}>
           <SheetContent side="left" className="w-[280px] p-0">
-            <SheetTitle className="sr-only">Navigation</SheetTitle>
+            <SheetTitle className="sr-only">{t("Navigation")}</SheetTitle>
             <div className="sheet-nav h-full">
               {menu && <Sidebar onNavigate={() => setMenu(false)} />}
             </div>
@@ -235,21 +241,21 @@ export function AppShell() {
           <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md">
             <div data-testid="shortcuts-sheet">
               <DialogHeader>
-                <DialogTitle className="text-lg font-semibold">Keyboard shortcuts</DialogTitle>
-                <DialogDescription>Single-letter shortcuts are off while typing in a field.</DialogDescription>
+                <DialogTitle className="text-lg font-semibold">{t("Keyboard shortcuts")}</DialogTitle>
+                <DialogDescription>{t("Single-letter shortcuts are off while typing in a field.")}</DialogDescription>
               </DialogHeader>
               <dl className="mt-4 grid gap-2.5 text-sm">
                 {SHORTCUTS.map((s) => (
                   <div key={s.action} className="flex items-baseline justify-between gap-4">
-                    <dt className="min-w-0">{s.action}</dt>
+                    <dt className="min-w-0">{tText(s.action)}</dt>
                     <dd className="flex shrink-0 gap-1">
                       {s.keys.map((k) => <Kbd key={k}>{k}</Kbd>)}
                     </dd>
                   </div>
                 ))}
                 <div className="flex items-baseline justify-between gap-4">
-                  <dt className="min-w-0">Go to a screen: {ALL_NAV.map((n) => `${n.hotkey.toUpperCase()} ${n.label}`).join(" · ")}</dt>
-                  <dd className="flex shrink-0 gap-1"><Kbd>G</Kbd><Kbd>then a letter</Kbd></dd>
+                  <dt className="min-w-0">{t("Go to a screen: {list}", { list: ALL_NAV.map((n) => `${n.hotkey.toUpperCase()} ${tText(n.label)}`).join(" · ") })}</dt>
+                  <dd className="flex shrink-0 gap-1"><Kbd>G</Kbd><Kbd>{t("then a letter")}</Kbd></dd>
                 </div>
               </dl>
               <DialogFooter showCloseButton className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0" />

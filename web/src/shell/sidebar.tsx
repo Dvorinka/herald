@@ -10,6 +10,8 @@ import { SecurityDialog } from "@/components/security-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { formatNumber } from "@/lib/format";
+import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { modeSuffix, useMode } from "@/lib/mode";
 import { springLayout } from "@/lib/motion";
 import { setupSteps } from "@/lib/setup-checklist";
@@ -19,6 +21,7 @@ import { NAV } from "./nav";
 import { useShell } from "./shell-context";
 
 function ProjectSwitcher() {
+  useLocale();
   const slug = useProject();
   const me = useMe();
   const orgDetails = useOrganizationDetails();
@@ -41,7 +44,7 @@ function ProjectSwitcher() {
   );
   const current = projects.find((p) => p.slug === slug);
   const name = current?.name ?? slug;
-  const sub = current ? `${current.domains} ${current.domains === 1 ? "domain" : "domains"}` : "";
+  const sub = current ? tn(current.domains, "{count} domain") : "";
   const head = (
     <>
       <Blazon name={name} />
@@ -61,7 +64,7 @@ function ProjectSwitcher() {
       <DropdownMenuContent align="start" className="min-w-60">
         {orgGroups.length === 0 ? (
           <DropdownMenuGroup>
-            <DropdownMenuLabel>Projects</DropdownMenuLabel>
+            <DropdownMenuLabel>{t("Projects")}</DropdownMenuLabel>
             {projects.map(item)}
           </DropdownMenuGroup>
         ) : (
@@ -79,7 +82,7 @@ function ProjectSwitcher() {
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuGroup>
-                  <DropdownMenuLabel>No organization</DropdownMenuLabel>
+                  <DropdownMenuLabel>{t("No organization")}</DropdownMenuLabel>
                   {ungrouped.map(item)}
                 </DropdownMenuGroup>
               </>
@@ -92,16 +95,17 @@ function ProjectSwitcher() {
 }
 
 function Counts({ k }: { k: string }) {
+  useLocale();
   const failedInbound = useInboundList({ status: "failed" });
   const hooks = useWebhookEndpoints();
   const domains = useDomains();
   if (k === "inbound") {
     const n = failedInbound.data?.pages[0]?.data.length ?? 0;
-    return n > 0 ? <span className="count"><Mark status="failed" label={`${n} failed`} />{n}</span> : null;
+    return n > 0 ? <span className="count"><Mark status="failed" label={tn(n, "{count} failed message")} />{n}</span> : null;
   }
   if (k === "webhooks") {
     const n = hooks.data?.data.filter((e) => e.status === "failing").length ?? 0;
-    return n > 0 ? <span className="count"><Mark status="failing" label={`${n} failing`} />{n}</span> : null;
+    return n > 0 ? <span className="count"><Mark status="failing" label={tn(n, "{count} failing")} />{n}</span> : null;
   }
   if (k === "domains") {
     // ui.md 1.1: domains not verified (pending or failing), as the Overview
@@ -109,7 +113,7 @@ function Counts({ k }: { k: string }) {
     const n = domains.data?.data.filter((d) => d.status !== "verified").length ?? 0;
     return n > 0 ? (
       <span className="count" data-testid="domains-counter">
-        <Mark status="pending" label={`${n} not verified`} />
+        <Mark status="pending" label={tn(n, "{count} not verified")} />
         {n}
       </span>
     ) : null;
@@ -122,6 +126,7 @@ function Counts({ k }: { k: string }) {
 // checklist (#90). One component, so the four list queries mount once in the
 // shell (react-query dedupes them against the Overview's own hooks).
 function SetupCounter() {
+  useLocale();
   const project = useProject();
   const domains = useDomains();
   const apiKeys = useApiKeys();
@@ -137,17 +142,18 @@ function SetupCounter() {
   if (left === 0) return null;
   return (
     <span className="count" data-testid="setup-counter">
-      <Mark status="pending" label={`${left} setup ${left === 1 ? "step" : "steps"} left`} />
+      <Mark status="pending" label={tn(left, "{count} setup step left")} />
       {left}
     </span>
   );
 }
 
 function Health() {
+  useLocale();
   const h = useHealth();
-  if (!h.data) return <div className="health"><span className="subtle">Checking workers</span></div>;
+  if (!h.data) return <div className="health"><span className="subtle">{t("Checking workers")}</span></div>;
   const { status, version, workers, queue_depth, oldest_job_seconds } = h.data;
-  const word = status === "healthy" ? "Workers healthy" : status === "degraded" ? "Workers degraded" : "Workers down";
+  const word = status === "healthy" ? t("Workers healthy") : status === "degraded" ? t("Workers degraded") : t("Workers down");
   return (
     <Tooltip>
       <TooltipTrigger render={<button type="button" className="health" data-testid="health" />}>
@@ -156,13 +162,14 @@ function Health() {
         <span className="v"><Glyph className="mr-1 size-4" />v{version.split("-")[0]}</span>
       </TooltipTrigger>
       <TooltipContent side="right">
-        {workers.running} of {workers.total} workers running. {queue_depth} jobs queued, oldest {oldest_job_seconds} s. herald v{version}.
+        {t("{running} of {total} workers running. {queued} jobs queued, oldest {oldest} s. herald v{version}.", { running: formatNumber(workers.running), total: formatNumber(workers.total), queued: formatNumber(queue_depth), oldest: formatNumber(oldest_job_seconds), version })}
       </TooltipContent>
     </Tooltip>
   );
 }
 
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
+  useLocale();
   const project = useProject();
   const me = useMe();
   const logout = useLogout();
@@ -174,24 +181,24 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const mode = useMode();
   return (
     <LayoutGroup id={onNavigate ? "sheet" : "rail"}>
-    <nav className="sidebar h-full" aria-label="Main">
+    <nav className="sidebar h-full" aria-label={t("Main")}>
       <ProjectSwitcher />
       <button type="button" className="jump" onClick={openPalette} data-testid="jump">
         <Search size={16} />
-        <span className="lbl">Search or jump to</span>
+        <span className="lbl">{t("Search or jump to")}</span>
         <Kbd>Ctrl K</Kbd>
       </button>
       <div className="nav">
         {NAV.map((g, gi) => (
           <div className="nav-group" key={g.label ?? gi}>
-            {g.label && <div className="nav-label">{g.label}</div>}
+            {g.label && <div className="nav-label">{tText(g.label)}</div>}
             {g.items.filter((it) => it.key !== "sandbox" || mode === "test").map((it) => (
               <NavLink key={it.key} to={`/p/${project}/${it.path}${modeSuffix(mode)}`} className="nav-item" onClick={onNavigate} data-testid={`nav-${it.key}`}>
                 {({ isActive }) => (
                   <>
                     {isActive && <motion.span layoutId="nav-pennant" className="pennant" transition={springLayout} />}
                     <it.icon size={17} strokeWidth={1.5} />
-                    <span>{it.label}</span>
+                    <span>{tText(it.label)}</span>
                     {it.key === "overview" ? <SetupCounter /> : <Counts k={it.key} />}
                   </>
                 )}
@@ -210,8 +217,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             <Button
               variant="ghost"
               size="icon"
-              aria-label="Security settings"
-              title="Security settings"
+              aria-label={t("Security settings")}
+              title={t("Security settings")}
               data-testid="security-open"
               onClick={() => setSecurityOpen(true)}
             >
@@ -220,8 +227,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             <Button
               variant="ghost"
               size="icon"
-              aria-label="Sign out"
-              title="Sign out"
+              aria-label={t("Sign out")}
+              title={t("Sign out")}
               data-testid="sign-out"
               disabled={logout.isPending}
               onClick={() => logout.mutate(undefined, { onSuccess: () => void navigate("/login", { replace: true }) })}
