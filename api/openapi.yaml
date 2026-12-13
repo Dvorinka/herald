@@ -627,6 +627,120 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
 
 
+  /v1/organizations:
+    post:
+      tags: [session]
+      operationId: createOrganization
+      summary: Create an organization (you become its owner)
+      x-herald-since: v1.0
+      security: [{session: []}]
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateOrganizationRequest" } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Organization" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [session]
+      operationId: listOrganizations
+      summary: List organizations the signed-in user belongs to
+      x-herald-since: v1.0
+      security: [{session: []}]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/OrganizationList" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/organizations/{orgId}:
+    parameters: [{ name: orgId, in: path, required: true, schema: { type: string } }]
+    get:
+      tags: [session]
+      operationId: getOrganization
+      summary: Get an organization with its members and grouped projects
+      description: Foreign and unknown ids are both `404 organization_not_found`.
+      x-herald-since: v1.0
+      security: [{session: []}]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/OrganizationDetail" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/organizations/{orgId}/members:
+    parameters: [{ name: orgId, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [session]
+      operationId: addOrganizationMember
+      summary: Add (or re-role) a member by email; owner/admin only
+      x-herald-since: v1.0
+      security: [{session: []}]
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/AddOrganizationMemberRequest" } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/OrganizationMember" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/organizations/{orgId}/members/{userId}:
+    parameters:
+      - { name: orgId, in: path, required: true, schema: { type: string } }
+      - { name: userId, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [session]
+      operationId: removeOrganizationMember
+      summary: Remove a member; owner/admin only, last owner protected (`409 last_owner`)
+      x-herald-since: v1.0
+      security: [{session: []}]
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/organizations/{orgId}/projects:
+    parameters: [{ name: orgId, in: path, required: true, schema: { type: string } }]
+    post:
+      tags: [session]
+      operationId: assignOrganizationProject
+      summary: Group one of your projects into the organization; owner/admin only
+      x-herald-since: v1.0
+      security: [{session: []}]
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/AssignOrganizationProjectRequest" } } }
+      responses:
+        "204": { description: Grouped }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/organizations/{orgId}/projects/{projectId}:
+    parameters:
+      - { name: orgId, in: path, required: true, schema: { type: string } }
+      - { name: projectId, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [session]
+      operationId: unassignOrganizationProject
+      summary: Ungroup a project from the organization; owner/admin only
+      x-herald-since: v1.0
+      security: [{session: []}]
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      responses:
+        "204": { description: Ungrouped }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+
   /v1/members:
     get:
       tags: [session]
@@ -5704,6 +5818,60 @@ components:
         brand_name: { type: [string, "null"], maxLength: 120, description: Sender display name shown on the project's hosted pages in place of the generic sender wording, or null for the default wording }
         created_at: { type: string, format: date-time, description: When the project was created. }
         joined_at: { type: string, format: date-time, description: When this membership was granted, the stored project_memberships.created_at. }
+
+    Organization:
+      type: object
+      required: [id, name, role, created_at]
+      properties:
+        id: { type: string, example: org_01 }
+        name: { type: string }
+        role: { type: string, enum: [owner, admin, member] }
+        created_at: { type: string, format: date-time }
+    OrganizationList:
+      type: object
+      required: [organizations]
+      properties:
+        organizations: { type: array, items: { $ref: "#/components/schemas/Organization" } }
+    OrganizationMember:
+      type: object
+      required: [user_id, email, role]
+      properties:
+        user_id: { type: string }
+        name: { type: string }
+        email: { type: string, format: email }
+        role: { type: string, enum: [owner, admin, member] }
+        joined_at: { type: string, format: date-time }
+    OrganizationDetail:
+      allOf:
+        - $ref: "#/components/schemas/Organization"
+        - type: object
+          required: [projects, members]
+          properties:
+            projects:
+              type: array
+              items:
+                type: object
+                required: [id, slug, name, created_at]
+                properties:
+                  id: { type: string }
+                  slug: { type: string }
+                  name: { type: string }
+                  created_at: { type: string, format: date-time }
+            members: { type: array, items: { $ref: "#/components/schemas/OrganizationMember" } }
+    CreateOrganizationRequest:
+      type: object
+      required: [name]
+      properties: { name: { type: string, minLength: 1, maxLength: 120 } }
+    AddOrganizationMemberRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+        role: { type: string, enum: [owner, admin, member], default: member }
+    AssignOrganizationProjectRequest:
+      type: object
+      required: [project_id]
+      properties: { project_id: { type: string } }
 
     Member:
       type: object
