@@ -1,0 +1,218 @@
+# Load testing (ROADMAP §7.4)
+
+> **Status:** executable harness (`scripts/loadtest`), measured locally
+> 2026-12-13. Three §7.4 targets pass on this machine, two miss. The
+> misses are findings, recorded below with their likely bottlenecks;
+> the ROADMAP §7.4 item therefore stays unticked. This document is the
+> evidence, not a certification (see [Limitations](#limitations)).
+
+## Run it
+
+Needs a Postgres whose role may `CREATE DATABASE` (the dev Compose
+database qualifies). The harness creates its own scratch database
+(`herald_load_<random>`), migrates it, and drops it afterwards
+(`-keep-db` keeps it). `HERALD_DATABASE_URL` is read from the
+environment and never printed. This mirrors
+[docs/broadcast-load-proof.md](broadcast-load-proof.md) exactly; the
+harness is deliberately **not** part of `just check` / CI.
+
+```bash
+just db                                            # Postgres in Docker, once
+just load-test                                     # the measured run below (minutes)
+# equivalent, longhand:
+set -a; . ./.env; set +a
+go run ./scripts/loadtest -send-requests 3000 -send-concurrency 16 \
+  -inbound-requests 200 -inbound-concurrency 8 \
+  -webhook-events 200 -list-seed 1000000 -list-reps 20 -outbox-workers 4
+```
+
+Smaller smokes (seconds):
+
+```bash
+go run ./scripts/loadtest -only send,inbound,webhook -send-requests 200 -inbound-requests 50 -webhook-events 50 -list-seed 1000
+go run ./scripts/loadtest -only outbound -send-requests 3000 -outbox-workers 8 -list-seed 1000
+```
+
+Flags: `-send-requests`/`-send-concurrency` (1500/16),
+`-inbound-requests`/`-inbound-concurrency`/`-inbound-size` (200/8/1 MiB),
+`-outbox-workers` (4), `-webhook-events`/`-webhook-workers`/
+`-webhook-concurrency` (200/1/16), `-list-seed` (200000),
+`-list-reps` (20), `-timeout` (30m), `-only` (phase subset),
+`-strict` (exit non-zero when a target misses; default reports only),
+`-keep-db`.
+
+## What it measures
+
+One in-process HTTP server (`api.New` over `httptest` — real loopback
+HTTP) and the production background workers, against a scratch
+database seeded with one project and one verified sending domain with
+a real DKIM key (so sends pay production signing cost). Phases:
+
+1. **send-accept** — `POST /v1/emails` at the configured concurrency
+   with the outbox workers stopped, so provider time is excluded by
+   construction. A 25-post unmeasured warmup runs first (pools and
+   planner caches are not the steady-state accept path). Client-observed
+   latency per request.
+2. **inbound** — `POST /v1/inbound` (`message/rfc822`) with 1 MiB
+   messages (unique Message-ID and body per request; no dedup
+   shortcut), timed to the 202. Raw MIME is persisted before the 202
+   by the production accept path.
+3. **outbound** — production outbox workers drain the queued rows to
+   an in-process counting SMTP sink on `127.0.0.1` (broadcast-load's
+   sink pattern, with per-message accept timestamps). Sustained rate
+   is sink acceptances per second, first-to-last and over a steady
+   window (first 10% discarded).
+4. **webhook** — one endpoint subscribed to `email.sent` (loopback
+   sink, private-allowlist guard); events are recorded through
+   `store.RecordEvent` (the production fan-out transaction) while the
+   production dispatcher (`-webhook-workers` goroutines; production
+   runs one) delivers them. Lag per delivery is first-attempt time
+   (`attempts[0].at` minus its duration) minus the delivery's
+   `created_at`.
+5. **dashboard-list** — `-list-seed` emails plus one recipient each,
+   bulk-inserted with `generate_series` (statuses spread over the
+   last year), `ANALYZE`, then the real `GET /v1/emails` handler
+   (list + `status_counts`) timed on the first page, a deep cursor
+   page, a status filter, and a `q` search — 3 warmups, then
+   `-list-reps` samples. `EXPLAIN ANALYZE` for the underlying
+   list/count queries is printed as query-plan evidence.
+
+Every phase prints one stable `RESULT phase=… p50=… p95=… p99=…
+verdict=PASS|MISS` line and a final `SUMMARY`.
+
+## Measured results (2026-12-13, this machine)
+
+Machine: host `tdub`, Linux amd64, **16 cores** (`nproc=16`,
+`GOMAXPROCS=16`), **13.5 GiB RAM total**, Go 1.27.5, Docker Postgres
+16.15 on loopback, loopback SMTP/HTTP sinks, DKIM signing on every
+send. No CPU/memory limits were applied to the harness or Postgres.
+This host is substantially bigger than the §7.4 reference machine
+(2 vCPU / 4 GB) and is shared with other containers, so treat the
+passes as necessary-but-not-sufficient evidence for 2 vCPU / 4 GB,
+and the misses as real findings (more hardware was available here,
+not less). Commands: the longhand run above for the main table;
+`-only outbound` probes for the worker-count rows.
+
+| §7.4 path | Target | Measured (this machine) | Verdict |
+|---|---|---|---|
+| `POST /v1/emails` accept | p99 < 50 ms | n=3000, concurrency 16: p50 8.0 ms, **p99 28.1 ms**, max 49.7 ms, 0 errors (1773/s accepted with workers stopped) | **PASS** |
+| Sustained outbound | 100 msg/s | 1 worker: 46/s · 4 workers: 77/s steady (`-only outbound`, 3000 queued) · 8 workers: 227/s steady on this 16-core host. Full-sequence run with 4 workers after the inbound phase: 52/s | **MISS** at production-like worker counts; clears only with 8 claim loops here |
+| `POST /v1/inbound` 1 MB | p99 < 200 ms to 202 | n=200, 1 MiB each, concurrency 8: p50 32.4 ms, **p99 49.2 ms**, 0 errors | **PASS** |
+| Webhook fan-out lag | p95 < 5 s event → first attempt | n=200 burst, 1 dispatcher: p50 3.35 s, **p95 4.45 s**, max 4.61 s | **PASS, thin margin** |
+| Dashboard list views | < 300 ms on 10M emails | At **1M** seed: first page p95 128 ms, deep cursor 132 ms, status filter 137 ms — but `q` search p95 8.7 s. Query plans + extrapolation below | **MISS** (search outright; counts-dominated pages projected to miss at 10M) |
+
+Raw lines from the main run:
+
+```
+RESULT phase=send-accept target="p99<50ms" n=3000 errors=0 p50=8.0ms p95=14.6ms p99=28.1ms max=49.7ms verdict=PASS
+RESULT phase=inbound target="1MB p99<200ms to 202" n=200 errors=0 p50=32.4ms p95=40.4ms p99=49.2ms max=50.0ms verdict=PASS
+RESULT phase=outbound target=">=100/s" queued=3025 sink=3025 workers=4 sustained=55.5/s steady=52.3/s drain=54.723s verdict=MISS
+RESULT phase=webhook target="event->first-attempt p95<5s" n=200 errors=0 p50=3347.9ms p95=4454.3ms p99=4585.9ms max=4610.1ms verdict=PASS
+RESULT phase=list-first-page target="p95<300ms at seed=1000000" n=20 errors=0 p50=127.1ms p95=128.4ms … verdict=PASS
+RESULT phase=list-deep-cursor target="p95<300ms at seed=1000000" n=20 errors=0 p50=130.3ms p95=132.0ms … verdict=PASS
+RESULT phase=list-status-sent target="p95<300ms at seed=1000000" n=20 errors=0 p50=133.5ms p95=137.3ms … verdict=PASS
+RESULT phase=list-search-q target="p95<300ms at seed=1000000" n=20 errors=0 p50=6465.0ms p95=8662.1ms … verdict=MISS
+PLAN name=first-page seq_scan_on_emails=false … Index Scan Backward using emails_pkey … Execution Time: 0.052 ms
+PLAN name=deep-cursor seq_scan_on_emails=false … Index Scan Backward using emails_pkey … Execution Time: 0.062 ms
+PLAN name=status-counts seq_scan_on_emails=true … Parallel Seq Scan on emails … Execution Time: 145.919 ms
+PLAN name=search-q seq_scan_on_emails=false … Parallel Index Scan Backward using emails_pkey … Execution Time: 438.275 ms
+DETAIL phase=list seeded=1000000 in 2m5.816s
+DETAIL phase=list emails_total_size=654 MB emails_indexes_size=375 MB
+```
+
+## Bottlenecks behind the misses
+
+No optimizations were attempted for this pass beyond measurement;
+these are the profiles to take into a follow-up, in the order the
+bounds break:
+
+- **Outbound throughput is commit-bound, not provider-bound (here).**
+  Each send is a chain of fsync'd transactions — claim, suppression
+  recheck, DKIM signing, a fresh SMTP connection to the sink,
+  mark-sent, event fan-out — so one claim loop sustains ~46/s on this
+  host and parallelism comes only from more claim loops (workers or
+  replicas; `ClaimEmail` is `SKIP LOCKED`, so both are safe by
+  design). The broadcast proof measured the same wall (~30/s single
+  loop, 77/s average over a 50k drain at 4 workers). Eight loops
+  cleared 100/s here (227/s steady), but that is eight loops on 16
+  cores; on the 2 vCPU reference host the loop count that clears
+  100/s is unproven, and a real provider adds TLS setup and its own
+  rate limit on top. A production-shaped fix would attack per-send
+  transaction count or connection reuse, not loop count.
+- **Every dashboard list call pays a full status count.** `GET
+  /v1/emails` runs `CountEmailsByStatus` beside the page fetch. At
+  1M rows its plan is a parallel seq scan + hash aggregate at
+  ~146 ms (the page queries themselves are 0.05 ms PK index walks —
+  first page and deep cursor are genuinely O(page), which is why
+  those subpaths read ~130 ms end-to-end: almost all of it is the
+  count). The count is linear in table size, so at 10M it projects
+  to ~1.5 s and every list view misses 300 ms on the count alone.
+  The capped `LEAST(COUNT(*), 10001)` does not short-circuit the
+  scan. Candidate follow-ups (not done here): an index that makes
+  the count index-only, or counting from a cheaper source.
+- **`q` search is a per-row filter over the whole project.** The
+  search predicate ORs sender/subject/provider-message ILIKE with
+  `EXISTS` probes into recipients and tag values per candidate row;
+  at 1M rows that is seconds (p50 6.5 s) even though the simplified
+  sender/subject-only plan is a 438 ms parallel index scan. This
+  needs a different access path (e.g. trigram indexes on the scanned
+  columns, or searching an index-backed subset first); it will not
+  speed up with table size.
+- **Webhook lag tail is dispatcher queueing.** One dispatcher
+  goroutine delivers sequentially (~22 ms per loopback delivery
+  including claim/finish transactions), so a 200-event burst puts
+  the tail at ~4.5 s — inside the bound here, with no headroom for a
+  slow endpoint (each delivery's HTTP attempt blocks the queue) or a
+  larger burst. Parallel dispatchers would need `SKIP LOCKED` claim
+  concurrency (which the claim already has) wired into `serve`.
+
+## The 10M caveat, honestly
+
+The dashboard target says 10M emails; the measured seed is 1M
+(654 MB table + 375 MB indexes, ~2 minutes to seed). Seeding a
+faithful 10M locally (and keeping the scratch database disposable)
+was judged impractical for this pass, so the 1M run is paired with
+query-plan evidence instead of a faked 10M:
+
+- First-page and deep-cursor queries are PK index walks
+  (`Index Scan Backward using emails_pkey`, 0.05–0.06 ms at 1M);
+  their cost grows like log(n), so those two at 10M are credible
+  passes *for the page query itself*.
+- The status count is a parallel seq scan (146 ms at 1M) — linear,
+  projecting to ~1.5 s at 10M. `GET /v1/emails` cannot answer in
+  300 ms at 10M until that changes, regardless of the page query.
+- `q` search already misses by 20× at 1M; no extrapolation is
+  needed to call it.
+
+So the 10M dashboard target is **not** met: not at 10M (projected,
+via the linear count), and not even at 1M for search. The unticked
+ROADMAP item points here.
+
+## Limitations
+
+- **Bigger machine than the target spec.** 16 cores / 13.5 GiB here
+  vs 2 vCPU / 4 GB in §7.4, Postgres and sinks sharing the host, no
+  cgroup limits applied. Scale-sensitive results (especially
+  outbound throughput and webhook tail latency) will be worse on
+  the reference host; the linear-scan findings only get worse.
+- **Phases are isolated**, not one mixed workload: send-accept runs
+  with workers stopped (that is what "provider time excluded"
+  means), inbound runs before the drain, webhook fires its own
+  burst after the drain. [docs/broadcast-load-proof.md](broadcast-load-proof.md)
+  covers the mixed send-while-draining case for transactional mail.
+- **Rate limits disabled in the harness** (`Deps` zero = off). A
+  production instance's default per-key limit throttles sustained
+  `POST /v1/emails` well below the accept rate measured here; that
+  is operator configuration, not accept-path cost.
+- Loopback sinks only: no network latency, TLS, provider throttling,
+  or real endpoint slowness. DKIM signing *is* paid (seeded verified
+  domain), suppression *is* checked per send; no suppressions or
+  failures are seeded, so those paths' costs are inside the numbers
+  only as empty-result queries.
+- List seed rows are uniform (`sent`-heavy, one recipient, short
+  bodies); real bodies are larger, which inflates both. Sends in
+  the accept phase are small single-recipient messages.
+- Shared-host noise: this machine runs other containers; treat
+  single-run tails (notably the first smoke's cold p99 spike before
+  warmup existed) as weather, and re-run before acting on small
+  deltas.

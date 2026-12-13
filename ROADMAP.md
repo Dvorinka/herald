@@ -592,6 +592,10 @@ These run through every release rather than landing once.
 | Webhook fan-out lag | p95 < 5 s from event to first attempt |
 | Dashboard list views | < 300 ms on 10 M emails |
 
+Measured 2026-12-13 (1M-row seed, larger-than-reference host):
+[docs/load-testing.md](docs/load-testing.md) — send/inbound/webhook pass,
+outbound throughput and 10M list views miss; the §7.4 item above stays unticked.
+
 ### 7.5 Developer experience
 
 - OpenAPI is the contract; SDKs and docs generate from it
