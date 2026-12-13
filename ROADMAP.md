@@ -509,7 +509,7 @@ Each moves up as soon as someone needs it. Say so in a
 
 - High-volume direct delivery: IP pools and warm-up schedules (direct delivery itself is v0.5)
 - Drag-and-drop email editor (MJML-based output) alongside code templates
-- SMS / push as additional channels behind the same event + suppression model
+- [x] SMS as an additional channel behind the same event + suppression model (senders: Twilio, generic HTTP, Android-device gateway with enrollment tokens; `POST /v1/sms/messages`, dashboard SMS screens, `android/sms-agent` app — #305/#306)
 - Hosted multi-tenant mode for people who want to offer herald to their own clients
 - AI assistance: subject-line linting, spam-trigger warnings, template generation
 
