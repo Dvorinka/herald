@@ -1,4 +1,4 @@
-import { ApiError, csrfToken, scoped } from "@/api/client";
+import { ApiError, csrfToken, scoped, type Schemas } from "@/api/client";
 
 /**
  * Push notifications client (v1.0). Handwritten fetch helpers in the same
@@ -81,7 +81,7 @@ export interface BrowserPushSubscriptionJSON {
 }
 
 /** The POST /v1/push/subscriptions body for one browser subscription. */
-export function subscriptionBody(sub: BrowserPushSubscriptionJSON, userAgent?: string): unknown {
+export function subscriptionBody(sub: BrowserPushSubscriptionJSON, userAgent?: string): Schemas["CreatePushSubscriptionRequest"] {
   return {
     endpoint: sub.endpoint,
     keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth },
@@ -96,8 +96,8 @@ export interface CreatePushMessageForm {
   url?: string;
 }
 
-export function createPushMessageBody(form: CreatePushMessageForm): Record<string, string> {
-  const body: Record<string, string> = {
+export function createPushMessageBody(form: CreatePushMessageForm): Schemas["SendPushRequest"] {
+  const body: Schemas["SendPushRequest"] = {
     subscription_id: form.subscriptionId,
     title: form.title.trim(),
     body: form.body,
@@ -134,6 +134,7 @@ async function request<T>(project: string, method: string, path: string, body?: 
     parsed = undefined;
   }
   if (!response.ok) {
+    // SAFETY: parsed is object-typed and the error key is present (checked); the cast only narrows its shape for safe reads below.
     const err = parsed && typeof parsed === "object" && "error" in parsed
       ? (parsed.error as { code?: string; message?: string; request_id?: string } | undefined)
       : undefined;
@@ -213,10 +214,12 @@ export async function subscribeThisBrowser(project: string): Promise<PushSubscri
   }
   const registration = await navigator.serviceWorker.register("/sw.js");
   const publicKey = await getVapidPublicKey(project);
+  // SAFETY: urlBase64ToUint8Array returns a Uint8Array, which is a BufferSource; the cast only bridges lib.dom's ArrayBufferView<ArrayBufferLike> variance.
   const sub = await registration.pushManager.subscribe({
     userVisibleOnly: true,
     applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource,
   });
+  // SAFETY: PushSubscription.toJSON() is specified to return {endpoint, keys{p256dh, auth}, expirationTime} — exactly BrowserPushSubscriptionJSON's shape.
   const json = sub.toJSON() as BrowserPushSubscriptionJSON;
   return createPushSubscription(project, subscriptionBody(json, navigator.userAgent));
 }
