@@ -10,7 +10,7 @@ secret is shown once):
 
 ```bash
 curl -s -X POST https://<herald-host>/v1/webhook-endpoints \
-  -H "Authorization: Bearer hk_admin_..." \
+  -H "Authorization: Bearer hk_live_..." \
   -H 'Content-Type: application/json' \
   -d '{"url":"https://app.example/hooks/inbound","events":["inbound.received"]}'
 ```
@@ -20,7 +20,7 @@ curl -s -X POST https://<herald-host>/v1/webhook-endpoints \
 
 ```bash
 curl -s -X POST https://<herald-host>/v1/inbound-routes \
-  -H "Authorization: Bearer hk_admin_..." \
+  -H "Authorization: Bearer hk_live_..." \
   -H 'Content-Type: application/json' \
   -d '{"name":"invoices to hooks",
        "conditions":{"recipient":"billing@in.example.com",

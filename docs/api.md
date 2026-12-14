@@ -602,12 +602,18 @@ oldest matching messages in the project, at most 100 per call, returning
 matching the filter when the call started, `results` the reparsed summaries
 oldest first. Repeat the call to continue once a parser fix changes outcomes.
 Both forms require the `admin` scope; a message whose bytes still fail to
-parse stays `failed`.
+parse stays `failed`. The bulk response also counts `skipped_raw_expired`
+(raw swept by retention) and `failed` (per-message reparse failures do not
+abort the sweep), and carries `next_after`: pass it back as `after` to
+resume strictly past the last row (`next_after` is null at the end; an
+unknown or foreign `after` answers 400 `invalid_cursor`).
 
 ## Inbound sources
 
 A source is one configured way mail enters a project. Sources are managed
-per project; the type is one of `push`, `smtp`, `provider` or `imap`. A
+per project; the type is one of `push`, `smtp`, `provider`, `imap`, `ses`,
+`mailgun`, `postmark` or `sendgrid` (see [transports.md](transports.md) for
+what each adapter accepts and how it authenticates). A
 source may bind to one domain (`domain_id`) or serve the whole project.
 
 - `POST /v1/inbound-sources` — `{ "name", "type", "domain_id"?, "enabled"?,
@@ -628,7 +634,9 @@ source may bind to one domain (`domain_id`) or serve the whole project.
 
 A `push` source is live today: creation and rotation return its token
 (`ins_...`) once — herald stores only its SHA-256 and a display prefix.
-Push raw mail to `POST /v1/inbound-sources/:id/push` with
+The `ses`, `mailgun`, `postmark` and `sendgrid` sources each mint a
+per-source token on create/rotate (shown once) naming their provider
+endpoint; their credential shapes are in transports.md. Push raw mail to `POST /v1/inbound-sources/:id/push` with
 `Authorization: Bearer ins_...`; the token must belong to the source in
 the path, and a disabled source refuses every push exactly like an
 unknown token. The body shapes, size limit and store-before-acknowledge
@@ -643,16 +651,6 @@ these endpoints — it creates and edits source rows (blank credential fields
 on edit keep the stored ones), shows a push source's token once in a dialog
 on create and on rotate, and deletes through the same admin endpoints.
 
-### `POST /v1/inbound/reprocess`
-
-Bulk reprocess (`admin` scope), oldest first, at most 100 per call, with an
-optional `status` filter. The response counts `skipped_raw_expired` (raw
-swept by retention) and `failed` (per-message reparse failures do not abort
-the sweep). Reprocessing does not necessarily change a message's status, so
-an unfiltered sweep would reprocess the same oldest rows on every call:
-pass the previous response's `next_after` as `after` to resume strictly past
-it (`next_after` is null at the end; an unknown or foreign `after` answers
-400 `invalid_cursor`).
 
 ## Events
 
@@ -683,8 +681,9 @@ insert time.
 ### `GET /v1/events/{id}`
 
 One event by id (`read` scope, v0.2), same row shape as the list - for deep
-links to an event older than the loaded list page. Unknown or foreign-project
-ids are a 404 `not_found`.
+links to an event older than the loaded list page (the dashboard command
+palette jumps an `ev_` id straight to the Event log inspector). Unknown or
+foreign-project ids are a 404 `not_found`.
 Webhook payloads carry the same four actor fields in `data`; there the names
 resolve when the delivery is queued, inside the event transaction, so a
 later key or user rename does not rewrite a queued body.
@@ -708,12 +707,6 @@ message id and refetch the detail and its timeline per frame, with a
 Live indicator beside the status pill, so a delivery landing or a
 reprocess appears while the page is open.
 
-### `GET /v1/events/:id`
-
-One event row by id (`read` scope), the same JSON a list row carries. For
-deep links past the newest list page — the dashboard command palette jumps
-an `ev_` id straight to the Event log inspector. An event id unknown to
-the project returns `404`.
 
 ### `GET /v1/audit-log?type=&actor_type=&actor_id=&from=&to=&limit=&cursor=`
 
@@ -766,10 +759,11 @@ filters; other roles see an admin-only note.
 Requires the `read` scope — the same gate as the dashboard callers. `version`
 is the serving binary's build version (`dev` for a plain `go build`;
 release builds stamp it via `-ldflags "-X main.version=..."`). `workers`
-counts the background loops the serving process started — the outbox drain
-and the webhook dispatcher — as `running` of `total`; a process started
-without workers (such as a split `serve --no-worker`, once that lands)
-reports `0` of `2`. `status` follows the workers: `healthy` when all are
+counts the background loops the serving process started — 9 loops in
+total (outbox drain, webhook dispatcher, retention sweeper, broadcast
+fan-out, alert evaluator, domain health checker, IMAP poller, SMS worker
+and Push worker) — as `running` of `total`; a process started without
+workers (`herald serve --no-worker`, shipped) reports `0` of `9`. `status` follows the workers: `healthy` when all are
 running, `degraded` when some are, `down` when none are.
 
 `queue_depth` and `oldest_job_seconds` are scoped to the caller's project
@@ -780,20 +774,6 @@ sends, backoff waits and in-flight rows are not queued jobs yet.
 `oldest_job_seconds` is the age of the oldest due job since its creation,
 or 0 when nothing is due. The sidebar footer shows it as "N of M workers
 running. K jobs queued, oldest S s."
-## Stats
-
-### `GET /v1/stats?range=24h|7d|30d`
-
-Project-scoped sending outcomes aggregated from the immutable event log for the
-dashboard overview. `24h` returns 24 UTC hourly buckets ending with the current
-hour; `7d` and `30d` return UTC daily buckets ending with the current day. Each
-count is distinct email subjects with that event in the bucket: `sent` counts
-`email.sent`, while `delivered`, `bounced`, `complained`, `failed` and
-`suppressed` count their matching outcome events. Repeated recipient-level
-suppression events on one email therefore count once. `received` counts logical
-`inbound.received` events in the whole range; exact and shifted duplicates do
-not fire a second one. The response also carries the dashboard alert thresholds
-(the project's `bounce_rate`/`complaint_rate` from `GET /v1/settings/alert-thresholds`; defaults `0.02`/`0.001`).
 
 ## Stats
 
@@ -807,8 +787,8 @@ count is distinct email subjects with that event in the bucket: `sent` counts
 `suppressed` count their matching outcome events. Repeated recipient-level
 suppression events on one email therefore count once. `received` counts logical
 `inbound.received` events in the whole range; exact and shifted duplicates do
-not fire a second one. The response also carries the dashboard alert thresholds
-(`bounce_rate: 0.02`, `complaint_rate: 0.001`).
+not fire a second one. The response also carries the dashboard alert thresholds (the project's
+configured `bounce_rate`/`complaint_rate`; defaults 0.02/0.001).
 
 Two optional filters narrow the aggregation and combine with AND:
 
@@ -1214,8 +1194,12 @@ Outbound transports configured per project. Credentials are encrypted at
 rest with `HERALD_SECRET_KEY` (AES-GCM) and write-only: responses carry
 routing fields plus `credentials_set`, never the secrets.
 
-- `POST /v1/providers` (admin) — `{ "name", "type": "ses" | "smtp", ... }` → `201`.
-  For `ses`, `region`, `access_key_id` and `secret_access_key` are required.
+- `POST /v1/providers` (admin) — `{ "name", "type": ..., ... }` → `201`.
+  The 13 provider types are `ses`, `sesv2`, `smtp`, `postmark`, `mailgun`,
+  `sendgrid`, `brevo`, `scaleway`, `cloudflare`, `resend`, `mailjet`,
+  `sparkpost` and `direct`; per-type credentials and webhook paths are in
+  [transports.md](transports.md#outbound-providers).
+  For `ses` and `sesv2`, `region`, `access_key_id` and `secret_access_key` are required.
   For `smtp`, `host` is required; `port` (default 587), `username`,
   `password`, `security` (`starttls` | `tls` | `none`, default `starttls`)
   and `helo` are optional. Duplicate names in a project are
@@ -1249,12 +1233,16 @@ guard applies to it.
 
 Keys are per-project bearer tokens. The plaintext is shown once — in the
 create response or the `herald init` output — and herald stores only its
-SHA-256 hash. Scopes are `send`, `read`, `inbound` and `admin`; `admin`
-passes every scope check and is required for key management.
+SHA-256 hash. Scopes are the 4 legacy bundles (`send`, `read`, `inbound`,
+`admin`) plus 41 granular `<resource>:<action>` scopes (45 total; the spec's
+scope enum is the list, and legacy `admin` passes every check). The mail
+legacy bundles never imply `sms:*` or `push:*` - only `admin` or the exact
+granular scope passes those. Key management requires `admin`.
 
 - `POST /v1/api-keys` — `{ "name", "scopes": ["send", "read"], "mode"? }` → `201`
   with `key: "hk_..."` once. `name` must be non-blank and at most 120 characters;
-  `scopes` must be non-empty and contain only the four documented values;
+  `scopes` must be non-empty and contain only documented values (legacy
+  bundles or granular scopes, no wildcards);
   `mode` is `live` (the default when omitted) or `test` for a test-mode key
   (`hk_test_...`, see Test-mode keys above). Requires `admin` on a live key.
 - `GET /v1/api-keys` — active and revoked keys in the key's own project,
@@ -1455,7 +1443,9 @@ Dashboard: Mail → Templates is a plain client of these endpoints — it lists
 templates, edits subject/HTML/text (each save appends a version), previews a
 pinned version with sample variables, test-sends it, compares any two versions
 line by line (subject, variables, HTML and plain text), and deletes it.
-pinned version with sample variables, test-sends it, and deletes it.
+The HTML block editor writes versioned blocks (persisted per template
+version, with generated HTML importable back) through the same template
+version endpoints; the spec's template schemas name the block fields.
 
 ### `POST /v1/emails/:id/cancel`
 
@@ -1493,13 +1483,63 @@ shown once), rename, open, and delete with the protections below.
   and the instance's last project cannot be deleted
   (`400 cannot_delete_last_project`). Requires `admin`.
 
-## Open questions (resolve during v0.1)
 
-- Batch send: single `to[]` covers most cases; dedicated `/v1/emails/batch`
-  only if Invico needs it
-- Attachments: `attachments: [{ "filename", "content_type", "content_base64" | "url" }]`
-  — decide before first implementation pass
-- Rate limits / quotas: single-tenant first — env-configured limits only
+## SMS (v1.0)
+
+SMS is a separate channel behind the same suppression and event model:
+senders at `/v1/sms/senders` (`twilio`, `sns`, `vonage`, `http`,
+`android`), messages at `/v1/sms/messages` (send, cancel, resend),
+inbound at `GET /v1/sms/inbound`, delivery-receipt callbacks under
+`/v1/sms-gateway/*`, and replies/MMS via `in_reply_to` / `media_urls`.
+Scopes are `sms:read` / `sms:send` / `sms:admin`. Full detail:
+[transports.md](transports.md#sms-text-messages-out-v10) and the spec
+operations under `api/openapi.yaml`.
+
+## Push (v1.0)
+
+Browser and mobile push behind the same event model: subscriptions at
+`/v1/push/subscriptions`, senders at `/v1/push/senders` (`webpush` with
+instance VAPID keys, `fcm`, `apns`), messages at `/v1/push/messages`
+(queue, read, cancel), and `GET /v1/push/vapid-public-key`. Scopes are
+`push:read` / `push:send` / `push:write`. Detail:
+[transports.md](transports.md#push-browser-and-mobile-push-v10).
+
+## Organizations (v1.0)
+
+Organizations group projects for agencies: `/v1/organizations` CRUD,
+members (`/v1/organizations/{orgId}/members`) and project assignment
+(`/v1/organizations/{orgId}/projects`). The spec operations in
+`api/openapi.yaml` are the contract; shape notes live with the Projects
+section above.
+
+## Broadcasts and triggers (v0.3)
+
+Broadcasts (`/v1/broadcasts`, start/pause/resume/cancel) fan a template
+out to a segment under per-provider throttling, and triggers
+(`/v1/triggers`, with `/firings`) map an incoming event to one template
+send. Both are specified in `api/openapi.yaml`; the audience concepts
+are in the Contacts section above and [ROADMAP.md](../ROADMAP.md).
+
+## DMARC and TLS-RPT reports (v0.5)
+
+Aggregate DMARC reports are read at `/v1/dmarc/reports` and
+`/v1/dmarc/summary`, TLS-RPT reports at `/v1/tlsrpt/reports`, both
+`read`-scoped and specified in `api/openapi.yaml`.
+
+## Search
+
+`GET /v1/search` is the command palette's backend: one query across
+emails, inbound messages, events, contacts, domains and providers by
+id, address or subject (scope `search:read`, or legacy `read`). The
+spec operation carries the result shapes.
+
+## Email resend
+
+`POST /v1/emails/{id}/resend` (`send` scope) creates a new email copying
+a finished (sent/delivered/bounced/failed) message - stored rendered
+bodies for a plain send, template re-render for a template send - with
+`resend_of` naming the source; non-terminal or unknown ids answer
+`409`/`404`. SMS has the mirror at `POST /v1/sms/messages/{id}/resend`.
 
 ## Retention settings
 
