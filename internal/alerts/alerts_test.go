@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -503,5 +504,66 @@ func TestNoTargetsNoEvaluation(t *testing.T) {
 		if target.ProjectID == p.ID {
 			t.Fatal("project without targets listed as an alert target")
 		}
+	}
+}
+
+func TestEvaluateOnceConcurrentProjects(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	st := store.New(pool)
+	var inflight, maxInflight atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := inflight.Add(1)
+		for {
+			m := maxInflight.Load()
+			if cur <= m || maxInflight.CompareAndSwap(m, cur) {
+				break
+			}
+		}
+		time.Sleep(150 * time.Millisecond)
+		inflight.Add(-1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+
+	now := time.Now().UTC().Truncate(time.Hour).Add(30 * time.Minute)
+	at := now.Add(-time.Hour)
+	for i := range 4 {
+		slug := fmt.Sprintf("conc%d", i)
+		p, _, _, err := st.CreateProject(ctx, slug, slug, []apikey.Scope{apikey.Admin})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.SetAlertThresholds(ctx, p.ID, store.AlertThresholds{
+			BounceRate: 0.02, ComplaintRate: 0.001, AlertWebhookURL: srv.URL,
+		}, store.EventActor{}); err != nil {
+			t.Fatal(err)
+		}
+		for j := range 10 {
+			subject := fmt.Sprintf("seed_%s_%d", slug, j)
+			if _, err := pool.Exec(ctx, `INSERT INTO events (id, project_id, type, subject_type, subject_id, created_at) VALUES ($1,$2,'email.sent','email',$3,$4)`, id.New("ev"), p.ID, subject, at); err != nil {
+				t.Fatal(err)
+			}
+			if j == 0 {
+				if _, err := pool.Exec(ctx, `INSERT INTO events (id, project_id, type, subject_type, subject_id, created_at) VALUES ($1,$2,'email.bounced','email',$3,$4)`, id.New("ev"), p.ID, subject, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	guard, err := netguard.New("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), guard, "", WithConcurrency(4))
+	start := time.Now()
+	if err := e.EvaluateOnce(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := maxInflight.Load(); got < 3 {
+		t.Fatalf("max concurrent webhook deliveries = %d, want >=3", got)
+	}
+	if elapsed := time.Since(start); elapsed >= 550*time.Millisecond {
+		t.Fatalf("EvaluateOnce elapsed = %v, want <550ms (sequential would be >=600ms)", elapsed)
 	}
 }

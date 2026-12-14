@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Dvorinka/herald/internal/netguard"
@@ -36,9 +37,26 @@ const (
 	// blocklist; like dns_drift it carries no rate threshold.
 	KindDomainBlocklisted = "domain_blocklisted"
 
-	windowName      = "24h"
-	defaultInterval = 5 * time.Minute
+	windowName         = "24h"
+	defaultInterval    = 5 * time.Minute
+	defaultConcurrency = 4
 )
+
+// Option customizes an Evaluator.
+type Option func(*Evaluator)
+
+// WithConcurrency bounds how many projects one pass evaluates at once.
+// 1 restores the sequential pass. Default 4: each project's work is
+// independent (stats/drift/blocklist reads, alert-state writes and a
+// possible webhook POST with a 10s timeout), so a slow target on one
+// project no longer serialises the whole pass.
+func WithConcurrency(n int) Option {
+	return func(e *Evaluator) {
+		if n > 0 {
+			e.concurrency = n
+		}
+	}
+}
 
 type Evaluator struct {
 	store    *store.Store
@@ -49,23 +67,29 @@ type Evaluator struct {
 	// fallbackDomain is the instance bounce domain, used for the alert
 	// sender when the project has no sending domain of its own.
 	fallbackDomain string
+	concurrency    int
 	// now is the evaluation clock; tests drive it to move the 24h window.
 	now func() time.Time
 }
 
-func New(st *store.Store, log *slog.Logger, guard *netguard.Guard, fallbackDomain string) *Evaluator {
+func New(st *store.Store, log *slog.Logger, guard *netguard.Guard, fallbackDomain string, opts ...Option) *Evaluator {
 	if guard == nil {
 		guard = netguard.NewDefault()
 	}
-	return &Evaluator{
+	e := &Evaluator{
 		store:          st,
 		log:            log,
 		guard:          guard,
 		client:         guard.HTTPClient(10 * time.Second),
 		interval:       defaultInterval,
+		concurrency:    defaultConcurrency,
 		fallbackDomain: fallbackDomain,
 		now:            time.Now,
 	}
+	for _, opt := range opts {
+		opt(e)
+	}
+	return e
 }
 
 // Run evaluates once at startup (catching up after downtime), then on the
@@ -111,11 +135,25 @@ func (e *Evaluator) EvaluateOnce(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	sem := make(chan struct{}, e.concurrency)
+	var wg sync.WaitGroup
 	for _, target := range targets {
-		if err := e.evaluateProject(ctx, target, now); err != nil {
-			e.log.ErrorContext(ctx, "alert evaluation for project", "project_id", target.ProjectID, "error", err)
+		select {
+		case <-ctx.Done():
+			wg.Wait()
+			return nil
+		case sem <- struct{}{}:
 		}
+		wg.Add(1)
+		go func(target store.AlertTarget) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if err := e.evaluateProject(ctx, target, now); err != nil {
+				e.log.ErrorContext(ctx, "alert evaluation for project", "project_id", target.ProjectID, "error", err)
+			}
+		}(target)
 	}
+	wg.Wait()
 	return nil
 }
 
