@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 )
 
 type memBlobs struct {
+	mu       sync.Mutex
 	objects  map[string][]byte
 	modified map[string]time.Time
 }
@@ -25,6 +27,8 @@ func newMemBlobs() *memBlobs {
 }
 
 func (m *memBlobs) Put(_ context.Context, key string, data []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.objects[key] = append([]byte(nil), data...)
 	if _, ok := m.modified[key]; !ok {
 		m.modified[key] = time.Now().UTC()
@@ -33,6 +37,8 @@ func (m *memBlobs) Put(_ context.Context, key string, data []byte) error {
 }
 
 func (m *memBlobs) Get(_ context.Context, key string) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	data, ok := m.objects[key]
 	if !ok {
 		return nil, blobstore.ErrNotFound
@@ -41,12 +47,16 @@ func (m *memBlobs) Get(_ context.Context, key string) ([]byte, error) {
 }
 
 func (m *memBlobs) Delete(_ context.Context, key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	delete(m.objects, key)
 	delete(m.modified, key)
 	return nil
 }
 
 func (m *memBlobs) List(_ context.Context, prefix string) ([]blobstore.Object, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var out []blobstore.Object
 	for key, data := range m.objects {
 		if strings.HasPrefix(key, prefix) {
