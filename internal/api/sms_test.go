@@ -30,13 +30,15 @@ type smsSenderResp struct {
 }
 
 type smsMessageResp struct {
-	ID                string  `json:"id"`
-	SenderID          *string `json:"sender_id"`
-	To                string  `json:"to"`
-	Body              string  `json:"body"`
-	Status            string  `json:"status"`
-	Attempts          int     `json:"attempts"`
-	ProviderMessageID string  `json:"provider_message_id"`
+	ID                string         `json:"id"`
+	SenderID          *string        `json:"sender_id"`
+	To                string         `json:"to"`
+	Body              string         `json:"body"`
+	MediaURLs         []string       `json:"media_urls"`
+	Metadata          map[string]any `json:"metadata"`
+	Status            string         `json:"status"`
+	Attempts          int            `json:"attempts"`
+	ProviderMessageID string         `json:"provider_message_id"`
 }
 
 func decodeSMS(t *testing.T, rec *httptest.ResponseRecorder, out any) {

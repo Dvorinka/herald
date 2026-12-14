@@ -182,7 +182,7 @@ func (w *Worker) deliver(ctx context.Context, m store.SMSMessage) error {
 	if snd.FromNumber != nil {
 		from = *snd.FromNumber
 	}
-	providerID, serr := adapter.Send(ctx, smsprovider.Message{ID: m.ID, To: m.ToNumber, From: from, Body: m.Body})
+	providerID, serr := adapter.Send(ctx, smsprovider.Message{ID: m.ID, To: m.ToNumber, From: from, Body: m.Body, MediaURLs: m.MediaURLs})
 	if serr == nil {
 		return w.store.RecordSMSOutcome(ctx, store.SMSOutcome{MessageID: m.ID, Sent: true, ProviderMessageID: providerID})
 	}

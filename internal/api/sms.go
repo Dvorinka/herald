@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -667,11 +668,51 @@ func (h *handlers) testSMSSender(c *gin.Context) {
 // --- messages ---
 
 type sendSMSRequest struct {
-	To             string          `json:"to"`
+	To             *string         `json:"to"`
 	Body           string          `json:"body"`
 	SenderID       *string         `json:"sender_id"`
+	InReplyTo      *string         `json:"in_reply_to"`
+	MediaURLs      []string        `json:"media_urls"`
 	IdempotencyKey string          `json:"idempotency_key"`
 	Metadata       json.RawMessage `json:"metadata"`
+}
+
+// maxSMSMediaURLs bounds MMS attachments on one send (Twilio accepts up
+// to 10 media URLs per message; provider-side per-file size limits
+// apply at handoff and are not enforced by herald).
+const maxSMSMediaURLs = 10
+
+// validSMSMediaURLs trims and validates MMS attachment URLs: at most
+// maxSMSMediaURLs, each a well-formed http(s) URL of at most 2048
+// characters. Returns the cleaned list (empty for no media).
+func validSMSMediaURLs(raw []string) ([]string, bool) {
+	if len(raw) == 0 {
+		return nil, true
+	}
+	if len(raw) > maxSMSMediaURLs {
+		return nil, false
+	}
+	out := make([]string, 0, len(raw))
+	for _, u := range raw {
+		u = strings.TrimSpace(u)
+		if u == "" || len(u) > 2048 {
+			return nil, false
+		}
+		parsed, err := url.Parse(u)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return nil, false
+		}
+		out = append(out, u)
+	}
+	return out, true
+}
+
+// smsSenderSupportsMedia reports whether a sender kind carries MMS
+// media: twilio (MediaUrl form params) and the generic http adapter
+// (media_urls JSON field). sns, vonage and android refuse media at
+// send-acceptance time instead of silently dropping it.
+func smsSenderSupportsMedia(kind string) bool {
+	return kind == "twilio" || kind == "http"
 }
 
 func smsMessageJSON(m store.SMSMessage) gin.H {
@@ -698,14 +739,28 @@ func smsMessageJSON(m store.SMSMessage) gin.H {
 			out["metadata"] = meta
 		}
 	}
+	if len(m.MediaURLs) > 0 {
+		out["media_urls"] = m.MediaURLs
+	}
 	return out
 }
 
-func smsBodyHash(to, body, senderID string, metadata json.RawMessage) []byte {
+// smsBodyHash is the idempotency payload hash. media_urls and
+// in_reply_to join the canonical payload only when present, so a key
+// minted before MMS/replies existed still replays against the same
+// payload after upgrade.
+func smsBodyHash(to, body, senderID string, metadata json.RawMessage, mediaURLs []string, inReplyTo string) []byte {
 	var meta any
 	_ = json.Unmarshal(metadata, &meta)
-	canonical, _ := json.Marshal(map[string]any{"to": to, "body": body, "sender_id": senderID, "metadata": meta})
-	h := sha256.Sum256(canonical)
+	canonical := map[string]any{"to": to, "body": body, "sender_id": senderID, "metadata": meta}
+	if len(mediaURLs) > 0 {
+		canonical["media_urls"] = mediaURLs
+	}
+	if inReplyTo != "" {
+		canonical["in_reply_to"] = inReplyTo
+	}
+	raw, _ := json.Marshal(canonical)
+	h := sha256.Sum256(raw)
 	return h[:]
 }
 
@@ -713,11 +768,6 @@ func (h *handlers) sendSMS(c *gin.Context) {
 	var req sendSMSRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid SMS JSON.")
-		return
-	}
-	to, ok := normalizeE164(req.To)
-	if !ok {
-		fail(c, http.StatusBadRequest, "invalid_request", "to must be an E.164 number like +14155550132.")
 		return
 	}
 	if n := utf8.RuneCountInString(req.Body); n < 1 || n > maxSMSBodyRunes {
@@ -746,13 +796,108 @@ func (h *handlers) sendSMS(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_idempotency_key", "Idempotency-Key may be at most 255 characters.")
 		return
 	}
+	mediaURLs, mediaOK := validSMSMediaURLs(req.MediaURLs)
+	if !mediaOK {
+		fail(c, http.StatusBadRequest, "invalid_request", "media_urls must be at most 10 http(s) URLs, each at most 2048 characters.")
+		return
+	}
 	requestedSender := ""
 	if req.SenderID != nil {
 		requestedSender = strings.TrimSpace(*req.SenderID)
 	}
-	hash := smsBodyHash(to, req.Body, requestedSender, metadata)
 	projectID := keyOf(c).ProjectID
 	ctx := c.Request.Context()
+	// Reply resolution: with in_reply_to, the recipient defaults to the
+	// inbound message's originator and the sender to the identity that
+	// received it (replying FROM the same number/device is the point).
+	// `to` and `sender_id` may be repeated only when they match those
+	// defaults; metadata.reply_to is then recorded automatically.
+	inReplyTo := ""
+	if req.InReplyTo != nil {
+		inReplyTo = strings.TrimSpace(*req.InReplyTo)
+	}
+	var replySender *store.SMSSender
+	to := ""
+	if inReplyTo != "" {
+		inbound, err := h.store.GetSMSInbound(ctx, projectID, inReplyTo)
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "sms_inbound_not_found", "No such inbound SMS message in this project.")
+			return
+		}
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound SMS message. Try again shortly.")
+			return
+		}
+		originator, isNumber := normalizeE164(inbound.FromNumber)
+		if !isNumber {
+			fail(c, http.StatusConflict, "sms_reply_not_possible", "That inbound message did not come from a phone number, so there is no number to reply to.")
+			return
+		}
+		to = originator
+		if req.To != nil && strings.TrimSpace(*req.To) != "" {
+			given, ok := normalizeE164(*req.To)
+			if !ok {
+				fail(c, http.StatusBadRequest, "invalid_request", "to must be an E.164 number like +14155550132.")
+				return
+			}
+			if given != to {
+				fail(c, http.StatusBadRequest, "invalid_request", "to does not match the inbound message's from_number; with in_reply_to, to must be absent or equal to it.")
+				return
+			}
+		}
+		if inbound.SenderID == nil {
+			fail(c, http.StatusConflict, "sms_reply_not_possible", "The sender that received that inbound message no longer exists, so there is no identity to reply from.")
+			return
+		}
+		snd, err := h.store.GetSMSSender(ctx, projectID, *inbound.SenderID)
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusConflict, "sms_reply_not_possible", "The sender that received that inbound message no longer exists, so there is no identity to reply from.")
+			return
+		}
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the SMS sender. Try again shortly.")
+			return
+		}
+		if snd.FromNumber != nil {
+			if _, isNumber := normalizeE164(*snd.FromNumber); !isNumber {
+				fail(c, http.StatusConflict, "sms_reply_not_possible", "That message arrived on an alphanumeric Sender ID, which cannot receive replies; there is no number to reply from.")
+				return
+			}
+		}
+		if requestedSender != "" && requestedSender != snd.ID {
+			fail(c, http.StatusBadRequest, "invalid_request", "sender_id does not match the inbound message's receiving sender; with in_reply_to, sender_id must be absent or equal to it.")
+			return
+		}
+		replySender = &snd
+		merged := map[string]any{}
+		_ = json.Unmarshal(metadata, &merged)
+		if merged == nil {
+			merged = map[string]any{}
+		}
+		merged["reply_to"] = inbound.ID
+		rawMerged, merr := json.Marshal(merged)
+		if merr != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not record the reply link. Try again shortly.")
+			return
+		}
+		metadata = rawMerged
+	} else {
+		if req.To == nil {
+			fail(c, http.StatusBadRequest, "invalid_request", "to must be an E.164 number like +14155550132 (or set in_reply_to to reply to an inbound message).")
+			return
+		}
+		normalized, ok := normalizeE164(*req.To)
+		if !ok {
+			fail(c, http.StatusBadRequest, "invalid_request", "to must be an E.164 number like +14155550132.")
+			return
+		}
+		to = normalized
+	}
+	hashSender := requestedSender
+	if replySender != nil {
+		hashSender = replySender.ID
+	}
+	hash := smsBodyHash(to, req.Body, hashSender, metadata, mediaURLs, inReplyTo)
 	if idemKey != "" {
 		if existing, found, err := h.store.FindIdempotentSMS(ctx, projectID, idemKey, hash); err != nil {
 			if errors.Is(err, store.ErrIdempotencyConflict) {
@@ -779,7 +924,15 @@ func (h *handlers) sendSMS(c *gin.Context) {
 		suppressed = true
 	}
 	var senderID *string
-	if requestedSender != "" {
+	chosenKind := ""
+	if replySender != nil {
+		if !replySender.Enabled && !suppressed {
+			fail(c, http.StatusBadRequest, "invalid_request", "That SMS sender is disabled.")
+			return
+		}
+		senderID = &replySender.ID
+		chosenKind = replySender.Kind
+	} else if requestedSender != "" {
 		snd, err := h.store.GetSMSSender(ctx, projectID, requestedSender)
 		if errors.Is(err, store.ErrNotFound) {
 			fail(c, http.StatusNotFound, "sms_sender_not_found", "No such SMS sender in this project.")
@@ -794,6 +947,7 @@ func (h *handlers) sendSMS(c *gin.Context) {
 			return
 		}
 		senderID = &snd.ID
+		chosenKind = snd.Kind
 	} else if !suppressed {
 		snd, err := h.store.FirstEnabledSMSSender(ctx, projectID)
 		if errors.Is(err, store.ErrNotFound) {
@@ -805,9 +959,17 @@ func (h *handlers) sendSMS(c *gin.Context) {
 			return
 		}
 		senderID = &snd.ID
+		chosenKind = snd.Kind
+	}
+	// MMS kinds refuse at send-acceptance time rather than silently
+	// dropping attachments. A suppressed recipient is recorded-only
+	// (never handed over), so the kind check does not apply to it.
+	if len(mediaURLs) > 0 && !suppressed && senderID != nil && !smsSenderSupportsMedia(chosenKind) {
+		fail(c, http.StatusBadRequest, "unsupported_media", "MMS media_urls are only supported by twilio and http senders; the sns, vonage and android kinds cannot carry attachments.")
+		return
 	}
 	created, duplicate, err := h.store.CreateSMSMessage(ctx, store.CreateSMSInput{
-		ProjectID: projectID, SenderID: senderID, ToNumber: to, Body: req.Body,
+		ProjectID: projectID, SenderID: senderID, ToNumber: to, Body: req.Body, MediaURLs: mediaURLs,
 		IdempotencyKey: idemKey, IdempotencyHash: hash, Metadata: metadata,
 		Suppressed: suppressed, Actor: actorOf(c),
 	})
@@ -912,7 +1074,7 @@ func (h *handlers) resendSMSMessage(c *gin.Context) {
 	if src.SenderID != nil {
 		senderStr = *src.SenderID
 	}
-	hash := smsBodyHash(src.ToNumber, src.Body, senderStr, metadata)
+	hash := smsBodyHash(src.ToNumber, src.Body, senderStr, metadata, src.MediaURLs, "")
 	if idemKey != "" {
 		if existing, found, ferr := h.store.FindIdempotentSMS(ctx, projectID, idemKey, hash); ferr != nil {
 			if errors.Is(ferr, store.ErrIdempotencyConflict) {
@@ -936,6 +1098,7 @@ func (h *handlers) resendSMSMessage(c *gin.Context) {
 		suppressed = true
 	}
 	var senderID *string
+	chosenKind := ""
 	assignFirst := func() bool {
 		snd, ferr := h.store.FirstEnabledSMSSender(ctx, projectID)
 		if errors.Is(ferr, store.ErrNotFound) {
@@ -947,6 +1110,7 @@ func (h *handlers) resendSMSMessage(c *gin.Context) {
 			return false
 		}
 		senderID = &snd.ID
+		chosenKind = snd.Kind
 		return true
 	}
 	if src.SenderID != nil {
@@ -967,12 +1131,17 @@ func (h *handlers) resendSMSMessage(c *gin.Context) {
 			return
 		default:
 			senderID = &snd.ID
+			chosenKind = snd.Kind
 		}
 	} else if !suppressed && !assignFirst() {
 		return
 	}
+	if len(src.MediaURLs) > 0 && !suppressed && senderID != nil && !smsSenderSupportsMedia(chosenKind) {
+		fail(c, http.StatusBadRequest, "unsupported_media", "MMS media_urls are only supported by twilio and http senders; the sns, vonage and android kinds cannot carry attachments.")
+		return
+	}
 	created, duplicate, err := h.store.CreateSMSMessage(ctx, store.CreateSMSInput{
-		ProjectID: projectID, SenderID: senderID, ToNumber: src.ToNumber, Body: src.Body,
+		ProjectID: projectID, SenderID: senderID, ToNumber: src.ToNumber, Body: src.Body, MediaURLs: src.MediaURLs,
 		IdempotencyKey: idemKey, IdempotencyHash: hash, Metadata: metadata,
 		Suppressed: suppressed, Actor: actorOf(c),
 	})

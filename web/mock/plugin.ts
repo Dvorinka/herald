@@ -2595,20 +2595,60 @@ const routes: Route[] = [
     const s = storeFor(req);
     const v = await readJson(req);
     if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
-    const to = field(v, "to");
     const body = field(v, "body");
-    if (typeof to !== "string" || to.trim() === "" || typeof body !== "string" || body.trim() === "") {
-      throw new HttpError(400, "invalid_request", "An SMS needs a destination number and a body.");
+    if (typeof body !== "string" || body.trim() === "") {
+      throw new HttpError(400, "invalid_request", "An SMS needs a body.");
+    }
+    const digitsOnly = (x: string) => x.replaceAll(" ", "").replaceAll("-", "");
+    const mediaRaw = field(v, "media_urls");
+    let mediaUrls: string[] = [];
+    if (mediaRaw !== undefined) {
+      if (!Array.isArray(mediaRaw) || mediaRaw.length > 10 || mediaRaw.some((u) => typeof u !== "string" || !/^https?:\/\/\S+$/.test(u.trim()))) {
+        throw new HttpError(400, "invalid_request", "media_urls must be at most 10 http(s) URLs.");
+      }
+      mediaUrls = mediaRaw.map((u) => String(u).trim());
     }
     const requested = typeof field(v, "sender_id") === "string" ? String(field(v, "sender_id")) : "";
-    const sender = (requested ? s.smsSenders.find((x) => x.id === requested) : undefined) ?? s.smsSenders.find((x) => x.enabled);
+    const inReplyTo = typeof field(v, "in_reply_to") === "string" ? String(field(v, "in_reply_to")).trim() : "";
+    let to = typeof field(v, "to") === "string" ? String(field(v, "to")).trim() : "";
+    let sender = requested ? s.smsSenders.find((x) => x.id === requested) : undefined;
+    let replyInbound: (typeof s.smsInboundMessages)[number] | undefined;
+    if (inReplyTo) {
+      replyInbound = s.smsInboundMessages.find((x) => x.id === inReplyTo);
+      if (!replyInbound) throw new HttpError(404, "sms_inbound_not_found", "No such inbound SMS message in this project.");
+      if (!/^\+[\d ]+$/.test(replyInbound.from_number.trim())) {
+        throw new HttpError(409, "sms_reply_not_possible", "That inbound message did not come from a phone number, so there is no number to reply to.");
+      }
+      if (to && digitsOnly(to) !== digitsOnly(replyInbound.from_number)) {
+        throw new HttpError(400, "invalid_request", "to does not match the inbound message's from_number; with in_reply_to, to must be absent or equal to it.");
+      }
+      to = replyInbound.from_number.trim();
+      sender = s.smsSenders.find((x) => x.id === replyInbound?.sender_id);
+      if (!sender) throw new HttpError(409, "sms_reply_not_possible", "The sender that received that inbound message no longer exists, so there is no identity to reply from.");
+      if (sender.from_number && !sender.from_number.trim().startsWith("+")) {
+        throw new HttpError(409, "sms_reply_not_possible", "That message arrived on an alphanumeric Sender ID, which cannot receive replies; there is no number to reply from.");
+      }
+      if (requested && requested !== sender.id) {
+        throw new HttpError(400, "invalid_request", "sender_id does not match the inbound message's receiving sender; with in_reply_to, sender_id must be absent or equal to it.");
+      }
+    }
+    if (!sender) sender = s.smsSenders.find((x) => x.enabled);
+    if (!to) throw new HttpError(400, "invalid_request", "An SMS needs a destination number (or in_reply_to).");
     if (!sender) throw new HttpError(409, "no_sms_sender", "No enabled SMS sender is configured for this project.");
     if (!sender.enabled) throw new HttpError(409, "sms_sender_disabled", "The chosen SMS sender is disabled.");
+    const suppressed = s.suppressions.some((x) => x.type === "sms" && x.address && digitsOnly(x.address) === digitsOnly(to));
+    if (mediaUrls.length > 0 && !suppressed && sender.kind !== "twilio" && sender.kind !== "http") {
+      throw new HttpError(400, "unsupported_media", "MMS media_urls are only supported by twilio and http senders; the sns, vonage and android kinds cannot carry attachments.");
+    }
     const now = iso(Date.now());
     const viaDevice = sender.kind === "android";
+    const metadata = asJsonObject(field(v, "metadata"));
+    if (replyInbound) metadata.reply_to = replyInbound.id;
     const m = {
       id: newId("sms_"), sender_id: sender.id, to: to.trim(), body,
-      status: viaDevice ? "queued" : "sent",
+      ...(mediaUrls.length > 0 ? { media_urls: mediaUrls } : {}),
+      ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+      status: suppressed ? "suppressed" : viaDevice ? "queued" : "sent",
       attempts: viaDevice ? 0 : 1,
       provider_message_id: viaDevice ? null : `SMmock${Date.now().toString(36)}`,
       last_error: null, created_at: now, updated_at: now, sent_at: viaDevice ? null : now,
@@ -2963,10 +3003,17 @@ const routes: Route[] = [
     } else if (action === "opt_in") {
       s.suppressions = s.suppressions.filter((x) => !(x.type === "sms" && x.address === from));
     }
+    const numMedia = Number.parseInt(params.get("NumMedia") ?? "", 10);
+    const mediaUrls: string[] = [];
+    const mediaCount = Number.isFinite(numMedia) && numMedia > 0 ? Math.min(numMedia, 10) : params.get("MediaUrl0") ? 1 : 0;
+    for (let i = 0; i < mediaCount; i += 1) {
+      const u = (params.get(`MediaUrl${i}`) ?? "").trim();
+      if (/^https?:\/\/\S+$/.test(u)) mediaUrls.push(u);
+    }
     const now = iso(Date.now());
     s.smsInboundMessages.unshift({
       id: newId("smsin_"), sender_id: sender.id, from_number: from,
-      to_number: params.get("To") ?? null, body: bodyText, keyword, action,
+      to_number: params.get("To") ?? null, body: bodyText, ...(mediaUrls.length > 0 ? { media_urls: mediaUrls } : {}), keyword, action,
       suppression_id: suppressionId, provider_message_id: params.get("MessageSid") ?? null,
       received_at: now, created_at: now,
     });

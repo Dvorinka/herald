@@ -103,46 +103,59 @@ export function errorText(err: unknown): string {
   return err instanceof ApiError ? `${err.message} (${err.code})` : t("The request failed.");
 }
 
-/** Send an SMS: number, body, and which sender carries it. */
+/** Send an SMS: number, body, and which sender carries it. With `replyTo`
+ *  set, recipient and sender are locked to the inbound conversation and
+ *  the send carries in_reply_to so the server applies the same defaults. */
 export function SendSmsDialog({
   open,
   onOpenChange,
   senders,
   onSent,
+  replyTo,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   senders: SmsSender[];
   onSent?: (m: SmsMessage) => void;
+  replyTo?: { id: string; from_number: string; sender_id: string | null } | null;
 }) {
   useLocale();
   const project = useProject();
   const qc = useQueryClient();
   const enabled = senders.filter((s) => s.enabled);
-  const [to, setTo] = useState("");
+  // Reply prefill is initial state: the caller remounts this dialog
+  // (key change) for each reply, so the locked fields start correct.
+  const [to, setTo] = useState(replyTo?.from_number ?? "");
   const [body, setBody] = useState("");
-  const [senderId, setSenderId] = useState("");
+  const [senderId, setSenderId] = useState(replyTo?.sender_id ?? "");
+  const [mediaUrls, setMediaUrls] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const replySender = replyTo?.sender_id ? senders.find((s) => s.id === replyTo.sender_id) : undefined;
   const reset = () => {
     setTo("");
     setBody("");
     setSenderId("");
+    setMediaUrls("");
     setError(null);
   };
   const close = (next: boolean) => {
     onOpenChange(next);
     if (!next) reset();
   };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     setBusy(true);
     try {
+      const urls = mediaUrls.split("\n").map((u) => u.trim()).filter((u) => u !== "");
       const created = await createSmsMessage(project, {
         to: to.trim(),
         body,
         ...(senderId ? { senderId } : {}),
+        ...(replyTo ? { inReplyTo: replyTo.id } : {}),
+        ...(urls.length > 0 ? { mediaUrls: urls } : {}),
       });
       void qc.invalidateQueries({ queryKey: ["sms-messages", project] });
       toast.success(t("SMS queued"), { description: `${created.to} · ${created.status}` });
@@ -158,8 +171,12 @@ export function SendSmsDialog({
     <Dialog open={open} onOpenChange={close}>
       <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="send-sms-dialog">
         <DialogHeader>
-          <DialogTitle className="text-lg font-semibold">{t("Send SMS")}</DialogTitle>
-          <DialogDescription>{t("herald hands the message to the chosen sender. Android devices send it from the phone's own number.")}</DialogDescription>
+          <DialogTitle className="text-lg font-semibold">{replyTo ? t("Reply to SMS") : t("Send SMS")}</DialogTitle>
+          <DialogDescription>
+            {replyTo
+              ? t("Replying to {from} from {sender}. The recipient and sender are locked to this conversation.", { from: replyTo.from_number, sender: replySender?.name ?? replyTo.sender_id ?? "—" })
+              : t("herald hands the message to the chosen sender. Android devices send it from the phone's own number.")}
+          </DialogDescription>
         </DialogHeader>
         <form className="grid gap-4" onSubmit={(e) => void submit(e)}>
           <div className="field">
@@ -168,10 +185,14 @@ export function SendSmsDialog({
               id="sms-to"
               required
               value={to}
+              readOnly={!!replyTo}
               onChange={(e) => setTo(e.target.value)}
               placeholder="+420 777 000 111"
               data-testid="sms-to"
             />
+            {replyTo && (
+              <p className="field-help" data-testid="sms-reply-to-locked">{t("Locked to the inbound sender.")}</p>
+            )}
           </div>
           <div className="field">
             <Label htmlFor="sms-body">{t("Message")}</Label>
@@ -185,11 +206,23 @@ export function SendSmsDialog({
             />
           </div>
           <div className="field">
+            <Label htmlFor="sms-media-urls">{t("Media URLs (MMS, one per line, Twilio or HTTP senders)")}</Label>
+            <Textarea
+              id="sms-media-urls"
+              value={mediaUrls}
+              onChange={(e) => setMediaUrls(e.target.value)}
+              rows={2}
+              placeholder="https://example.com/photo.jpg"
+              data-testid="sms-media-urls"
+            />
+          </div>
+          <div className="field">
             <Label htmlFor="sms-sender">{t("Sender")}</Label>
             <select
               id="sms-sender"
               className="h-9 rounded-md border border-border bg-bg px-3 text-sm"
               value={senderId}
+              disabled={!!replyTo}
               onChange={(e) => setSenderId(e.target.value)}
               data-testid="sms-sender-select"
             >

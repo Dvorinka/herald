@@ -43,6 +43,8 @@ export interface SmsMessage {
   sender_id: string | null;
   to: string;
   body: string;
+  /** MMS attachment URLs, when the message carries media. */
+  media_urls?: string[];
   status: SmsMessageStatus | string;
   attempts: number;
   provider_message_id: string | null;
@@ -68,6 +70,8 @@ export interface SmsInboundMessage {
   from_number: string;
   to_number: string | null;
   body: string;
+  /** MMS attachment URLs reported by the provider, when present. */
+  media_urls?: string[];
   keyword: string | null;
   action: SmsInboundAction;
   suppression_id: string | null;
@@ -114,9 +118,14 @@ export interface CreateSmsSenderForm {
 }
 
 export interface CreateSmsMessageForm {
-  to: string;
+  /** Recipient; may be omitted when inReplyTo is set (defaults from the inbound message). */
+  to?: string;
   body: string;
   senderId?: string;
+  /** Inbound message id this send replies to (locks recipient and sender server-side). */
+  inReplyTo?: string;
+  /** MMS attachment URLs (twilio/http senders only; the API refuses other kinds). */
+  mediaUrls?: string[];
 }
 
 /** Whether a scope bundle covers one SMS action (mirrors the server rules). */
@@ -210,14 +219,20 @@ export function createSmsSenderBody(form: CreateSmsSenderForm): CreateSmsSenderB
 }
 
 export interface CreateSmsMessageBody {
-  to: string;
+  to?: string;
   body: string;
   sender_id?: string;
+  in_reply_to?: string;
+  media_urls?: string[];
 }
 
 export function createSmsMessageBody(form: CreateSmsMessageForm): CreateSmsMessageBody {
-  const body: CreateSmsMessageBody = { to: form.to.trim(), body: form.body };
+  const body: CreateSmsMessageBody = { body: form.body };
+  if (form.to?.trim()) body.to = form.to.trim();
   if (form.senderId) body.sender_id = form.senderId;
+  if (form.inReplyTo) body.in_reply_to = form.inReplyTo;
+  const mediaUrls = (form.mediaUrls ?? []).map((u) => u.trim()).filter((u) => u !== "");
+  if (mediaUrls.length > 0) body.media_urls = mediaUrls;
   return body;
 }
 

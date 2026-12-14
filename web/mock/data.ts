@@ -1840,6 +1840,7 @@ function seedSms(store: ProjectStore) {
     inbound({ id: "smsin_2StopMock1234", body: "STOP", keyword: "STOP", action: "opt_out", suppression_id: "sup_2StopMock12345", received_at: iso(T0 - 2 * HOUR), created_at: iso(T0 - 2 * HOUR) }),
     inbound({ id: "smsin_3ReplyMock1234", sender_id: SMS_ANDROID_ID, from_number: "+420 602 111 222", to_number: "+420 777 555 010", body: "Thanks, got it", provider_message_id: null, received_at: iso(T0 - 50 * MIN), created_at: iso(T0 - 50 * MIN) }),
     inbound({ id: "smsin_4StartMock123", from_number: "+420 731 900 100", body: "START", keyword: "START", action: "opt_in", received_at: iso(T0 - DAY), created_at: iso(T0 - DAY) }),
+    inbound({ id: "smsin_5MmsMock12345", from_number: "+420 777 000 333", body: "Photo of the damaged gate", media_urls: ["https://example.com/gate-damage.jpg"], provider_message_id: "MMmock12345", received_at: iso(T0 - 20 * MIN), created_at: iso(T0 - 20 * MIN) }),
   );
 }
 

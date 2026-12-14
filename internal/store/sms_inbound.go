@@ -64,6 +64,7 @@ type SMSInboundMessage struct {
 	FromNumber        string
 	ToNumber          *string
 	Body              string
+	MediaURLs         []string
 	Keyword           *string
 	Action            string
 	SuppressionID     *string
@@ -72,13 +73,16 @@ type SMSInboundMessage struct {
 	CreatedAt         time.Time
 }
 
-const smsInboundColumns = `id, project_id, sender_id, from_number, to_number, body, keyword,
+const smsInboundColumns = `id, project_id, sender_id, from_number, to_number, body, media_urls, keyword,
 	action, suppression_id, provider_message_id, received_at, created_at`
 
 func scanSMSInbound(row pgx.Row) (SMSInboundMessage, error) {
 	var m SMSInboundMessage
-	err := row.Scan(&m.ID, &m.ProjectID, &m.SenderID, &m.FromNumber, &m.ToNumber, &m.Body,
+	err := row.Scan(&m.ID, &m.ProjectID, &m.SenderID, &m.FromNumber, &m.ToNumber, &m.Body, &m.MediaURLs,
 		&m.Keyword, &m.Action, &m.SuppressionID, &m.ProviderMessageID, &m.ReceivedAt, &m.CreatedAt)
+	if m.MediaURLs == nil {
+		m.MediaURLs = []string{}
+	}
 	return m, err
 }
 
@@ -92,6 +96,7 @@ type RecordSMSInboundInput struct {
 	FromNumber        string
 	ToNumber          *string
 	Body              string
+	MediaURLs         []string
 	ProviderMessageID *string
 	ReceivedAt        time.Time // zero means now()
 }
@@ -179,15 +184,18 @@ func (s *Store) RecordSMSInbound(ctx context.Context, in RecordSMSInboundInput) 
 	}
 	m := SMSInboundMessage{
 		ID: id.New("smsin"), ProjectID: in.ProjectID, SenderID: in.SenderID,
-		FromNumber: in.FromNumber, ToNumber: in.ToNumber, Body: in.Body,
+		FromNumber: in.FromNumber, ToNumber: in.ToNumber, Body: in.Body, MediaURLs: in.MediaURLs,
 		Keyword: keywordPtr, Action: action, SuppressionID: suppressionID,
 		ProviderMessageID: in.ProviderMessageID, ReceivedAt: receivedAt,
 	}
+	if m.MediaURLs == nil {
+		m.MediaURLs = []string{}
+	}
 	err = tx.QueryRow(ctx, `
-		INSERT INTO sms_inbound_messages (id, project_id, sender_id, from_number, to_number, body,
+		INSERT INTO sms_inbound_messages (id, project_id, sender_id, from_number, to_number, body, media_urls,
 			keyword, action, suppression_id, provider_message_id, received_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-		RETURNING created_at`, m.ID, m.ProjectID, m.SenderID, m.FromNumber, m.ToNumber, m.Body,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		RETURNING created_at`, m.ID, m.ProjectID, m.SenderID, m.FromNumber, m.ToNumber, m.Body, m.MediaURLs,
 		m.Keyword, m.Action, m.SuppressionID, m.ProviderMessageID, m.ReceivedAt).Scan(&m.CreatedAt)
 	if err != nil {
 		return SMSInboundMessage{}, fmt.Errorf("insert sms inbound message: %w", err)

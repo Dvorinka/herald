@@ -1,20 +1,35 @@
-import { Search } from "lucide-react";
+import { Reply, Search } from "lucide-react";
 import { Fragment, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 
 import { Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatRelative } from "@/lib/format";
 import { t, tText, useLocale } from "@/lib/i18n";
 import { getSmsInbound, type SmsInboundMessage } from "@/lib/sms";
 import { useProject } from "@/lib/project";
-import { SMS_INBOUND_ACTIONS, SmsInboundActionWord, senderName, useSmsInbound, useSmsSenders } from "./sms-shared";
+import { SMS_INBOUND_ACTIONS, SendSmsDialog, SmsInboundActionWord, canSendSms, senderName, useProjectRole, useSmsInbound, useSmsSenders } from "./sms-shared";
 
-function InboundDetail({ message }: { message: SmsInboundMessage }) {
+function MediaLinks({ urls }: { urls?: string[] }) {
+  useLocale();
+  if (!urls || urls.length === 0) return null;
+  return (
+    <div className="grid gap-1" data-testid="sms-media-links">
+      <span className="text-fg-subtle">{t("Attachments")}</span>
+      {urls.map((u) => (
+        <a key={u} className="link font-mono text-xs break-all" href={u} target="_blank" rel="noreferrer">{u}</a>
+      ))}
+    </div>
+  );
+}
+
+function InboundDetail({ message, canReply, onReply }: { message: SmsInboundMessage; canReply: boolean; onReply: (m: SmsInboundMessage) => void }) {
   useLocale();
   return (
     <div className="grid gap-2 py-1 text-sm" data-testid="sms-inbound-detail">
       <p className="whitespace-pre-wrap">{message.body}</p>
+      <MediaLinks urls={message.media_urls} />
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-fg-subtle">
         <dt>{t("From")}</dt>
         <dd className="font-mono">{message.from_number}</dd>
@@ -29,6 +44,13 @@ function InboundDetail({ message }: { message: SmsInboundMessage }) {
         <dt>{t("Received")}</dt>
         <dd title={message.received_at}>{formatRelative(message.received_at)}</dd>
       </dl>
+      {canReply && (
+        <div>
+          <Button size="sm" onClick={() => onReply(message)} data-testid="sms-inbound-reply">
+            <Reply className="size-4" /> {t("Reply")}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -36,6 +58,13 @@ function InboundDetail({ message }: { message: SmsInboundMessage }) {
 export default function SmsInbound() {
   useLocale();
   const project = useProject();
+  const navigate = useNavigate();
+  const role = useProjectRole();
+  const canReply = canSendSms(role);
+  const [replyTarget, setReplyTarget] = useState<SmsInboundMessage | null>(null);
+  const [replyOpen, setReplyOpen] = useState(false);
+  const [replyNonce, setReplyNonce] = useState(0);
+  const startReply = (msg: SmsInboundMessage) => { setReplyTarget(msg); setReplyNonce((n) => n + 1); setReplyOpen(true); };
   const [params, setParams] = useSearchParams();
   const action = params.get("action") ?? "";
   const senderId = params.get("sender_id") ?? "";
@@ -174,7 +203,11 @@ export default function SmsInbound() {
                   {expanded === m.id && (
                     <tr key={`${m.id}-detail`}>
                       <td colSpan={6}>
-                        {detail && detail.id === m.id ? <InboundDetail message={detail} /> : <InboundDetail message={m} />}
+                        {detail && detail.id === m.id ? (
+                          <InboundDetail message={detail} canReply={canReply} onReply={startReply} />
+                        ) : (
+                          <InboundDetail message={m} canReply={canReply} onReply={startReply} />
+                        )}
                       </td>
                     </tr>
                   )}
@@ -184,6 +217,15 @@ export default function SmsInbound() {
           </table>
         </div>
       )}
+
+      <SendSmsDialog
+        key={replyTarget ? `reply-${replyNonce}` : "plain"}
+        open={replyOpen}
+        onOpenChange={(next) => { setReplyOpen(next); if (!next) setReplyTarget(null); }}
+        senders={senderRows}
+        replyTo={replyTarget}
+        onSent={(created) => void navigate(`/p/${project}/sms/${created.id}`)}
+      />
     </div>
   );
 }

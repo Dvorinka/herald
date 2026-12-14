@@ -25,6 +25,11 @@ type Message struct {
 	To   string // E.164
 	From string // E.164 or sender-id
 	Body string
+	// MediaURLs are MMS attachment URLs. Only the twilio and http
+	// adapters carry them (MediaUrl form params / a media_urls JSON
+	// field); the send API refuses media on sns/vonage/android senders,
+	// so other adapters never see a non-empty list.
+	MediaURLs []string
 }
 
 // Sender delivers SMS messages and probes its configuration.
@@ -176,6 +181,9 @@ func (t *Twilio) Send(ctx context.Context, msg Message) (string, error) {
 		from = t.cfg.From
 	}
 	form := "To=" + url.QueryEscape(msg.To) + "&From=" + url.QueryEscape(from) + "&Body=" + url.QueryEscape(msg.Body)
+	for _, mediaURL := range msg.MediaURLs {
+		form += "&MediaUrl=" + url.QueryEscape(mediaURL)
+	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, t.messagesURL(), strings.NewReader(form))
 	if err != nil {
 		return "", Permanent(fmt.Errorf("twilio build request: %w", err), "")
@@ -282,10 +290,11 @@ func NewHTTP(cfg HTTPConfig) (*HTTP, error) {
 func (h *HTTP) Name() string { return "http" }
 
 type httpSendRequest struct {
-	To   string `json:"to"`
-	From string `json:"from"`
-	Body string `json:"body"`
-	ID   string `json:"id"`
+	To        string   `json:"to"`
+	From      string   `json:"from"`
+	Body      string   `json:"body"`
+	ID        string   `json:"id"`
+	MediaURLs []string `json:"media_urls,omitempty"`
 }
 
 type httpSendResponse struct {
@@ -305,7 +314,7 @@ func (h *HTTP) Send(ctx context.Context, msg Message) (string, error) {
 	if from == "" {
 		from = h.cfg.From
 	}
-	raw, _ := json.Marshal(httpSendRequest{To: msg.To, From: from, Body: msg.Body, ID: msg.ID})
+	raw, _ := json.Marshal(httpSendRequest{To: msg.To, From: from, Body: msg.Body, ID: msg.ID, MediaURLs: msg.MediaURLs})
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, h.cfg.Endpoint, strings.NewReader(string(raw)))
 	if err != nil {
 		return "", Permanent(fmt.Errorf("http sms build request: %w", err), "")

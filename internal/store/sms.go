@@ -135,6 +135,7 @@ type SMSMessage struct {
 	SenderID          *string
 	ToNumber          string
 	Body              string
+	MediaURLs         []string
 	Status            string // queued sending sent delivered failed suppressed canceled
 	Attempts          int
 	NextAttemptAt     time.Time
@@ -165,17 +166,20 @@ func scanSMSSender(row pgx.Row) (SMSSender, error) {
 	return s, err
 }
 
-const smsMessageColumns = `id, project_id, sender_id, to_number, body, status, attempts,
+const smsMessageColumns = `id, project_id, sender_id, to_number, body, media_urls, status, attempts,
 	next_attempt_at, provider_message_id, last_error, idempotency_key, idempotency_hash,
 	claimed_at, sent_at, delivered_at, metadata, created_at, updated_at`
 
 func scanSMSMessage(row pgx.Row) (SMSMessage, error) {
 	var m SMSMessage
-	err := row.Scan(&m.ID, &m.ProjectID, &m.SenderID, &m.ToNumber, &m.Body, &m.Status, &m.Attempts,
+	err := row.Scan(&m.ID, &m.ProjectID, &m.SenderID, &m.ToNumber, &m.Body, &m.MediaURLs, &m.Status, &m.Attempts,
 		&m.NextAttemptAt, &m.ProviderMessageID, &m.LastError, &m.IdempotencyKey, &m.IdempotencyHash,
 		&m.ClaimedAt, &m.SentAt, &m.DeliveredAt, &m.Metadata, &m.CreatedAt, &m.UpdatedAt)
 	if m.Metadata == nil {
 		m.Metadata = json.RawMessage("{}")
+	}
+	if m.MediaURLs == nil {
+		m.MediaURLs = []string{}
 	}
 	return m, err
 }
@@ -384,6 +388,7 @@ type CreateSMSInput struct {
 	SenderID        *string
 	ToNumber        string
 	Body            string
+	MediaURLs       []string
 	IdempotencyKey  string
 	IdempotencyHash []byte
 	Metadata        json.RawMessage
@@ -447,8 +452,11 @@ func (s *Store) CreateSMSMessage(ctx context.Context, in CreateSMSInput) (SMSMes
 	}
 	m := SMSMessage{
 		ID: id.New("sms"), ProjectID: in.ProjectID, SenderID: in.SenderID,
-		ToNumber: in.ToNumber, Body: in.Body, Status: status,
+		ToNumber: in.ToNumber, Body: in.Body, MediaURLs: in.MediaURLs, Status: status,
 		NextAttemptAt: time.Now(), Metadata: in.Metadata,
+	}
+	if m.MediaURLs == nil {
+		m.MediaURLs = []string{}
 	}
 	if len(m.Metadata) == 0 {
 		m.Metadata = json.RawMessage("{}")
@@ -458,10 +466,10 @@ func (s *Store) CreateSMSMessage(ctx context.Context, in CreateSMSInput) (SMSMes
 		idemKey = &in.IdempotencyKey
 	}
 	err = tx.QueryRow(ctx, `
-		INSERT INTO sms_messages (id, project_id, sender_id, to_number, body, status, next_attempt_at,
+		INSERT INTO sms_messages (id, project_id, sender_id, to_number, body, media_urls, status, next_attempt_at,
 			idempotency_key, idempotency_hash, metadata)
-		VALUES ($1,$2,$3,$4,$5,$6,now(),$7,$8,$9)
-		RETURNING created_at, updated_at`, m.ID, m.ProjectID, in.SenderID, m.ToNumber, m.Body, status,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,now(),$8,$9,$10)
+		RETURNING created_at, updated_at`, m.ID, m.ProjectID, in.SenderID, m.ToNumber, m.Body, m.MediaURLs, status,
 		idemKey, in.IdempotencyHash, string(m.Metadata)).Scan(&m.CreatedAt, &m.UpdatedAt)
 	if isUniqueViolation(err) && idemKey != nil {
 		// Lost an idempotency race: read the winner in a fresh tx by
@@ -485,12 +493,19 @@ func (s *Store) CreateSMSMessage(ctx context.Context, in CreateSMSInput) (SMSMes
 		data["sender_id"] = *in.SenderID
 	}
 	// A resend copies its source's metadata with resend_of rewritten to
-	// the source id; surface that link on the audit event too.
+	// the source id; surface that link (and a reply's reply_to) on the
+	// audit event too.
 	var metaObj map[string]any
 	if json.Unmarshal(m.Metadata, &metaObj) == nil {
 		if ro, ok := metaObj["resend_of"].(string); ok && ro != "" {
 			data["resend_of"] = ro
 		}
+		if rt, ok := metaObj["reply_to"].(string); ok && rt != "" {
+			data["reply_to"] = rt
+		}
+	}
+	if len(m.MediaURLs) > 0 {
+		data["media_urls"] = m.MediaURLs
 	}
 	if _, err := insertEventActorTx(ctx, tx, in.ProjectID, typ, "sms_message", m.ID, data, in.Actor); err != nil {
 		return SMSMessage{}, false, err

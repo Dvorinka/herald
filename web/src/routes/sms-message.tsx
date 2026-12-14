@@ -106,6 +106,14 @@ export default function SmsMessageDetail() {
       <div className="card grid gap-4">
         <h2 className="text-base font-semibold">{t("Message")}</h2>
         <p className="whitespace-pre-wrap" data-testid="sms-body-text">{m.body}</p>
+        {m.media_urls && m.media_urls.length > 0 && (
+          <div className="grid gap-1" data-testid="sms-media-links">
+            <span className="text-sm text-fg-subtle">{t("Attachments")}</span>
+            {m.media_urls.map((u) => (
+              <a key={u} className="link font-mono text-sm break-all" href={u} target="_blank" rel="noreferrer">{u}</a>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="card grid gap-4">
