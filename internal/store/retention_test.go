@@ -4,7 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/store"
@@ -236,5 +239,67 @@ func TestRetentionFactsOnDetailReads(t *testing.T) {
 	}
 	if got.BodyRetentionDays != 0 || got.BodyPresent {
 		t.Errorf("email facts after sweep: days=%d present=%v, want 0/false", got.BodyRetentionDays, got.BodyPresent)
+	}
+}
+
+// delayedDeleteBlobs makes each Delete take delay and records the peak
+// number of deletes in flight, so the sweep's concurrency is observable.
+type delayedDeleteBlobs struct {
+	*memBlobs
+	delay    time.Duration
+	inflight atomic.Int32
+	max      atomic.Int32
+}
+
+func (d *delayedDeleteBlobs) Delete(ctx context.Context, key string) error {
+	n := d.inflight.Add(1)
+	for {
+		if m := d.max.Load(); n <= m || d.max.CompareAndSwap(m, n) {
+			break
+		}
+	}
+	time.Sleep(d.delay)
+	defer d.inflight.Add(-1)
+	return d.memBlobs.Delete(ctx, key)
+}
+
+func TestRetentionSweepDeletesObjectsConcurrently(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	blobs := &delayedDeleteBlobs{memBlobs: newMemBlobs(), delay: 150 * time.Millisecond}
+	s := store.New(pool, store.WithBlobStore(blobs))
+	projectID := blobProject(t, s)
+	if _, err := s.SetRetention(ctx, projectID, store.Retention{InboundDays: 0, OutboundDays: 36500}, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	const n = 8
+	for i := range n {
+		raw := []byte(fmt.Sprintf("Subject: m%d\r\n\r\nbody %d", i, i))
+		sha := sha256.Sum256(raw)
+		if _, _, err := s.StoreInboundRaw(ctx, projectID, "push", []string{"in@x.test"}, raw, sha[:], sha[:], nil, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := len(blobs.objects); got != n {
+		t.Fatalf("objects before sweep = %d, want %d", got, n)
+	}
+	start := time.Now()
+	res, err := s.SweepRetentionOnce(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(start)
+	if res.InboundNulled != n {
+		t.Fatalf("inbound nulled = %d, want %d", res.InboundNulled, n)
+	}
+	if got := len(blobs.objects); got != 0 {
+		t.Fatalf("objects after sweep = %d, want 0", got)
+	}
+	if m := blobs.max.Load(); m < 3 {
+		t.Errorf("max concurrent deletes = %d, want >=3 (sequential sweep gives 1)", m)
+	}
+	// Sequential deletes would take n*150ms = 1.2s for the deletes alone.
+	if elapsed >= 700*time.Millisecond {
+		t.Errorf("sweep took %v, want <700ms (bounded-concurrent deletes)", elapsed)
 	}
 }

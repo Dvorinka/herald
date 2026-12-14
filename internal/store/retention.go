@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -111,9 +112,11 @@ func (s *Store) SweepRetentionOnce(ctx context.Context) (SweepResult, error) {
 	res.InboundNulled = tag.RowsAffected()
 	// Best-effort, like the create rollback cleanup: the pointers are
 	// already gone, so a failed object delete must not fail the sweep.
-	for _, key := range keys {
-		_ = s.blobs.Delete(context.WithoutCancel(ctx), key)
-	}
+	// Deletes are independent object-store round trips, so run them with
+	// bounded concurrency: a first sweep after enabling object storage
+	// can expire thousands of keys, and one RTT at a time would hold the
+	// nightly pass (and its advisory lock) open for hours.
+	s.deleteExpiredBlobs(ctx, keys)
 	tag, err = s.db.Exec(ctx, `
 		UPDATE emails e SET html = NULL, text = NULL, raw_mime = NULL, updated_at = now() FROM projects p
 		WHERE p.id = e.project_id AND (e.html IS NOT NULL OR e.text IS NOT NULL OR e.raw_mime IS NOT NULL)
@@ -129,4 +132,28 @@ func (s *Store) SweepRetentionOnce(ctx context.Context) (SweepResult, error) {
 	}
 	res.HealthChecksDeleted = tag.RowsAffected()
 	return res, nil
+}
+
+// sweepBlobDeleteConcurrency bounds parallel expired-object deletes.
+const sweepBlobDeleteConcurrency = 8
+
+func (s *Store) deleteExpiredBlobs(ctx context.Context, keys []string) {
+	if len(keys) == 0 {
+		return
+	}
+	// WithoutCancel, as before: the DB pointers are already nulled, so
+	// cancelling mid-sweep must not strand the remaining objects.
+	ctx = context.WithoutCancel(ctx)
+	sem := make(chan struct{}, sweepBlobDeleteConcurrency)
+	var wg sync.WaitGroup
+	for _, key := range keys {
+		wg.Add(1)
+		go func(key string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			_ = s.blobs.Delete(ctx, key)
+		}(key)
+	}
+	wg.Wait()
 }
