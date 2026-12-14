@@ -894,6 +894,78 @@ test("templates: comparing versions shows the changed lines and identical versio
   await expect(page.getByTestId("compare-summary")).toContainText("v2 and v2 are identical.");
 });
 
+test("templates: create with the block editor, preview it live, and reopen the generated HTML in code mode", async ({ page }) => {
+  const name = `blocks-${Date.now().toString(36)}`;
+  await page.goto(`${P}/templates`);
+  await page.getByTestId("template-new-chip").click();
+  await page.getByTestId("create-template").getByRole("button", { name: "Blocks" }).click();
+  await expect(page.getByTestId("block-editor")).toBeVisible();
+  await page.getByTestId("create-name").fill(name);
+  await page.getByTestId("create-subject").fill("Welcome to herald");
+  await page.getByTestId("add-block-heading").click();
+  await page.getByLabel("Text", { exact: true }).fill("Welcome aboard");
+  await page.getByTestId("add-block-button").click();
+  await page.getByLabel("Button text").fill("Continue");
+  await page.getByLabel("Link URL").fill("https://example.com/start");
+  const preview = page.frameLocator('[data-testid="blocks-preview"]');
+  await expect(preview.getByRole("heading")).toContainText("Welcome aboard");
+  await expect(preview.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "https://example.com/start");
+  await page.getByTestId("create-submit").click();
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+  const html = await page.getByTestId("template-html").inputValue();
+  expect(html).toContain("Welcome aboard");
+  expect(html).toContain("https://example.com/start");
+  expect(html).toContain('width="600"');
+});
+
+test("templates: block editor reorders and deletes blocks from the keyboard, and saves the new order", async ({ page }) => {
+  const name = `reorder-${Date.now().toString(36)}`;
+  await page.goto(`${P}/templates`);
+  await page.getByTestId("template-new-chip").click();
+  await page.getByTestId("create-template").getByRole("button", { name: "Blocks" }).click();
+  await page.getByTestId("create-name").fill(name);
+  await page.getByTestId("create-subject").fill("Order matters");
+  await page.getByTestId("add-block-paragraph").click();
+  await page.getByLabel("Text", { exact: true }).fill("First block");
+  await page.getByTestId("add-block-paragraph").click();
+  await page.getByLabel("Text", { exact: true }).fill("Second block");
+  const rows = page.locator('[data-testid^="block-row-"]');
+  await expect(rows).toHaveCount(2);
+  // Keyboard equivalent of dragging the first block down.
+  await rows.first().getByRole("button", { name: "Move Paragraph block down" }).click();
+  const previewText = await page.frameLocator('[data-testid="blocks-preview"]').locator("body").innerText();
+  expect(previewText.indexOf("Second block")).toBeLessThan(previewText.indexOf("First block"));
+  await page.getByTestId("create-submit").click();
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+  const html = await page.getByTestId("template-html").inputValue();
+  expect(html.indexOf("Second block")).toBeLessThan(html.indexOf("First block"));
+  // Edit in blocks mode: duplicate, delete, and focus lands on a neighbour.
+  await page.getByTestId("template-editor").getByRole("button", { name: "Blocks" }).click();
+  await page.getByTestId("add-block-divider").click();
+  const editorRows = page.locator('[data-testid="template-editor"] [data-testid^="block-row-"]');
+  await expect(editorRows).toHaveCount(1);
+  await editorRows.first().getByRole("button", { name: "Select Divider block" }).click();
+  await editorRows.first().getByRole("button", { name: "Duplicate Divider block" }).click();
+  await expect(editorRows).toHaveCount(2);
+  await editorRows.first().getByRole("button", { name: "Delete Divider block" }).click();
+  await expect(editorRows).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Select Divider block" })).toBeFocused();
+});
+
+test.describe("block editor on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
+  test("templates: blocks mode stacks without sideways scroll", async ({ page }) => {
+    await page.goto(`${P}/templates`);
+    await expect(page.getByTestId("template-editor")).toBeVisible();
+    await page.getByTestId("template-editor").getByRole("button", { name: "Blocks" }).click();
+    await page.getByTestId("add-block-paragraph").click();
+    await expect(page.getByTestId("block-editor")).toBeVisible();
+    await page.getByLabel("Text", { exact: true }).fill("Fits on a phone");
+    const [scroll, inner] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+    expect(scroll).toBeLessThanOrEqual(inner);
+  });
+});
+
 test("create a project, rename it, then delete it", async ({ page }) => {
   const slug = `temp-${Date.now().toString(36)}`;
   await page.goto(`${P}/projects`);

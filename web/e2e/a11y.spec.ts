@@ -401,6 +401,19 @@ test("template version rows are keyboard-operable", async ({ page }) => {
   await expect(second).toHaveAttribute("aria-selected", "true");
 });
 
+test("template block editor has no automated a11y violations and is keyboard-operable", async ({ page }) => {
+  await page.goto(`${P}/templates?theme=light`);
+  await expect(page.getByTestId("template-editor")).toBeVisible();
+  await page.getByTestId("template-editor").getByRole("button", { name: "Blocks" }).click();
+  await page.getByTestId("add-block-heading").click();
+  await page.getByTestId("add-block-button").click();
+  await expect(page.getByTestId("block-editor")).toBeVisible();
+  const violations = await page.evaluate(auditDom);
+  expect(violations, violations.join("\n")).toEqual([]);
+  // Focus lands on the newest block's select button after adding.
+  await expect(page.locator('[data-testid^="block-select-"]').last()).toBeFocused();
+});
+
 test.describe("mobile drawer", () => {
   test.use({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
   test("opens, has a Close button, and Esc returns focus to the menu button", async ({ page }) => {
