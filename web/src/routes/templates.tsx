@@ -16,6 +16,7 @@ import {
   useTestSendTemplate,
   useUpdateTemplate,
 } from "@/api/queries";
+import { BlockEditor } from "@/components/block-editor";
 import { CopyButton } from "@/components/brand/copy-button";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
@@ -26,7 +27,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime } from "@/lib/format";
 import { t, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
+import { blocksComplete, htmlFromBlocks, textFromBlocks, type TemplateBlock } from "@/lib/template-blocks";
 import { diffTemplateVersions, type DiffLine } from "@/lib/template-diff";
+
+// No scripts, no same origin, no remote loads: a preview cannot reach out.
+const PREVIEW_CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">`;
 
 type Template = Schemas["Template"];
 type Rendered = Schemas["RenderedTemplate"];
@@ -64,21 +69,43 @@ function VarInputs({ names, values, onChange, idPrefix = "var-" }: { names: stri
   );
 }
 
+type EditorMode = "code" | "blocks";
+
+function BlocksFields({ blocks, setBlocks, idPrefix }: { blocks: TemplateBlock[]; setBlocks: (b: TemplateBlock[]) => void; idPrefix: string }) {
+  useLocale();
+  const complete = blocksComplete(blocks);
+  return (
+    <>
+      <BlockEditor blocks={blocks} onChange={setBlocks} idPrefix={idPrefix} />
+      <p className="field-help">{t("Blocks are converted to HTML on save and are not stored. Reopening a saved template shows the generated HTML in Code mode.")}</p>
+      {!complete && blocks.length > 0 && <p className="field-help">{t("Complete every block before saving. Buttons need text and a link; images need a URL and alt text.")}</p>}
+      <div>
+        <h3 className="mb-2 text-sm font-medium">{t("Live preview")}</h3>
+        <iframe title={t("Live preview")} sandbox="" srcDoc={PREVIEW_CSP + htmlFromBlocks(blocks)} className="mail-frame" data-testid="blocks-preview" />
+      </div>
+    </>
+  );
+}
+
 function Editor({ template }: { template: Template }) {
   useLocale();
   const update = useUpdateTemplate();
   const [subject, setSubject] = useState(template.subject);
   const [html, setHtml] = useState(template.html ?? "");
   const [text, setText] = useState(template.text ?? "");
+  const [mode, setMode] = useState<EditorMode>("code");
+  const [blocks, setBlocks] = useState<TemplateBlock[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const dirty = subject !== template.subject || html !== (template.html ?? "") || text !== (template.text ?? "");
-  const draftVars = templateVariableNames([subject, html, text]);
+  const effectiveHtml = mode === "blocks" ? htmlFromBlocks(blocks) : html;
+  const effectiveText = mode === "blocks" ? textFromBlocks(blocks) : text;
+  const dirty = subject !== template.subject || effectiveHtml !== (template.html ?? "") || effectiveText !== (template.text ?? "");
+  const draftVars = templateVariableNames([subject, effectiveHtml, effectiveText]);
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     try {
-      const saved = await update.mutateAsync({ id: template.id, body: { subject, html, text } });
+      const saved = await update.mutateAsync({ id: template.id, body: { subject, html: effectiveHtml, text: effectiveText } });
       toast.success(t("Saved version {version}", { version: saved.version }), { description: t("Earlier versions stay sendable by pinning template_version.") });
     } catch (err) {
       setError(errText(err));
@@ -97,14 +124,24 @@ function Editor({ template }: { template: Template }) {
           <Input id="tpl-subject" required value={subject} onChange={(e) => setSubject(e.target.value)} data-testid="template-subject" />
         </div>
         <div className="field">
-          <Label htmlFor="tpl-html">{t("HTML")}</Label>
-          <Textarea id="tpl-html" rows={9} value={html} onChange={(e) => setHtml(e.target.value)} placeholder="<!doctype html>…" spellCheck={false} className="font-mono text-[12.5px] leading-5" data-testid="template-html" />
-          <span className="field-help">{t("Leave empty to send no HTML part. ")}{"{{name}}"}{t(" escapes in HTML, ")}{"{{{name}}}"}{t(" inserts raw.")}</span>
+          <span className="field-label">{t("Editor mode")}</span>
+          <Seg label={t("Editor mode")} value={mode} onChange={setMode} options={[{ value: "code", label: t("Code") }, { value: "blocks", label: t("Blocks") }]} />
         </div>
-        <div className="field">
-          <Label htmlFor="tpl-text">{t("Plain text")}</Label>
-          <Textarea id="tpl-text" rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder="Plain-text body…" spellCheck={false} className="font-mono text-[12.5px] leading-5" data-testid="template-text" />
-        </div>
+        {mode === "blocks" ? (
+          <BlocksFields blocks={blocks} setBlocks={setBlocks} idPrefix="tpl-block" />
+        ) : (
+          <>
+            <div className="field">
+              <Label htmlFor="tpl-html">{t("HTML")}</Label>
+              <Textarea id="tpl-html" rows={9} value={html} onChange={(e) => setHtml(e.target.value)} placeholder="<!doctype html>…" spellCheck={false} className="font-mono text-[12.5px] leading-5" data-testid="template-html" />
+              <span className="field-help">{t("Leave empty to send no HTML part. ")}{"{{name}}"}{t(" escapes in HTML, ")}{"{{{name}}}"}{t(" inserts raw.")}</span>
+            </div>
+            <div className="field">
+              <Label htmlFor="tpl-text">{t("Plain text")}</Label>
+              <Textarea id="tpl-text" rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder="Plain-text body…" spellCheck={false} className="font-mono text-[12.5px] leading-5" data-testid="template-text" />
+            </div>
+          </>
+        )}
         <div className="field">
           <span className="field-label">{t("Variables in this draft")}</span>
           {draftVars.length === 0 ? (
@@ -125,7 +162,7 @@ function Editor({ template }: { template: Template }) {
       </form>
       <div className="mt-5 flex items-center gap-3">
         <span className="text-sm text-fg-subtle">{dirty ? t("Unsaved changes") : t("Version {version} is saved", { version: template.version })}</span>
-        <Button type="submit" form="template-editor-form" className="ml-auto" disabled={!dirty || update.isPending} data-testid="template-save">
+        <Button type="submit" form="template-editor-form" className="ml-auto" disabled={!dirty || update.isPending || (mode === "blocks" && !blocksComplete(blocks))} data-testid="template-save">
           {update.isPending ? t("Saving") : t("Save as version {version}", { version: template.version + 1 })}
         </Button>
       </div>
@@ -142,13 +179,17 @@ function CreateDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o:
   const [subject, setSubject] = useState("");
   const [html, setHtml] = useState("");
   const [text, setText] = useState("");
+  const [mode, setMode] = useState<EditorMode>("code");
+  const [blocks, setBlocks] = useState<TemplateBlock[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const effectiveHtml = mode === "blocks" ? htmlFromBlocks(blocks) : html;
+  const effectiveText = mode === "blocks" ? textFromBlocks(blocks) : text;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     try {
-      const createdTpl = await create.mutateAsync({ name: name.trim(), subject, html: html || undefined, text: text || undefined });
+      const createdTpl = await create.mutateAsync({ name: name.trim(), subject, html: effectiveHtml || undefined, text: effectiveText || undefined });
       onOpenChange(false);
       toast.success(t("Created {name} at version 1", { name: createdTpl.name }));
       void navigate(`/p/${project}/templates/${createdTpl.id}`);
@@ -159,7 +200,7 @@ function CreateDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o:
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="create-template">
+      <DialogContent className={`gap-5 rounded-[20px] p-6 ${mode === "blocks" ? "sm:max-w-2xl" : "sm:max-w-lg"}`} data-testid="create-template">
         <DialogHeader>
           <DialogTitle className="text-lg font-semibold">{t("New template")}</DialogTitle>
           <DialogDescription>{t("Stored subject and bodies with ")}{"{{variables}}"}{t(", sent by template_id. Saving again appends a version.")}</DialogDescription>
@@ -175,14 +216,24 @@ function CreateDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o:
             <Input id="ct-subject" required value={subject} onChange={(e) => setSubject(e.target.value)} data-testid="create-subject" />
           </div>
           <div className="field">
-            <Label htmlFor="ct-html">{t("HTML")}</Label>
-            <Textarea id="ct-html" rows={6} value={html} onChange={(e) => setHtml(e.target.value)} spellCheck={false} className="font-mono text-[12.5px] leading-5" data-testid="create-html" />
+            <span className="field-label">{t("Editor mode")}</span>
+            <Seg label={t("Editor mode")} value={mode} onChange={setMode} options={[{ value: "code", label: t("Code") }, { value: "blocks", label: t("Blocks") }]} />
           </div>
-          <div className="field">
-            <Label htmlFor="ct-text">{t("Plain text")}</Label>
-            <Textarea id="ct-text" rows={5} value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} className="font-mono text-[12.5px] leading-5" data-testid="create-text" />
-          </div>
-          <span className="field-help">{t("At least one of HTML or plain text is required.")}</span>
+          {mode === "blocks" ? (
+            <BlocksFields blocks={blocks} setBlocks={setBlocks} idPrefix="ct-block" />
+          ) : (
+            <>
+              <div className="field">
+                <Label htmlFor="ct-html">{t("HTML")}</Label>
+                <Textarea id="ct-html" rows={6} value={html} onChange={(e) => setHtml(e.target.value)} spellCheck={false} className="font-mono text-[12.5px] leading-5" data-testid="create-html" />
+              </div>
+              <div className="field">
+                <Label htmlFor="ct-text">{t("Plain text")}</Label>
+                <Textarea id="ct-text" rows={5} value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} className="font-mono text-[12.5px] leading-5" data-testid="create-text" />
+              </div>
+              <span className="field-help">{t("At least one of HTML or plain text is required.")}</span>
+            </>
+          )}
           {error && (
             <p className="text-sm text-gules-text" role="alert">
               {error}
@@ -193,7 +244,7 @@ function CreateDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o:
           <Button variant="secondary" onClick={() => onOpenChange(false)}>
             {t("Cancel")}
           </Button>
-          <Button type="submit" form="create-template-form" disabled={create.isPending} data-testid="create-submit">
+          <Button type="submit" form="create-template-form" disabled={create.isPending || (mode === "blocks" && !blocksComplete(blocks))} data-testid="create-submit">
             {create.isPending ? t("Creating") : t("Create template")}
           </Button>
         </DialogFooter>
@@ -461,9 +512,6 @@ function Detail({ summaryId }: { summaryId: string }) {
   if (templateQ.isError) return <ErrorState error={templateQ.error} retry={() => void templateQ.refetch()} />;
   if (!template || !versions) return <Loading rows={4} />;
 
-  // No scripts, no same origin, no remote loads: the preview cannot reach out.
-  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">`;
-
   return (
     <>
       <PageHead
@@ -519,7 +567,7 @@ function Detail({ summaryId }: { summaryId: string }) {
                   <span className="ml-auto text-xs text-fg-subtle">{t("Sandboxed. Remote images and scripts blocked.")}</span>
                 </div>
                 {part === "html" && rendered.html ? (
-                  <iframe title={t("Template preview")} sandbox="" srcDoc={csp + rendered.html} className="mail-frame" style={{ width: width === "mobile" ? 390 : "100%" }} data-testid="template-preview" />
+                  <iframe title={t("Template preview")} sandbox="" srcDoc={PREVIEW_CSP + rendered.html} className="mail-frame" style={{ width: width === "mobile" ? 390 : "100%" }} data-testid="template-preview" />
                 ) : (
                   <pre className="code whitespace-pre-wrap" data-testid="template-preview-text">
                     {rendered.text ?? t("This version has no plain-text part.")}
