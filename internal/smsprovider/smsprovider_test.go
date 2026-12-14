@@ -321,6 +321,52 @@ func TestSNSRequiresConfig(t *testing.T) {
 	}
 }
 
+func TestTwilioSendIncludesMediaURLs(t *testing.T) {
+	var gotForm url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		gotForm, _ = url.ParseQuery(string(body))
+		_, _ = w.Write([]byte(`{"sid":"SMmms1","status":"queued"}`))
+	}))
+	defer srv.Close()
+	p, err := NewTwilio(TwilioConfig{AccountSID: "ACtest", AuthToken: "secret", BaseURL: srv.URL, From: "+15550001111"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	media := []string{"https://example.com/cat.jpg", "https://example.com/dog.jpg"}
+	id, err := p.Send(context.Background(), Message{ID: "sms_m1", To: "+14155550132", Body: "pets", MediaURLs: media})
+	if err != nil || id != "SMmms1" {
+		t.Fatalf("Send = %q, %v", id, err)
+	}
+	got := gotForm["MediaUrl"]
+	if len(got) != 2 || got[0] != media[0] || got[1] != media[1] {
+		t.Fatalf("MediaUrl params = %v, want %v (form %v)", got, media, gotForm)
+	}
+}
+
+func TestHTTPSendIncludesMediaURLs(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &gotBody)
+		_, _ = w.Write([]byte(`{"id":"gw-9"}`))
+	}))
+	defer srv.Close()
+	p, err := NewHTTP(HTTPConfig{Endpoint: srv.URL + "/sms", APIKey: "k1", From: "+15550001111"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	media := []string{"https://example.com/cat.jpg"}
+	id, err := p.Send(context.Background(), Message{ID: "sms_m2", To: "+14155550132", Body: "pets", MediaURLs: media})
+	if err != nil || id != "gw-9" {
+		t.Fatalf("Send = %q, %v", id, err)
+	}
+	gotMedia, _ := gotBody["media_urls"].([]any)
+	if len(gotMedia) != 1 || gotMedia[0] != media[0] {
+		t.Fatalf("http payload media_urls = %v, want %v (body %v)", gotBody["media_urls"], media, gotBody)
+	}
+}
+
 func TestHTTPRequiresConfig(t *testing.T) {
 	if _, err := NewHTTP(HTTPConfig{APIKey: "k"}); err == nil {
 		t.Fatal("endpoint required")

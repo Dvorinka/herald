@@ -1828,6 +1828,26 @@ test("create an android SMS sender, see its token once, and send an SMS through 
   await page.getByTestId("sms-inbound-facet-opt_in").click();
   await expect(page.getByTestId("sms-inbound-row").filter({ hasText: "START" })).toContainText("Opted in");
 
+  // MMS inbound: the seeded Twilio media attachment shows as a link.
+  await page.getByTestId("sms-inbound-facet-all").click();
+  const mmsRow = page.getByTestId("sms-inbound-row").filter({ hasText: "Photo of the damaged gate" });
+  await mmsRow.click();
+  await expect(page.getByTestId("sms-media-links")).toContainText("gate-damage.jpg");
+
+  // Reply: expanding a normal inbound and choosing Reply locks the
+  // recipient and sender to that conversation; sending lands on the
+  // new outbound message.
+  const thanksRow = page.getByTestId("sms-inbound-row").filter({ hasText: "Thanks, got it" });
+  await thanksRow.click();
+  await expect(page.getByTestId("sms-inbound-detail")).toContainText("+420 602 111 222");
+  await page.getByTestId("sms-inbound-reply").click();
+  await expect(page.getByTestId("sms-to")).toHaveValue("+420 602 111 222");
+  await expect(page.getByTestId("sms-reply-to-locked")).toBeVisible();
+  const replyBody = `E2E reply ${Date.now().toString(36)}`;
+  await page.getByTestId("sms-body").fill(replyBody);
+  await page.getByTestId("send-sms-submit").click();
+  await expect(page.getByTestId("sms-body-text")).toContainText(replyBody);
+
   // Delivery receipt + resend: the seeded delivered message shows its
   // Delivered timeline step, and Send again queues a copy we land on.
   await page.goto(`${P}/sms/sms_7DeliveredM1`);

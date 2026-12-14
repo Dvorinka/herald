@@ -113,4 +113,15 @@ describe("create bodies", () => {
     expect(createSmsMessageBody({ to: "+1", body: "hi", senderId: "smss_1" }))
       .toEqual({ to: "+1", body: "hi", sender_id: "smss_1" });
   });
+  it("builds a reply body that defaults recipient and sender from the inbound message", () => {
+    expect(createSmsMessageBody({ body: "thanks!", inReplyTo: "smsin_1" }))
+      .toEqual({ body: "thanks!", in_reply_to: "smsin_1" });
+    expect(createSmsMessageBody({ to: "+15551234567", body: "thanks!", senderId: "smss_1", inReplyTo: "smsin_1" }))
+      .toEqual({ to: "+15551234567", body: "thanks!", sender_id: "smss_1", in_reply_to: "smsin_1" });
+  });
+  it("builds an MMS body with trimmed media urls only when present", () => {
+    expect(createSmsMessageBody({ to: "+1", body: "pics", mediaUrls: [" https://example.com/a.jpg ", ""] }))
+      .toEqual({ to: "+1", body: "pics", media_urls: ["https://example.com/a.jpg"] });
+    expect(createSmsMessageBody({ to: "+1", body: "plain" })).toEqual({ to: "+1", body: "plain" });
+  });
 });

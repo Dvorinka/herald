@@ -2004,7 +2004,7 @@ export interface paths {
         put?: never;
         /**
          * Queue an SMS message
-         * @description Requires the `sms:send` scope (legacy send does NOT imply it). `to` must be E.164 (spaces/dashes are stripped; a leading 00 converts to +); `body` is 1–1600 characters (multipart segmentation is the provider's concern). Sender assignment: the explicit sender_id (any enabled kind, android included) or the oldest enabled sender. Android-assigned messages stay queued until a device polls /v1/sms-gateway/poll. A suppressed number still returns 201 with status suppressed. Idempotency: the Idempotency-Key header takes precedence over the body's idempotency_key when both are sent; a replay with the same payload returns 200 with the original message, a different payload under the same key returns 409 idempotency_conflict. Events: sms.queued on queue, sms.suppressed when suppressed.
+         * @description Requires the `sms:send` scope (legacy send does NOT imply it). `to` must be E.164 (spaces/dashes are stripped; a leading 00 converts to +); `body` is 1–1600 characters (multipart segmentation is the provider's concern). Sender assignment: the explicit sender_id (any enabled kind, android included) or the oldest enabled sender. Android-assigned messages stay queued until a device polls /v1/sms-gateway/poll. A suppressed number still returns 201 with status suppressed. Idempotency: the Idempotency-Key header takes precedence over the body's idempotency_key when both are sent; a replay with the same payload returns 200 with the original message, a different payload under the same key returns 409 idempotency_conflict. Events: sms.queued on queue, sms.suppressed when suppressed. Replying: set `in_reply_to` to an inbound message id in this project (404 sms_inbound_not_found otherwise). The recipient then defaults to that message's from_number and the sender to the identity that received it — replying FROM the same number or device is the point — and metadata.reply_to is recorded automatically (overwriting any caller-supplied reply_to). With in_reply_to set, `to` and `sender_id` may be repeated only when they match those defaults (400 invalid_request otherwise). A reply is impossible (409 sms_reply_not_possible) when the inbound originator is not a phone number, when the receiving sender no longer exists, or when that sender's from_number is an alphanumeric Sender ID (e.g. INVICO), which cannot receive replies. Suppression applies to replies as to any send: replying to a number that sent STOP returns 201 with status suppressed. MMS: `media_urls` carries up to 10 http(s) attachment URLs (herald does not enforce provider per-file size limits; Twilio's apply at handoff). Only twilio and http senders carry media (Twilio MediaUrl params; the http adapter's media_urls JSON field); media on sns, vonage or android senders answers 400 unsupported_media at send time (a suppressed recipient is recorded-only and skips that check). Resending a message copies its media_urls.
          */
         post: operations["sendSMSMessage"];
         delete?: never;
@@ -2164,7 +2164,7 @@ export interface paths {
         put?: never;
         /**
          * Android device reports a received SMS
-         * @description Device-token auth as poll (an enabled android sender; unknown, revoked or disabled tokens answer 404). The message is stored and its keyword processed before the 201: a first-token opt-out keyword (STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, QUIT — trimmed, casefolded, trailing punctuation stripped) creates/reactivates an sms suppression for from_number and emits sms.opted_out; an opt-in keyword (START, UNSTOP, YES, SUBSCRIBE) removes that suppression and emits sms.opted_in; anything else is stored only with action ignored. "please STOP calling" does not opt out — only the first token counts.
+         * @description Device-token auth as poll (an enabled android sender; unknown, revoked or disabled tokens answer 404). The message is stored and its keyword processed before the 201: a first-token opt-out keyword (STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, QUIT — trimmed, casefolded, trailing punctuation stripped) creates/reactivates an sms suppression for from_number and emits sms.opted_out; an opt-in keyword (START, UNSTOP, YES, SUBSCRIBE) removes that suppression and emits sms.opted_in; anything else is stored only with action ignored. "please STOP calling" does not opt out — only the first token counts. MMS reception on Android devices is out of scope: media attachments are only recorded from the Twilio webhook.
          */
         post: operations["reportSMSInbound"];
         delete?: never;
@@ -2184,7 +2184,7 @@ export interface paths {
         put?: never;
         /**
          * Twilio inbound-SMS webhook for one twilio sender
-         * @description Public webhook: point the sender number's "A message comes in" webhook at this URL. The sender_id names the twilio SMS sender whose sealed auth_token verifies the request: X-Twilio-Signature must be base64(HMAC-SHA1(auth_token, url + sorted form params)) over the full request URL with every POSTed param appended as key+value in sorted key order (missing/wrong signature 401; unknown or non-twilio sender 404). Form fields From/To/Body/MessageSid are accepted as application/x-www-form-urlencoded. Stored (and keyword-processed as on the gateway route) before the 200; a storage failure answers 503 so Twilio retries. The reply body is empty (Twilio plays no TwiML reply).
+         * @description Public webhook: point the sender number's "A message comes in" webhook at this URL. The sender_id names the twilio SMS sender whose sealed auth_token verifies the request: X-Twilio-Signature must be base64(HMAC-SHA1(auth_token, url + sorted form params)) over the full request URL with every POSTed param appended as key+value in sorted key order (missing/wrong signature 401; unknown or non-twilio sender 404). Form fields From/To/Body/MessageSid are accepted as application/x-www-form-urlencoded. Stored (and keyword-processed as on the gateway route) before the 200; a storage failure answers 503 so Twilio retries. The reply body is empty (Twilio plays no TwiML reply). MMS: NumMedia and MediaUrl0..n-1 attachment URLs are stored on the inbound message (at most 10; non-http(s) entries are skipped) and surface as media_urls.
          */
         post: operations["twilioSMSInboundWebhook"];
         delete?: never;
@@ -5461,6 +5461,8 @@ export interface components {
             /** @description E.164 recipient number */
             to: string;
             body: string;
+            /** @description MMS attachment URLs */
+            media_urls?: string[];
             /** @enum {string} */
             status: "queued" | "sending" | "sent" | "delivered" | "failed" | "suppressed" | "canceled";
             attempts: number;
@@ -5488,11 +5490,15 @@ export interface components {
             next_cursor?: string | null;
         };
         SendSMSRequest: {
-            /** @description E.164 (spaces/dashes stripped */
-            to: string;
+            /** @description E.164 (spaces/dashes stripped, leading 00 converts to +). Required unless in_reply_to is set; with in_reply_to it must be absent or equal to the inbound message's from_number */
+            to?: string;
             body: string;
-            /** @description Explicit sender; defaults to the oldest enabled sender */
+            /** @description Explicit sender; defaults to the oldest enabled sender, or with in_reply_to to the inbound message's receiving sender (an explicit sender_id must then match it) */
             sender_id?: string;
+            /** @description Inbound message id (smsin_...) this send replies to. Defaults recipient and sender from it and records metadata.reply_to automatically */
+            in_reply_to?: string;
+            /** @description MMS attachment http(s) URLs (max 10). Twilio and http senders only; other kinds answer 400 unsupported_media. Provider per-file size limits apply at handoff and are not enforced by herald */
+            media_urls?: string[];
             /** @description Dedupe key; the Idempotency-Key header takes precedence when both are sent */
             idempotency_key?: string;
             metadata?: {
@@ -5535,6 +5541,8 @@ export interface components {
             /** @description The number/SIM that received it */
             to_number?: string | null;
             body: string;
+            /** @description MMS attachment URLs reported by the provider (Twilio MO webhook), present when the message carries media */
+            media_urls?: string[];
             /** @description Normalized matched keyword (upper case) */
             keyword?: string | null;
             action: components["schemas"]["SMSInboundAction"];
@@ -10833,6 +10841,12 @@ export interface operations {
                     To?: string;
                     Body?: string;
                     MessageSid?: string;
+                    /** @description Number of media attachments (MMS) */
+                    NumMedia?: string;
+                    /** @description First MMS attachment URL */
+                    MediaUrl0?: string;
+                    /** @description Second MMS attachment URL */
+                    MediaUrl1?: string;
                 };
             };
         };

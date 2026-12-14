@@ -17,15 +17,16 @@ import (
 )
 
 type smsInboundResp struct {
-	ID                string  `json:"id"`
-	SenderID          *string `json:"sender_id"`
-	FromNumber        string  `json:"from_number"`
-	ToNumber          *string `json:"to_number"`
-	Body              string  `json:"body"`
-	Keyword           *string `json:"keyword"`
-	Action            string  `json:"action"`
-	SuppressionID     *string `json:"suppression_id"`
-	ProviderMessageID *string `json:"provider_message_id"`
+	ID                string   `json:"id"`
+	SenderID          *string  `json:"sender_id"`
+	FromNumber        string   `json:"from_number"`
+	ToNumber          *string  `json:"to_number"`
+	Body              string   `json:"body"`
+	MediaURLs         []string `json:"media_urls"`
+	Keyword           *string  `json:"keyword"`
+	Action            string   `json:"action"`
+	SuppressionID     *string  `json:"suppression_id"`
+	ProviderMessageID *string  `json:"provider_message_id"`
 }
 
 func postGatewayInbound(t *testing.T, r http.Handler, token, from, body string) *httptest.ResponseRecorder {

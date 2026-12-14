@@ -3774,6 +3774,28 @@ paths:
         payload returns 200 with the original message, a different
         payload under the same key returns 409 idempotency_conflict.
         Events: sms.queued on queue, sms.suppressed when suppressed.
+        Replying: set `in_reply_to` to an inbound message id in this
+        project (404 sms_inbound_not_found otherwise). The recipient
+        then defaults to that message's from_number and the sender to
+        the identity that received it — replying FROM the same number
+        or device is the point — and metadata.reply_to is recorded
+        automatically (overwriting any caller-supplied reply_to).
+        With in_reply_to set, `to` and `sender_id` may be repeated
+        only when they match those defaults (400 invalid_request
+        otherwise). A reply is impossible (409 sms_reply_not_possible)
+        when the inbound originator is not a phone number, when the
+        receiving sender no longer exists, or when that sender's
+        from_number is an alphanumeric Sender ID (e.g. INVICO), which
+        cannot receive replies. Suppression applies to replies as to
+        any send: replying to a number that sent STOP returns 201
+        with status suppressed. MMS: `media_urls` carries up to 10
+        http(s) attachment URLs (herald does not enforce provider
+        per-file size limits; Twilio's apply at handoff). Only twilio
+        and http senders carry media (Twilio MediaUrl params; the http
+        adapter's media_urls JSON field); media on sns, vonage or
+        android senders answers 400 unsupported_media at send time
+        (a suppressed recipient is recorded-only and skips that
+        check). Resending a message copies its media_urls.
       x-herald-since: v1.0
       parameters:
         - { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 255 }, description: "Dedupe key; takes precedence over the body's idempotency_key." }
@@ -3961,6 +3983,8 @@ paths:
         UNSTOP, YES, SUBSCRIBE) removes that suppression and emits
         sms.opted_in; anything else is stored only with action ignored.
         "please STOP calling" does not opt out — only the first token counts.
+        MMS reception on Android devices is out of scope: media
+        attachments are only recorded from the Twilio webhook.
       x-herald-since: v1.0
       requestBody:
         required: true
@@ -3991,7 +4015,9 @@ paths:
         application/x-www-form-urlencoded. Stored (and keyword-processed as
         on the gateway route) before the 200; a storage failure answers 503
         so Twilio retries. The reply body is empty (Twilio plays no TwiML
-        reply).
+        reply). MMS: NumMedia and MediaUrl0..n-1 attachment URLs are
+        stored on the inbound message (at most 10; non-http(s) entries
+        are skipped) and surface as media_urls.
       x-herald-since: v1.0
       parameters:
         - { name: sender_id, in: path, required: true, schema: { type: string }, description: The twilio SMS sender id }
@@ -4006,6 +4032,9 @@ paths:
                 To: { type: string }
                 Body: { type: string }
                 MessageSid: { type: string }
+                NumMedia: { type: string, description: Number of media attachments (MMS) }
+                MediaUrl0: { type: string, description: First MMS attachment URL }
+                MediaUrl1: { type: string, description: Second MMS attachment URL }
       responses:
         "200": { description: Stored }
         default: { $ref: "#/components/responses/Error" }
@@ -9155,6 +9184,7 @@ components:
         sender_id: { type: [string, "null"] }
         to: { type: string, description: E.164 recipient number }
         body: { type: string }
+        media_urls: { type: array, items: { type: string }, description: MMS attachment URLs, present when the message carries media }
         status:
           type: string
           enum: [queued, sending, sent, delivered, failed, suppressed, canceled]
@@ -9177,11 +9207,17 @@ components:
 
     SendSMSRequest:
       type: object
-      required: [to, body]
+      required: [body]
       properties:
-        to: { type: string, description: E.164 (spaces/dashes stripped, leading 00 converts to +) }
+        to: { type: string, description: "E.164 (spaces/dashes stripped, leading 00 converts to +). Required unless in_reply_to is set; with in_reply_to it must be absent or equal to the inbound message's from_number" }
         body: { type: string, minLength: 1, maxLength: 1600 }
-        sender_id: { type: string, description: Explicit sender; defaults to the oldest enabled sender }
+        sender_id: { type: string, description: "Explicit sender; defaults to the oldest enabled sender, or with in_reply_to to the inbound message's receiving sender (an explicit sender_id must then match it)" }
+        in_reply_to: { type: string, description: "Inbound message id (smsin_...) this send replies to. Defaults recipient and sender from it and records metadata.reply_to automatically" }
+        media_urls:
+          type: array
+          maxItems: 10
+          items: { type: string, maxLength: 2048 }
+          description: "MMS attachment http(s) URLs (max 10). Twilio and http senders only; other kinds answer 400 unsupported_media. Provider per-file size limits apply at handoff and are not enforced by herald"
         idempotency_key:
           type: string
           maxLength: 255
@@ -9240,6 +9276,7 @@ components:
         from_number: { type: string, description: Originator; E.164 when it could be normalized, else the raw originator string }
         to_number: { type: [string, "null"], description: The number/SIM that received it, when known }
         body: { type: string }
+        media_urls: { type: array, items: { type: string }, description: "MMS attachment URLs reported by the provider (Twilio MO webhook), present when the message carries media" }
         keyword: { type: [string, "null"], description: Normalized matched keyword (upper case), or null }
         action: { $ref: "#/components/schemas/SMSInboundAction" }
         suppression_id: { type: [string, "null"], description: Suppression an opt-out created/reactivated (history reference; survives its deletion) }

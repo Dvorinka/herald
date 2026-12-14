@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,6 +29,9 @@ func smsInboundJSON(m store.SMSInboundMessage) gin.H {
 		"keyword": nullablePtr(m.Keyword), "suppression_id": nullablePtr(m.SuppressionID),
 		"provider_message_id": nullablePtr(m.ProviderMessageID),
 		"received_at":         m.ReceivedAt, "created_at": m.CreatedAt,
+	}
+	if len(m.MediaURLs) > 0 {
+		out["media_urls"] = m.MediaURLs
 	}
 	return out
 }
@@ -248,6 +252,42 @@ func (h *handlers) twilioVerifiedForm(c *gin.Context, what string) (store.SMSSen
 	return snd, params, true
 }
 
+// twilioInboundMediaURLs extracts MMS attachment URLs from a Twilio MO
+// form: NumMedia counts them and MediaUrl0..n-1 carry them. At most
+// maxSMSMediaURLs are kept (Twilio's own cap is 10, the same bound);
+// entries that are not http(s) URLs are skipped rather than failing
+// the webhook, because a 4xx here would only make Twilio retry a
+// message herald could not store usefully.
+func twilioInboundMediaURLs(params url.Values) []string {
+	n := 0
+	if raw := strings.TrimSpace(params.Get("NumMedia")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			n = parsed
+		}
+	}
+	if n == 0 {
+		if params.Get("MediaUrl0") != "" {
+			n = 1
+		}
+	}
+	if n > maxSMSMediaURLs {
+		n = maxSMSMediaURLs
+	}
+	out := []string{}
+	for i := 0; i < n; i++ {
+		u := strings.TrimSpace(params.Get("MediaUrl" + strconv.Itoa(i)))
+		if u == "" || len(u) > 2048 {
+			continue
+		}
+		parsed, err := url.Parse(u)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			continue
+		}
+		out = append(out, u)
+	}
+	return out
+}
+
 // twilioSMSInbound receives Twilio's inbound-SMS webhook for one twilio
 // sender (the sender id in the path names whose sealed auth_token verifies
 // X-Twilio-Signature). Stored (and keyword-processed) before the 200; a
@@ -279,7 +319,8 @@ func (h *handlers) twilioSMSInbound(c *gin.Context) {
 	senderID := snd.ID
 	if _, err := h.store.RecordSMSInbound(ctx, store.RecordSMSInboundInput{
 		ProjectID: snd.ProjectID, SenderID: &senderID, FromNumber: from,
-		ToNumber: inboundPtr(params.Get("To")), Body: body, ProviderMessageID: provPtr,
+		ToNumber: inboundPtr(params.Get("To")), Body: body, MediaURLs: twilioInboundMediaURLs(params),
+		ProviderMessageID: provPtr,
 	}); err != nil {
 		h.log.ErrorContext(ctx, "record twilio sms inbound", "error", err, "request_id", c.GetString(ctxRequestID), "sender_id", snd.ID)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "The inbound SMS could not be stored. Try again shortly.")
