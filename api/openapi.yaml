@@ -10129,6 +10129,37 @@ components:
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
+    TemplateBlockProps:
+      type: object
+      additionalProperties: false
+      description: >-
+        Editor block properties. All fields are optional; the dashboard fills
+        type defaults when a block is created. `height` (spacer) is an integer
+        from 8 to 80. Unknown keys are rejected at save time
+        (`400 invalid_blocks`).
+      properties:
+        text: { type: string }
+        level: { type: integer, enum: [1, 2] }
+        align: { type: string, enum: [left, center, right] }
+        url: { type: string }
+        alt: { type: string }
+        height: { type: integer, minimum: 8, maximum: 80 }
+        left: { type: string }
+        right: { type: string }
+
+    TemplateBlock:
+      type: object
+      required: [type]
+      additionalProperties: false
+      description: >-
+        One editor block. `type` is one of the v1 block types; anything else
+        is rejected at save time (`400 invalid_blocks`). Readers that meet an
+        unknown type (for example a block written by a newer server) should
+        treat the template as code-authored, not fail.
+      properties:
+        type: { type: string, enum: [heading, paragraph, button, image, divider, spacer, columns] }
+        props: { $ref: "#/components/schemas/TemplateBlockProps" }
+
     Template:
       allOf:
         - $ref: "#/components/schemas/TemplateSummary"
@@ -10136,6 +10167,14 @@ components:
           properties:
             html: { type: [string, "null"] }
             text: { type: [string, "null"] }
+            blocks:
+              type: ["array", "null"]
+              description: >-
+                Editor blocks this version was authored from, or null when the
+                version has no stored blocks (pre-v1.0 templates, and versions
+                saved from Code mode). At most 200 blocks and 256 KiB of JSON.
+                Blocks are editor state only: sends render `html`/`text`.
+              items: { $ref: "#/components/schemas/TemplateBlock" }
 
     TemplateList:
       type: object
@@ -10151,6 +10190,10 @@ components:
         subject: { type: string }
         html: { type: [string, "null"] }
         text: { type: [string, "null"] }
+        blocks:
+          type: ["array", "null"]
+          description: Stored editor blocks for this version, or null. Snapshotted with the version like `html` and `subject`.
+          items: { $ref: "#/components/schemas/TemplateBlock" }
         variables:
           type: array
           description: Variable names this version uses, in first-use order.
@@ -10167,25 +10210,47 @@ components:
     CreateTemplateRequest:
       type: object
       required: [name, subject]
-      description: At least one of `html` or `text` must be non-empty. Placeholder syntax is validated now, so a malformed `{{name}}` is a `400 invalid_template` at save time, not at send time.
+      description: >-
+        At least one of `html` or `text` must be non-empty. Placeholder syntax
+        is validated now, so a malformed `{{name}}` is a `400 invalid_template`
+        at save time, not at send time. `blocks` is optional editor metadata
+        stored with version 1 alongside the bodies (sends still render
+        `html`/`text`, so a blocks-authored request sends the generated
+        bodies); omitted, `null`, or an empty array stores no blocks. At most
+        200 blocks and 256 KiB of blocks JSON; an unknown block type or a
+        malformed block is a `400 invalid_blocks`.
       properties:
         name: { type: string, minLength: 1, maxLength: 120, description: "Unique per project; reusing a live template's name is a `409 template_exists`." }
         subject: { type: string, minLength: 1, maxLength: 998 }
         html: { type: string, maxLength: 1048576 }
         text: { type: string, maxLength: 1048576 }
+        blocks:
+          type: ["array", "null"]
+          maxItems: 200
+          items: { $ref: "#/components/schemas/TemplateBlock" }
 
     UpdateTemplateRequest:
       type: object
       minProperties: 1
       description: >-
         Omitted fields keep the current version's values; an empty `html` or
-        `text` clears that part. Every successful update appends a new
+        `text` clears that part. For `blocks`: omitted keeps the current
+        version's blocks, an explicit `null` (or empty array) clears them,
+        and an array replaces them. Every successful update appends a new
         version — earlier versions stay readable and sendable by pinning
-        `template_version`.
+        `template_version`. Clients that replace `html` or `text` outside the
+        block editor should send `blocks: null` so stale blocks cannot
+        resurrect content the bodies no longer contain; the dashboard's Code
+        mode save does exactly that, and its Blocks mode save sends both the
+        generated bodies and the blocks.
       properties:
         subject: { type: string, minLength: 1, maxLength: 998 }
         html: { type: string, maxLength: 1048576 }
         text: { type: string, maxLength: 1048576 }
+        blocks:
+          type: ["array", "null"]
+          maxItems: 200
+          items: { $ref: "#/components/schemas/TemplateBlock" }
 
     PreviewTemplateRequest:
       type: object

@@ -31,7 +31,7 @@ func TestBroadcastLifecycle(t *testing.T) {
 	if err := d.Store.MarkDomainChecked(ctx, dom.ID, "verified"); err != nil {
 		t.Fatal(err)
 	}
-	tpl, err := d.Store.CreateTemplate(ctx, proj.ID, "hello", "Hi {{name}}", nil, strPtr("Hello {{name}}, plan {{plan}}"))
+	tpl, err := d.Store.CreateTemplate(ctx, proj.ID, "hello", "Hi {{name}}", nil, strPtr("Hello {{name}}, plan {{plan}}"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestBroadcastSpikeWarning(t *testing.T) {
 	if err := d.Store.MarkDomainChecked(ctx, dom.ID, "verified"); err != nil {
 		t.Fatal(err)
 	}
-	tpl, err := d.Store.CreateTemplate(ctx, proj.ID, "news", "News", nil, strPtr("Hi {{name}}"))
+	tpl, err := d.Store.CreateTemplate(ctx, proj.ID, "news", "News", nil, strPtr("Hi {{name}}"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func TestBroadcastEngagementStats(t *testing.T) {
 	if err := d.Store.MarkDomainChecked(ctx, dom.ID, "verified"); err != nil {
 		t.Fatal(err)
 	}
-	tpl, err := d.Store.CreateTemplate(ctx, proj.ID, "news", "News", nil, strPtr("Hi {{name}}"))
+	tpl, err := d.Store.CreateTemplate(ctx, proj.ID, "news", "News", nil, strPtr("Hi {{name}}"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   blocksComplete,
+  blocksFromHTML,
+  blocksFromStored,
+  blocksToStored,
   createBlock,
   duplicateBlock,
   htmlFromBlocks,
@@ -11,6 +14,8 @@ import {
   textFromBlocks,
   type TemplateBlock,
 } from "./template-blocks";
+
+const idFor = (i: number) => `gen-${i}`;
 
 const blocks: TemplateBlock[] = [
   { id: "h1", type: "heading", text: "Hello <script>alert(1)</script>", level: 1, align: "left" },
@@ -83,6 +88,74 @@ describe("textFromBlocks", () => {
     expect(text).toContain("[Image: A \"pic\" & <more>]");
     expect(text).toContain("Left cell");
     expect(text).toContain("Right cell");
+  });
+});
+
+describe("stored round-trip", () => {
+  it("blocks -> stored -> blocks regenerates identical HTML", () => {
+    const restored = blocksFromStored(blocksToStored(blocks), idFor);
+    expect(restored).not.toBeNull();
+    expect(htmlFromBlocks(restored!)).toBe(htmlFromBlocks(blocks));
+    expect(restored!.map((b) => b.type)).toEqual(blocks.map((b) => b.type));
+  });
+
+  it("clamps spacer heights into the server range when storing", () => {
+    expect(blocksToStored([{ id: "s", type: "spacer", height: 500 }])[0]!.props.height).toBe(80);
+    expect(blocksToStored([{ id: "s", type: "spacer", height: 1 }])[0]!.props.height).toBe(8);
+  });
+
+  it("rejects unknown types and mistyped props instead of throwing", () => {
+    expect(blocksFromStored([{ type: "video", props: {} }], idFor)).toBeNull();
+    expect(blocksFromStored([{ type: "heading", props: { text: 3 } }], idFor)).toBeNull();
+    expect(blocksFromStored([{ type: "heading", props: { level: 3 } }], idFor)).toBeNull();
+    expect(blocksFromStored("nope", idFor)).toBeNull();
+    expect(blocksFromStored(null, idFor)).toBeNull();
+  });
+
+  it("fills type defaults for sparse stored props and ignores unknown keys", () => {
+    const restored = blocksFromStored([{ type: "button", props: { future: true } }], idFor);
+    expect(restored).toEqual([{ id: "gen-0", type: "button", text: "", url: "", align: "center" }]);
+  });
+});
+
+describe("HTML import (generator output only)", () => {
+  it("round-trips every block type: blocks -> HTML -> import -> identical HTML", () => {
+    const rich: TemplateBlock[] = [
+      { id: "a", type: "heading", text: "Title & <tags>", level: 2, align: "right" },
+      { id: "b", type: "paragraph", text: "It's \"quoted\"\nsecond line {{name}}", align: "center" },
+      { id: "c", type: "button", text: "Pay\nnow", url: "https://example.com/pay?a=1&b=2", align: "left" },
+      { id: "d", type: "button", text: "Buy", url: "https://example.com/buy", align: "right" },
+      { id: "e", type: "image", url: "https://example.com/a.png", alt: 'A "pic" & <more>' },
+      { id: "f", type: "columns", left: "Left\ncell", right: "Right cell" },
+      { id: "g", type: "spacer", height: 500 },
+      { id: "h", type: "divider" },
+      { id: "i", type: "heading", text: "Top", level: 1, align: "left" },
+      { id: "j", type: "spacer", height: 8 },
+    ];
+    const html = htmlFromBlocks(rich);
+    const { blocks: imported, skipped } = blocksFromHTML(html, idFor);
+    expect(skipped).toEqual([]);
+    expect(imported.map((b) => b.type)).toEqual(rich.map((b) => b.type));
+    expect(htmlFromBlocks(imported)).toBe(html);
+  });
+
+  it("imports what maps cleanly and lists skipped rows", () => {
+    const generated = htmlFromBlocks([{ id: "p", type: "paragraph", text: "Kept", align: "left" }]);
+    const html = generated.replace(
+      "</table>\n<!--[if mso]></td></tr></table><![endif]-->",
+      '<tr><td style="padding:8px 24px;"><span>Foreign</span></td></tr>\n</table>\n<!--[if mso]></td></tr></table><![endif]-->',
+    );
+    const { blocks: imported, skipped } = blocksFromHTML(html, idFor);
+    expect(imported).toHaveLength(1);
+    expect(imported[0]).toMatchObject({ type: "paragraph", text: "Kept" });
+    expect(skipped).toEqual(["row 2 <span>"]);
+  });
+
+  it("refuses non-generator HTML with all of it skipped", () => {
+    const { blocks: imported, skipped } = blocksFromHTML("<p>hello</p>", idFor);
+    expect(imported).toEqual([]);
+    expect(skipped).toHaveLength(1);
+    expect(blocksFromHTML("", idFor)).toEqual({ blocks: [], skipped: [] });
   });
 });
 

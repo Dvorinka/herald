@@ -1164,6 +1164,53 @@ interface TemplateParts {
   subject: string;
   html: string | null;
   text: string | null;
+  blocks: S["TemplateBlock"][] | null;
+}
+
+const BLOCK_TYPES = new Set(["heading", "paragraph", "button", "image", "divider", "spacer", "columns"]);
+
+/** Mirrors the server's blocks shape check (known types/props, 200 entries,
+ *  256 KiB). Returns the blocks to store, or null for null/empty. */
+function templateBlocks(v: unknown): S["TemplateBlock"][] | null {
+  if (v === undefined || v === null) return null;
+  const bad = (msg: string): never => {
+    throw new HttpError(400, "invalid_blocks", msg);
+  };
+  if (!Array.isArray(v)) return bad("blocks must be an array of {type, props} objects.");
+  if (v.length > 200) return bad("blocks may have at most 200 entries.");
+  if (Buffer.byteLength(JSON.stringify(v)) > 256 * 1024) return bad("blocks may be at most 256 KiB of JSON.");
+  const out: S["TemplateBlock"][] = [];
+  for (const item of v) {
+    if (!isObj(item)) return bad("blocks must be an array of {type, props} objects.");
+    for (const k of Object.keys(item)) {
+      if (k !== "type" && k !== "props") return bad("blocks entries carry only type and props.");
+    }
+    const type = field(item, "type");
+    if (typeof type !== "string" || !BLOCK_TYPES.has(type)) return bad("block type must be one of heading, paragraph, button, image, divider, spacer, columns.");
+    const props = field(item, "props");
+    if (props !== undefined && props !== null && !isObj(props)) return bad("block props must be an object.");
+    const clean: S["TemplateBlockProps"] = {};
+    for (const [k, val] of Object.entries(isObj(props) ? props : {})) {
+      if (k === "text" || k === "url" || k === "alt" || k === "left" || k === "right") {
+        if (typeof val !== "string") return bad(`block ${k} must be a string.`);
+        clean[k] = val;
+      } else if (k === "align") {
+        if (val !== "left" && val !== "center" && val !== "right") return bad("block align must be left, center, or right.");
+        clean.align = val;
+      } else if (k === "level") {
+        if (val !== 1 && val !== 2) return bad("block level must be 1 or 2.");
+        clean.level = val;
+      } else if (k === "height") {
+        if (typeof val !== "number" || !Number.isInteger(val) || val < 8 || val > 80) return bad("block height must be an integer from 8 to 80.");
+        clean.height = val;
+      } else {
+        return bad(`unknown block property ${k}.`);
+      }
+    }
+    // SAFETY: type was checked against BLOCK_TYPES above, which is exactly the generated enum.
+    out.push({ type: type as S["TemplateBlock"]["type"], props: clean });
+  }
+  return out.length > 0 ? out : null;
 }
 
 function createTemplateParts(body: unknown): TemplateParts & { name: string } {
@@ -1175,14 +1222,14 @@ function createTemplateParts(body: unknown): TemplateParts & { name: string } {
   const text = templatePart(field(body, "text"), "The request body is not valid template JSON.");
   if (!html && !text) throw new HttpError(400, "invalid_template", "Send html, text, or both.");
   if (malformedTemplate([subject, html, text])) throw new HttpError(400, "invalid_template", "The subject or a body contains a malformed {{placeholder}}.");
-  return { name, subject, html: html || null, text: text || null };
+  return { name, subject, html: html || null, text: text || null, blocks: templateBlocks(field(body, "blocks")) };
 }
 
 /** Merge a PATCH body over the current version; omitted fields inherit, "" clears a part. */
 function updateTemplateParts(body: unknown, cur: TemplateVersionRecord): TemplateParts {
   if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid template JSON.");
   const has = (k: string) => field(body, k) !== undefined;
-  if (!has("subject") && !has("html") && !has("text")) throw new HttpError(400, "invalid_request", "Send at least one of subject, html or text.");
+  if (!has("subject") && !has("html") && !has("text") && !has("blocks")) throw new HttpError(400, "invalid_request", "Send at least one of subject, html, text or blocks.");
   const subject = has("subject") ? templateSubject(field(body, "subject"), "subject must be one line, at most 998 characters, and not empty.") : cur.subject;
   const htmlRaw = templatePart(field(body, "html"), "The request body is not valid template JSON.");
   const textRaw = templatePart(field(body, "text"), "The request body is not valid template JSON.");
@@ -1190,6 +1237,8 @@ function updateTemplateParts(body: unknown, cur: TemplateVersionRecord): Templat
     subject,
     html: has("html") ? (htmlRaw || null) : cur.html,
     text: has("text") ? (textRaw || null) : cur.text,
+    // Omitted keeps, explicit null/[] clears, an array replaces.
+    blocks: has("blocks") ? templateBlocks(field(body, "blocks")) : (cur.blocks ?? null),
   };
   if (malformedTemplate([next.subject, next.html, next.text])) throw new HttpError(400, "invalid_template", "The subject or a body contains a malformed {{placeholder}}.");
   if (next.subject.trim() === "" || (!next.html && !next.text)) {
@@ -1204,6 +1253,7 @@ function newVersion(parts: TemplateParts, version: number): TemplateVersionRecor
     subject: parts.subject,
     html: parts.html,
     text: parts.text,
+    blocks: parts.blocks,
     variables: templateVariables([parts.subject, parts.html, parts.text]),
     created_at: iso(Date.now()),
   };
@@ -3333,7 +3383,7 @@ const routes: Route[] = [
   }],
   ["GET", /^\/v1\/templates\/([\w-]+)\/versions$/, ([, id = ""], req) => {
     const t = find(storeFor(req).templates, id, "template");
-    return [200, { data: t.versions.map((v) => ({ version: v.version, subject: v.subject, html: v.html, text: v.text, variables: v.variables, created_at: v.created_at })) }];
+    return [200, { data: t.versions.map((v) => ({ version: v.version, subject: v.subject, html: v.html, text: v.text, blocks: v.blocks, variables: v.variables, created_at: v.created_at })) }];
   }],
   ["POST", /^\/v1\/templates\/([\w-]+)\/preview$/, async ([, id = ""], req) => {
     const s = storeFor(req);

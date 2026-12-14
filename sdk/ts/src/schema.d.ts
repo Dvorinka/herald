@@ -6292,9 +6292,30 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description Editor block properties. All fields are optional; the dashboard fills type defaults when a block is created. `height` (spacer) is an integer from 8 to 80. Unknown keys are rejected at save time (`400 invalid_blocks`). */
+        TemplateBlockProps: {
+            text?: string;
+            /** @enum {integer} */
+            level?: 1 | 2;
+            /** @enum {string} */
+            align?: "left" | "center" | "right";
+            url?: string;
+            alt?: string;
+            height?: number;
+            left?: string;
+            right?: string;
+        };
+        /** @description One editor block. `type` is one of the v1 block types; anything else is rejected at save time (`400 invalid_blocks`). Readers that meet an unknown type (for example a block written by a newer server) should treat the template as code-authored, not fail. */
+        TemplateBlock: {
+            /** @enum {string} */
+            type: "heading" | "paragraph" | "button" | "image" | "divider" | "spacer" | "columns";
+            props?: components["schemas"]["TemplateBlockProps"];
+        };
         Template: components["schemas"]["TemplateSummary"] & {
             html?: string | null;
             text?: string | null;
+            /** @description Editor blocks this version was authored from, or null when the version has no stored blocks (pre-v1.0 templates, and versions saved from Code mode). At most 200 blocks and 256 KiB of JSON. Blocks are editor state only: sends render `html`/`text`. */
+            blocks?: components["schemas"]["TemplateBlock"][] | null;
         };
         TemplateList: {
             data: components["schemas"]["TemplateSummary"][];
@@ -6304,6 +6325,8 @@ export interface components {
             subject: string;
             html?: string | null;
             text?: string | null;
+            /** @description Stored editor blocks for this version, or null. Snapshotted with the version like `html` and `subject`. */
+            blocks?: components["schemas"]["TemplateBlock"][] | null;
             /** @description Variable names this version uses, in first-use order. */
             variables: string[];
             /** Format: date-time */
@@ -6313,19 +6336,21 @@ export interface components {
             data: components["schemas"]["TemplateVersion"][];
             next_cursor: string | null;
         };
-        /** @description At least one of `html` or `text` must be non-empty. Placeholder syntax is validated now, so a malformed `{{name}}` is a `400 invalid_template` at save time, not at send time. */
+        /** @description At least one of `html` or `text` must be non-empty. Placeholder syntax is validated now, so a malformed `{{name}}` is a `400 invalid_template` at save time, not at send time. `blocks` is optional editor metadata stored with version 1 alongside the bodies (sends still render `html`/`text`, so a blocks-authored request sends the generated bodies); omitted, `null`, or an empty array stores no blocks. At most 200 blocks and 256 KiB of blocks JSON; an unknown block type or a malformed block is a `400 invalid_blocks`. */
         CreateTemplateRequest: {
             /** @description Unique per project; reusing a live template's name is a `409 template_exists`. */
             name: string;
             subject: string;
             html?: string;
             text?: string;
+            blocks?: components["schemas"]["TemplateBlock"][] | null;
         };
-        /** @description Omitted fields keep the current version's values; an empty `html` or `text` clears that part. Every successful update appends a new version — earlier versions stay readable and sendable by pinning `template_version`. */
+        /** @description Omitted fields keep the current version's values; an empty `html` or `text` clears that part. For `blocks`: omitted keeps the current version's blocks, an explicit `null` (or empty array) clears them, and an array replaces them. Every successful update appends a new version — earlier versions stay readable and sendable by pinning `template_version`. Clients that replace `html` or `text` outside the block editor should send `blocks: null` so stale blocks cannot resurrect content the bodies no longer contain; the dashboard's Code mode save does exactly that, and its Blocks mode save sends both the generated bodies and the blocks. */
         UpdateTemplateRequest: {
             subject?: string;
             html?: string;
             text?: string;
+            blocks?: components["schemas"]["TemplateBlock"][] | null;
         };
         PreviewTemplateRequest: {
             variables?: components["schemas"]["TemplateVariables"];

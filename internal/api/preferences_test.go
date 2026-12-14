@@ -202,7 +202,7 @@ func TestDoubleOptInPreferencesAndOneClick(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := "Confirm for {{topic}} ({{email}}): {{confirm_url}}"
-	tpl, err := d.Store.CreateTemplate(ctx, proj.ID, "confirm", "Confirm your subscription", nil, &body)
+	tpl, err := d.Store.CreateTemplate(ctx, proj.ID, "confirm", "Confirm your subscription", nil, &body, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +331,7 @@ func TestBroadcastOneClickHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := "Hi {{name}} — unsubscribe anytime: {{unsubscribe_url}}"
-	tpl, err := d.Store.CreateTemplate(ctx, proj.ID, "news", "News", nil, &body)
+	tpl, err := d.Store.CreateTemplate(ctx, proj.ID, "news", "News", nil, &body, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

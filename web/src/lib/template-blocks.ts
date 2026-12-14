@@ -1,10 +1,13 @@
 // Block model for the template block editor.
 //
-// Storage decision (v1): the template API has no metadata field, so blocks
-// live only as editor state. Saving converts them to email-safe HTML (and a
-// plain-text part) through the existing templates API; reopening a saved
-// template shows that HTML in Code mode. Round-tripping HTML back to blocks
-// is out of scope. Undo is also out of scope for v1.
+// Storage: saving from Blocks mode sends blocksToStored(blocks) alongside the
+// generated HTML/text; the server snapshots them with the template version
+// (mirroring html/subject). Reopening a template with stored blocks restores
+// Blocks mode; a Code-mode save sends blocks: null, clearing them so stale
+// blocks never resurrect. blocksFromHTML is a best-effort import for HTML
+// this generator itself emitted (table.tpl-container rows); arbitrary
+// third-party HTML is out of scope and reported as skipped regions. Undo is
+// out of scope.
 
 export type BlockType = "heading" | "paragraph" | "button" | "image" | "divider" | "spacer" | "columns";
 export type BlockAlign = "left" | "center" | "right";
@@ -169,6 +172,215 @@ export function htmlFromBlocks(blocks: TemplateBlock[]): string {
     "<!--[if mso]></td></tr></table><![endif]-->",
     "</div></body></html>",
   ].join("\n");
+}
+
+// ---- stored shape ({type, props}) and HTML import
+
+export interface StoredBlockProps {
+  text?: string;
+  level?: 1 | 2;
+  align?: BlockAlign;
+  url?: string;
+  alt?: string;
+  height?: number;
+  left?: string;
+  right?: string;
+}
+
+export interface StoredTemplateBlock {
+  type: BlockType;
+  props: StoredBlockProps;
+}
+
+const BLOCK_TYPES: BlockType[] = ["heading", "paragraph", "button", "image", "divider", "spacer", "columns"];
+
+/** Editor blocks -> the stored shape sent with a Blocks-mode save. Spacer
+ *  heights are clamped here so the stored value matches what the generator
+ *  emitted (heights outside 8-80 are rejected by the server). */
+export function blocksToStored(blocks: TemplateBlock[]): StoredTemplateBlock[] {
+  return blocks.map((b) => {
+    const props: StoredBlockProps = {};
+    if (b.text !== undefined) props.text = b.text;
+    if (b.level !== undefined) props.level = b.level === 2 ? 2 : 1;
+    if (b.align !== undefined) props.align = b.align;
+    if (b.url !== undefined) props.url = b.url;
+    if (b.alt !== undefined) props.alt = b.alt;
+    if (b.height !== undefined) props.height = clampHeight(b.height);
+    if (b.left !== undefined) props.left = b.left;
+    if (b.right !== undefined) props.right = b.right;
+    return { type: b.type, props };
+  });
+}
+
+/**
+ * Stored shape -> editor blocks, or null when anything is unreadable (an
+ * unknown block type from a newer server, or a mistyped prop). Callers fall
+ * back to Code mode with a notice on null; this never throws. Unknown prop
+ * keys are ignored so newer props do not break older readers.
+ */
+export function blocksFromStored(value: unknown, makeId: (index: number) => string): TemplateBlock[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: TemplateBlock[] = [];
+  for (let i = 0; i < value.length; i++) {
+    const item: unknown = value[i];
+    if (typeof item !== "object" || item === null) return null;
+    // SAFETY: item is a non-null object (checked above); its fields are re-checked by type below before use.
+    const { type, props } = item as { type?: unknown; props?: unknown };
+    // SAFETY: BLOCK_TYPES is the BlockType union as a string list, so includes() proves membership.
+    if (typeof type !== "string" || !(BLOCK_TYPES as string[]).includes(type)) return null;
+    if (props !== undefined && props !== null && (typeof props !== "object" || Array.isArray(props))) return null;
+    // SAFETY: type membership in BLOCK_TYPES was just proven, so it is a BlockType.
+    const block = createBlock(type as BlockType, makeId(i));
+    // SAFETY: props was checked to be a non-null, non-array object (or absent); each field is type-checked below before assignment.
+    const p = (props ?? {}) as { text?: unknown; url?: unknown; alt?: unknown; left?: unknown; right?: unknown; level?: unknown; align?: unknown; height?: unknown };
+    if (p.text !== undefined) {
+      if (typeof p.text !== "string") return null;
+      block.text = p.text;
+    }
+    if (p.url !== undefined) {
+      if (typeof p.url !== "string") return null;
+      block.url = p.url;
+    }
+    if (p.alt !== undefined) {
+      if (typeof p.alt !== "string") return null;
+      block.alt = p.alt;
+    }
+    if (p.left !== undefined) {
+      if (typeof p.left !== "string") return null;
+      block.left = p.left;
+    }
+    if (p.right !== undefined) {
+      if (typeof p.right !== "string") return null;
+      block.right = p.right;
+    }
+    if (p.level !== undefined) {
+      if (p.level !== 1 && p.level !== 2) return null;
+      block.level = p.level;
+    }
+    if (p.align !== undefined) {
+      if (p.align !== "left" && p.align !== "center" && p.align !== "right") return null;
+      block.align = p.align;
+    }
+    if (p.height !== undefined) {
+      if (typeof p.height !== "number" || !Number.isFinite(p.height)) return null;
+      block.height = p.height;
+    }
+    out.push(block);
+  }
+  return out;
+}
+
+export interface BlockImport {
+  blocks: TemplateBlock[];
+  /** Human-readable labels ("Row 3 <span>") for regions that did not match a
+   *  generator shape and were left out. */
+  skipped: string[];
+}
+
+function styleValue(el: Element, name: string): string {
+  const style = el.getAttribute("style") ?? "";
+  for (const part of style.split(";")) {
+    const [k, ...rest] = part.split(":");
+    if (k?.trim().toLowerCase() === name) return rest.join(":").trim().toLowerCase();
+  }
+  return "";
+}
+
+function alignOf(el: Element): BlockAlign | undefined {
+  const v = styleValue(el, "text-align");
+  return v === "center" || v === "right" || v === "left" ? v : undefined;
+}
+
+/** Text content with <br> back to newlines (the inverse of richText). */
+function textOf(node: Node): string {
+  if (node.nodeType === 3) return node.textContent ?? "";
+  let out = "";
+  for (const child of node.childNodes) {
+    // SAFETY: nodeType 1 means Element in the DOM, so tagName is present.
+    if (child.nodeType === 1 && (child as Element).tagName === "BR") out += "\n";
+    else out += textOf(child);
+  }
+  return out;
+}
+
+function directChild(el: Element, tag: string): Element | null {
+  for (const child of el.children) if (child.tagName === tag) return child;
+  return null;
+}
+
+/**
+ * Best-effort import of HTML this generator emitted: rows of table.tpl-container
+ * whose cells carry the generator's signatures (heading/paragraph styles,
+ * the ink button table, the 552px image, the divider/spacer divs, tpl-col
+ * cells). Anything else is reported in `skipped` and left out. Arbitrary
+ * third-party HTML is out of scope by design.
+ */
+export function blocksFromHTML(html: string, makeId: (index: number) => string): BlockImport {
+  const blocks: TemplateBlock[] = [];
+  const skipped: string[] = [];
+  if (!html.trim()) return { blocks, skipped };
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const container = doc.querySelector("table.tpl-container");
+  if (!container) {
+    skipped.push("no herald block table (table.tpl-container)");
+    return { blocks, skipped };
+  }
+  const rows = [...container.querySelectorAll("tr")].filter((tr) => tr.closest("table") === container);
+  rows.forEach((row, i) => {
+    const id = makeId(blocks.length + skipped.length);
+    const cell = directChild(row, "TD");
+    const skip = () => {
+      const first = cell?.firstElementChild;
+      skipped.push(`row ${i + 1}${first ? ` <${first.tagName.toLowerCase()}>` : ""}`);
+    };
+    if (!cell) return skip();
+
+    const headingEl = directChild(cell, "H1") ?? directChild(cell, "H2");
+    if (headingEl) {
+      blocks.push({ id, type: "heading", text: textOf(headingEl), level: headingEl.tagName === "H2" ? 2 : 1, align: alignOf(headingEl) ?? "left" });
+      return;
+    }
+    const cols = [...cell.querySelectorAll("td.tpl-col")];
+    if (cols.length === 2) {
+      const colText = (td: Element) => {
+        const p = directChild(td, "P");
+        return textOf(p ?? td);
+      };
+      blocks.push({ id, type: "columns", left: colText(cols[0]!), right: colText(cols[1]!) });
+      return;
+    }
+    const anchor = cell.querySelector("a");
+    if (anchor && directChild(cell, "TABLE")) {
+      const alignAttr = cell.getAttribute("align") ?? directChild(cell, "TABLE")?.getAttribute("align") ?? "";
+      const align: BlockAlign = alignAttr === "left" || alignAttr === "right" ? alignAttr : "center";
+      blocks.push({ id, type: "button", text: textOf(anchor), url: anchor.getAttribute("href") ?? "", align });
+      return;
+    }
+    const img = directChild(cell, "IMG");
+    if (img) {
+      blocks.push({ id, type: "image", url: img.getAttribute("src") ?? "", alt: img.getAttribute("alt") ?? "" });
+      return;
+    }
+    const div = directChild(cell, "DIV");
+    if (div && styleValue(div, "border-top").startsWith("2px solid #e5e5e5")) {
+      blocks.push({ id, type: "divider" });
+      return;
+    }
+    if (div) {
+      const m = /height:\s*(\d+)px/.exec(div.getAttribute("style") ?? "");
+      if (m) {
+        blocks.push({ id, type: "spacer", height: Number(m[1]) });
+        return;
+      }
+    }
+    const p = directChild(cell, "P");
+    if (p && styleValue(p, "font-size") === "16px") {
+      blocks.push({ id, type: "paragraph", text: textOf(p), align: alignOf(p) ?? "left" });
+      return;
+    }
+    skip();
+  });
+  return { blocks, skipped };
 }
 
 /** Plain-text part generated alongside the HTML, so sends keep a text alternative. */

@@ -894,7 +894,7 @@ test("templates: comparing versions shows the changed lines and identical versio
   await expect(page.getByTestId("compare-summary")).toContainText("v2 and v2 are identical.");
 });
 
-test("templates: create with the block editor, preview it live, and reopen the generated HTML in code mode", async ({ page }) => {
+test("templates: blocks round-trip — created in Blocks mode, reopened restored, code edit clears the blocks", async ({ page }) => {
   const name = `blocks-${Date.now().toString(36)}`;
   await page.goto(`${P}/templates`);
   await page.getByTestId("template-new-chip").click();
@@ -912,10 +912,57 @@ test("templates: create with the block editor, preview it live, and reopen the g
   await expect(preview.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "https://example.com/start");
   await page.getByTestId("create-submit").click();
   await expect(page.getByRole("heading", { name })).toBeVisible();
+  // Stored blocks restore Blocks mode with content intact, even after a reload.
+  await expect(page.getByTestId("block-editor")).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("template-editor")).toBeVisible();
+  await expect(page.getByTestId("block-editor")).toBeVisible();
+  const restoredPreview = page.frameLocator('[data-testid="blocks-preview"]');
+  await expect(restoredPreview.getByRole("heading")).toContainText("Welcome aboard");
+  await expect(restoredPreview.getByRole("link", { name: "Continue" })).toHaveAttribute("href", "https://example.com/start");
+  // The generated HTML is still there behind Code mode.
+  await page.getByTestId("template-editor").getByRole("button", { name: "Code" }).click();
   const html = await page.getByTestId("template-html").inputValue();
   expect(html).toContain("Welcome aboard");
   expect(html).toContain("https://example.com/start");
   expect(html).toContain('width="600"');
+  // Editing in Code mode and saving clears the stored blocks for good.
+  await page.getByTestId("template-html").fill(html.replace("Welcome aboard", "Welcome back"));
+  await page.getByTestId("template-save").click();
+  await expect(page.getByText("Saved version 2")).toBeVisible();
+  await expect(page.getByTestId("template-save")).toBeDisabled();
+  await page.reload();
+  await expect(page.getByTestId("template-editor")).toBeVisible();
+  await expect(page.getByTestId("template-html")).toBeVisible();
+  await expect(page.getByTestId("block-editor")).toHaveCount(0);
+  expect(await page.getByTestId("template-html").inputValue()).toContain("Welcome back");
+});
+
+test("templates: Start from HTML imports generator-shaped HTML into blocks and lists skipped rows", async ({ page }) => {
+  const name = `import-${Date.now().toString(36)}`;
+  const paragraph = `<p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;color:#222222;text-align:left;">Imported paragraph</p>`;
+  const html = `<table class="tpl-container" role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;background-color:#ffffff;">`
+    + `<tr><td style="padding:8px 24px;">${paragraph}</td></tr>`
+    + `<tr><td style="padding:8px 24px;"><span>Foreign markup</span></td></tr></table>`;
+  await page.goto(`${P}/templates`);
+  await page.getByTestId("template-new-chip").click();
+  await page.getByTestId("create-name").fill(name);
+  await page.getByTestId("create-subject").fill("Imported subject");
+  await page.getByTestId("create-html").fill(html);
+  await page.getByTestId("create-text").fill("Imported paragraph");
+  await page.getByTestId("create-submit").click();
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+  // No stored blocks: Code mode first, then Start from HTML in Blocks mode.
+  await expect(page.getByTestId("template-html")).toBeVisible();
+  await page.getByTestId("template-editor").getByRole("button", { name: "Blocks" }).click();
+  await page.getByTestId("blocks-import").click();
+  await expect(page.getByTestId("blocks-import-notice")).toContainText("row 2");
+  const rows = page.locator('[data-testid="template-editor"] [data-testid^="block-row-"]');
+  await expect(rows).toHaveCount(1);
+  await rows.first().getByRole("button", { name: "Select Paragraph block" }).click();
+  await expect(page.getByLabel("Text", { exact: true })).toHaveValue("Imported paragraph");
+  const preview = page.frameLocator('[data-testid="blocks-preview"]');
+  await expect(preview.locator("p")).toContainText("Imported paragraph");
 });
 
 test("templates: block editor reorders and deletes blocks from the keyboard, and saves the new order", async ({ page }) => {
@@ -937,18 +984,22 @@ test("templates: block editor reorders and deletes blocks from the keyboard, and
   expect(previewText.indexOf("Second block")).toBeLessThan(previewText.indexOf("First block"));
   await page.getByTestId("create-submit").click();
   await expect(page.getByRole("heading", { name })).toBeVisible();
+  // The created template reopens in Blocks mode with both paragraphs restored;
+  // switch to Code to read the generated order.
+  await page.getByTestId("template-editor").getByRole("button", { name: "Code" }).click();
   const html = await page.getByTestId("template-html").inputValue();
   expect(html.indexOf("Second block")).toBeLessThan(html.indexOf("First block"));
   // Edit in blocks mode: duplicate, delete, and focus lands on a neighbour.
   await page.getByTestId("template-editor").getByRole("button", { name: "Blocks" }).click();
-  await page.getByTestId("add-block-divider").click();
   const editorRows = page.locator('[data-testid="template-editor"] [data-testid^="block-row-"]');
-  await expect(editorRows).toHaveCount(1);
-  await editorRows.first().getByRole("button", { name: "Select Divider block" }).click();
-  await editorRows.first().getByRole("button", { name: "Duplicate Divider block" }).click();
   await expect(editorRows).toHaveCount(2);
-  await editorRows.first().getByRole("button", { name: "Delete Divider block" }).click();
-  await expect(editorRows).toHaveCount(1);
+  await page.getByTestId("add-block-divider").click();
+  await expect(editorRows).toHaveCount(3);
+  await editorRows.last().getByRole("button", { name: "Select Divider block" }).click();
+  await editorRows.last().getByRole("button", { name: "Duplicate Divider block" }).click();
+  await expect(editorRows).toHaveCount(4);
+  await editorRows.last().getByRole("button", { name: "Delete Divider block" }).click();
+  await expect(editorRows).toHaveCount(3);
   await expect(page.getByRole("button", { name: "Select Divider block" })).toBeFocused();
 });
 
