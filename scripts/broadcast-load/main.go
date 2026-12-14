@@ -160,7 +160,7 @@ func run(o options) error {
 		return err
 	}
 	body := "Hello {{name}}, this is the broadcast load proof."
-	tpl, err := st.CreateTemplate(ctx, proj.ID, "load", "Hello {{name}}", nil, &body)
+	tpl, err := st.CreateTemplate(ctx, proj.ID, "load", "Hello {{name}}", nil, &body, nil)
 	if err != nil {
 		return err
 	}

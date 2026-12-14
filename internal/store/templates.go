@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -26,6 +27,9 @@ type Template struct {
 	Subject   string
 	HTML      *string
 	Text      *string
+	// Blocks are the editor blocks the current version was authored from
+	// (raw JSON array of {type, props}), or nil when it has none.
+	Blocks json.RawMessage
 	// Variables are the placeholder names the current version uses.
 	Variables []string
 	CreatedAt time.Time
@@ -38,18 +42,30 @@ type TemplateVersion struct {
 	Subject    string
 	HTML       *string
 	Text       *string
+	Blocks     json.RawMessage
 	Variables  []string
 	CreatedAt  time.Time
 }
 
-const templateColumns = `t.id, t.project_id, t.name, v.version, v.subject, v.html, v.text, v.variables, t.created_at, t.updated_at`
+// BlocksPatch is the tri-state for blocks on update: the zero value keeps the
+// current version's blocks, Set with a nil Raw clears them (SQL NULL), and
+// Set with a Raw array replaces them. The API layer validates and normalizes
+// the raw JSON (null/[] become a nil Raw) before it reaches the store.
+type BlocksPatch struct {
+	Set bool
+	Raw []byte
+}
+
+const templateColumns = `t.id, t.project_id, t.name, v.version, v.subject, v.html, v.text, v.blocks, v.variables, t.created_at, t.updated_at`
 const templateFrom = `FROM templates t JOIN template_versions v ON v.template_id = t.id AND v.version = t.current_version`
 
 func scanTemplate(row pgx.Row) (Template, error) {
 	var t Template
-	if err := row.Scan(&t.ID, &t.ProjectID, &t.Name, &t.Version, &t.Subject, &t.HTML, &t.Text, &t.Variables, &t.CreatedAt, &t.UpdatedAt); err != nil {
+	var blocks []byte
+	if err := row.Scan(&t.ID, &t.ProjectID, &t.Name, &t.Version, &t.Subject, &t.HTML, &t.Text, &blocks, &t.Variables, &t.CreatedAt, &t.UpdatedAt); err != nil {
 		return Template{}, err
 	}
+	t.Blocks = blocks
 	if t.Variables == nil {
 		t.Variables = []string{}
 	}
@@ -57,9 +73,9 @@ func scanTemplate(row pgx.Row) (Template, error) {
 }
 
 // CreateTemplate inserts a template and its version 1 in one transaction.
-// Empty html/text parts are stored as NULL.
-func (s *Store) CreateTemplate(ctx context.Context, projectID, name, subject string, html, text *string) (Template, error) {
-	t := Template{ID: id.New("tp"), ProjectID: projectID, Name: name, Version: 1, Subject: subject, HTML: emptyToNil(html), Text: emptyToNil(text)}
+// Empty html/text parts are stored as NULL; a nil blocks stores no blocks.
+func (s *Store) CreateTemplate(ctx context.Context, projectID, name, subject string, html, text *string, blocks []byte) (Template, error) {
+	t := Template{ID: id.New("tp"), ProjectID: projectID, Name: name, Version: 1, Subject: subject, HTML: emptyToNil(html), Text: emptyToNil(text), Blocks: blocks}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return Template{}, err
@@ -76,9 +92,9 @@ func (s *Store) CreateTemplate(ctx context.Context, projectID, name, subject str
 	t.Variables = render.Variables(&t.Subject, t.HTML, t.Text)
 	var created time.Time
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO template_versions (template_id, project_id, version, subject, html, text, variables)
-		VALUES ($1, $2, 1, $3, $4, $5, $6) RETURNING created_at`,
-		t.ID, projectID, subject, t.HTML, t.Text, t.Variables).Scan(&created); err != nil {
+		INSERT INTO template_versions (template_id, project_id, version, subject, html, text, blocks, variables)
+		VALUES ($1, $2, 1, $3, $4, $5, $6, $7) RETURNING created_at`,
+		t.ID, projectID, subject, t.HTML, t.Text, t.Blocks, t.Variables).Scan(&created); err != nil {
 		return Template{}, fmt.Errorf("create template version: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -102,10 +118,12 @@ func (s *Store) GetTemplate(ctx context.Context, projectID, templateID string) (
 // unknown version are both ErrNotFound; the API answers 404 for either.
 func (s *Store) GetTemplateVersion(ctx context.Context, projectID, templateID string, version int) (TemplateVersion, error) {
 	var v TemplateVersion
+	var blocks []byte
 	err := s.db.QueryRow(ctx, `
-		SELECT template_id, version, subject, html, text, variables, created_at FROM template_versions
+		SELECT template_id, version, subject, html, text, blocks, variables, created_at FROM template_versions
 		WHERE project_id = $1 AND template_id = $2 AND version = $3`, projectID, templateID, version,
-	).Scan(&v.TemplateID, &v.Version, &v.Subject, &v.HTML, &v.Text, &v.Variables, &v.CreatedAt)
+	).Scan(&v.TemplateID, &v.Version, &v.Subject, &v.HTML, &v.Text, &blocks, &v.Variables, &v.CreatedAt)
+	v.Blocks = blocks
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TemplateVersion{}, ErrNotFound
 	}
@@ -122,7 +140,7 @@ func (s *Store) GetTemplateVersion(ctx context.Context, projectID, templateID st
 // so a long list never ships every template's HTML; GetTemplate has them.
 func (s *Store) ListTemplates(ctx context.Context, projectID string) ([]Template, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT t.id, t.project_id, t.name, v.version, v.subject, NULL::text, NULL::text, v.variables, t.created_at, t.updated_at
+		SELECT t.id, t.project_id, t.name, v.version, v.subject, NULL::text, NULL::text, NULL::jsonb, v.variables, t.created_at, t.updated_at
 		`+templateFrom+`
 		WHERE t.project_id = $1 ORDER BY t.created_at DESC, t.id DESC`, projectID)
 	if err != nil {
@@ -174,7 +192,7 @@ func (s *Store) ListTemplateVersions(ctx context.Context, projectID, templateID,
 	}
 	args = append(args, limit+1)
 	rows, err := s.db.Query(ctx, `
-		SELECT template_id, version, subject, html, text, variables, created_at FROM template_versions
+		SELECT template_id, version, subject, html, text, blocks, variables, created_at FROM template_versions
 		WHERE `+where+` ORDER BY version DESC LIMIT $`+fmt.Sprint(len(args)), args...)
 	if err != nil {
 		return nil, "", fmt.Errorf("list template versions: %w", err)
@@ -183,9 +201,11 @@ func (s *Store) ListTemplateVersions(ctx context.Context, projectID, templateID,
 	var out []TemplateVersion
 	for rows.Next() {
 		var v TemplateVersion
-		if err := rows.Scan(&v.TemplateID, &v.Version, &v.Subject, &v.HTML, &v.Text, &v.Variables, &v.CreatedAt); err != nil {
+		var blocks []byte
+		if err := rows.Scan(&v.TemplateID, &v.Version, &v.Subject, &v.HTML, &v.Text, &blocks, &v.Variables, &v.CreatedAt); err != nil {
 			return nil, "", fmt.Errorf("scan template version: %w", err)
 		}
+		v.Blocks = blocks
 		if v.Variables == nil {
 			v.Variables = []string{}
 		}
@@ -203,22 +223,25 @@ func (s *Store) ListTemplateVersions(ctx context.Context, projectID, templateID,
 }
 
 // UpdateTemplate appends a new version. A nil field keeps the current
-// version's value; a non-nil empty html/text clears that part. The templates
-// row lock serializes concurrent updates so version numbers never collide.
-func (s *Store) UpdateTemplate(ctx context.Context, projectID, templateID string, subject, html, text *string) (Template, error) {
+// version's value; a non-nil empty html/text clears that part. Blocks follow
+// the BlocksPatch tri-state (keep / clear / replace). The templates row lock
+// serializes concurrent updates so version numbers never collide.
+func (s *Store) UpdateTemplate(ctx context.Context, projectID, templateID string, subject, html, text *string, blocks BlocksPatch) (Template, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return Template{}, err
 	}
 	defer tx.Rollback(ctx)
 	var t Template
+	var curBlocks []byte
 	if err := tx.QueryRow(ctx, `SELECT `+templateColumns+` `+templateFrom+` WHERE t.project_id = $1 AND t.id = $2 FOR UPDATE OF t`, projectID, templateID).Scan(
-		&t.ID, &t.ProjectID, &t.Name, &t.Version, &t.Subject, &t.HTML, &t.Text, &t.Variables, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		&t.ID, &t.ProjectID, &t.Name, &t.Version, &t.Subject, &t.HTML, &t.Text, &curBlocks, &t.Variables, &t.CreatedAt, &t.UpdatedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Template{}, ErrNotFound
 		}
 		return Template{}, fmt.Errorf("read template: %w", err)
 	}
+	t.Blocks = curBlocks
 	if subject != nil {
 		t.Subject = *subject
 	}
@@ -228,14 +251,17 @@ func (s *Store) UpdateTemplate(ctx context.Context, projectID, templateID string
 	if text != nil {
 		t.Text = emptyToNil(text)
 	}
+	if blocks.Set {
+		t.Blocks = blocks.Raw
+	}
 	if strings.TrimSpace(t.Subject) == "" || ((t.HTML == nil || *t.HTML == "") && (t.Text == nil || *t.Text == "")) {
 		return Template{}, ErrInvalidTemplate
 	}
 	next := t.Version + 1
 	t.Variables = render.Variables(&t.Subject, t.HTML, t.Text)
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO template_versions (template_id, project_id, version, subject, html, text, variables)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`, t.ID, projectID, next, t.Subject, t.HTML, t.Text, t.Variables); err != nil {
+		INSERT INTO template_versions (template_id, project_id, version, subject, html, text, blocks, variables)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, t.ID, projectID, next, t.Subject, t.HTML, t.Text, t.Blocks, t.Variables); err != nil {
 		return Template{}, fmt.Errorf("create template version: %w", err)
 	}
 	if err := tx.QueryRow(ctx, `UPDATE templates SET current_version = $2, updated_at = now() WHERE id = $1 RETURNING updated_at`, t.ID, next).Scan(&t.UpdatedAt); err != nil {

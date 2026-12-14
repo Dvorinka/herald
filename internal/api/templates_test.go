@@ -12,13 +12,32 @@ import (
 )
 
 type templateBody struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Version   int      `json:"version"`
-	Subject   string   `json:"subject"`
-	HTML      *string  `json:"html"`
-	Text      *string  `json:"text"`
-	Variables []string `json:"variables"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Version   int             `json:"version"`
+	Subject   string          `json:"subject"`
+	HTML      *string         `json:"html"`
+	Text      *string         `json:"text"`
+	Blocks    json.RawMessage `json:"blocks"`
+	Variables []string        `json:"variables"`
+}
+
+func blockTypes(t *testing.T, raw json.RawMessage) []string {
+	t.Helper()
+	if string(raw) == "null" {
+		return nil
+	}
+	var items []struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &items); err != nil {
+		t.Fatalf("blocks %s are not a block array: %v", raw, err)
+	}
+	out := []string{}
+	for _, it := range items {
+		out = append(out, it.Type)
+	}
+	return out
 }
 
 func createTemplateViaAPI(t *testing.T, r http.Handler, key string, body map[string]any) templateBody {
@@ -127,6 +146,122 @@ func TestTemplateCRUDAndVersioning(t *testing.T) {
 	gone := jsonRequest(t, r, "GET", "/v1/templates/"+tmpl.ID, key, nil, nil)
 	if gone.Code != http.StatusNotFound {
 		t.Fatalf("get deleted: %d %s, want 404", gone.Code, gone.Body)
+	}
+}
+
+func TestTemplateBlocksRoundTripAndValidation(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	heading := map[string]any{"type": "heading", "props": map[string]any{"text": "Hi {{name}}", "level": 1, "align": "left"}}
+	tmpl := createTemplateViaAPI(t, r, key, map[string]any{
+		"name": "blocks", "subject": "Hi {{name}}", "html": "<h1>Hi</h1>", "blocks": []any{heading},
+	})
+	if got := blockTypes(t, tmpl.Blocks); len(got) != 1 || got[0] != "heading" {
+		t.Fatalf("created blocks = %s, want one heading", tmpl.Blocks)
+	}
+	plain := createTemplateViaAPI(t, r, key, map[string]any{
+		"name": "plain", "subject": "Hi", "text": "body",
+	})
+	if string(plain.Blocks) != "null" {
+		t.Fatalf("plain blocks = %s, want null (back-compat)", plain.Blocks)
+	}
+
+	// Validation matrix: every malformed shape is a 400 invalid_blocks and
+	// stores nothing.
+	tooMany := make([]any, 201)
+	for i := range tooMany {
+		tooMany[i] = heading
+	}
+	badBlocks := []struct {
+		name  string
+		value any
+	}{
+		{"not an array", map[string]any{"type": "heading"}},
+		{"entry not an object", []any{"heading"}},
+		{"missing type", []any{map[string]any{"props": map[string]any{}}}},
+		{"unknown type", []any{map[string]any{"type": "video", "props": map[string]any{}}}},
+		{"props not an object", []any{map[string]any{"type": "heading", "props": "text"}}},
+		{"text not a string", []any{map[string]any{"type": "heading", "props": map[string]any{"text": 3}}}},
+		{"bad level", []any{map[string]any{"type": "heading", "props": map[string]any{"level": 3}}}},
+		{"bad align", []any{map[string]any{"type": "heading", "props": map[string]any{"align": "middle"}}}},
+		{"height too small", []any{map[string]any{"type": "spacer", "props": map[string]any{"height": 7}}}},
+		{"height fractional", []any{map[string]any{"type": "spacer", "props": map[string]any{"height": 24.5}}}},
+		{"unknown prop", []any{map[string]any{"type": "heading", "props": map[string]any{"colour": "red"}}}},
+		{"unknown entry key", []any{map[string]any{"type": "heading", "props": map[string]any{}, "id": "x"}}},
+		{"too many blocks", tooMany},
+		{"too large", []any{map[string]any{"type": "paragraph", "props": map[string]any{"text": strings.Repeat("x", 300<<10)}}}},
+	}
+	for _, tc := range badBlocks {
+		rec := jsonRequest(t, r, "POST", "/v1/templates", key, map[string]any{
+			"name": "bad", "subject": "Hi", "text": "x", "blocks": tc.value,
+		}, nil)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_blocks") {
+			t.Errorf("%s: %d %s, want 400 invalid_blocks", tc.name, rec.Code, rec.Body)
+		}
+	}
+
+	// Omitted blocks keep the current blocks (subject-only patch, v2 flush).
+	rec := jsonRequest(t, r, "PATCH", "/v1/templates/"+tmpl.ID, key, map[string]any{"subject": "Hi again"}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("subject patch: %d %s", rec.Code, rec.Body)
+	}
+	var v2 templateBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &v2); err != nil || v2.Version != 2 || len(blockTypes(t, v2.Blocks)) != 1 {
+		t.Fatalf("v2 = %+v err=%v, want version 2 with kept blocks", v2, err)
+	}
+
+	// The Code-mode save path: an html edit with blocks:null clears blocks so
+	// they cannot resurrect (v3); v1/v2 snapshots keep theirs.
+	rec = jsonRequest(t, r, "PATCH", "/v1/templates/"+tmpl.ID, key, map[string]any{
+		"html": "<p>hand edited</p>", "blocks": nil,
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("code patch: %d %s", rec.Code, rec.Body)
+	}
+	var v3 templateBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &v3); err != nil || v3.Version != 3 || string(v3.Blocks) != "null" {
+		t.Fatalf("v3 = %+v err=%v, want version 3 with blocks null", v3, err)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/templates/"+tmpl.ID+"/versions", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("versions: %d %s", rec.Code, rec.Body)
+	}
+	var versions struct {
+		Data []templateBody `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &versions); err != nil || len(versions.Data) != 3 {
+		t.Fatalf("versions = %+v err=%v, want 3 versions", versions.Data, err)
+	}
+	if string(versions.Data[0].Blocks) != "null" || len(blockTypes(t, versions.Data[2].Blocks)) != 1 {
+		t.Fatalf("version blocks = %s (v%d) / %s (v%d), want v3 null and v1 snapshot kept",
+			versions.Data[0].Blocks, versions.Data[0].Version, versions.Data[2].Blocks, versions.Data[2].Version)
+	}
+
+	// A blocks-only patch sets blocks again on a new version.
+	rec = jsonRequest(t, r, "PATCH", "/v1/templates/"+tmpl.ID, key, map[string]any{
+		"blocks": []any{map[string]any{"type": "divider", "props": map[string]any{}}},
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("blocks patch: %d %s", rec.Code, rec.Body)
+	}
+	var v4 templateBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &v4); err != nil || v4.Version != 4 || len(blockTypes(t, v4.Blocks)) != 1 {
+		t.Fatalf("v4 = %+v err=%v, want version 4 with the divider block", v4, err)
+	}
+
+	// An invalid update appends nothing.
+	rec = jsonRequest(t, r, "PATCH", "/v1/templates/"+tmpl.ID, key, map[string]any{
+		"blocks": []any{map[string]any{"type": "nope"}},
+	}, nil)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_blocks") {
+		t.Fatalf("bad blocks patch: %d %s, want 400 invalid_blocks", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/templates/"+tmpl.ID, key, nil, nil)
+	var cur templateBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &cur); err != nil || cur.Version != 4 {
+		t.Fatalf("current after bad patch = %+v err=%v, want still version 4", cur, err)
 	}
 }
 

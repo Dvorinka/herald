@@ -19,7 +19,7 @@ func TestTriggersAndIngest(t *testing.T) {
 	}
 	r := New(d)
 	text := "Hi {{name}}, your {{plan}} plan is ready."
-	tpl, err := d.Store.CreateTemplate(ctx, proj.ID, "welcome", "Welcome {{name}}", nil, &text)
+	tpl, err := d.Store.CreateTemplate(ctx, proj.ID, "welcome", "Welcome {{name}}", nil, &text, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

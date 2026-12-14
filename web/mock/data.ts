@@ -1128,6 +1128,7 @@ export interface TemplateVersionRecord {
   subject: string;
   html: string | null;
   text: string | null;
+  blocks: S["TemplateBlock"][] | null;
   variables: string[];
   created_at: string;
 }
@@ -1229,7 +1230,7 @@ export function templateSummary(t: TemplateRecord): S["TemplateSummary"] {
 export function templateOut(t: TemplateRecord): S["Template"] {
   const cur = t.versions[0];
   if (!cur) throw new Error(`template ${t.id} has no versions`);
-  return { ...templateSummary(t), html: cur.html, text: cur.text };
+  return { ...templateSummary(t), html: cur.html, text: cur.text, blocks: cur.blocks };
 }
 
 /** The current version (version 0) or a pinned one; undefined when absent. */
@@ -1256,6 +1257,7 @@ function seedTemplates(store: ProjectStore) {
     subject: v.subject,
     html: v.html,
     text: v.text,
+    blocks: null,
     variables: templateVariables([v.subject, v.html, v.text]),
     created_at: iso(at),
   });
@@ -1276,6 +1278,7 @@ function seedTemplates(store: ProjectStore) {
           subject: "Welcome to Acme Billing",
           html: null,
           text: "Hi {{name}},\n\nWelcome aboard. Your workspace is ready.\n\nAcme Billing",
+          blocks: null,
           variables: ["name"],
           created_at: iso(T0 - 30 * DAY),
         },
@@ -1291,6 +1294,7 @@ function seedTemplates(store: ProjectStore) {
           subject: "Reset your password",
           html: `<!doctype html><html><body style="font-family:Inter,Arial,sans-serif;color:#111;margin:0;padding:32px"><p style="margin:0 0 16px">Reset your password:</p><p style="margin:0"><a href="{{{reset_url}}}">Choose a new password</a></p></body></html>`,
           text: "Reset your password: {{reset_url}}\n\nIf you did not ask for this, ignore this email.",
+          blocks: null,
           variables: ["reset_url"],
           created_at: iso(T0 - 12 * DAY),
         },
@@ -1560,7 +1564,7 @@ function seedAudienceTemplates(store: ProjectStore) {
     id,
     name,
     created_at: iso(created),
-    versions: [{ version, subject, html: `<p>${subject}</p>`, text: subject, variables, created_at: iso(updated) }],
+    versions: [{ version, subject, html: `<p>${subject}</p>`, text: subject, blocks: null, variables, created_at: iso(updated) }],
   });
   store.templates.push(
     rec("tp_2xK9fQ7mRw4k", "Welcome email", 2, "Welcome to Acme", ["first_name"], T0 - 200 * DAY, T0 - 30 * DAY),

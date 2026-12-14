@@ -1,8 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -16,17 +19,31 @@ import (
 
 const maxTemplatePartBytes = 1 << 20 // 1 MiB per subject-adjacent body part
 
+// Editor-block limits, shared with the OpenAPI descriptions: at most 200
+// blocks and 256 KiB of blocks JSON per save.
+const (
+	maxTemplateBlocks      = 200
+	maxTemplateBlocksBytes = 256 << 10
+)
+
+var templateBlockTypes = map[string]bool{
+	"heading": true, "paragraph": true, "button": true, "image": true,
+	"divider": true, "spacer": true, "columns": true,
+}
+
 type createTemplateRequest struct {
-	Name    string  `json:"name"`
-	Subject string  `json:"subject"`
-	HTML    *string `json:"html"`
-	Text    *string `json:"text"`
+	Name    string          `json:"name"`
+	Subject string          `json:"subject"`
+	HTML    *string         `json:"html"`
+	Text    *string         `json:"text"`
+	Blocks  json.RawMessage `json:"blocks"`
 }
 
 type updateTemplateRequest struct {
-	Subject *string `json:"subject"`
-	HTML    *string `json:"html"`
-	Text    *string `json:"text"`
+	Subject *string         `json:"subject"`
+	HTML    *string         `json:"html"`
+	Text    *string         `json:"text"`
+	Blocks  json.RawMessage `json:"blocks"`
 }
 
 type previewTemplateRequest struct {
@@ -65,13 +82,14 @@ func templateJSON(t store.Template) gin.H {
 	out := templateSummaryJSON(t)
 	out["html"] = t.HTML
 	out["text"] = t.Text
+	out["blocks"] = t.Blocks
 	return out
 }
 
 func templateVersionJSON(v store.TemplateVersion) gin.H {
 	return gin.H{
 		"version": v.Version, "subject": v.Subject, "html": v.HTML, "text": v.Text,
-		"variables": templateVariablesJSON(v.Variables), "created_at": v.CreatedAt,
+		"blocks": v.Blocks, "variables": templateVariablesJSON(v.Variables), "created_at": v.CreatedAt,
 	}
 }
 
@@ -102,6 +120,86 @@ func templatePartTooLarge(parts ...*string) bool {
 	return false
 }
 
+// validateTemplateBlocks shape-checks a blocks payload minimally: an array of
+// {type, props} with known v1 types and known, correctly typed props. Shape
+// only — completeness (every button has a URL) is the editor's rule, not the
+// server's. It returns the normalized JSON to store (nil for null/[]/absent,
+// meaning "no blocks") and an error message, or "" when usable.
+func validateTemplateBlocks(raw json.RawMessage) (json.RawMessage, string) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, ""
+	}
+	if len(raw) > maxTemplateBlocksBytes {
+		return nil, "blocks may be at most 256 KiB of JSON."
+	}
+	var items []any
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, "blocks must be an array of {type, props} objects."
+	}
+	if len(items) > maxTemplateBlocks {
+		return nil, "blocks may have at most 200 entries."
+	}
+	out := make([]any, 0, len(items))
+	for _, item := range items {
+		obj, ok := item.(map[string]any)
+		if !ok {
+			return nil, "blocks must be an array of {type, props} objects."
+		}
+		for k := range obj {
+			if k != "type" && k != "props" {
+				return nil, "blocks entries carry only type and props."
+			}
+		}
+		typ, ok := obj["type"].(string)
+		if !ok || !templateBlockTypes[typ] {
+			return nil, "block type must be one of heading, paragraph, button, image, divider, spacer, columns."
+		}
+		props := map[string]any{}
+		if rawProps, present := obj["props"]; present && rawProps != nil {
+			m, ok := rawProps.(map[string]any)
+			if !ok {
+				return nil, "block props must be an object."
+			}
+			props = m
+		}
+		for k, v := range props {
+			switch k {
+			case "text", "url", "alt", "left", "right":
+				if _, ok := v.(string); !ok {
+					return nil, "block " + k + " must be a string."
+				}
+			case "align":
+				s, ok := v.(string)
+				if !ok || (s != "left" && s != "center" && s != "right") {
+					return nil, "block align must be left, center, or right."
+				}
+			case "level":
+				f, ok := v.(float64)
+				if !ok || f != math.Trunc(f) || (f != 1 && f != 2) {
+					return nil, "block level must be 1 or 2."
+				}
+			case "height":
+				f, ok := v.(float64)
+				if !ok || f != math.Trunc(f) || f < 8 || f > 80 {
+					return nil, "block height must be an integer from 8 to 80."
+				}
+			default:
+				return nil, "unknown block property " + k + "."
+			}
+		}
+		out = append(out, map[string]any{"type": typ, "props": props})
+	}
+	if len(out) == 0 {
+		return nil, ""
+	}
+	normalized, err := json.Marshal(out)
+	if err != nil {
+		return nil, "blocks must be an array of {type, props} objects."
+	}
+	return normalized, ""
+}
+
 func (h *handlers) createTemplate(c *gin.Context) {
 	var req createTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -130,7 +228,12 @@ func (h *handlers) createTemplate(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_template", "The subject or a body contains a malformed {{placeholder}}.")
 		return
 	}
-	t, err := h.store.CreateTemplate(c.Request.Context(), keyOf(c).ProjectID, name, subject, req.HTML, req.Text)
+	blocks, blocksErr := validateTemplateBlocks(req.Blocks)
+	if blocksErr != "" {
+		fail(c, http.StatusBadRequest, "invalid_blocks", blocksErr)
+		return
+	}
+	t, err := h.store.CreateTemplate(c.Request.Context(), keyOf(c).ProjectID, name, subject, req.HTML, req.Text, blocks)
 	if errors.Is(err, store.ErrExists) {
 		fail(c, http.StatusConflict, "template_exists", "A template with that name already exists in this project.")
 		return
@@ -177,8 +280,8 @@ func (h *handlers) updateTemplate(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid template JSON.")
 		return
 	}
-	if req.Subject == nil && req.HTML == nil && req.Text == nil {
-		fail(c, http.StatusBadRequest, "invalid_request", "Send at least one of subject, html or text.")
+	if req.Subject == nil && req.HTML == nil && req.Text == nil && len(req.Blocks) == 0 {
+		fail(c, http.StatusBadRequest, "invalid_request", "Send at least one of subject, html, text or blocks.")
 		return
 	}
 	if req.Subject != nil {
@@ -197,7 +300,18 @@ func (h *handlers) updateTemplate(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_template", "The subject or a body contains a malformed {{placeholder}}.")
 		return
 	}
-	t, err := h.store.UpdateTemplate(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), req.Subject, req.HTML, req.Text)
+	// Blocks tri-state: omitted keeps the current blocks, explicit null (or
+	// an empty array) clears them, an array replaces them.
+	patch := store.BlocksPatch{}
+	if len(req.Blocks) > 0 {
+		blocks, blocksErr := validateTemplateBlocks(req.Blocks)
+		if blocksErr != "" {
+			fail(c, http.StatusBadRequest, "invalid_blocks", blocksErr)
+			return
+		}
+		patch = store.BlocksPatch{Set: true, Raw: blocks}
+	}
+	t, err := h.store.UpdateTemplate(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), req.Subject, req.HTML, req.Text, patch)
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no template with that id in this project.")
 		return
