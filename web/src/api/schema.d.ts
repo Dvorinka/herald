@@ -5046,6 +5046,13 @@ export interface components {
             last_used_at?: string | null;
             /** Format: date-time */
             revoked_at?: string | null;
+            /**
+             * Format: date-time
+             * @description When the key stops authenticating; null means it never expires. An expired key is indistinguishable from a revoked one (401)
+             */
+            expires_at?: string | null;
+            /** @description Canonical CIDR prefixes (bare IPs stored as host prefixes) the key may authenticate from; empty means any client IP. Enforced on the HTTP API only */
+            allowed_cidrs?: string[];
         };
         ApiKeyList: {
             data: components["schemas"]["ApiKey"][];
@@ -5059,6 +5066,13 @@ export interface components {
              * @default live
              */
             mode: components["schemas"]["Mode"];
+            /**
+             * Format: date-time
+             * @description Optional RFC3339 expiry in the future; omitted means the key never expires
+             */
+            expires_at?: string;
+            /** @description Optional CIDR prefixes or bare IPs (max 16) restricting which client IPs may authenticate with this key on the HTTP API; omitted or empty means any IP */
+            allowed_cidrs?: string[];
         };
         CreateApiKeyResponse: components["schemas"]["ApiKey"] & {
             /** @description Shown once */

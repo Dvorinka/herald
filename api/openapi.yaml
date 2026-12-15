@@ -8452,6 +8452,11 @@ components:
         created_at: { type: string, format: date-time }
         last_used_at: { type: [string, "null"], format: date-time }
         revoked_at: { type: [string, "null"], format: date-time }
+        expires_at: { type: [string, "null"], format: date-time, description: "When the key stops authenticating; null means it never expires. An expired key is indistinguishable from a revoked one (401)" }
+        allowed_cidrs:
+          type: array
+          items: { type: string }
+          description: Canonical CIDR prefixes (bare IPs stored as host prefixes) the key may authenticate from; empty means any client IP. Enforced on the HTTP API only
 
     ApiKeyList:
       type: object
@@ -8484,6 +8489,12 @@ components:
           description: >-
             `test` mints a test-mode key (`hk_test_...`); omitted or `live`
             mints a live key.
+        expires_at: { type: string, format: date-time, description: "Optional RFC3339 expiry in the future; omitted means the key never expires" }
+        allowed_cidrs:
+          type: array
+          maxItems: 16
+          items: { type: string }
+          description: Optional CIDR prefixes or bare IPs (max 16) restricting which client IPs may authenticate with this key on the HTTP API; omitted or empty means any IP
 
     CreateApiKeyResponse:
       allOf:

@@ -27,7 +27,9 @@ const SCOPES: readonly { value: Scope; label: string; help: string }[] = LEGACY_
 }));
 
 const DAY = 86_400_000;
-const active = (k: ApiKey) => k.revoked_at == null;
+const expiryDays = (p: "30d" | "90d" | "1y") => (p === "30d" ? 30 : p === "90d" ? 90 : 365);
+const expired = (k: ApiKey) => k.expires_at != null && new Date(k.expires_at).getTime() <= Date.now();
+const active = (k: ApiKey) => k.revoked_at == null && !expired(k);
 const usedRecently = (k: ApiKey, now = Date.now()) => k.last_used_at != null && now - new Date(k.last_used_at).getTime() < DAY;
 
 function scopeTags(scopes: string[]) {
@@ -42,6 +44,8 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
   useLocale();
   const create = useCreateApiKey();
   const [name, setName] = useState("");
+  const [expiryPreset, setExpiryPreset] = useState<"never" | "30d" | "90d" | "1y">("never");
+  const [cidrsText, setCidrsText] = useState("");
   const [scopes, setScopes] = useState<Scope[]>(["send"]);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreateResponse | null>(null);
@@ -64,7 +68,13 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
     e.preventDefault();
     setError(null);
     try {
-      const key = await create.mutateAsync({ name: name.trim(), scopes, mode: "live" });
+      const expiresAt = expiryPreset === "never" ? undefined : new Date(Date.now() + expiryDays(expiryPreset) * DAY).toISOString();
+      const allowedCidrs = cidrsText.split(/[\s,]+/).filter((x) => x !== "");
+      const key = await create.mutateAsync({
+        name: name.trim(), scopes, mode: "live",
+        ...(expiresAt ? { expires_at: expiresAt } : {}),
+        ...(allowedCidrs.length > 0 ? { allowed_cidrs: allowedCidrs } : {}),
+      });
       setCreated(key);
     } catch (err) {
       setError(err instanceof ApiError ? `${err.message} (${err.code})` : t("The request failed."));
@@ -150,6 +160,26 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
                 </div>
                 {scopes.length === 0 && <p className="field-help text-gules-text">{t("Choose at least one scope.")}</p>}
               </fieldset>
+              <div className="grid gap-2">
+                <Label htmlFor="key-expiry">{t("Expires")}</Label>
+                <select
+                  id="key-expiry"
+                  className="h-10 w-full rounded-md border border-border-strong bg-bg px-3 text-md text-fg outline-none focus-visible:border-fg"
+                  value={expiryPreset}
+                  onChange={(e) => setExpiryPreset(e.target.value as typeof expiryPreset)}
+                  data-testid="key-expiry"
+                >
+                  <option value="never">{t("Never")}</option>
+                  <option value="30d">{t("In 30 days")}</option>
+                  <option value="90d">{t("In 90 days")}</option>
+                  <option value="1y">{t("In 1 year")}</option>
+                </select>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="key-cidrs">{t("Allowed client IPs / CIDRs (optional)")}</Label>
+                <Input id="key-cidrs" value={cidrsText} onChange={(e) => setCidrsText(e.target.value)} placeholder="203.0.113.0/24, 198.51.100.7" spellCheck={false} data-testid="key-cidrs" aria-describedby="key-cidrs-hint" />
+                <p id="key-cidrs-hint" className="field-help">{t("Comma-separated CIDR prefixes or IPs. Empty allows any IP. Enforced on the HTTP API.")}</p>
+              </div>
               {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
             </form>
             <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
@@ -268,11 +298,11 @@ export default function ApiKeys() {
             <tbody>
               {list.map((key) => (
                 <tr key={key.id} data-testid="api-key-row">
-                  <td><Status status={active(key) ? "enabled" : "disabled"}>{active(key) ? t("Active") : t("Revoked")}</Status></td>
+                  <td><Status status={active(key) ? "enabled" : "disabled"}>{key.revoked_at ? t("Revoked") : expired(key) ? t("Expired") : t("Active")}</Status></td>
                   <td>
                     <div className="two">
                       <span>{key.name}</span>
-                      <span className="s mono" title={key.id}>{key.prefix}…</span>
+                      <span className="s mono" title={key.id}>{key.prefix}…{key.expires_at ? ` · ${t("expires {date}", { date: formatRelative(key.expires_at) })}` : ""}{(key.allowed_cidrs?.length ?? 0) > 0 ? ` · ${t("{count} IP ranges", { count: formatNumber(key.allowed_cidrs?.length ?? 0) })}` : ""}</span>
                     </div>
                   </td>
                   <td data-sm="hide">{scopeTags(key.scopes)}</td>
