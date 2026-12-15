@@ -495,6 +495,68 @@ the send returned), scoped to the provider row's project. A repeated
 event does not apply twice. Unknown event types are accepted and
 ignored.
 
+#### `gmail` (v1.2, shipped)
+
+Gmail through the Gmail API (`POST /gmail/v1/users/{user}/messages/send`,
+sealed `access_token` sent as a Bearer token; `user_id` names the
+mailbox and defaults to `me`). The outbox's envelope-rewritten MIME is
+uploaded base64url as the `raw` field; the Gmail message id is the
+stored provider message id. An optional `host` overrides the API base
+URL. The token is static (no refresh flow is stored): operators mint
+a Google OAuth2 access token with the `gmail.send` scope and rotate
+it like any API key. Google signs outbound Gmail API mail with its
+own DKIM, so herald adds no signature and stores no herald DKIM key
+for Gmail domains; the sending address must be one the authorized
+user may send as. The `test-connection` probe reads the user's Gmail
+profile and sends no mail. There is no delivery-event webhook for
+this adapter (send-only); status beyond acceptance is not ingested.
+
+#### `msgraph` (v1.2, shipped)
+
+Microsoft 365 through Microsoft Graph (`POST /v1.0/users/{user}/sendMail`,
+sealed `access_token` as a Bearer token; `user_id` is the mailbox id
+or UPN and defaults to `me`). The envelope-rewritten MIME is uploaded
+base64 with `Content-Type: text/plain`; Graph answers `202` with no
+message id, so the stored provider message id is the response `id`
+when present, else the herald correlation id. An optional `host`
+overrides the API base URL. Like Gmail, the token is static operator
+material (minted with the `Mail.Send` application/delegated scope in
+the tenant). Microsoft 365 signs Graph mail with its own DKIM, so
+herald adds no signature and stores no herald DKIM key for msgraph
+domains. The `test-connection` probe reads the user profile and
+sends no mail. Send-only: no Graph change-notification feedback is
+ingested yet (inbound delta pull is the v1.2 roadmap item).
+
+#### `acs` (v1.2, shipped)
+
+Azure Communication Services email through its data-plane REST API
+(`POST {host}/emails:send?api-version=2023-03-31`). The row `host` is
+required and names the communication resource endpoint
+(`https://<resource>.communication.azure.com`); the sealed
+`access_key` signs each request with HMAC-SHA256. The parsed MIME
+becomes sender/recipients/content, with an optional sealed
+`sender_address` override for the verified ACS sender (else derived
+from the From header). ACS signs with the verified domain's DKIM, so
+herald adds no signature and stores no herald DKIM key for ACS
+domains. ACS has no free probe endpoint that authenticates with the
+data-plane key, so `test-connection` answers `ok: false` with that
+explanation instead of faking a check; the key is proven at first
+send. Send-only: no ACS event feedback is ingested.
+
+#### `mailersend` (v1.2, shipped)
+
+MailerSend through its HTTP API (`POST /v1/email`, sealed `api_key`
+sent as a Bearer token). The parsed MIME becomes from/to/cc/bcc
+contacts, subject, text/html and custom headers; the response
+`X-Message-Id` header (else a body id) is the stored provider
+message id. An optional `host` overrides the API base URL. MailerSend
+signs with the sending domain's MailerSend DKIM, so herald adds no
+signature and stores no herald DKIM key for MailerSend domains. The
+`test-connection` probe calls `GET /v1/email` (401/405 classify like
+a send) and sends no mail. Send-only: the adapter ships a webhook
+signature verifier, but no MailerSend event webhook route is wired
+yet, so delivery events are not ingested.
+
 #### `scaleway` (v0.5, shipped)
 
 Scaleway Transactional Email (TEM) through its REST API
@@ -789,6 +851,19 @@ never imply them; only legacy `admin` passes). A sender is one of:
   sends nothing (assumption: Vonage has no free ping; the balance
   lookup authenticates the same api_key/api_secret pair and reads a
   harmless account fact).
+- **`plivo`** — Plivo through its SMS API (`POST
+  /v1/Account/{auth_id}/Message/`, Basic Auth with the Auth ID in
+  sealed `account_sid` and the sealed `auth_token`; `from_number` is
+  the source number and must be E.164 — a provisioned Plivo number,
+  never an alphanumeric Sender ID). The JSON body is
+  `{src, dst, text}` (`type: "mms"` plus `media_urls` when attachments
+  ride along). A `201` with a `message_uuid` is sent (the uuid is the
+  provider message id); HTTP 429/5xx and network failures are
+  transient, other 4xx permanent, and a permanent response naming the
+  destination auto-suppresses it. There is no delivery-receipt
+  callback wired for Plivo, so `sent` is terminal. (Plivo has no free
+  ping endpoint, so the sender test-connection probe authenticates
+  against the account endpoint and sends nothing; see the adapter.)
 - **`http`** — a generic JSON webhook: `POST config.endpoint` with
   `{to, from, body, id}`, Bearer `api_key` by default or Basic Auth when
   `config.auth_style` is `basic`. The endpoint is operator-configured
@@ -816,6 +891,7 @@ left for the provider to reject at send time:
 | `twilio` | yes | 1–11 chars, letters/digits/spaces, at least one letter (e.g. `INVICO`) |
 | `sns` | yes — a dedicated origination number purchased in Pinpoint in the sender's region | 1–11 chars, starts with a letter, letters/digits/spaces only (e.g. `INVICO`) |
 | `vonage` | yes | 1–11 chars, letters/digits/spaces, at least one letter (e.g. `INVICO`) |
+| `plivo` | yes — the only option (a provisioned Plivo number) | rejected with 400: Plivo sends from provisioned numbers, not alphanumeric Sender IDs |
 | `http` | yes | generic short string, up to 32 chars; the far-end gateway decides what it accepts |
 | `android` | yes — the only option (the device SIM number) | rejected with 400: alphanumeric is meaningless on a device |
 
@@ -1015,6 +1091,7 @@ Grafana and Keycloak. Herald accepts SMTP AUTH on 587 (STARTTLS) and 465
 | `ses` | SNS notifications, signature-verified | v0.2 |
 | `smtp` | DSNs to the VERP return path, through any inbound source | v0.2 |
 | `http:*` (postmark, mailgun, sendgrid, brevo, scaleway, cloudflare, resend, mailjet, sparkpost shipped) | The provider's event webhook | v0.5 |
+| `gmail`, `msgraph`, `acs`, `mailersend` | None (send-only adapters) | — |
 | `sesv2` | SES event destinations over SNS (same path as `ses`) | v0.5 |
 | `direct` | The SMTP reply at once, then DSNs for anything later | v0.5 |
 | any | Complaint reports (ARF) through an inbound source - unshipped; planned for v1.2 | v1.2 (planned) |
@@ -1055,7 +1132,7 @@ Every channel maps onto the same events: `email.delivered`, `email.delayed`,
   consume. The Providers screen ([ui.md §3.10](design/ui.md)) gains an
   *Inbound* tab with a setup snippet for each source.
 - **Providers shipped (v0.2; HTTP adapters and `direct` in v0.5):** `POST/GET/PATCH/DELETE /v1/providers` manage
-  project-scoped `ses`/`sesv2`/`smtp`/`postmark`/`mailgun`/`sendgrid`/`brevo`/`scaleway`/`cloudflare`/`resend`/`mailjet`/`sparkpost`/`direct` rows with AES-GCM-encrypted, write-only
+  project-scoped `ses`/`sesv2`/`smtp`/`postmark`/`mailgun`/`sendgrid`/`brevo`/`scaleway`/`cloudflare`/`resend`/`mailjet`/`sparkpost`/`gmail`/`msgraph`/`acs`/`mailersend`/`direct` rows with AES-GCM-encrypted, write-only
   credentials; a domain selects one with `provider_id` (create or
   `PATCH /v1/domains/:id`) and sends through it. A project may also name a
   default provider (`default_provider_id` on `PATCH /v1/projects/:slug`,

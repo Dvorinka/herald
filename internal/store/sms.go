@@ -124,7 +124,7 @@ func (snd SMSSender) MinInterval() time.Duration {
 }
 
 func validSMSKind(k string) bool {
-	return k == "twilio" || k == "http" || k == "android" || k == "sns" || k == "vonage"
+	return k == "twilio" || k == "http" || k == "android" || k == "sns" || k == "vonage" || k == "plivo"
 }
 
 // SMSMessage is one queued SMS in the outbox. SenderID is nullable until

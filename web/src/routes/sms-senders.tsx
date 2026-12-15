@@ -31,6 +31,7 @@ import { SmsTokenDialog, canAdminSms, errorText, useProjectRole, useSmsSenders }
 const KINDS: { value: SmsSenderKind; label: string }[] = [
   { value: "twilio", label: "Twilio" },
   { value: "vonage", label: "Vonage" },
+  { value: "plivo", label: "Plivo" },
   { value: "sns", label: "AWS SNS" },
   { value: "http", label: "HTTP gateway" },
   { value: "android", label: "Android device" },
@@ -163,6 +164,23 @@ function CreateSenderDialog({
                 <Label htmlFor="sms-vonage-callback-secret">{t("Delivery callback secret (optional)")}</Label>
                 <Input id="sms-vonage-callback-secret" type="password" value={callbackSecret} onChange={(e) => setCallbackSecret(e.target.value)} data-testid="sms-vonage-callback-secret" />
                 <p className="field-help">{t("Vonage delivery receipts are unsigned by default. Set a secret and append ?secret=… to the callback URL in Vonage; without one, the unguessable sender id in the path is the only credential.")}</p>
+              </div>
+            </>
+          )}
+          {kind === "plivo" && (
+            <>
+              <div className="field">
+                <Label htmlFor="sms-plivo-auth-id">{t("Auth ID")}</Label>
+                <Input id="sms-plivo-auth-id" required value={accountSid} onChange={(e) => setAccountSid(e.target.value)} data-testid="sms-plivo-auth-id" />
+              </div>
+              <div className="field">
+                <Label htmlFor="sms-plivo-token">{t("Auth token")}</Label>
+                <Input id="sms-plivo-token" type="password" required value={authToken} onChange={(e) => setAuthToken(e.target.value)} data-testid="sms-plivo-token" />
+              </div>
+              <div className="field">
+                <Label htmlFor="sms-plivo-from">{t("From number")}</Label>
+                <Input id="sms-plivo-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} placeholder="+15551234567" data-testid="sms-plivo-from" />
+                <p className="field-help">{t("An E.164 number provisioned in Plivo. Plivo cannot send from an alphanumeric Sender ID.")}</p>
               </div>
             </>
           )}
@@ -387,7 +405,7 @@ export default function SmsSenders() {
                     </td>
                     <td>
                       <div className="flex flex-wrap gap-1">
-                        {(s.kind === "twilio" || s.kind === "http" || s.kind === "sns" || s.kind === "vonage") && (
+                        {(s.kind === "twilio" || s.kind === "http" || s.kind === "sns" || s.kind === "vonage" || s.kind === "plivo") && (
                           <Button
                             variant="ghost" size="sm" disabled={!canAdmin || busyId === s.id}
                             data-testid={`sms-test-${s.id}`}

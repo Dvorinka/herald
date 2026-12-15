@@ -33,6 +33,10 @@ type createProviderRequest struct {
 	PublicKey       *string `json:"public_key"`
 	APIToken        *string `json:"api_token"`
 	AccountID       *string `json:"account_id"`
+	AccessToken     *string `json:"access_token"`
+	UserID          *string `json:"user_id"`
+	AccessKey       *string `json:"access_key"`
+	SenderAddress   *string `json:"sender_address"`
 	ProjectID       *string `json:"project_id"`
 	Host            *string `json:"host"`
 	Port            *int    `json:"port"`
@@ -58,6 +62,10 @@ type updateProviderRequest struct {
 	PublicKey       *string `json:"public_key"`
 	APIToken        *string `json:"api_token"`
 	AccountID       *string `json:"account_id"`
+	AccessToken     *string `json:"access_token"`
+	UserID          *string `json:"user_id"`
+	AccessKey       *string `json:"access_key"`
+	SenderAddress   *string `json:"sender_address"`
 	ProjectID       *string `json:"project_id"`
 	Host            *string `json:"host"`
 	Port            *int    `json:"port"`
@@ -109,7 +117,7 @@ func (h *handlers) providerJSON(p store.Provider) gin.H {
 	set := false
 	if plain, err := secret.Open(h.secretKey, p.CredentialsEncrypted); err == nil {
 		if creds, err := store.UnmarshalProviderCredentials(plain); err == nil {
-			set = creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Username != "" || creds.Password != "" || creds.ServerToken != "" || creds.WebhookPassword != "" || creds.APIKey != "" || creds.SigningKey != "" || creds.APIToken != "" || creds.WebhookPublicKey != ""
+			set = creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Username != "" || creds.Password != "" || creds.ServerToken != "" || creds.WebhookPassword != "" || creds.APIKey != "" || creds.SigningKey != "" || creds.APIToken != "" || creds.WebhookPublicKey != "" || creds.AccessToken != "" || creds.AccessKey != ""
 		}
 	}
 	return gin.H{"id": p.ID, "name": p.Name, "type": p.Type, "region": p.Region, "host": p.Host,
@@ -141,8 +149,8 @@ func (h *handlers) createProvider(c *gin.Context) {
 	}
 	name, ok := trimmedPtr(&req.Name, 120)
 	typ := strings.ToLower(strings.TrimSpace(req.Type))
-	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "mailgun" && typ != "sendgrid" && typ != "brevo" && typ != "direct" && typ != "scaleway" && typ != "sesv2" && typ != "cloudflare" && typ != "resend" && typ != "mailjet" && typ != "sparkpost") {
-		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, sesv2, cloudflare, resend, mailjet or sparkpost are required.")
+	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "mailgun" && typ != "sendgrid" && typ != "brevo" && typ != "direct" && typ != "scaleway" && typ != "sesv2" && typ != "cloudflare" && typ != "resend" && typ != "mailjet" && typ != "sparkpost" && typ != "gmail" && typ != "msgraph" && typ != "acs" && typ != "mailersend") {
+		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, sesv2, cloudflare, resend, mailjet, sparkpost, gmail, msgraph, acs or mailersend are required.")
 
 		return
 	}
@@ -251,6 +259,39 @@ func (h *handlers) createProvider(c *gin.Context) {
 			APIKey:          *key,
 			WebhookUsername: whUserVal, WebhookPassword: whPassVal,
 		}
+	} else if typ == "gmail" || typ == "msgraph" {
+		token, okToken := rawPtr(req.AccessToken, 4096)
+		user, okUser := trimmedPtr(req.UserID, 253)
+		host, okHost := trimmedPtr(req.Host, 253)
+		if !okToken || !okUser || !okHost || token == nil || strings.TrimSpace(*token) == "" || (user != nil && strings.ContainsAny(*user, " \t\r\n")) || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+			fail(c, http.StatusBadRequest, "invalid_request", "A gmail or msgraph provider needs access_token; user_id (the mailbox) and host (an API base-URL override) are optional.")
+			return
+		}
+		if host != nil && *host != "" {
+			p.Host = host
+		}
+		creds = store.ProviderCredentials{AccessToken: *token, UserID: strPtrValue(user)}
+	} else if typ == "mailersend" {
+		key, okKey := rawPtr(req.APIKey, 512)
+		host, okHost := trimmedPtr(req.Host, 253)
+		if !okKey || !okHost || key == nil || strings.TrimSpace(*key) == "" || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+			fail(c, http.StatusBadRequest, "invalid_request", "A mailersend provider needs api_key; host is an optional API base-URL override.")
+			return
+		}
+		if host != nil && *host != "" {
+			p.Host = host
+		}
+		creds = store.ProviderCredentials{APIKey: *key}
+	} else if typ == "acs" {
+		key, okKey := rawPtr(req.AccessKey, 512)
+		sender, okSender := trimmedPtr(req.SenderAddress, 320)
+		host, okHost := trimmedPtr(req.Host, 253)
+		if !okKey || !okSender || !okHost || key == nil || strings.TrimSpace(*key) == "" || (sender != nil && strings.ContainsAny(*sender, " \t\r\n")) || host == nil || *host == "" || strings.ContainsAny(*host, " \t\r\n") {
+			fail(c, http.StatusBadRequest, "invalid_request", "An acs provider needs access_key and host (the Azure Communication Services resource endpoint, e.g. https://<resource>.communication.azure.com); sender_address is optional.")
+			return
+		}
+		p.Host = host
+		creds = store.ProviderCredentials{AccessKey: *key, SenderAddress: strPtrValue(sender)}
 	} else if typ == "scaleway" {
 		key, okKey := rawPtr(req.APIKey, 512)
 		proj, okProj := trimmedPtr(req.ProjectID, 128)
@@ -764,6 +805,93 @@ func (h *handlers) updateProvider(c *gin.Context) {
 				p.Host = host
 			}
 		}
+	} else if p.Type == "gmail" || p.Type == "msgraph" {
+		if req.AccessToken != nil {
+			v, ok := rawPtr(req.AccessToken, 4096)
+			if !ok || strings.TrimSpace(*v) == "" {
+				invalid("A gmail or msgraph provider needs a non-empty access_token.")
+				return
+			}
+			creds.AccessToken = *v
+		}
+		if req.UserID != nil {
+			v, ok := trimmedPtr(req.UserID, 253)
+			if !ok || strings.ContainsAny(*v, " \t\r\n") {
+				invalid("user_id must be a mailbox id or UPN without spaces.")
+				return
+			}
+			creds.UserID = *v
+		}
+		if creds.AccessToken == "" {
+			invalid("A gmail or msgraph provider needs access_token.")
+			return
+		}
+		if req.Host != nil {
+			host, ok := trimmedPtr(req.Host, 253)
+			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+				invalid("host must be an API base URL without spaces.")
+				return
+			}
+			if *host == "" {
+				p.Host = nil
+			} else {
+				p.Host = host
+			}
+		}
+	} else if p.Type == "mailersend" {
+		if req.APIKey != nil {
+			v, ok := rawPtr(req.APIKey, 512)
+			if !ok || strings.TrimSpace(*v) == "" {
+				invalid("A mailersend provider needs a non-empty api_key.")
+				return
+			}
+			creds.APIKey = *v
+		}
+		if creds.APIKey == "" {
+			invalid("A mailersend provider needs api_key.")
+			return
+		}
+		if req.Host != nil {
+			host, ok := trimmedPtr(req.Host, 253)
+			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+				invalid("host must be a MailerSend API base URL without spaces.")
+				return
+			}
+			if *host == "" {
+				p.Host = nil
+			} else {
+				p.Host = host
+			}
+		}
+	} else if p.Type == "acs" {
+		if req.AccessKey != nil {
+			v, ok := rawPtr(req.AccessKey, 512)
+			if !ok || strings.TrimSpace(*v) == "" {
+				invalid("An acs provider needs a non-empty access_key.")
+				return
+			}
+			creds.AccessKey = *v
+		}
+		if req.SenderAddress != nil {
+			v, ok := trimmedPtr(req.SenderAddress, 320)
+			if !ok || strings.ContainsAny(*v, " \t\r\n") {
+				invalid("sender_address must be an email address without spaces.")
+				return
+			}
+			creds.SenderAddress = *v
+		}
+		if req.Host != nil {
+			host, ok := trimmedPtr(req.Host, 253)
+			if !ok || *host == "" || strings.ContainsAny(*host, " \t\r\n") {
+				invalid("An acs provider needs host (the Azure Communication Services resource endpoint).")
+				return
+			}
+			p.Host = host
+		}
+		if creds.AccessKey == "" || p.Host == nil || strings.TrimSpace(*p.Host) == "" {
+			invalid("An acs provider needs access_key and host (the Azure Communication Services resource endpoint).")
+			return
+		}
 	} else if p.Type == "scaleway" {
 		if req.APIKey != nil {
 			v, ok := rawPtr(req.APIKey, 512)
@@ -1208,6 +1336,22 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials) (provi
 		return provider.NewSparkPost(provider.SparkPostConfig{
 			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p),
 		})
+	case "gmail":
+		return provider.NewGmail(provider.GmailConfig{
+			AccessToken: creds.AccessToken, User: creds.UserID, BaseURL: postmarkBaseURL(p),
+		})
+	case "msgraph":
+		return provider.NewMSGraph(provider.MSGraphConfig{
+			AccessToken: creds.AccessToken, User: creds.UserID, BaseURL: postmarkBaseURL(p),
+		})
+	case "mailersend":
+		return provider.NewMailerSend(provider.MailerSendConfig{
+			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p),
+		})
+	case "acs":
+		// The ACS adapter deliberately has no Tester: the data-plane key
+		// has no free probe endpoint, so a connection test would be fake.
+		return nil, fmt.Errorf("acs has no connection-test endpoint; the key is proven at first send")
 	default:
 		return nil, fmt.Errorf("unknown provider type %q", p.Type)
 	}

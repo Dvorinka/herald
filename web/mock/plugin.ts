@@ -190,6 +190,7 @@ function smsFromMockError(kind: string, raw: string): string | null {
   const e164 = /^\+[1-9][0-9]{6,14}$/.test(trimmed.replace(/[\s\-().]/g, "").replace(/^00/, "+"));
   if (e164) return null;
   if (kind === "android") return "from_number must be an E.164 number; an Android device sends from its SIM number and cannot use an alphanumeric Sender ID.";
+  if (kind === "plivo") return "from_number must be an E.164 number; a Plivo sender sends from a provisioned Plivo number and cannot use an alphanumeric Sender ID.";
   if (kind === "twilio" || kind === "vonage") {
     return raw === trimmed && /^[A-Za-z0-9][A-Za-z0-9 ]{0,10}$/.test(raw) && /[A-Za-z]/.test(raw)
       ? null
@@ -628,11 +629,11 @@ function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointR
   return out;
 }
 
-type ProviderCreds = { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; signing_key?: string; domain?: string; project_id?: string ; api_token?: string; account_id?: string };
+type ProviderCreds = { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; signing_key?: string; domain?: string; project_id?: string ; api_token?: string; account_id?: string; access_token?: string; user_id?: string; access_key?: string; sender_address?: string };
 
 function providerOut(s: ProjectStore, p: S["Provider"]): S["Provider"] {
   const c = s.providerCreds.get(p.id);
-  return { ...p, credentials_set: Boolean(c?.access_key_id || c?.secret_access_key || c?.username || c?.password || c?.server_token || c?.webhook_password || c?.api_key || c?.signing_key || c?.project_id || c?.api_token || c?.account_id) };
+  return { ...p, credentials_set: Boolean(c?.access_key_id || c?.secret_access_key || c?.username || c?.password || c?.server_token || c?.webhook_password || c?.api_key || c?.signing_key || c?.project_id || c?.api_token || c?.account_id || c?.access_token || c?.access_key) };
 }
 
 function strField(v: object, k: string): string | undefined {
@@ -655,7 +656,7 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
   const typeRaw = strField(v, "type");
   const name = nameRaw === undefined ? undefined : nameRaw.trim();
   const type = typeRaw === undefined ? undefined : typeRaw.trim().toLowerCase();
-  if (type !== undefined && type !== "ses" && type !== "smtp" && type !== "postmark" && type !== "mailgun" && type !== "brevo" && type !== "scaleway" && type !== "mailjet" && type !== "sparkpost") throw new HttpError(400, "invalid_request", "name and a type of ses, smtp, postmark, mailgun, brevo, scaleway, mailjet or sparkpost are required.");
+  if (type !== undefined && type !== "ses" && type !== "smtp" && type !== "postmark" && type !== "mailgun" && type !== "brevo" && type !== "scaleway" && type !== "mailjet" && type !== "sparkpost" && type !== "gmail" && type !== "msgraph" && type !== "acs" && type !== "mailersend") throw new HttpError(400, "invalid_request", "name and a type of ses, smtp, postmark, mailgun, brevo, scaleway, mailjet, sparkpost, gmail, msgraph, acs or mailersend are required.");
   if (!partial && (name === undefined || name === "" || [...(name ?? "")].length > 120 || type === undefined)) {
     throw new HttpError(400, "invalid_request", "name and a type of ses or smtp are required.");
   }
@@ -665,7 +666,7 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
   const kind = existing?.type ?? type;
   const out: ParsedProvider = { creds: {} };
   if (name !== undefined) out.name = name;
-  if (type === "ses" || type === "smtp" || type === "postmark" || type === "mailgun" || type === "brevo" || type === "scaleway" || type === "mailjet" || type === "sparkpost") out.type = type;
+  if (type === "ses" || type === "smtp" || type === "postmark" || type === "mailgun" || type === "brevo" || type === "scaleway" || type === "mailjet" || type === "sparkpost" || type === "gmail" || type === "msgraph" || type === "acs" || type === "mailersend") out.type = type;
   const opt = (k: string, max: number, msg: string): string | undefined => {
     const raw = strField(v, k);
     if (raw === undefined) return undefined;
@@ -781,6 +782,46 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
       throw new HttpError(400, "invalid_request", "A sparkpost provider needs api_key; webhook_username and webhook_password must be sent together.");
     }
 
+  } else if (kind === "gmail" || kind === "msgraph") {
+    const token = opt("access_token", 4096, "access_token must be at most 4096 characters.");
+    const userId = opt("user_id", 253, "user_id must be at most 253 characters.");
+    if (token !== undefined) out.creds.access_token = token;
+    if (userId !== undefined) out.creds.user_id = userId.trim();
+    const host = strField(v, "host");
+    if (host !== undefined) {
+      const trimmed = host.trim();
+      if ([...trimmed].length > 253 || /[ \t\r\n]/.test(trimmed)) throw new HttpError(400, "invalid_request", "host must be an API base URL without spaces.");
+      out.host = trimmed;
+    }
+    if (!partial && (token ?? "").trim() === "") {
+      throw new HttpError(400, "invalid_request", "A gmail or msgraph provider needs access_token; user_id (the mailbox) and host (an API base-URL override) are optional.");
+    }
+  } else if (kind === "mailersend") {
+    const apiKey = opt("api_key", 512, "api_key must be at most 512 characters.");
+    if (apiKey !== undefined) out.creds.api_key = apiKey;
+    const host = strField(v, "host");
+    if (host !== undefined) {
+      const trimmed = host.trim();
+      if ([...trimmed].length > 253 || /[ \t\r\n]/.test(trimmed)) throw new HttpError(400, "invalid_request", "host must be a MailerSend API base URL without spaces.");
+      out.host = trimmed;
+    }
+    if (!partial && (apiKey ?? "").trim() === "") {
+      throw new HttpError(400, "invalid_request", "A mailersend provider needs api_key; host is an optional API base-URL override.");
+    }
+  } else if (kind === "acs") {
+    const accessKey = opt("access_key", 512, "access_key must be at most 512 characters.");
+    const senderAddress = opt("sender_address", 320, "sender_address must be at most 320 characters.");
+    if (accessKey !== undefined) out.creds.access_key = accessKey;
+    if (senderAddress !== undefined) out.creds.sender_address = senderAddress.trim();
+    const host = strField(v, "host");
+    if (host !== undefined) {
+      const trimmed = host.trim();
+      if ([...trimmed].length > 253 || /[ \t\r\n]/.test(trimmed)) throw new HttpError(400, "invalid_request", "host must be an Azure Communication Services resource endpoint without spaces.");
+      out.host = trimmed;
+    }
+    if (!partial && ((accessKey ?? "").trim() === "" || (host ?? "").trim() === "")) {
+      throw new HttpError(400, "invalid_request", "An acs provider needs access_key and host (the Azure Communication Services resource endpoint); sender_address is optional.");
+    }
   } else if (kind === "cloudflare") {
     const apiToken = opt("api_token", 512, "api_token must be at most 512 characters.");
     const accountId = opt("account_id", 128, "account_id must be at most 128 characters.");
@@ -2495,7 +2536,7 @@ const routes: Route[] = [
     const v = await readJson(req);
     if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
     const kind = field(v, "kind");
-    if (kind !== "twilio" && kind !== "http" && kind !== "android" && kind !== "sns" && kind !== "vonage") throw new HttpError(400, "invalid_request", "kind must be twilio, http, sns, vonage or android.");
+    if (kind !== "twilio" && kind !== "http" && kind !== "android" && kind !== "sns" && kind !== "vonage" && kind !== "plivo") throw new HttpError(400, "invalid_request", "kind must be twilio, http, sns, vonage, plivo or android.");
     const name = field(v, "name");
     if (typeof name !== "string" || name.trim() === "") throw new HttpError(400, "invalid_request", "An SMS sender needs a name.");
     const fromRaw = field(v, "from_number");
@@ -2513,6 +2554,15 @@ const routes: Route[] = [
       };
       if (fromStr.trim() === "") throw new HttpError(400, "invalid_request", "A vonage sender needs from_number.");
       if (credStr("api_key").trim() === "" || credStr("api_secret").trim() === "") throw new HttpError(400, "invalid_request", "A vonage sender needs credentials.api_key, credentials.api_secret and from_number.");
+    }
+    if (kind === "plivo") {
+      const credsObj = field(v, "credentials");
+      const credStr = (k: string) => {
+        const raw = isObj(credsObj) ? field(credsObj, k) : undefined;
+        return typeof raw === "string" ? raw : "";
+      };
+      if (fromStr.trim() === "") throw new HttpError(400, "invalid_request", "A plivo sender needs from_number.");
+      if (credStr("account_sid").trim() === "" || credStr("auth_token").trim() === "") throw new HttpError(400, "invalid_request", "A plivo sender needs credentials.account_sid (the Plivo Auth ID), credentials.auth_token and from_number.");
     }
     if (kind === "sns") {
       const cfgObj = field(v, "config");

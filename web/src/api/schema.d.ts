@@ -5472,7 +5472,7 @@ export interface components {
              * @description The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
              * @enum {string}
              */
-            provider?: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "resend" | "sesv2" | "cloudflare" | "mailjet" | "sparkpost";
+            provider?: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "resend" | "sesv2" | "cloudflare" | "mailjet" | "sparkpost" | "gmail" | "msgraph" | "acs" | "mailersend";
             /** @description A provider in this project (`/v1/providers`) whose encrypted credentials deliver this domain's mail. Omit it to use the instance provider. */
             provider_id?: string;
             /** @description Ordered failover chain of provider row ids, first entry primary (must agree with `provider_id` when both are sent; duplicates are dropped, order preserved). Omit for the legacy single-provider selection. */
@@ -5497,7 +5497,7 @@ export interface components {
             mta_sts_mode?: "off" | "testing" | "enforce";
         };
         /** @enum {string} */
-        SMSSenderKind: "twilio" | "http" | "android" | "sns" | "vonage";
+        SMSSenderKind: "twilio" | "http" | "android" | "sns" | "vonage" | "plivo";
         SMSConfig: {
             /** @description http kind only — the full POST URL the adapter sends to (operator-configured) */
             endpoint?: string;
@@ -5506,7 +5506,7 @@ export interface components {
              * @enum {string}
              */
             auth_style?: "bearer" | "basic";
-            /** @description twilio, sns and vonage kinds only — API base URL override (twilio default https://api.twilio.com; sns default https://sns.{region}.amazonaws.com; vonage default https://rest.nexmo.com) */
+            /** @description twilio, sns, vonage and plivo kinds only — API base URL override (twilio default https://api.twilio.com; sns default https://sns.{region}.amazonaws.com; vonage default https://rest.nexmo.com; plivo default https://api.plivo.com) */
             base_url?: string;
             /** @description vonage kind only — when set, the Vonage delivery-receipt callback must carry ?secret=<value> or it answers 401; when unset, the unguessable sender id in the callback path is the only credential (same optional-auth stance as other provider callbacks) */
             callback_secret?: string;
@@ -5525,9 +5525,9 @@ export interface components {
             [key: string]: unknown;
         };
         SMSSenderCredentials: {
-            /** @description twilio only */
+            /** @description twilio only; plivo: the Plivo Auth ID */
             account_sid?: string;
-            /** @description twilio only */
+            /** @description twilio only; plivo: the Plivo auth token */
             auth_token?: string;
             /** @description http bearer auth; vonage: the Vonage API key */
             api_key?: string;
@@ -5874,7 +5874,7 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "resend" | "sesv2" | "cloudflare" | "mailjet" | "sparkpost";
+        ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "resend" | "sesv2" | "cloudflare" | "mailjet" | "sparkpost" | "gmail" | "msgraph" | "acs" | "mailersend";
         Provider: {
             /** @example pv_01JE6Z */
             id: string;
@@ -5994,6 +5994,14 @@ export interface components {
             security: "starttls" | "tls" | "none";
             /** @description SMTP and direct only. For direct, the EHLO name presented to recipient MX servers; omitted uses the instance HERALD_DIRECT_HELO. */
             helo?: string;
+            /** @description Required for `gmail` and `msgraph` (a static OAuth2 bearer token for the sending user, sent in the Authorization header). Write-only; stored encrypted, never returned. */
+            access_token?: string;
+            /** @description Gmail and msgraph only. The mailbox Graph or Gmail sends as; Gmail defaults to `me`, Graph takes the user id or UPN and defaults to `me`. Stored encrypted with the other credentials, never returned. */
+            user_id?: string;
+            /** @description Required for `acs` (the Azure Communication Services account access key, base64). Write-only; stored encrypted, never returned. */
+            access_key?: string;
+            /** @description ACS only. Optional verified ACS sender address override; omitted derives it from the message From header. Stored encrypted with the other credentials, never returned. */
+            sender_address?: string;
         };
         UpdateProviderRequest: {
             name?: string;
@@ -6024,6 +6032,14 @@ export interface components {
             domain?: string;
             /** @description SMTP relay host */
             host?: string;
+            /** @description Gmail and msgraph only. Write-only replacement; an empty value is refused (a gmail or msgraph provider needs an access token) */
+            access_token?: string;
+            /** @description Gmail and msgraph only. Mailbox to send as; an empty value clears it back to the default (`me`) */
+            user_id?: string;
+            /** @description ACS only. Write-only replacement; an empty value is refused (an acs provider needs an access key) */
+            access_key?: string;
+            /** @description ACS only. Verified sender address override; an empty value clears it back to deriving from the message From header */
+            sender_address?: string;
             /** @description Write-only replacement */
             access_key_id?: string;
             /** @description Write-only replacement */

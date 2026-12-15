@@ -78,6 +78,17 @@ type ProviderCredentials struct {
 	// event webhook, the Brevo pattern.
 	APIToken  string `json:"api_token,omitempty"`
 	AccountID string `json:"account_id,omitempty"`
+	// Gmail / Microsoft Graph fields. AccessToken is a static OAuth2
+	// bearer token (read-only scope for the sending user; operators
+	// rotate it like any API key); UserID is the mailbox: Gmail
+	// defaults to "me", Graph takes the user id or UPN (empty = "me").
+	AccessToken string `json:"access_token,omitempty"`
+	UserID      string `json:"user_id,omitempty"`
+	// Azure Communication Services fields. AccessKey is the account
+	// access key; the resource endpoint rides the row Host column
+	// (required, stored unencrypted like other adapters' base URLs).
+	AccessKey     string `json:"access_key,omitempty"`
+	SenderAddress string `json:"sender_address,omitempty"`
 	// SendGrid field. WebhookPublicKey is the optional ECDSA P-256
 	// public key for Event Webhook signature verification (empty
 	// leaves the provider row id in the webhook path as the only

@@ -614,6 +614,54 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
 		}
 		return p, nil
+	case "gmail":
+		baseURL := ""
+		if row.Host != nil {
+			baseURL = strings.TrimSpace(*row.Host)
+		}
+		p, err := provider.NewGmail(provider.GmailConfig{
+			AccessToken: creds.AccessToken, User: creds.UserID, BaseURL: baseURL,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
+		}
+		return p, nil
+	case "msgraph":
+		baseURL := ""
+		if row.Host != nil {
+			baseURL = strings.TrimSpace(*row.Host)
+		}
+		p, err := provider.NewMSGraph(provider.MSGraphConfig{
+			AccessToken: creds.AccessToken, User: creds.UserID, BaseURL: baseURL,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
+		}
+		return p, nil
+	case "mailersend":
+		baseURL := ""
+		if row.Host != nil {
+			baseURL = strings.TrimSpace(*row.Host)
+		}
+		p, err := provider.NewMailerSend(provider.MailerSendConfig{
+			APIKey: creds.APIKey, BaseURL: baseURL,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
+		}
+		return p, nil
+	case "acs":
+		baseURL := ""
+		if row.Host != nil {
+			baseURL = strings.TrimSpace(*row.Host)
+		}
+		p, err := provider.NewACS(provider.ACSConfig{
+			AccessKey: creds.AccessKey, SenderAddress: creds.SenderAddress, BaseURL: baseURL,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
+		}
+		return p, nil
 	default:
 		return nil, fmt.Errorf("%w: unknown provider type %q", errProviderUnusable, row.Type)
 	}
@@ -637,7 +685,7 @@ func (w *Worker) signIfDomain(ctx context.Context, e store.Email, raw []byte, re
 	// SES and SESv2 sign with Easy DKIM themselves and Postmark/Mailgun/Brevo sign with
 	// the sender domain's DKIM configured there; herald never adds a
 	// second signature for any of them.
-	if strings.EqualFold(resolved.name, "ses") || strings.EqualFold(resolved.name, "postmark") || strings.EqualFold(resolved.name, "mailgun") || strings.EqualFold(resolved.name, "brevo") || strings.EqualFold(resolved.name, "scaleway") || strings.EqualFold(resolved.name, "sesv2") || strings.EqualFold(resolved.name, "cloudflare") || strings.EqualFold(resolved.name, "resend") || strings.EqualFold(resolved.name, "sendgrid") || strings.EqualFold(resolved.name, "mailjet") || strings.EqualFold(resolved.name, "sparkpost") {
+	if strings.EqualFold(resolved.name, "ses") || strings.EqualFold(resolved.name, "postmark") || strings.EqualFold(resolved.name, "mailgun") || strings.EqualFold(resolved.name, "brevo") || strings.EqualFold(resolved.name, "scaleway") || strings.EqualFold(resolved.name, "sesv2") || strings.EqualFold(resolved.name, "cloudflare") || strings.EqualFold(resolved.name, "resend") || strings.EqualFold(resolved.name, "sendgrid") || strings.EqualFold(resolved.name, "mailjet") || strings.EqualFold(resolved.name, "sparkpost") || strings.EqualFold(resolved.name, "gmail") || strings.EqualFold(resolved.name, "msgraph") || strings.EqualFold(resolved.name, "acs") || strings.EqualFold(resolved.name, "mailersend") {
 		return raw, nil
 	}
 	d := resolved.domain
