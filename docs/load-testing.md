@@ -847,6 +847,35 @@ behind were removed by exact name (diffed against the pre-run
 volume list, which the post-cleanup list matches), and the harness
 build directory under `.cache-tmp/` was removed.
 
+## Post-v1.1 constrained re-run (2026-12-15, single rep)
+
+`just load-test-constrained` on v1.1.1 code (bounded claim #341 and
+batch outcome writes #337 included), script defaults: send 1500
+requests at concurrency 16, inbound 200 x 1 MB at concurrency 8,
+outbound drain with 4 workers, webhook 200 events at 1 dispatcher,
+list seed 200k rows. Host load was calm (about 1.6 on 20 threads)
+but KERN fleet jobs were running concurrently on other machines.
+
+| Phase | Result | Verdict |
+|---|---|---|
+| send-accept | p50 13.5 ms, p95 20.3 ms, **p99 77.7 ms**, max 208 ms (n=1500, 0 errors) | **MISS** vs p99 < 50 ms |
+| inbound 1 MB | p99 119.4 ms | PASS vs < 200 ms |
+| outbound | 453/s sustained at **4 workers** | PASS vs >= 100/s (not the 1-worker measurement #329 used) |
+| webhook | p95 2.2 s event-to-first-attempt | PASS vs < 5 s |
+| lists @200k | first-page/deep-cursor/status p95 <= 13 ms; search `q` p95 98 ms | PASS vs < 300 ms |
+
+Two honesty notes. First, this is one rep: §7.4 requires reliable
+passes, and the send-accept p99 single-rep miss keeps the section
+7.4 checkbox unticked. Second, the harness SUMMARY line reported
+send-accept=PASS because it only checked that all requests
+completed (`n == sendRequests`) while discarding the phase's own
+percentile verdict; the per-phase RESULT line (MISS above) was
+correct. The summary now records the phase verdict itself
+(scripts/loadtest). The outbound number is also not comparable to
+#329's 1-worker median (92.6/s): the constrained script defaults to
+4 workers. A deciding run needs multiple reps at the §7.4
+parameters (1 worker for outbound, 10M-row lists) on a quiet host.
+
 ## Limitations
 
 - **Bigger machine than the target spec** for the original runs:
