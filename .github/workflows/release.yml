@@ -41,6 +41,10 @@ jobs:
   image:
     needs: binaries
     runs-on: ubuntu-latest
+    env:
+      # secrets is not an allowed context in step `if:` conditions;
+      # evaluate the Docker Hub gate once at job level instead.
+      DOCKERHUB_PUSH: ${{ secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
@@ -65,7 +69,7 @@ jobs:
       # write access (permission_denied: read_package). Dual-push
       # when Docker Hub secrets are configured (see the PR/docs).
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        if: ${{ secrets.DOCKERHUB_TOKEN != '' }}
+        if: env.DOCKERHUB_PUSH == 'true'
         with:
           registry: docker.io
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -75,7 +79,7 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: ${{ secrets.DOCKERHUB_TOKEN != '' }}
+          push: ${{ env.DOCKERHUB_PUSH }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: VERSION=${{ github.ref_name }}
