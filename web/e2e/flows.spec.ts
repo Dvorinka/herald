@@ -1485,6 +1485,11 @@ test("inbound arrivals wait behind the bar until clicked", async ({ page }) => {
   await expect(page.getByTestId("inbound-live")).toHaveText("Live");
   const table = page.getByTestId("inbound-table");
   await expect(table).toBeVisible();
+  // Settle on seeded rows first: posting before the first fetch
+  // lands makes the probe itself the list's anchor row, so it is
+  // shown immediately instead of waiting behind the bar (the flake
+  // this guards against on slow runners).
+  await expect(table).toContainText("Re: Your invoice is ready", { timeout: 15_000 });
   const before = await table.locator("tbody tr").count();
   await page.evaluate(async (project) => {
     const res = await fetch("/v1/inbound", {
@@ -1508,6 +1513,8 @@ test("email arrivals wait behind the bar until clicked", async ({ page }) => {
   await expect(page.getByTestId("emails-live")).toHaveText("Live");
   const table = page.getByTestId("emails-table");
   await expect(table).toBeVisible();
+  // Settle on seeded rows before posting (see the inbound twin).
+  await expect(table).toContainText("Your invoice", { timeout: 15_000 });
   await page.evaluate(async (project) => {
     const res = await fetch("/v1/emails", {
       method: "POST",
