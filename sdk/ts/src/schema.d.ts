@@ -4902,7 +4902,7 @@ export interface components {
         /** @enum {string} */
         SuppressionType: "bounce" | "complaint" | "manual" | "sms";
         /** @enum {string} */
-        InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses" | "mailgun" | "postmark" | "sendgrid" | "jmap" | "graph";
+        InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses" | "mailgun" | "postmark" | "sendgrid" | "jmap" | "graph" | "gmail";
         /** @description Write-only secrets for the source's transport (mailbox password, OAuth2 client credentials, provider API key, webhook signing secret, SES S3 access key). Sealed at rest and never returned. */
         InboundSourceCredentials: {
             /** @description Mailbox or app password for an `imap` source; not needed when the OAuth2 trio below is set */

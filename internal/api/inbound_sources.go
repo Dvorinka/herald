@@ -91,7 +91,7 @@ func srcSecret(s *string, maxRunes int) (*string, bool) {
 
 func validInboundSourceType(t string) bool {
 	switch t {
-	case store.InboundSourcePush, store.InboundSourceSMTP, store.InboundSourceProvider, store.InboundSourceIMAP, store.InboundSourceSES, store.InboundSourceMailgun, store.InboundSourcePostmark, store.InboundSourceSendGrid, store.InboundSourceJMAP, store.InboundSourceGraph:
+	case store.InboundSourcePush, store.InboundSourceSMTP, store.InboundSourceProvider, store.InboundSourceIMAP, store.InboundSourceSES, store.InboundSourceMailgun, store.InboundSourcePostmark, store.InboundSourceSendGrid, store.InboundSourceJMAP, store.InboundSourceGraph, store.InboundSourceGmail:
 		return true
 	}
 	return false
@@ -362,6 +362,12 @@ func validGraphCredentials(c store.InboundSourceCredentials) bool {
 	return strings.TrimSpace(c.AccessToken) != ""
 }
 
+// gmailCredentials is graphCredentials under the gmail name: both
+// pull sources read only the sealed bearer access token.
+func (r *inboundSourceCredentialsRequest) gmailCredentials(current store.InboundSourceCredentials) (store.InboundSourceCredentials, bool) {
+	return r.graphCredentials(current)
+}
+
 // storedCredentials decodes a source's sealed blob; a blob this instance
 // cannot read decodes as empty (the operator re-sends the secrets).
 func (h *handlers) storedCredentials(src store.InboundSource) store.InboundSourceCredentials {
@@ -422,7 +428,7 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 	host, okHost := srcField(req.Host, 253)
 	username, okUsername := srcField(req.Username, 512)
 	if !okName || name == nil || *name == "" || !validInboundSourceType(typ) {
-		invalid("name and a type of push, smtp, provider, imap, ses, mailgun, postmark, sendgrid, jmap or graph are required.")
+		invalid("name and a type of push, smtp, provider, imap, ses, mailgun, postmark, sendgrid, jmap, graph or gmail are required.")
 		return
 	}
 	if !okHost || !okUsername {
@@ -439,6 +445,10 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 	}
 	if typ == store.InboundSourceIMAP && (username == nil || *username == "") {
 		invalid("An imap source needs a username (the mailbox address to sign in as).")
+		return
+	}
+	if typ == store.InboundSourceGmail && host != nil && *host != "" && !strings.HasPrefix(strings.ToLower(*host), "https://") {
+		invalid("A gmail source host must be an https:// base URL when set; cleartext Gmail endpoints are refused.")
 		return
 	}
 	if typ == store.InboundSourceGraph && host != nil && *host != "" && !strings.HasPrefix(strings.ToLower(*host), "https://") {
@@ -488,6 +498,22 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 		creds, ok := req.Credentials.imapCredentials(store.InboundSourceCredentials{})
 		if !ok || !validIMAPCredentials(creds) {
 			invalid("An imap source needs a non-empty credentials.password, or oauth_client_id, oauth_client_secret and oauth_refresh_token (password/client fields at most 512 characters, refresh token at most 4096).")
+			return
+		}
+		sealed, err := h.sealInboundCredentials(creds)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Source credentials cannot be encrypted with this configuration.")
+			return
+		}
+		src.CredentialsEncrypted = sealed
+	} else if typ == store.InboundSourceGmail {
+		if req.Credentials == nil {
+			invalid("A gmail source needs credentials.access_token (a Gmail API bearer token with gmail.readonly scope).")
+			return
+		}
+		creds, ok := req.Credentials.gmailCredentials(store.InboundSourceCredentials{})
+		if !ok || !validGraphCredentials(creds) {
+			invalid("A gmail source needs a non-empty credentials.access_token (at most 4096 characters).")
 			return
 		}
 		sealed, err := h.sealInboundCredentials(creds)
@@ -747,6 +773,9 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 		if src.Type == store.InboundSourceIMAP && (src.Username == nil || *src.Username == "") {
 			return invalid("An imap source needs a username (the mailbox address to sign in as).")
 		}
+		if src.Type == store.InboundSourceGmail && src.Host != nil && *src.Host != "" && !strings.HasPrefix(strings.ToLower(*src.Host), "https://") {
+			return invalid("A gmail source host must be an https:// base URL when set; cleartext Gmail endpoints are refused.")
+		}
 		if src.Type == store.InboundSourceGraph && src.Host != nil && *src.Host != "" && !strings.HasPrefix(strings.ToLower(*src.Host), "https://") {
 			return invalid("A graph source host must be an https:// base URL when set; cleartext Graph endpoints are refused.")
 		}
@@ -779,7 +808,12 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 			}
 			var creds store.InboundSourceCredentials
 			var ok bool
-			if src.Type == store.InboundSourceGraph {
+			if src.Type == store.InboundSourceGmail {
+				creds, ok = req.Credentials.gmailCredentials(h.storedCredentials(src))
+				if !ok || !validGraphCredentials(creds) {
+					return invalid("A gmail source needs a non-empty credentials.access_token (at most 4096 characters).")
+				}
+			} else if src.Type == store.InboundSourceGraph {
 				creds, ok = req.Credentials.graphCredentials(h.storedCredentials(src))
 				if !ok || !validGraphCredentials(creds) {
 					return invalid("A graph source needs a non-empty credentials.access_token (at most 4096 characters).")

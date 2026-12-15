@@ -563,7 +563,7 @@ Additive `/v1` work. New cloud pull APIs and high-volume direct delivery;
 still one binary and one Postgres database by default.
 
 - [x] Microsoft Graph mail (SendMail outbound, delta-query inbound pull) (outbound #344; inbound delta pull loop)
-- [ ] Gmail API (send outbound, history-based inbound pull) (outbound send shipped #344; inbound history pull pending)
+- [x] Gmail API (send outbound, history-based inbound pull) (outbound #344; inbound history pull loop)
 - [x] JMAP pull source (modern mailbox pull alongside IMAP) (#345)
 - [x] Azure Communication Services and MailerSend email adapters (send-side wired #344)
 - [ ] Plivo and Sinch SMS senders (Plivo shipped #344; Sinch pending)
