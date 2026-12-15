@@ -112,6 +112,6 @@ var vonageDLRSuppressCodes = map[string]bool{
 	"9": true,
 }
 
-func (h *handlers) registerSMSVonageStatusRoute(r *gin.Engine) {
+func (h *handlers) registerSMSVonageStatusRoute(r gin.IRouter) {
 	r.POST("/v1/sms-gateway/vonage/:sender_id/status", h.vonageSMSStatus)
 }

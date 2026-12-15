@@ -270,6 +270,42 @@ func enforceSessionRateLimit(c *gin.Context, log *slog.Logger, st *store.Store, 
 	return true
 }
 
+// callbackRateLimit caps unauthenticated machine-to-machine callback
+// POSTs (provider feedback webhooks, provider inbound, SMS
+// inbound/status callbacks, inbound-source token push) per client IP,
+// reusing the token-bucket store with a synthetic key bucket. It is
+// deliberately NOT applied to browser-facing public pages (tracking
+// pixels, preference center, login/OIDC), which have their own
+// throttles and abuse profile. perMinute 0 disables. The limiter
+// fails closed (503) on store errors, like the key path: providers
+// retry 5xx, and an unbounded unauthenticated write surface is worse
+// than a retryable outage.
+func callbackRateLimit(log *slog.Logger, st *store.Store, perMinute int) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if perMinute <= 0 {
+			c.Next()
+			return
+		}
+		lim := store.RateLimit{KeyPerMinute: perMinute}
+		allowed, wait, err := st.AllowRate(c.Request.Context(), "", "cbip:"+c.ClientIP(), lim)
+		if err != nil {
+			log.ErrorContext(c.Request.Context(), "callback rate limit", "error", err, "request_id", c.GetString(ctxRequestID))
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the callback rate limit. Try again shortly.")
+			return
+		}
+		if !allowed {
+			secs := int64(math.Ceil(wait.Seconds()))
+			if secs < 1 {
+				secs = 1
+			}
+			c.Header("Retry-After", strconv.FormatInt(secs, 10))
+			fail(c, http.StatusTooManyRequests, "rate_limited", "Callback rate limit exceeded. Wait for the interval in the Retry-After header, then retry.")
+			return
+		}
+		c.Next()
+	}
+}
+
 // CheckSecurityPosture flags operator-facing misconfigurations that weaken
 // the HTTP edge. It returns human-readable warnings (empty when healthy):
 // HTTPS public URL without Secure cookies, trust-all proxy CIDRs, and an

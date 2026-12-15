@@ -65,6 +65,10 @@ type Deps struct {
 	// buckets in requests per minute; zero disables that bucket.
 	RateLimitKeyPerMinute     int
 	RateLimitProjectPerMinute int
+	// CallbackRateLimitPerMinute caps unauthenticated provider
+	// callback POSTs per client IP (feedback webhooks, provider
+	// inbound, SMS inbound/status, token push); zero disables.
+	CallbackRateLimitPerMinute int
 	// SecureCookies marks dashboard cookies Secure even when the plain-HTTP
 	// listener sits behind a reverse proxy whose public URL is HTTPS.
 	SecureCookies bool
@@ -220,14 +224,17 @@ func New(d Deps) *gin.Engine {
 	h.registerDomainRoutes(v1)
 	h.registerProviderRoutes(v1)
 	h.registerAPIKeyRoutes(v1)
-	h.registerInboundSourceRoutes(v1, r)
-	h.registerSESInboundRoute(r)
-	h.registerSendGridInboundRoute(r)
-	h.registerProviderInboundRoutes(r)
+	// Unauthenticated machine callbacks (provider feedback/inbound,
+	// SMS inbound/status, token push) share one per-IP limiter.
+	cb := r.Group("/", callbackRateLimit(d.Log, d.Store, d.CallbackRateLimitPerMinute))
+	h.registerInboundSourceRoutes(v1, cb)
+	h.registerSESInboundRoute(cb)
+	h.registerSendGridInboundRoute(cb)
+	h.registerProviderInboundRoutes(cb)
 	h.registerSMSRoutes(v1)
 	h.registerSMSGatewayRoutes(r)
-	h.registerSMSTwilioInboundRoute(r)
-	h.registerSMSVonageStatusRoute(r)
+	h.registerSMSTwilioInboundRoute(cb)
+	h.registerSMSVonageStatusRoute(cb)
 	h.registerPushRoutes(v1)
 	h.registerRetentionRoutes(v1)
 	h.registerThresholdRoutes(v1)
@@ -241,50 +248,50 @@ func New(d Deps) *gin.Engine {
 
 	// Provider feedback arrives signed, not keyed: the SNS signature and the
 	// configured topic ARN are the credentials.
-	r.POST("/feedback/ses", h.sesFeedback)
+	cb.POST("/feedback/ses", h.sesFeedback)
 
 	// Postmark delivery events arrive unsigned (or with the row's
 	// optional HTTP Basic Auth pair), not keyed: the provider row id in
 	// the path, plus Basic Auth when configured, are the credentials.
-	r.POST("/v1/providers/postmark/webhook/:id", h.postmarkWebhook)
+	cb.POST("/v1/providers/postmark/webhook/:id", h.postmarkWebhook)
 
 	// Mailgun delivery events arrive signed (HMAC-SHA256 of
 	// timestamp+token with the row's signing key when one is stored),
 	// not keyed: the provider row id in the path, plus the signature
 	// when configured, are the credentials.
-	r.POST("/v1/providers/mailgun/webhook/:id", h.mailgunWebhook)
+	cb.POST("/v1/providers/mailgun/webhook/:id", h.mailgunWebhook)
 
 	// Brevo delivery events arrive the same way Postmark's do: the
 	// provider row id in the path, plus the row's optional HTTP Basic
 	// Auth pair when set, are the credentials.
-	r.POST("/v1/providers/brevo/webhook/:id", h.brevoWebhook)
-	r.POST("/v1/providers/sparkpost/webhook/:id", h.sparkpostWebhook)
+	cb.POST("/v1/providers/brevo/webhook/:id", h.brevoWebhook)
+	cb.POST("/v1/providers/sparkpost/webhook/:id", h.sparkpostWebhook)
 
 	// SendGrid delivery events arrive signed (ECDSA P-256 over
 	// timestamp+body with the row's configured public key when one is
 	// stored), not keyed: the provider row id in the path, plus the
 	// signature when configured, are the credentials.
-	r.POST("/v1/providers/sendgrid/webhook/:id", h.sendgridWebhook)
+	cb.POST("/v1/providers/sendgrid/webhook/:id", h.sendgridWebhook)
 
 	// Resend delivery events arrive Svix-signed (svix-id/svix-timestamp/
 	// svix-signature with the row's signing key when one is stored),
 	// not keyed: the provider row id in the path, plus the signature
 	// when configured, are the credentials.
-	r.POST("/v1/providers/resend/webhook/:id", h.resendWebhook)
+	cb.POST("/v1/providers/resend/webhook/:id", h.resendWebhook)
 
 	// Cloudflare Email Sending events arrive the same way Brevo's do
 	// (Cloudflare publishes them to Queues; a forwarder posts them
 	// here): the provider row id in the path, plus the row's optional
 	// HTTP Basic Auth pair when set, are the credentials.
-	r.POST("/v1/providers/cloudflare/webhook/:id", h.cloudflareWebhook)
+	cb.POST("/v1/providers/cloudflare/webhook/:id", h.cloudflareWebhook)
 
 	// Scaleway TEM events arrive the same way: the provider row id in
 	// the path, plus the row's optional HTTP Basic Auth pair when set.
-	r.POST("/v1/providers/scaleway/webhook/:id", h.scalewayWebhook)
+	cb.POST("/v1/providers/scaleway/webhook/:id", h.scalewayWebhook)
 
 	// Mailjet delivery events arrive as a JSON array, optionally behind
 	// the row's HTTP Basic Auth pair, not keyed.
-	r.POST("/v1/providers/mailjet/webhook/:id", h.mailjetWebhook)
+	cb.POST("/v1/providers/mailjet/webhook/:id", h.mailjetWebhook)
 
 	// The Resend compatibility surface speaks Resend's request/response
 	// shapes over the same store paths. Same apiKey auth, same scopes —

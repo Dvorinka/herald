@@ -158,7 +158,7 @@ func (h *handlers) sendgridInbound(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "id": m.ID, "duplicate": duplicate})
 }
 
-func (h *handlers) registerSendGridInboundRoute(r *gin.Engine) {
+func (h *handlers) registerSendGridInboundRoute(r gin.IRouter) {
 	r.POST("/v1/inbound/sendgrid/:token", h.sendgridInbound)
 }
 

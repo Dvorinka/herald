@@ -361,7 +361,7 @@ func (h *handlers) twilioSMSStatus(c *gin.Context) {
 	c.Status(http.StatusOK)
 }
 
-func (h *handlers) registerSMSTwilioInboundRoute(r *gin.Engine) {
+func (h *handlers) registerSMSTwilioInboundRoute(r gin.IRouter) {
 	r.POST("/v1/sms-gateway/twilio/:sender_id", h.twilioSMSInbound)
 	r.POST("/v1/sms-gateway/twilio/:sender_id/status", h.twilioSMSStatus)
 }
