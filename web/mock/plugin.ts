@@ -1110,7 +1110,7 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
     const delAfter = field(credsRaw, "delete_after");
     if (delAfter !== undefined) {
       if (typeof delAfter !== "boolean") throw new HttpError(400, "invalid_request", "delete_after must be a boolean.");
-      (creds as { delete_after?: boolean }).delete_after = delAfter;
+      creds.delete_after = delAfter;
     }
     out.creds = creds;
   }
