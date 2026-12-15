@@ -36,6 +36,10 @@ type inboundSourceCredentialsRequest struct {
 	// Postmark inbound HTTP Basic Auth pair (postmark sources only).
 	WebhookUsername *string `json:"webhook_username"`
 	WebhookPassword *string `json:"webhook_password"`
+	// JMAP pull credentials (jmap sources only).
+	AccessToken *string `json:"access_token"`
+	MailboxID   *string `json:"mailbox_id"`
+	AccountID   *string `json:"account_id"`
 }
 
 type createInboundSourceRequest struct {
@@ -87,7 +91,7 @@ func srcSecret(s *string, maxRunes int) (*string, bool) {
 
 func validInboundSourceType(t string) bool {
 	switch t {
-	case store.InboundSourcePush, store.InboundSourceSMTP, store.InboundSourceProvider, store.InboundSourceIMAP, store.InboundSourceSES, store.InboundSourceMailgun, store.InboundSourcePostmark, store.InboundSourceSendGrid:
+	case store.InboundSourcePush, store.InboundSourceSMTP, store.InboundSourceProvider, store.InboundSourceIMAP, store.InboundSourceSES, store.InboundSourceMailgun, store.InboundSourcePostmark, store.InboundSourceSendGrid, store.InboundSourceJMAP:
 		return true
 	}
 	return false
@@ -121,7 +125,10 @@ func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCred
 	webhookUser, okWebhookUser := srcSecret(r.WebhookUsername, 512)
 	webhookPass, okWebhookPass := srcSecret(r.WebhookPassword, 512)
 	publicKey, okPublicKey := srcSecret(r.PublicKey, 1024)
-	if !okPassword || !okOAuthID || !okOAuthSecret || !okOAuthRefresh || !okOAuthProvider || !okAPIKey || !okSigning || !okAccess || !okSecret || !okRegion || !okSigningKey || !okWebhookUser || !okWebhookPass || !okPublicKey {
+	accessToken, okAccessToken := srcSecret(r.AccessToken, 4096)
+	mailboxID, okMailboxID := srcSecret(r.MailboxID, 253)
+	accountID, okAccountID := srcSecret(r.AccountID, 253)
+	if !okPassword || !okOAuthID || !okOAuthSecret || !okOAuthRefresh || !okOAuthProvider || !okAPIKey || !okSigning || !okAccess || !okSecret || !okRegion || !okSigningKey || !okWebhookUser || !okWebhookPass || !okPublicKey || !okAccessToken || !okMailboxID || !okAccountID {
 		return store.InboundSourceCredentials{}, false
 	}
 	creds := store.InboundSourceCredentials{}
@@ -166,6 +173,15 @@ func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCred
 	}
 	if publicKey != nil {
 		creds.WebhookPublicKey = *publicKey
+	}
+	if accessToken != nil {
+		creds.AccessToken = *accessToken
+	}
+	if mailboxID != nil {
+		creds.MailboxID = strings.TrimSpace(*mailboxID)
+	}
+	if accountID != nil {
+		creds.AccountID = strings.TrimSpace(*accountID)
 	}
 	return creds, true
 }
@@ -292,6 +308,41 @@ func (r *inboundSourceCredentialsRequest) imapCredentials(current store.InboundS
 	return current, true
 }
 
+// validJMAPCredentials reports whether merged jmap credentials can
+// sign in: a bearer access token, or a username (row field) with a
+// password for HTTP Basic auth.
+func validJMAPCredentials(c store.InboundSourceCredentials, username *string) bool {
+	if strings.ContainsAny(c.MailboxID, " \t\r\n") || strings.ContainsAny(c.AccountID, " \t\r\n") {
+		return false
+	}
+	if c.AccessToken != "" {
+		return true
+	}
+	return c.Password != "" && username != nil && strings.TrimSpace(*username) != ""
+}
+
+// jmapCredentials merges a jmap credential update onto the stored
+// blob: an omitted field keeps its current value.
+func (r *inboundSourceCredentialsRequest) jmapCredentials(current store.InboundSourceCredentials) (store.InboundSourceCredentials, bool) {
+	sent, ok := r.credentials()
+	if !ok {
+		return store.InboundSourceCredentials{}, false
+	}
+	if r.Password != nil {
+		current.Password = sent.Password
+	}
+	if r.AccessToken != nil {
+		current.AccessToken = sent.AccessToken
+	}
+	if r.MailboxID != nil {
+		current.MailboxID = sent.MailboxID
+	}
+	if r.AccountID != nil {
+		current.AccountID = sent.AccountID
+	}
+	return current, true
+}
+
 // storedCredentials decodes a source's sealed blob; a blob this instance
 // cannot read decodes as empty (the operator re-sends the secrets).
 func (h *handlers) storedCredentials(src store.InboundSource) store.InboundSourceCredentials {
@@ -318,7 +369,8 @@ func (h *handlers) inboundSourceJSON(src store.InboundSource) gin.H {
 				creds.OAuthRefreshToken != "" || creds.OAuthProvider != "" ||
 				creds.APIKey != "" || creds.SigningSecret != "" ||
 				creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Region != "" ||
-				creds.SigningKey != "" || creds.WebhookUsername != "" || creds.WebhookPassword != "" || creds.WebhookPublicKey != ""
+				creds.SigningKey != "" || creds.WebhookUsername != "" || creds.WebhookPassword != "" || creds.WebhookPublicKey != "" ||
+				creds.AccessToken != "" || creds.MailboxID != "" || creds.AccountID != ""
 		}
 	}
 	return gin.H{"id": src.ID, "name": src.Name, "type": src.Type, "domain_id": src.DomainID,
@@ -351,7 +403,7 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 	host, okHost := srcField(req.Host, 253)
 	username, okUsername := srcField(req.Username, 512)
 	if !okName || name == nil || *name == "" || !validInboundSourceType(typ) {
-		invalid("name and a type of push, smtp, provider, imap, ses, mailgun, postmark or sendgrid are required.")
+		invalid("name and a type of push, smtp, provider, imap, ses, mailgun, postmark, sendgrid or jmap are required.")
 		return
 	}
 	if !okHost || !okUsername {
@@ -369,6 +421,16 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 	if typ == store.InboundSourceIMAP && (username == nil || *username == "") {
 		invalid("An imap source needs a username (the mailbox address to sign in as).")
 		return
+	}
+	if typ == store.InboundSourceJMAP {
+		if host == nil || *host == "" {
+			invalid("A jmap source needs a host (the JMAP server base URL, e.g. https://mail.example.com).")
+			return
+		}
+		if !strings.HasPrefix(strings.ToLower(*host), "https://") {
+			invalid("A jmap source host must be an https:// base URL; cleartext JMAP is refused.")
+			return
+		}
 	}
 	if req.Port != nil && (*req.Port < 1 || *req.Port > 65535) {
 		invalid("port must be between 1 and 65535.")
@@ -403,6 +465,22 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 		creds, ok := req.Credentials.imapCredentials(store.InboundSourceCredentials{})
 		if !ok || !validIMAPCredentials(creds) {
 			invalid("An imap source needs a non-empty credentials.password, or oauth_client_id, oauth_client_secret and oauth_refresh_token (password/client fields at most 512 characters, refresh token at most 4096).")
+			return
+		}
+		sealed, err := h.sealInboundCredentials(creds)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Source credentials cannot be encrypted with this configuration.")
+			return
+		}
+		src.CredentialsEncrypted = sealed
+	} else if typ == store.InboundSourceJMAP {
+		if req.Credentials == nil {
+			invalid("A jmap source needs credentials.access_token (a JMAP bearer token) or credentials.password with a username row field.")
+			return
+		}
+		creds, ok := req.Credentials.jmapCredentials(store.InboundSourceCredentials{})
+		if !ok || !validJMAPCredentials(creds, username) {
+			invalid("A jmap source needs a non-empty credentials.access_token, or credentials.password together with a username (token at most 4096 characters, password at most 512).")
 			return
 		}
 		sealed, err := h.sealInboundCredentials(creds)
@@ -630,6 +708,14 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 		if src.Type == store.InboundSourceIMAP && (src.Username == nil || *src.Username == "") {
 			return invalid("An imap source needs a username (the mailbox address to sign in as).")
 		}
+		if src.Type == store.InboundSourceJMAP {
+			if src.Host == nil || *src.Host == "" {
+				return invalid("A jmap source needs a host (the JMAP server base URL, e.g. https://mail.example.com).")
+			}
+			if !strings.HasPrefix(strings.ToLower(*src.Host), "https://") {
+				return invalid("A jmap source host must be an https:// base URL; cleartext JMAP is refused.")
+			}
+		}
 		if req.DomainID != nil {
 			if strings.TrimSpace(*req.DomainID) == "" {
 				src.DomainID = nil
@@ -651,7 +737,12 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 			}
 			var creds store.InboundSourceCredentials
 			var ok bool
-			if src.Type == store.InboundSourceSES {
+			if src.Type == store.InboundSourceJMAP {
+				creds, ok = req.Credentials.jmapCredentials(h.storedCredentials(src))
+				if !ok || !validJMAPCredentials(creds, src.Username) {
+					return invalid("A jmap source needs a non-empty credentials.access_token, or credentials.password together with a username (token at most 4096 characters, password at most 512).")
+				}
+			} else if src.Type == store.InboundSourceSES {
 				// Merge onto the stored blob: omitted AWS fields keep their
 				// current values, so rotating one key does not blank the rest.
 				creds, ok = req.Credentials.sesCredentials(h.storedCredentials(src))

@@ -965,7 +965,7 @@ export interface paths {
         put?: never;
         /**
          * Create an inbound source
-         * @description Requires the `admin` scope. An `imap` source needs `host`, `username` and either `credentials.password` (the mailbox or app password) or the OAuth2 trio `credentials.oauth_client_id`, `credentials.oauth_client_secret` and `credentials.oauth_refresh_token` (with optional `credentials.oauth_provider`, `google` or `microsoft`, inferred from the host when omitted); `port` defaults to 993. Herald polls the INBOX over TLS — or holds it open with IDLE when the server advertises it, falling back to the poll interval — stores unseen mail, then flags it `\Seen` as the acknowledgement. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. A `mailgun` source needs `credentials.signing_key` (the Mailgun Routes signing key; every post is signature-checked). A `postmark` source takes an optional `credentials.webhook_username`/`credentials.webhook_password` pair (both or neither) for HTTP Basic Auth on its inbound webhook. For a `push`, `ses`, `mailgun`, `postmark` or `sendgrid` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+         * @description Requires the `admin` scope. An `imap` source needs `host`, `username` and either `credentials.password` (the mailbox or app password) or the OAuth2 trio `credentials.oauth_client_id`, `credentials.oauth_client_secret` and `credentials.oauth_refresh_token` (with optional `credentials.oauth_provider`, `google` or `microsoft`, inferred from the host when omitted); `port` defaults to 993. Herald polls the INBOX over TLS — or holds it open with IDLE when the server advertises it, falling back to the poll interval — stores unseen mail, then flags it `\Seen` as the acknowledgement. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. A `mailgun` source needs `credentials.signing_key` (the Mailgun Routes signing key; every post is signature-checked). A `postmark` source takes an optional `credentials.webhook_username`/`credentials.webhook_password` pair (both or neither) for HTTP Basic Auth on its inbound webhook. A `jmap` source needs `host` as an https base URL and either `credentials.access_token` or a `username` with `credentials.password`, with optional `credentials.mailbox_id` and `credentials.account_id`; herald delta-syncs its mailbox (Email/changes, bootstrapped through Email/query) and advances the source cursor only after every pulled message is stored. For a `push`, `ses`, `mailgun`, `postmark` or `sendgrid` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
          */
         post: operations["createInboundSource"];
         delete?: never;
@@ -4856,7 +4856,7 @@ export interface components {
         /** @enum {string} */
         SuppressionType: "bounce" | "complaint" | "manual" | "sms";
         /** @enum {string} */
-        InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses" | "mailgun" | "postmark" | "sendgrid";
+        InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses" | "mailgun" | "postmark" | "sendgrid" | "jmap";
         /** @description Write-only secrets for the source's transport (mailbox password, OAuth2 client credentials, provider API key, webhook signing secret, SES S3 access key). Sealed at rest and never returned. */
         InboundSourceCredentials: {
             /** @description Mailbox or app password for an `imap` source; not needed when the OAuth2 trio below is set */
@@ -4888,6 +4888,12 @@ export interface components {
             webhook_username?: string;
             /** @description HTTP Basic Auth password for a `postmark` source inbound webhook; send together with `webhook_username` */
             webhook_password?: string;
+            /** @description Bearer access token for a `jmap` source; alternative to username plus password */
+            access_token?: string;
+            /** @description JMAP source only. Optional mailbox id scoping sync to one mailbox; omitted syncs the whole account with Email/changes */
+            mailbox_id?: string;
+            /** @description JMAP source only. Optional account id override; omitted uses the session primary mail account */
+            account_id?: string;
         };
         InboundSource: {
             id: string;
