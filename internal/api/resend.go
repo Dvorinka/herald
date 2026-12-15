@@ -807,4 +807,9 @@ func (h *handlers) registerResendRoutes(g *gin.RouterGroup) {
 	g.GET("/api-keys", needWith(apikey.ApiKeysAdmin, resendFail), h.resendListAPIKeys)
 	g.POST("/api-keys", needWith(apikey.ApiKeysAdmin, resendFail), h.resendCreateAPIKey)
 	g.DELETE("/api-keys/:api_key_id", needWith(apikey.ApiKeysAdmin, resendFail), h.resendDeleteAPIKey)
+	g.POST("/webhooks", needWith(apikey.WebhooksWrite, resendFail), h.resendCreateWebhook)
+	g.GET("/webhooks", needWith(apikey.WebhooksRead, resendFail), h.resendListWebhooks)
+	g.GET("/webhooks/:webhook_id", needWith(apikey.WebhooksRead, resendFail), h.resendGetWebhook)
+	g.PATCH("/webhooks/:webhook_id", needWith(apikey.WebhooksWrite, resendFail), h.resendUpdateWebhook)
+	g.DELETE("/webhooks/:webhook_id", needWith(apikey.WebhooksWrite, resendFail), h.resendDeleteWebhook)
 }

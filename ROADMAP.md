@@ -552,7 +552,7 @@ remaining v1.0 gaps (section 7.4) and hardens transports and operations.
 - [x] herald-mcp v1.1 (35 scoped tools over the public API, #334)
 - [x] Full-coverage Go and TypeScript SDKs, a clean-room Python SDK, and a webhook signature verifier helper (all three SDKs verify Standard Webhooks signatures, #334)
 - [x] Expanded `herald` CLI (the operations the dashboard can do, from a terminal) (#334)
-- [ ] `/resend/*` parity wave 2 (the remaining Resend surfaces worth mirroring)
+- [ ] `/resend/*` parity wave 2 (the remaining Resend surfaces worth mirroring) (webhooks CRUD shipped; templates/broadcasts/automations/received-emails pending)
 - [x] Push payload options, plus ntfy and Gotify senders (hints #339; ntfy/Gotify wired #346)
 - [x] Telnyx SMS sender (#346)
 - [x] Native alert channels (Slack, Discord, Teams, Telegram) alongside email and webhook alerts (#337)

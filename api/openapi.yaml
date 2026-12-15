@@ -6291,6 +6291,131 @@ paths:
               schema: { $ref: "#/components/schemas/ResendDeleteApiKeyResponse" }
         default: { $ref: "#/components/responses/ResendError" }
 
+  /resend/webhooks:
+    post:
+      tags: [resend]
+      operationId: resendCreateWebhook
+      summary: Create a webhook (Resend shape over herald webhook endpoints)
+      description: >-
+        Resend-shaped webhook creation on herald's webhook endpoints:
+        `endpoint` becomes the endpoint URL and `events` are translated
+        from Resend event names to herald filters (email.delivery_delayed
+        maps to email.delayed, email.received to inbound.received, the
+        rest are mostly identical). The signing secret is shown once.
+      x-herald-since: v1.2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendCreateWebhookRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { type: string, example: webhook }
+                  id: { type: string }
+                  signing_secret: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [resend]
+      operationId: resendListWebhooks
+      summary: List webhooks (Resend shape)
+      description: Newest first. `limit` (default 20, max 100) plus cursor-style `after`/`before` webhook ids.
+      x-herald-since: v1.2
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: after, in: query, schema: { type: string } }
+        - { name: before, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Page of webhooks
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { type: string, example: list }
+                  has_more: { type: boolean }
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/ResendWebhook" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /resend/webhooks/{webhook_id}:
+    get:
+      tags: [resend]
+      operationId: resendGetWebhook
+      summary: Retrieve a webhook (Resend shape)
+      x-herald-since: v1.2
+      parameters:
+        - { name: webhook_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The webhook
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendWebhook" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [resend]
+      operationId: resendUpdateWebhook
+      summary: Update a webhook (Resend shape)
+      description: Any of endpoint, events, status (enabled|disabled).
+      x-herald-since: v1.2
+      parameters:
+        - { name: webhook_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendUpdateWebhookRequest" }
+      responses:
+        "200":
+          description: Updated (id echo, Resend shape)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { type: string, example: webhook }
+                  id: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [resend]
+      operationId: resendDeleteWebhook
+      summary: Delete a webhook (Resend shape)
+      x-herald-since: v1.2
+      parameters:
+        - { name: webhook_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Deleted (id echo, Resend shape)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { type: string, example: webhook }
+                  id: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /v1/templates:
     get:
       tags: [templates]
@@ -10394,6 +10519,38 @@ components:
         object: { type: string, enum: [domain] }
         id: { type: string }
         deleted: { type: boolean, enum: [true] }
+
+    ResendWebhook:
+      type: object
+      properties:
+        object: { type: string, example: webhook }
+        id: { type: string }
+        created_at: { type: string, format: date-time }
+        status: { type: string, enum: [enabled, disabled] }
+        endpoint: { type: string }
+        events:
+          type: array
+          items: { type: string }
+
+    ResendCreateWebhookRequest:
+      type: object
+      required: [endpoint, events]
+      properties:
+        endpoint: { type: string, format: uri }
+        events:
+          type: array
+          minItems: 1
+          items: { type: string }
+
+    ResendUpdateWebhookRequest:
+      type: object
+      properties:
+        endpoint: { type: string, format: uri }
+        events:
+          type: array
+          minItems: 1
+          items: { type: string }
+        status: { type: string, enum: [enabled, disabled] }
 
     ResendApiKey:
       type: object

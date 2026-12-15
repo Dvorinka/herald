@@ -3519,6 +3519,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/resend/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List webhooks (Resend shape)
+         * @description Newest first. `limit` (default 20, max 100) plus cursor-style `after`/`before` webhook ids.
+         */
+        get: operations["resendListWebhooks"];
+        put?: never;
+        /**
+         * Create a webhook (Resend shape over herald webhook endpoints)
+         * @description Resend-shaped webhook creation on herald's webhook endpoints: `endpoint` becomes the endpoint URL and `events` are translated from Resend event names to herald filters (email.delivery_delayed maps to email.delayed, email.received to inbound.received, the rest are mostly identical). The signing secret is shown once.
+         */
+        post: operations["resendCreateWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/webhooks/{webhook_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieve a webhook (Resend shape) */
+        get: operations["resendGetWebhook"];
+        put?: never;
+        post?: never;
+        /** Delete a webhook (Resend shape) */
+        delete: operations["resendDeleteWebhook"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a webhook (Resend shape)
+         * @description Any of endpoint, events, status (enabled|disabled).
+         */
+        patch: operations["resendUpdateWebhook"];
+        trace?: never;
+    };
     "/v1/templates": {
         parameters: {
             query?: never;
@@ -6422,6 +6468,29 @@ export interface components {
             id: string;
             /** @enum {boolean} */
             deleted: true;
+        };
+        ResendWebhook: {
+            /** @example webhook */
+            object?: string;
+            id?: string;
+            /** Format: date-time */
+            created_at?: string;
+            /** @enum {string} */
+            status?: "enabled" | "disabled";
+            endpoint?: string;
+            events?: string[];
+        };
+        ResendCreateWebhookRequest: {
+            /** Format: uri */
+            endpoint: string;
+            events: string[];
+        };
+        ResendUpdateWebhookRequest: {
+            /** Format: uri */
+            endpoint?: string;
+            events?: string[];
+            /** @enum {string} */
+            status?: "enabled" | "disabled";
         };
         ResendApiKey: {
             id: string;
@@ -13116,6 +13185,160 @@ export interface operations {
                 };
             };
             default: components["responses"]["ResendError"];
+        };
+    };
+    resendListWebhooks: {
+        parameters: {
+            query?: {
+                limit?: number;
+                after?: string;
+                before?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of webhooks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example list */
+                        object?: string;
+                        has_more?: boolean;
+                        data?: components["schemas"]["ResendWebhook"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    resendCreateWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendCreateWebhookRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example webhook */
+                        object?: string;
+                        id?: string;
+                        signing_secret?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    resendGetWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                webhook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The webhook */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendWebhook"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    resendDeleteWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                webhook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted (id echo, Resend shape) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example webhook */
+                        object?: string;
+                        id?: string;
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    resendUpdateWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                webhook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendUpdateWebhookRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated (id echo, Resend shape) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example webhook */
+                        object?: string;
+                        id?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
         };
     };
     listTemplates: {
