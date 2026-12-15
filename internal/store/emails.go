@@ -1422,6 +1422,11 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 			emailRows.Close()
 			return nil, fmt.Errorf("read claimed emails: unexpected email %s", e.ID)
 		}
+		// Stamp the claim generation this batch committed (the UPDATE's
+		// RETURNING attempts), not whatever a later reclaim may have
+		// advanced the row to by read-back time: the worker fences its
+		// outcome commit on this value (SendOutcome.ExpectedAttempts).
+		e.Attempts = attemptsByID[e.ID]
 		out[i] = e
 	}
 	if err := emailRows.Err(); err != nil {

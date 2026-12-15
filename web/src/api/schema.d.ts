@@ -925,7 +925,7 @@ export interface paths {
         put?: never;
         /**
          * Create an inbound source
-         * @description Requires the `admin` scope. An `imap` source needs `host`, `username` and either `credentials.password` (the mailbox or app password) or the OAuth2 trio `credentials.oauth_client_id`, `credentials.oauth_client_secret` and `credentials.oauth_refresh_token` (with optional `credentials.oauth_provider`, `google` or `microsoft`, inferred from the host when omitted); `port` defaults to 993. Herald polls the INBOX over TLS — or holds it open with IDLE when the server advertises it, falling back to the poll interval — stores unseen mail, then flags it `\Seen` as the acknowledgement. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. A `mailgun` source needs `credentials.signing_key` (the Mailgun Routes signing key; every post is signature-checked). A `postmark` source takes an optional `credentials.webhook_username`/`credentials.webhook_password` pair (both or neither) for HTTP Basic Auth on its inbound webhook. For a `push`, `ses`, `mailgun`, `postmark` or `sendgrid` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+         * @description Requires the `admin` scope. An `imap` source needs `host`, `username` and either `credentials.password` (the mailbox or app password) or the OAuth2 trio `credentials.oauth_client_id`, `credentials.oauth_client_secret` and `credentials.oauth_refresh_token` (with optional `credentials.oauth_provider`, `google` or `microsoft`, inferred from the host when omitted); `port` defaults to 993. Herald polls the INBOX over TLS — or holds it open with IDLE when the server advertises it, falling back to the poll interval — stores unseen mail, then flags it `\Seen` as the acknowledgement. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket), an optional `region` (default `us-east-1`) and an optional `topic_arn` pinning the SNS topic its notifications must come from. Any `domain_id` must name a domain in this project. A `mailgun` source needs `credentials.signing_key` (the Mailgun Routes signing key; every post is signature-checked). A `postmark` source takes an optional `credentials.webhook_username`/`credentials.webhook_password` pair (both or neither) for HTTP Basic Auth on its inbound webhook. A `sendgrid` source takes an optional `credentials.public_key` and the same optional Basic Auth pair for its Inbound Parse posts. For a `push`, `ses`, `mailgun`, `postmark` or `sendgrid` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
          */
         post: operations["createInboundSource"];
         delete?: never;
@@ -977,7 +977,7 @@ export interface paths {
         head?: never;
         /**
          * Update an inbound source
-         * @description Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets, except that an `imap` source's `password` and OAuth2 fields, a `ses` source's fields and a `mailgun`/`postmark` source's fields merge onto the stored blob (omitted fields keep their values); sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
+         * @description Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets, except that an `imap` source's `password` and OAuth2 fields, a `ses` source's fields (including `topic_arn`) and a `mailgun`/`postmark`/`sendgrid` source's fields merge onto the stored blob (omitted fields keep their values); sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
          */
         patch: operations["updateInboundSource"];
         trace?: never;
@@ -4733,13 +4733,15 @@ export interface components {
             secret_access_key?: string;
             /** @description AWS region of the receipt bucket for a `ses` source; default `us-east-1` */
             region?: string;
+            /** @description Optional SNS topic ARN an `ses` source accepts notifications from; a notification whose topic differs is rejected before any S3 read. Write-only; stored encrypted */
+            topic_arn?: string;
             /** @description Mailgun webhook signing key for a `mailgun` source; required at creation */
             signing_key?: string;
             /** @description SendGrid only. Optional ECDSA P-256 public key (base64 DER or PEM) verifying the Inbound Parse signature (`X-Twilio-Email-Event-Webhook-Signature`/`-Timestamp` over timestamp+body); when stored herald requires a valid signature */
             public_key?: string;
-            /** @description HTTP Basic Auth username for a `postmark` source inbound webhook; send together with `webhook_password` */
+            /** @description HTTP Basic Auth username for a `postmark` or `sendgrid` source inbound webhook; send together with `webhook_password` */
             webhook_username?: string;
-            /** @description HTTP Basic Auth password for a `postmark` source inbound webhook; send together with `webhook_username` */
+            /** @description HTTP Basic Auth password for a `postmark` or `sendgrid` source inbound webhook; send together with `webhook_username` */
             webhook_password?: string;
         };
         InboundSource: {
@@ -5847,6 +5849,28 @@ export interface components {
             security: "starttls" | "tls" | "none";
             /** @description SMTP and direct only. For direct, the EHLO name presented to recipient MX servers; omitted uses the instance HERALD_DIRECT_HELO. */
             helo?: string;
+            /**
+             * @description SMTP only. SASL mechanism to pin; omitted or `auto` selects automatically (PLAIN, an advertised LOGIN/CRAM-MD5, or XOAUTH2 when the OAuth2 trio below is stored and the server advertises it).
+             * @enum {string}
+             */
+            auth_method?: "auto" | "plain" | "login" | "cram-md5" | "xoauth2";
+            /**
+             * @description SMTP XOAUTH2 only. Token endpoint family; omitted defaults to `google`. `microsoft` uses `oauth_tenant_id`.
+             * @enum {string}
+             */
+            oauth_provider?: "google" | "microsoft";
+            /** @description SMTP XOAUTH2 with `microsoft` only. Directory tenant id; omitted uses `common`. Write-only; stored encrypted, never returned. */
+            oauth_tenant_id?: string;
+            /** @description SMTP XOAUTH2 only. OAuth2 client id; required with `oauth_client_secret` and `oauth_refresh_token` when `auth_method` is `xoauth2`. Write-only; stored encrypted, never returned. */
+            oauth_client_id?: string;
+            /** @description SMTP XOAUTH2 only. OAuth2 client secret; required with `oauth_client_id` and `oauth_refresh_token` when `auth_method` is `xoauth2`. Write-only; stored encrypted, never returned. */
+            oauth_client_secret?: string;
+            /** @description SMTP XOAUTH2 only. OAuth2 refresh token exchanged for an access token at connect time; required with `oauth_client_id` and `oauth_client_secret` when `auth_method` is `xoauth2`. Write-only; stored encrypted, never returned. */
+            oauth_refresh_token?: string;
+            /** @description SMTP XOAUTH2 only. Optional OAuth2 scope requested at exchange (Microsoft usually needs `https://outlook.office365.com/SMTP.Send`). Write-only; stored encrypted, never returned. */
+            oauth_scope?: string;
+            /** @description SMTP XOAUTH2 only. Optional token endpoint override; omitted derives the endpoint from `oauth_provider` and `oauth_tenant_id`. Write-only; stored encrypted, never returned. */
+            oauth_token_url?: string;
         };
         UpdateProviderRequest: {
             name?: string;
@@ -5889,6 +5913,22 @@ export interface components {
             /** @enum {string} */
             security?: "starttls" | "tls" | "none";
             helo?: string;
+            /** @description SMTP only. SASL mechanism replacement (`auto` or `plain` or `login` or `cram-md5` or `xoauth2`); `auto` (or empty) clears back to automatic selection */
+            auth_method?: string;
+            /** @description SMTP XOAUTH2 only. Token endpoint family replacement (`google` or `microsoft`); empty clears it back to the `google` default */
+            oauth_provider?: string;
+            /** @description SMTP XOAUTH2 only. Write-only replacement; empty clears it */
+            oauth_tenant_id?: string;
+            /** @description SMTP XOAUTH2 only. Write-only replacement; empty clears it */
+            oauth_client_id?: string;
+            /** @description SMTP XOAUTH2 only. Write-only replacement; empty clears it */
+            oauth_client_secret?: string;
+            /** @description SMTP XOAUTH2 only. Write-only replacement; empty clears it (refused while `auth_method` resolves to `xoauth2`) */
+            oauth_refresh_token?: string;
+            /** @description SMTP XOAUTH2 only. Write-only replacement; empty clears it */
+            oauth_scope?: string;
+            /** @description SMTP XOAUTH2 only. Write-only replacement; empty clears it back to the derived endpoint */
+            oauth_token_url?: string;
         };
         DnsRecord: {
             /** @example DKIM key 1 */

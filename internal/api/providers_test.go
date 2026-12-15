@@ -162,6 +162,123 @@ func TestProviderValidationAndScopes(t *testing.T) {
 	}
 }
 
+// SMTP XOAUTH2: auth_method xoauth2 needs the full OAuth2 refresh-token
+// trio at create and on the resolved credentials at PATCH; the trio is
+// sealed with the other credentials and never returned; omitted fields
+// merge onto the stored blob.
+func TestSMTPXOAUTH2ProviderCredentials(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	base := map[string]any{
+		"name": "oauth relay", "type": "smtp", "host": "127.0.0.1", "port": 2525,
+		"username": "mailer@example.com", "password": "relay-pw", "security": "none",
+	}
+	with := func(extra map[string]any) map[string]any {
+		out := map[string]any{}
+		for k, v := range base {
+			out[k] = v
+		}
+		for k, v := range extra {
+			out[k] = v
+		}
+		return out
+	}
+	const (
+		clientID     = "oauth-client-id-value"
+		clientSecret = "oauth-client-secret-value"
+		refreshToken = "oauth-refresh-token-value"
+	)
+
+	if rec := jsonRequest(t, r, "POST", "/v1/providers", key, with(map[string]any{"auth_method": "xoauth2"}), nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("xoauth2 without trio: %d %s, want 400", rec.Code, rec.Body)
+	}
+	if rec := jsonRequest(t, r, "POST", "/v1/providers", key, with(map[string]any{"auth_method": "oauth"}), nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown auth_method: %d %s, want 400", rec.Code, rec.Body)
+	}
+	if rec := jsonRequest(t, r, "POST", "/v1/providers", key, with(map[string]any{
+		"auth_method": "xoauth2", "oauth_provider": "yahoo",
+		"oauth_client_id": clientID, "oauth_client_secret": clientSecret, "oauth_refresh_token": refreshToken,
+	}), nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown oauth_provider: %d %s, want 400", rec.Code, rec.Body)
+	}
+
+	rec := jsonRequest(t, r, "POST", "/v1/providers", key, with(map[string]any{
+		"auth_method": "xoauth2", "oauth_provider": "microsoft", "oauth_tenant_id": "contoso",
+		"oauth_client_id": clientID, "oauth_client_secret": clientSecret, "oauth_refresh_token": refreshToken,
+		"oauth_scope": "https://outlook.office365.com/SMTP.Send",
+	}), nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create xoauth2 provider: %d %s, want 201", rec.Code, rec.Body)
+	}
+	for _, secretValue := range []string{clientID, clientSecret, refreshToken, "relay-pw"} {
+		if strings.Contains(rec.Body.String(), secretValue) {
+			t.Fatalf("create response leaked %q: %s", secretValue, rec.Body)
+		}
+	}
+	var created providerResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.ID == "" || !created.CredentialsSet {
+		t.Fatalf("created xoauth2 provider: %+v, %v", created, err)
+	}
+
+	ctx := context.Background()
+	storedCreds := func() store.ProviderCredentials {
+		t.Helper()
+		var sealed []byte
+		if err := d.DB.QueryRow(ctx, `SELECT credentials_encrypted FROM providers WHERE id = $1`, created.ID).Scan(&sealed); err != nil {
+			t.Fatal(err)
+		}
+		plain, err := secret.Open(secret.Key{}, sealed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		creds, err := store.UnmarshalProviderCredentials(plain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return creds
+	}
+	if creds := storedCreds(); creds.AuthMethod != "xoauth2" || creds.OAuthProvider != "microsoft" || creds.OAuthTenantID != "contoso" ||
+		creds.OAuthClientID != clientID || creds.OAuthClientSecret != clientSecret || creds.OAuthRefreshToken != refreshToken ||
+		creds.OAuthScope != "https://outlook.office365.com/SMTP.Send" || creds.Username != "mailer@example.com" {
+		t.Fatalf("stored xoauth2 credentials = %+v", creds)
+	}
+
+	// A password-only PATCH merges: the OAuth2 fields survive.
+	rec = jsonRequest(t, r, "PATCH", "/v1/providers/"+created.ID, key, map[string]any{"password": "rotated-pw"}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch password: %d %s, want 200", rec.Code, rec.Body)
+	}
+	if creds := storedCreds(); creds.Password != "rotated-pw" || creds.OAuthRefreshToken != refreshToken || creds.AuthMethod != "xoauth2" {
+		t.Fatalf("credentials after password patch = %+v, want rotated password with xoauth2 kept", creds)
+	}
+
+	// Clearing the refresh token while still xoauth2 is refused on the
+	// resolved credentials; switching to auto first allows it.
+	if rec := jsonRequest(t, r, "PATCH", "/v1/providers/"+created.ID, key, map[string]any{"oauth_refresh_token": ""}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("patch clearing refresh under xoauth2: %d %s, want 400", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "PATCH", "/v1/providers/"+created.ID, key, map[string]any{"auth_method": "auto", "oauth_refresh_token": ""}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch to auto + clear refresh: %d %s, want 200", rec.Code, rec.Body)
+	}
+	if creds := storedCreds(); creds.AuthMethod != "auto" || creds.OAuthRefreshToken != "" || creds.OAuthClientSecret != clientSecret {
+		t.Fatalf("credentials after auto patch = %+v, want auto with refresh cleared", creds)
+	}
+
+	// Reads never expose the stored secrets.
+	rec = jsonRequest(t, r, "GET", "/v1/providers/"+created.ID, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get xoauth2 provider: %d %s", rec.Code, rec.Body)
+	}
+	for _, secretValue := range []string{clientSecret, refreshToken, "rotated-pw"} {
+		if strings.Contains(rec.Body.String(), secretValue) {
+			t.Fatalf("get response leaked %q: %s", secretValue, rec.Body)
+		}
+	}
+}
+
 // probeServer is a minimal plain-SMTP listener for test-connection:
 // greeting, EHLO, AUTH PLAIN against one credential pair, QUIT.
 type probeServer struct {

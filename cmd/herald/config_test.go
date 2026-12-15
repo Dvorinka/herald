@@ -180,22 +180,79 @@ func TestLoadConfigOtelTraces(t *testing.T) {
 	}
 }
 
+func TestSMTPXOAUTH2EnvConfig(t *testing.T) {
+	env := func(kv map[string]string) func(string) string { return func(k string) string { return kv[k] } }
+	const url = "postgres://herald@localhost/herald"
+	base := map[string]string{"HERALD_DATABASE_URL": url, "HERALD_OUTBOUND_PROVIDER": "smtp", "HERALD_SMTP_HOST": "smtp.example.com"}
+	with := func(extra map[string]string) map[string]string {
+		out := map[string]string{}
+		for k, v := range base {
+			out[k] = v
+		}
+		for k, v := range extra {
+			out[k] = v
+		}
+		return out
+	}
+
+	// xoauth2 without the refresh-token trio is refused at load.
+	if _, err := loadConfig(env(with(map[string]string{"HERALD_SMTP_AUTH_METHOD": "xoauth2"}))); err == nil {
+		t.Fatal("xoauth2 without oauth trio accepted")
+	}
+	if _, err := loadConfig(env(with(map[string]string{
+		"HERALD_SMTP_AUTH_METHOD": "xoauth2", "HERALD_SMTP_OAUTH_CLIENT_ID": "cid", "HERALD_SMTP_OAUTH_CLIENT_SECRET": "sec",
+	}))); err == nil {
+		t.Fatal("xoauth2 without refresh token accepted")
+	}
+	// Unknown method / provider values are refused.
+	if _, err := loadConfig(env(with(map[string]string{"HERALD_SMTP_AUTH_METHOD": "oauth"}))); err == nil {
+		t.Fatal("unknown HERALD_SMTP_AUTH_METHOD accepted")
+	}
+	if _, err := loadConfig(env(with(map[string]string{"HERALD_SMTP_OAUTH_PROVIDER": "yahoo"}))); err == nil {
+		t.Fatal("unknown HERALD_SMTP_OAUTH_PROVIDER accepted")
+	}
+
+	// A complete xoauth2 configuration parses (method/provider are
+	// normalized) and builds the instance provider.
+	c, err := loadConfig(env(with(map[string]string{
+		"HERALD_SMTP_AUTH_METHOD": "XOAUTH2", "HERALD_SMTP_OAUTH_PROVIDER": "Microsoft",
+		"HERALD_SMTP_OAUTH_TENANT_ID": "contoso", "HERALD_SMTP_OAUTH_CLIENT_ID": "cid",
+		"HERALD_SMTP_OAUTH_CLIENT_SECRET": "sec", "HERALD_SMTP_OAUTH_REFRESH_TOKEN": "rt",
+		"HERALD_SMTP_OAUTH_SCOPE": "https://outlook.office365.com/SMTP.Send",
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.smtpAuthMethod != "xoauth2" || c.smtpOAuthProvider != "microsoft" || c.smtpOAuthTenant != "contoso" || c.smtpOAuthRefresh != "rt" {
+		t.Fatalf("xoauth2 env config: %+v", c)
+	}
+	p, err := outboundProvider(c, nil)
+	if err != nil || p == nil || p.Name() != "smtp" {
+		t.Fatalf("xoauth2 instance provider: %v %#v", err, p)
+	}
+	// Direct struct use skips loadConfig validation; outboundProvider
+	// still refuses xoauth2 without the trio.
+	if _, err := outboundProvider(config{provider: "smtp", smtpHost: "smtp.example.com", smtpAuthMethod: "xoauth2"}, nil); err == nil {
+		t.Fatal("outboundProvider accepted xoauth2 without oauth trio")
+	}
+}
+
 func TestOutboundProviderConfig(t *testing.T) {
 	// No instance provider is allowed: domains then select provider rows.
-	if p, err := outboundProvider(config{}); err != nil || p != nil {
+	if p, err := outboundProvider(config{}, nil); err != nil || p != nil {
 		t.Fatalf("empty provider: %v %#v, want nil provider and no error", err, p)
 	}
-	if _, err := outboundProvider(config{provider: "carrier-pigeon"}); err == nil {
+	if _, err := outboundProvider(config{provider: "carrier-pigeon"}, nil); err == nil {
 		t.Fatal("unknown provider accepted")
 	}
-	if _, err := outboundProvider(config{provider: "smtp"}); err == nil {
+	if _, err := outboundProvider(config{provider: "smtp"}, nil); err == nil {
 		t.Fatal("smtp without host accepted")
 	}
-	p, err := outboundProvider(config{provider: "smtp", smtpHost: "127.0.0.1", smtpSecurity: "none"})
+	p, err := outboundProvider(config{provider: "smtp", smtpHost: "127.0.0.1", smtpSecurity: "none"}, nil)
 	if err != nil || p.Name() != "smtp" {
 		t.Fatalf("smtp provider: %v %#v", err, p)
 	}
-	if _, err := outboundProvider(config{provider: "ses"}); err == nil {
+	if _, err := outboundProvider(config{provider: "ses"}, nil); err == nil {
 		t.Fatal("ses without credentials accepted")
 	}
 }

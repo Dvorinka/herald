@@ -437,3 +437,94 @@ func TestCommitSendOutcomesStaleClaimFenced(t *testing.T) {
 		t.Fatalf("bounce suppressions=%d after fenced commit, want 1", sups)
 	}
 }
+
+// Claim generation fencing end to end: worker 1 claims attempt 1, its
+// lease expires and worker 2 reclaims attempt 2. The stale worker 1
+// outcome (ExpectedAttempts 1, exactly what Worker.send stamps from the
+// claimed email) must not overwrite worker 2's claim: no status change,
+// no events, no bounce suppression. Worker 2's outcome then commits.
+// Both claims must report the incremented attempts so the fence token
+// the worker stamps is the generation it actually claimed.
+func TestClaimReclaimStaleWorkerOutcomeFenced(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := store.New(pool)
+	p, _, _, err := s.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := "reclaim body"
+	created, _, err := s.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: p.ID, Sender: "sender@example.com", Subject: "reclaimed",
+		Text: &text, To: []string{"to@example.net"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := s.ClaimEmails(ctx, "fake", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first) != 1 || first[0].ID != created.ID || first[0].Attempts != 1 {
+		t.Fatalf("first claim = %+v, want the created email at attempt 1", first)
+	}
+
+	// Worker 1 stalls past the two-minute lease; worker 2 reclaims.
+	if _, err := pool.Exec(ctx, `UPDATE emails SET updated_at = now() - interval '3 minutes' WHERE id = $1`, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.ClaimEmails(ctx, "fake", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second) != 1 || second[0].ID != created.ID || second[0].Attempts != 2 {
+		t.Fatalf("reclaim = %+v, want the same email at attempt 2", second)
+	}
+
+	bounceAddr := "stale-bounce@example.net"
+	stale := sentOutcome(first[0])
+	stale.ExpectedAttempts = first[0].Attempts
+	stale.Suppressions = []store.OutcomeSuppression{{
+		ProjectID: p.ID, Type: "bounce", Address: &bounceAddr, Reason: "hard bounce",
+	}}
+	if err := s.CommitSendOutcomes(ctx, []store.SendOutcome{stale}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetEmail(ctx, p.ID, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "sending" || got.Attempts != 2 {
+		t.Fatalf("email after stale commit: status=%s attempts=%d, want sending/2 (worker 2's claim intact)", got.Status, got.Attempts)
+	}
+	if n := countEvents(t, ctx, pool, p.ID, "email.sent"); n != 0 {
+		t.Fatalf("stale outcome wrote %d sent events, want 0", n)
+	}
+	if n := countEvents(t, ctx, pool, p.ID, "email.suppression_checked"); n != 0 {
+		t.Fatalf("stale outcome wrote %d pending events, want 0", n)
+	}
+	var sups int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM suppressions WHERE project_id = $1 AND address = $2`, p.ID, bounceAddr).Scan(&sups); err != nil {
+		t.Fatal(err)
+	}
+	if sups != 0 {
+		t.Fatalf("stale outcome wrote %d bounce suppressions, want 0", sups)
+	}
+
+	fresh := sentOutcome(second[0])
+	fresh.ExpectedAttempts = second[0].Attempts
+	if err := s.CommitSendOutcomes(ctx, []store.SendOutcome{fresh}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.GetEmail(ctx, p.ID, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "sent" {
+		t.Fatalf("email after worker 2 commit: status=%s, want sent", got.Status)
+	}
+	if n := countEvents(t, ctx, pool, p.ID, "email.sent"); n != 1 {
+		t.Fatalf("sent events=%d after worker 2 commit, want 1", n)
+	}
+}

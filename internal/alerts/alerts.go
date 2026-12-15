@@ -249,11 +249,18 @@ func (e *Evaluator) evaluateKind(ctx context.Context, f firing) error {
 		return nil
 	}
 	// The rate fell back under its threshold: end the episode and send
-	// the one [RESOLVED] recovery notice for it. The cleared state row
-	// (checked above) makes the recovery once-only; a later breach fires
-	// a fresh notice.
-	if err := e.store.ClearAlertState(ctx, f.target.ProjectID, f.kind, f.rate, f.firedAt); err != nil {
+	// the one [RESOLVED] recovery notice for it. The clear is predicated
+	// on the fired_at this pass read, and the notice goes out only when
+	// this pass actually cleared that episode: a concurrent evaluator
+	// that already cleared it, or a clear+refire that started a newer
+	// episode since the read, must not produce a duplicate (or wrong
+	// episode's) recovery notice. A later breach fires a fresh notice.
+	cleared, err := e.store.ClearAlertState(ctx, f.target.ProjectID, f.kind, state.FiredAt, f.rate, f.firedAt)
+	if err != nil {
 		return err
+	}
+	if !cleared {
+		return nil
 	}
 	f.resolved = true
 	e.deliver(ctx, f)
@@ -425,10 +432,29 @@ type webhookPayload struct {
 	Alert string `json:"alert"`
 }
 
+// sanitizeWebhookError unwraps *url.Error before it is returned or
+// logged: a url.Error's text embeds the full request URL, and alert
+// webhook URLs carry secrets in their path or query (Slack/Discord
+// tokens, Telegram bot tokens). The inner error (dial, DNS, TLS)
+// keeps the diagnosis without the URL.
+func sanitizeWebhookError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		if ue.Err != nil {
+			return ue.Err
+		}
+		return errors.New("alert webhook request failed")
+	}
+	return err
+}
+
 func (e *Evaluator) deliverWebhook(ctx context.Context, f firing) error {
 	rawURL := f.target.Thresholds.AlertWebhookURL
 	if err := e.guard.ValidateURL(ctx, rawURL); err != nil {
-		return err
+		return sanitizeWebhookError(err)
 	}
 	payload := webhookPayload{
 		Kind:      f.kind,
@@ -446,12 +472,12 @@ func (e *Evaluator) deliverWebhook(ctx context.Context, f firing) error {
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return sanitizeWebhookError(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return err
+		return sanitizeWebhookError(err)
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4097))

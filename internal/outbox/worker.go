@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/Dvorinka/herald/internal/bounce"
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
@@ -39,6 +40,9 @@ type Worker struct {
 	health       *providerHealth
 	tracer       trace.Tracer
 	concurrency  int
+	// guard SSRF-guards SMTP XOAUTH2 token exchanges for provider rows
+	// (see WithNetGuard); nil falls back to oauth2token's default client.
+	guard *netguard.Guard
 }
 
 // defaultDeliveryConcurrency bounds how many claimed emails one worker
@@ -76,6 +80,14 @@ func WithDeliveryConcurrency(n int) WorkerOption {
 		}
 		w.concurrency = n
 	}
+}
+
+// WithNetGuard sets the SSRF guard whose HTTP client carries SMTP
+// XOAUTH2 token exchanges for provider rows built by this worker, so an
+// operator-configured token endpoint obeys the same private-address
+// policy as webhook deliveries. Nil leaves the unguarded default client.
+func WithNetGuard(g *netguard.Guard) WorkerOption {
+	return func(w *Worker) { w.guard = g }
 }
 
 // WithTracerProvider traces each claimed email's send (see ProcessOnce).
@@ -426,8 +438,20 @@ func (w *Worker) buildProvider(row store.Provider) (provider.Provider, error) {
 		if row.HELO != nil && *row.HELO != "" {
 			helo = *row.HELO
 		}
+		oauth := provider.OAuthConfig{
+			Provider: creds.OAuthProvider, TenantID: creds.OAuthTenantID,
+			ClientID: creds.OAuthClientID, ClientSecret: creds.OAuthClientSecret, RefreshToken: creds.OAuthRefreshToken,
+			Scope: creds.OAuthScope, TokenURL: creds.OAuthTokenURL,
+		}
+		if oauth.Configured() && w.guard != nil {
+			oauth.HTTPClient = w.guard.HTTPClient(15 * time.Second)
+		}
+		if strings.EqualFold(strings.TrimSpace(creds.AuthMethod), "xoauth2") && !oauth.Configured() {
+			return nil, fmt.Errorf("%w: smtp xoauth2 auth needs oauth_client_id, oauth_client_secret and oauth_refresh_token", errProviderUnusable)
+		}
 		p, err := provider.NewSMTP("smtp", provider.SMTPConfig{
 			Host: host, Port: port, Username: creds.Username, Password: creds.Password, Security: security, HELO: helo,
+			AuthMethod: creds.AuthMethod, OAuthTokenSource: oauth.TokenSource(),
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
@@ -644,7 +668,7 @@ func retryAt(attempts int) (time.Time, bool) {
 // before an outcome is decided (store read failure); the caller
 // discards the outcome and the row stays 'sending' for lease reclaim.
 func (w *Worker) send(ctx context.Context, e store.Email) (store.SendOutcome, error) {
-	oc := store.SendOutcome{EmailID: e.ID, ProjectID: e.ProjectID}
+	oc := store.SendOutcome{EmailID: e.ID, ProjectID: e.ProjectID, ExpectedAttempts: e.Attempts}
 	terminal := func(status, detail, response string, providerName, providerMessageID *string, next *time.Time) (store.SendOutcome, error) {
 		oc.HasTerminal = true
 		oc.Status = status

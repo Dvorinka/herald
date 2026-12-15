@@ -83,6 +83,26 @@ type ProviderCredentials struct {
 	// leaves the provider row id in the webhook path as the only
 	// credential, like Postmark without Basic Auth).
 	WebhookPublicKey string `json:"public_key,omitempty"`
+	// SMTP SASL fields (smtp rows only). AuthMethod pins the mechanism
+	// ("", "auto", "plain", "login", "cram-md5" or "xoauth2"); empty is
+	// the historical automatic selection. XOAUTH2 exchanges the OAuth2
+	// refresh-token trio below for an access token (internal/oauth2token,
+	// over a netguard-guarded client) at connect time; OAuthProvider is
+	// "google" (empty) or "microsoft" (OAuthTenantID defaults to
+	// "common"), OAuthScope is the optional granted scope (Microsoft
+	// SMTP usually needs https://outlook.office365.com/SMTP.Send), and
+	// OAuthTokenURL optionally overrides the token endpoint. The trio
+	// is required when AuthMethod is "xoauth2" and enables automatic
+	// XOAUTH2 under "auto" when the server advertises it. All of it is
+	// write-only, sealed with the other credentials.
+	AuthMethod        string `json:"auth_method,omitempty"`
+	OAuthProvider     string `json:"oauth_provider,omitempty"`
+	OAuthTenantID     string `json:"oauth_tenant_id,omitempty"`
+	OAuthClientID     string `json:"oauth_client_id,omitempty"`
+	OAuthClientSecret string `json:"oauth_client_secret,omitempty"`
+	OAuthRefreshToken string `json:"oauth_refresh_token,omitempty"`
+	OAuthScope        string `json:"oauth_scope,omitempty"`
+	OAuthTokenURL     string `json:"oauth_token_url,omitempty"`
 }
 
 func (c ProviderCredentials) Marshal() ([]byte, error) {

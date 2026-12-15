@@ -54,6 +54,16 @@ type config struct {
 	smtpPass     string // HERALD_SMTP_PASSWORD
 	smtpSecurity string // HERALD_SMTP_SECURITY: starttls | tls | none
 	directHELO   string // HERALD_DIRECT_HELO: EHLO name for direct delivery, default localhost
+	// SMTP SASL pin + XOAUTH2 refresh-token credentials for the instance
+	// smtp provider. Secrets are never logged.
+	smtpAuthMethod    string // HERALD_SMTP_AUTH_METHOD: auto | plain | login | cram-md5 | xoauth2 (empty = auto)
+	smtpOAuthProvider string // HERALD_SMTP_OAUTH_PROVIDER: google | microsoft
+	smtpOAuthTenant   string // HERALD_SMTP_OAUTH_TENANT_ID (microsoft only)
+	smtpOAuthClientID string // HERALD_SMTP_OAUTH_CLIENT_ID
+	smtpOAuthSecret   string // HERALD_SMTP_OAUTH_CLIENT_SECRET, never logged
+	smtpOAuthRefresh  string // HERALD_SMTP_OAUTH_REFRESH_TOKEN, never logged
+	smtpOAuthScope    string // HERALD_SMTP_OAUTH_SCOPE
+	smtpOAuthTokenURL string // HERALD_SMTP_OAUTH_TOKEN_URL
 
 	resendAPIKey        string // RESEND_API_KEY, only for `herald import resend`
 	resendBaseURL       string // HERALD_RESEND_BASE_URL, default https://api.resend.com
@@ -125,8 +135,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 		provider: strings.ToLower(getenv("HERALD_OUTBOUND_PROVIDER")), sesRegion: getenv("HERALD_SES_REGION"),
 		awsAccess: getenv("AWS_ACCESS_KEY_ID"), awsSecret: getenv("AWS_SECRET_ACCESS_KEY"),
 		smtpHost: getenv("HERALD_SMTP_HOST"), smtpUser: getenv("HERALD_SMTP_USERNAME"), smtpPass: getenv("HERALD_SMTP_PASSWORD"),
-		smtpSecurity: strings.ToLower(getenv("HERALD_SMTP_SECURITY")), directHELO: strings.TrimSpace(getenv("HERALD_DIRECT_HELO")), webhookPrivateAllowlist: getenv("HERALD_WEBHOOK_PRIVATE_ALLOWLIST"),
-		storage: strings.ToLower(getenv("HERALD_STORAGE")), s3Endpoint: strings.TrimRight(getenv("HERALD_S3_ENDPOINT"), "/"),
+		smtpSecurity: strings.ToLower(getenv("HERALD_SMTP_SECURITY")), directHELO: strings.TrimSpace(getenv("HERALD_DIRECT_HELO")),
+		smtpAuthMethod: strings.ToLower(strings.TrimSpace(getenv("HERALD_SMTP_AUTH_METHOD"))), smtpOAuthProvider: strings.ToLower(strings.TrimSpace(getenv("HERALD_SMTP_OAUTH_PROVIDER"))),
+		smtpOAuthTenant: strings.TrimSpace(getenv("HERALD_SMTP_OAUTH_TENANT_ID")), smtpOAuthClientID: strings.TrimSpace(getenv("HERALD_SMTP_OAUTH_CLIENT_ID")),
+		smtpOAuthSecret: getenv("HERALD_SMTP_OAUTH_CLIENT_SECRET"), smtpOAuthRefresh: getenv("HERALD_SMTP_OAUTH_REFRESH_TOKEN"),
+		smtpOAuthScope: strings.TrimSpace(getenv("HERALD_SMTP_OAUTH_SCOPE")), smtpOAuthTokenURL: strings.TrimSpace(getenv("HERALD_SMTP_OAUTH_TOKEN_URL")),
+		webhookPrivateAllowlist: getenv("HERALD_WEBHOOK_PRIVATE_ALLOWLIST"),
+		storage:                 strings.ToLower(getenv("HERALD_STORAGE")), s3Endpoint: strings.TrimRight(getenv("HERALD_S3_ENDPOINT"), "/"),
 		s3Region: getenv("HERALD_S3_REGION"), s3Bucket: getenv("HERALD_S3_BUCKET"), s3Prefix: getenv("HERALD_S3_PREFIX"),
 		s3AccessKey: getenv("HERALD_S3_ACCESS_KEY_ID"), s3SecretKey: getenv("HERALD_S3_SECRET_ACCESS_KEY"),
 		resendAPIKey: getenv("RESEND_API_KEY"), resendBaseURL: getenv("HERALD_RESEND_BASE_URL"),
@@ -177,6 +192,19 @@ func loadConfig(getenv func(string) string) (config, error) {
 			return c, fmt.Errorf("HERALD_SMTP_PORT %q is not a TCP port", port)
 		}
 		c.smtpPort = n
+	}
+	switch c.smtpAuthMethod {
+	case "", "auto", "plain", "login", "cram-md5", "xoauth2":
+	default:
+		return config{}, fmt.Errorf("HERALD_SMTP_AUTH_METHOD %q: use auto, plain, login, cram-md5 or xoauth2", c.smtpAuthMethod)
+	}
+	switch c.smtpOAuthProvider {
+	case "", "google", "microsoft":
+	default:
+		return config{}, fmt.Errorf("HERALD_SMTP_OAUTH_PROVIDER %q: use google or microsoft", c.smtpOAuthProvider)
+	}
+	if c.smtpAuthMethod == "xoauth2" && (strings.TrimSpace(c.smtpOAuthClientID) == "" || strings.TrimSpace(c.smtpOAuthSecret) == "" || strings.TrimSpace(c.smtpOAuthRefresh) == "") {
+		return config{}, errors.New("HERALD_SMTP_AUTH_METHOD=xoauth2 requires HERALD_SMTP_OAUTH_CLIENT_ID, HERALD_SMTP_OAUTH_CLIENT_SECRET and HERALD_SMTP_OAUTH_REFRESH_TOKEN")
 	}
 	c.inboundMaxBytes = 40 << 20
 	if limit := getenv("HERALD_INBOUND_MAX_BYTES"); limit != "" {

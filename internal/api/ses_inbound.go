@@ -14,7 +14,6 @@ import (
 	"github.com/Dvorinka/herald/internal/blobstore"
 	"github.com/Dvorinka/herald/internal/feedback"
 	"github.com/Dvorinka/herald/internal/inbound"
-	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -213,20 +212,9 @@ func (h *handlers) registerSESInboundRoute(r *gin.Engine) {
 }
 
 // sesConfiguredTopicARN reads the optional topic_arn pinned on an ses
-// source's sealed credentials. The pin is decoded from the sealed blob
-// here (rather than via storedCredentials) so the JSON field is honored
-// without widening the shared credentials struct. Empty means unpinned:
-// any authenticated SNS topic may post, as before.
+// source's sealed credentials (credentials.topic_arn at create/PATCH
+// time). Empty means unpinned: any authenticated SNS topic may post,
+// as before.
 func (h *handlers) sesConfiguredTopicARN(src store.InboundSource) string {
-	plain, err := secret.Open(h.secretKey, src.CredentialsEncrypted)
-	if err != nil {
-		return ""
-	}
-	var raw struct {
-		TopicARN string `json:"topic_arn"`
-	}
-	if err := json.Unmarshal(plain, &raw); err != nil {
-		return ""
-	}
-	return strings.TrimSpace(raw.TopicARN)
+	return strings.TrimSpace(h.storedCredentials(src).TopicARN)
 }

@@ -29,6 +29,8 @@ type inboundSourceCredentialsRequest struct {
 	AccessKeyID     *string `json:"access_key_id"`
 	SecretAccessKey *string `json:"secret_access_key"`
 	Region          *string `json:"region"`
+	// TopicARN optionally pins the SNS topic an ses source accepts.
+	TopicARN *string `json:"topic_arn"`
 	// SendGrid Inbound Parse signature verification key (sendgrid only).
 	PublicKey *string `json:"public_key"`
 	// Mailgun signing key (mailgun sources only).
@@ -117,11 +119,12 @@ func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCred
 	access, okAccess := srcSecret(r.AccessKeyID, 512)
 	secretKey, okSecret := srcSecret(r.SecretAccessKey, 512)
 	region, okRegion := srcSecret(r.Region, 512)
+	topicARN, okTopicARN := srcSecret(r.TopicARN, 512)
 	signingKey, okSigningKey := srcSecret(r.SigningKey, 512)
 	webhookUser, okWebhookUser := srcSecret(r.WebhookUsername, 512)
 	webhookPass, okWebhookPass := srcSecret(r.WebhookPassword, 512)
 	publicKey, okPublicKey := srcSecret(r.PublicKey, 1024)
-	if !okPassword || !okOAuthID || !okOAuthSecret || !okOAuthRefresh || !okOAuthProvider || !okAPIKey || !okSigning || !okAccess || !okSecret || !okRegion || !okSigningKey || !okWebhookUser || !okWebhookPass || !okPublicKey {
+	if !okPassword || !okOAuthID || !okOAuthSecret || !okOAuthRefresh || !okOAuthProvider || !okAPIKey || !okSigning || !okAccess || !okSecret || !okRegion || !okTopicARN || !okSigningKey || !okWebhookUser || !okWebhookPass || !okPublicKey {
 		return store.InboundSourceCredentials{}, false
 	}
 	creds := store.InboundSourceCredentials{}
@@ -154,6 +157,9 @@ func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCred
 	}
 	if region != nil {
 		creds.Region = *region
+	}
+	if topicARN != nil {
+		creds.TopicARN = *topicARN
 	}
 	if signingKey != nil {
 		creds.SigningKey = *signingKey
@@ -199,10 +205,11 @@ func (r *inboundSourceCredentialsRequest) postmarkCredentials(current store.Inbo
 	return current, true
 }
 
-// validPostmarkPair reports whether merged postmark credentials are a
-// usable Basic Auth pair: both halves set or both empty (no pair, the
-// source token alone authenticates), like a Postmark provider row.
-func validPostmarkPair(c store.InboundSourceCredentials) bool {
+// validWebhookPair reports whether merged credentials are a usable
+// Basic Auth pair: both halves set or both empty (no pair, the source
+// token alone authenticates), like a Postmark provider row. Postmark
+// and sendgrid inbound sources share the fields and the rule.
+func validWebhookPair(c store.InboundSourceCredentials) bool {
 	return (c.WebhookUsername == "") == (c.WebhookPassword == "")
 }
 
@@ -223,6 +230,9 @@ func (r *inboundSourceCredentialsRequest) sesCredentials(current store.InboundSo
 	if r.Region != nil {
 		current.Region = sent.Region
 	}
+	if r.TopicARN != nil {
+		current.TopicARN = sent.TopicARN
+	}
 	if strings.ContainsAny(current.Region, " \t\r\n") {
 		return store.InboundSourceCredentials{}, false
 	}
@@ -233,10 +243,12 @@ func (r *inboundSourceCredentialsRequest) sesCredentials(current store.InboundSo
 }
 
 // sendgridCredentials merges a sendgrid credential update onto the
-// stored blob: public_key is the only sendgrid field, so an omitted
-// field keeps the stored key and an explicit empty value clears it
-// (the token alone then authenticates). A non-empty key must parse as
-// an ECDSA P-256 public key, the curve SendGrid signs with.
+// stored blob: omitted fields keep their current values, an explicit
+// empty value clears a field. The resolved webhook_username/
+// webhook_password Basic Auth pair must be both set or both empty
+// (empty leaves the source token as the only credential), and a
+// non-empty public_key must parse as an ECDSA P-256 public key, the
+// curve SendGrid signs with.
 func (r *inboundSourceCredentialsRequest) sendgridCredentials(current store.InboundSourceCredentials) (store.InboundSourceCredentials, bool) {
 	sent, ok := r.credentials()
 	if !ok {
@@ -244,6 +256,15 @@ func (r *inboundSourceCredentialsRequest) sendgridCredentials(current store.Inbo
 	}
 	if r.PublicKey != nil {
 		current.WebhookPublicKey = sent.WebhookPublicKey
+	}
+	if r.WebhookUsername != nil {
+		current.WebhookUsername = sent.WebhookUsername
+	}
+	if r.WebhookPassword != nil {
+		current.WebhookPassword = sent.WebhookPassword
+	}
+	if !validWebhookPair(current) {
+		return store.InboundSourceCredentials{}, false
 	}
 	if strings.TrimSpace(current.WebhookPublicKey) != "" {
 		if _, err := feedback.ParseSendGridPublicKey(current.WebhookPublicKey); err != nil {
@@ -317,7 +338,7 @@ func (h *handlers) inboundSourceJSON(src store.InboundSource) gin.H {
 			set = creds.Password != "" || creds.OAuthClientID != "" || creds.OAuthClientSecret != "" ||
 				creds.OAuthRefreshToken != "" || creds.OAuthProvider != "" ||
 				creds.APIKey != "" || creds.SigningSecret != "" ||
-				creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Region != "" ||
+				creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Region != "" || creds.TopicARN != "" ||
 				creds.SigningKey != "" || creds.WebhookUsername != "" || creds.WebhookPassword != "" || creds.WebhookPublicKey != ""
 		}
 	}
@@ -418,7 +439,7 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 		}
 		creds, ok := req.Credentials.sesCredentials(store.InboundSourceCredentials{})
 		if !ok || creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
-			invalid("A ses source needs a non-empty access_key_id and secret_access_key (each at most 512 characters, region without spaces).")
+			invalid("A ses source needs a non-empty access_key_id and secret_access_key (each at most 512 characters, region without spaces, optional topic_arn at most 512 characters).")
 			return
 		}
 		sealed, err := h.sealInboundCredentials(creds)
@@ -448,7 +469,7 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 		if req.Credentials != nil {
 			var ok bool
 			creds, ok = req.Credentials.postmarkCredentials(store.InboundSourceCredentials{})
-			if !ok || !validPostmarkPair(creds) {
+			if !ok || !validWebhookPair(creds) {
 				invalid("A postmark source's webhook_username and webhook_password must be sent together (each at most 512 characters), or both omitted for no Basic Auth.")
 				return
 			}
@@ -468,7 +489,7 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 		if req.Credentials != nil {
 			creds, ok := req.Credentials.sendgridCredentials(store.InboundSourceCredentials{})
 			if !ok {
-				invalid("A sendgrid source's public_key must be an ECDSA P-256 public key (base64 DER or PEM) of at most 1024 characters.")
+				invalid("A sendgrid source's public_key must be an ECDSA P-256 public key (base64 DER or PEM) of at most 1024 characters, and webhook_username/webhook_password must be sent together (each at most 512 characters) or both omitted.")
 				return
 			}
 			sealed, err := h.sealInboundCredentials(creds)
@@ -646,7 +667,7 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 			// current values, so rotating one key does not blank the rest.
 			creds, ok = req.Credentials.sesCredentials(h.storedCredentials(src))
 			if !ok || creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
-				invalid("A ses source needs a non-empty access_key_id and secret_access_key (each at most 512 characters, region without spaces).")
+				invalid("A ses source needs a non-empty access_key_id and secret_access_key (each at most 512 characters, region without spaces, optional topic_arn at most 512 characters).")
 				return
 			}
 		} else if src.Type == store.InboundSourceMailgun {
@@ -657,16 +678,17 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 			}
 		} else if src.Type == store.InboundSourcePostmark {
 			creds, ok = req.Credentials.postmarkCredentials(h.storedCredentials(src))
-			if !ok || !validPostmarkPair(creds) {
+			if !ok || !validWebhookPair(creds) {
 				invalid("A postmark source's webhook_username and webhook_password must be sent together (each at most 512 characters), or both empty for no Basic Auth.")
 				return
 			}
 		} else if src.Type == store.InboundSourceSendGrid {
-			// Merge onto the stored blob: an omitted public_key keeps
-			// the stored key; an explicit empty value clears it.
+			// Merge onto the stored blob: omitted public_key and
+			// webhook pair fields keep their stored values; explicit
+			// empty values clear them (the pair only as a pair).
 			creds, ok = req.Credentials.sendgridCredentials(h.storedCredentials(src))
 			if !ok {
-				invalid("A sendgrid source's public_key must be an ECDSA P-256 public key (base64 DER or PEM) of at most 1024 characters.")
+				invalid("A sendgrid source's public_key must be an ECDSA P-256 public key (base64 DER or PEM) of at most 1024 characters, and webhook_username/webhook_password must be sent together (each at most 512 characters) or both omitted.")
 				return
 			}
 		} else if src.Type == store.InboundSourceIMAP {

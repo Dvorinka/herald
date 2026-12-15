@@ -224,6 +224,131 @@ func TestInboundSources(t *testing.T) {
 	}
 }
 
+func storedSourceCreds(t *testing.T, d Deps, sourceID string) store.InboundSourceCredentials {
+	t.Helper()
+	var sealed []byte
+	if err := d.DB.QueryRow(context.Background(), `SELECT credentials_encrypted FROM inbound_sources WHERE id = $1`, sourceID).Scan(&sealed); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := secret.Open(d.SecretKey, sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds, err := store.UnmarshalInboundSourceCredentials(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return creds
+}
+
+// topic_arn is part of the ses source credentials contract: settable at
+// create, merged (not blanked) by a PATCH that omits it, and readable
+// back from the sealed blob the SNS endpoint enforces. SendGrid's
+// webhook_username/webhook_password Basic Auth pair is likewise
+// creatable, merge-preserved, clearable only as a pair, and refused
+// unpaired on both create and PATCH.
+func TestInboundSourceSESTopicARNAndSendGridBasicAuth(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	const topicARN = "arn:aws:sns:eu-west-1:123456789012:herald-inbound"
+	rec := jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{
+		"name": "ses-src", "type": "ses",
+		"credentials": map[string]any{
+			"access_key_id": "AKIAEXAMPLE", "secret_access_key": "secret-example",
+			"region": "eu-west-1", "topic_arn": topicARN,
+		},
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create ses source with topic_arn: %d %s, want 201", rec.Code, rec.Body)
+	}
+	ses := decodeSource(t, rec)
+	if !ses.CredentialsSet {
+		t.Fatalf("ses source response: %+v, want credentials_set", ses)
+	}
+	if strings.Contains(rec.Body.String(), topicARN) || strings.Contains(rec.Body.String(), "secret-example") {
+		t.Fatalf("create response leaked ses credentials: %s", rec.Body)
+	}
+	if creds := storedSourceCreds(t, d, ses.ID); creds.TopicARN != topicARN || creds.AccessKeyID != "AKIAEXAMPLE" || creds.Region != "eu-west-1" {
+		t.Fatalf("stored ses credentials = %+v, want the submitted topic_arn/access key/region", creds)
+	}
+
+	// Rotating only the secret key merges onto the stored blob: the
+	// topic pin and access key survive.
+	rec = jsonRequest(t, r, "PATCH", "/v1/inbound-sources/"+ses.ID, key, map[string]any{
+		"credentials": map[string]any{"secret_access_key": "rotated-secret"},
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch ses secret only: %d %s, want 200", rec.Code, rec.Body)
+	}
+	if creds := storedSourceCreds(t, d, ses.ID); creds.TopicARN != topicARN || creds.AccessKeyID != "AKIAEXAMPLE" || creds.SecretAccessKey != "rotated-secret" {
+		t.Fatalf("ses credentials after secret-only patch = %+v, want topic_arn and access key kept", creds)
+	}
+
+	// The pin itself can be replaced.
+	const otherTopicARN = "arn:aws:sns:eu-west-1:123456789012:other-topic"
+	rec = jsonRequest(t, r, "PATCH", "/v1/inbound-sources/"+ses.ID, key, map[string]any{
+		"credentials": map[string]any{"topic_arn": otherTopicARN},
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch ses topic_arn: %d %s, want 200", rec.Code, rec.Body)
+	}
+	if creds := storedSourceCreds(t, d, ses.ID); creds.TopicARN != otherTopicARN {
+		t.Fatalf("ses topic_arn after patch = %q, want %q", creds.TopicARN, otherTopicARN)
+	}
+
+	// SendGrid: an unpaired Basic Auth half is refused at create.
+	for name, creds := range map[string]map[string]any{
+		"username-only": {"webhook_username": "sg-user"},
+		"password-only": {"webhook_password": "sg-pass"},
+	} {
+		if rec := jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{
+			"name": "sg-" + name, "type": "sendgrid", "credentials": creds,
+		}, nil); rec.Code != http.StatusBadRequest || errorCode(t, rec) != "invalid_request" {
+			t.Fatalf("sendgrid create %s: %d %s, want 400 invalid_request", name, rec.Code, rec.Body)
+		}
+	}
+	rec = jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{
+		"name": "sg-src", "type": "sendgrid",
+		"credentials": map[string]any{"webhook_username": "sg-user", "webhook_password": "sg-pass"},
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create sendgrid source with pair: %d %s, want 201", rec.Code, rec.Body)
+	}
+	sg := decodeSource(t, rec)
+	if !sg.CredentialsSet || strings.Contains(rec.Body.String(), "sg-pass") {
+		t.Fatalf("sendgrid create response: %+v body=%s, want credentials_set and no password leak", sg, rec.Body)
+	}
+	if creds := storedSourceCreds(t, d, sg.ID); creds.WebhookUsername != "sg-user" || creds.WebhookPassword != "sg-pass" {
+		t.Fatalf("stored sendgrid credentials = %+v, want the submitted pair", creds)
+	}
+
+	// An empty-credentials PATCH keeps the pair; clearing one half is
+	// refused; clearing both removes Basic Auth.
+	rec = jsonRequest(t, r, "PATCH", "/v1/inbound-sources/"+sg.ID, key, map[string]any{"credentials": map[string]any{}}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch sendgrid empty credentials: %d %s, want 200", rec.Code, rec.Body)
+	}
+	if creds := storedSourceCreds(t, d, sg.ID); creds.WebhookUsername != "sg-user" || creds.WebhookPassword != "sg-pass" {
+		t.Fatalf("sendgrid pair after empty patch = %+v, want kept", creds)
+	}
+	if rec := jsonRequest(t, r, "PATCH", "/v1/inbound-sources/"+sg.ID, key, map[string]any{
+		"credentials": map[string]any{"webhook_username": ""},
+	}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("patch sendgrid clearing username only: %d %s, want 400", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "PATCH", "/v1/inbound-sources/"+sg.ID, key, map[string]any{
+		"credentials": map[string]any{"webhook_username": "", "webhook_password": ""},
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch sendgrid clearing pair: %d %s, want 200", rec.Code, rec.Body)
+	}
+	if creds := storedSourceCreds(t, d, sg.ID); creds.WebhookUsername != "" || creds.WebhookPassword != "" {
+		t.Fatalf("sendgrid pair after clear patch = %+v, want both empty", creds)
+	}
+}
+
 func TestInboundSourceValidationAndCredentials(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)

@@ -10,10 +10,13 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	"net/http"
 	"net/textproto"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Dvorinka/herald/internal/oauth2token"
 )
 
 type SMTPConfig struct {
@@ -39,6 +42,55 @@ type SMTPConfig struct {
 	IdleTimeout time.Duration
 
 	rootCAs *x509.CertPool
+}
+
+// OAuthConfig carries the XOAUTH2 refresh-token credentials behind
+// SMTPConfig.OAuthTokenSource. Callers map their stored/environment
+// credentials onto it once (see OAuthTokenSource) instead of each
+// rebuilding the oauth2token.Source wiring. HTTPClient rides the
+// caller's netguard-guarded client when set, so token exchanges obey
+// the same SSRF policy as webhook deliveries; nil uses oauth2token's
+// default timed client.
+type OAuthConfig struct {
+	Provider     string // "google" (empty) | "microsoft"
+	TenantID     string // microsoft only; empty means "common"
+	ClientID     string
+	ClientSecret string
+	RefreshToken string
+	Scope        string
+	TokenURL     string // endpoint override; empty derives from Provider/TenantID
+	HTTPClient   *http.Client
+}
+
+// Configured reports whether the refresh-token trio is complete: an
+// exchange needs all three halves, so a partial trio is unconfigured
+// (and, under AuthMethod "xoauth2", a configuration error).
+func (o OAuthConfig) Configured() bool {
+	return strings.TrimSpace(o.ClientID) != "" && strings.TrimSpace(o.ClientSecret) != "" && strings.TrimSpace(o.RefreshToken) != ""
+}
+
+// TokenSource returns the caching token source for these credentials,
+// or nil when the trio is incomplete (callers decide whether that is
+// an error, by way of AuthMethod).
+func (o OAuthConfig) TokenSource() func(context.Context) (string, error) {
+	if !o.Configured() {
+		return nil
+	}
+	return oauth2token.New(oauth2token.Config{
+		Provider: o.Provider, TenantID: o.TenantID,
+		ClientID: o.ClientID, ClientSecret: o.ClientSecret, RefreshToken: o.RefreshToken,
+		Scope: o.Scope, TokenURL: o.TokenURL, HTTPClient: o.HTTPClient,
+	}).TokenSource
+}
+
+// ValidAuthMethod reports whether s (already lower-cased and trimmed)
+// is a recognized SMTPConfig.AuthMethod value.
+func ValidAuthMethod(s string) bool {
+	switch s {
+	case "", "auto", "plain", "login", "cram-md5", "xoauth2":
+		return true
+	}
+	return false
 }
 
 // defaultSMTPIdleTimeout bounds pooled-connection reuse when

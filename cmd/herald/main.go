@@ -168,13 +168,28 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	}
 }
 
-func outboundProvider(cfg config) (mailprovider.Provider, error) {
+// outboundProvider builds the instance provider from env config.
+// guard (nil tolerated) SSRF-guards SMTP XOAUTH2 token exchanges, so a
+// configured token endpoint obeys the operator's private-address policy.
+func outboundProvider(cfg config, guard *netguard.Guard) (mailprovider.Provider, error) {
 	switch cfg.provider {
 	case "ses":
 		return mailprovider.NewSES(cfg.sesRegion, cfg.awsAccess, cfg.awsSecret)
 	case "smtp":
+		oauth := mailprovider.OAuthConfig{
+			Provider: cfg.smtpOAuthProvider, TenantID: cfg.smtpOAuthTenant,
+			ClientID: cfg.smtpOAuthClientID, ClientSecret: cfg.smtpOAuthSecret, RefreshToken: cfg.smtpOAuthRefresh,
+			Scope: cfg.smtpOAuthScope, TokenURL: cfg.smtpOAuthTokenURL,
+		}
+		if oauth.Configured() && guard != nil {
+			oauth.HTTPClient = guard.HTTPClient(15 * time.Second)
+		}
+		if strings.EqualFold(strings.TrimSpace(cfg.smtpAuthMethod), "xoauth2") && !oauth.Configured() {
+			return nil, errors.New("HERALD_SMTP_AUTH_METHOD=xoauth2 requires HERALD_SMTP_OAUTH_CLIENT_ID, HERALD_SMTP_OAUTH_CLIENT_SECRET and HERALD_SMTP_OAUTH_REFRESH_TOKEN")
+		}
 		return mailprovider.NewSMTP("smtp", mailprovider.SMTPConfig{
 			Host: cfg.smtpHost, Port: cfg.smtpPort, Username: cfg.smtpUser, Password: cfg.smtpPass, Security: cfg.smtpSecurity,
+			AuthMethod: cfg.smtpAuthMethod, OAuthTokenSource: oauth.TokenSource(),
 		})
 	case "direct":
 		return mailprovider.NewDirect(mailprovider.DirectConfig{HELO: cfg.directHELO})
@@ -377,11 +392,11 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 	if err != nil {
 		return background{}, err
 	}
-	provider, err := outboundProvider(cfg)
+	guard, err := netguard.New(cfg.webhookPrivateAllowlist)
 	if err != nil {
 		return background{}, err
 	}
-	guard, err := netguard.New(cfg.webhookPrivateAllowlist)
+	provider, err := outboundProvider(cfg, guard)
 	if err != nil {
 		return background{}, err
 	}
@@ -400,7 +415,7 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 const backgroundLoops = 9
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
-	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithDirectHELO(b.directHELO), outbox.WithTracerProvider(b.tracerProvider)).Run(ctx)
+	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithDirectHELO(b.directHELO), outbox.WithNetGuard(b.guard), outbox.WithTracerProvider(b.tracerProvider)).Run(ctx)
 	go webhook.NewDispatcher(b.store, log, b.secret, b.guard, webhook.WithTracerProvider(b.tracerProvider)).Run(ctx)
 	go retention.New(b.store, log).Run(ctx)
 	go broadcast.New(b.store, log, store.FanOutOptions{PublicURL: b.publicURL, TokenKey: func() []byte { k := b.secret; return k[:] }()}).Run(ctx)

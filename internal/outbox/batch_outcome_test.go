@@ -48,6 +48,54 @@ func (p *mixedOutcomeProvider) callCount(id string) int {
 	return p.calls[id]
 }
 
+// Worker.send stamps the claimed generation onto every outcome it
+// decides, so a stale worker whose lease was reclaimed cannot overwrite
+// the newer claim's row (see store.SendOutcome.ExpectedAttempts and
+// TestClaimReclaimStaleWorkerOutcomeFenced). ClaimEmails must report
+// the incremented attempts for the stamp to fence anything.
+func TestWorkerSendStampsExpectedAttempts(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	projectID := batchProject(t, ctx, st)
+	text := "stamp body"
+	if _, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: "sender@example.com", Subject: "stamp",
+		Text: &text, To: []string{"good@example.net"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := st.ClaimEmails(ctx, "fake", 1)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim: %v (n=%d)", err, len(claimed))
+	}
+	if claimed[0].Attempts != 1 {
+		t.Fatalf("claimed attempts=%d, want 1", claimed[0].Attempts)
+	}
+	w := NewWorker(st, &mixedOutcomeProvider{calls: map[string]int{}}, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "", "")
+	oc, err := w.send(ctx, claimed[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !oc.HasTerminal || oc.Status != "sent" {
+		t.Fatalf("outcome = %+v, want terminal sent", oc)
+	}
+	if oc.ExpectedAttempts != claimed[0].Attempts {
+		t.Fatalf("outcome ExpectedAttempts=%d, want the claimed generation %d", oc.ExpectedAttempts, claimed[0].Attempts)
+	}
+	// The stamped outcome commits against its own claim generation.
+	if err := st.CommitSendOutcomes(ctx, []store.SendOutcome{oc}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetEmail(ctx, projectID, claimed[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "sent" {
+		t.Fatalf("email status=%s after stamped commit, want sent", got.Status)
+	}
+}
+
 // One pool batch with every outcome kind: the outcomes commit together
 // and each email lands exactly where the old per-send commit chain put
 // it — sent, retry-queued, provider-failed with its bounce suppression,

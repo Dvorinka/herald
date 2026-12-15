@@ -78,6 +78,10 @@ type InboundSourceCredentials struct {
 	AccessKeyID     string `json:"access_key_id,omitempty"`
 	SecretAccessKey string `json:"secret_access_key,omitempty"`
 	Region          string `json:"region,omitempty"`
+	// TopicARN optionally pins the SNS topic an ses source accepts
+	// notifications from; empty accepts any signature-valid topic, as
+	// before. Rides in the sealed blob beside the bucket credentials.
+	TopicARN string `json:"topic_arn,omitempty"`
 	// SendGrid Inbound Parse verification key (sendgrid sources only).
 	// WebhookPublicKey is the optional ECDSA P-256 public key; when set,
 	// the Inbound Parse signature must verify against it, and when empty
@@ -110,7 +114,7 @@ func (c InboundSourceCredentials) empty() bool {
 	return c.Password == "" && c.OAuthClientID == "" && c.OAuthClientSecret == "" &&
 		c.OAuthRefreshToken == "" && c.OAuthProvider == "" &&
 		c.APIKey == "" && c.SigningSecret == "" &&
-		c.AccessKeyID == "" && c.SecretAccessKey == "" && c.Region == "" &&
+		c.AccessKeyID == "" && c.SecretAccessKey == "" && c.Region == "" && c.TopicARN == "" &&
 		c.SigningKey == "" && c.WebhookUsername == "" && c.WebhookPassword == "" && c.WebhookPublicKey == ""
 }
 

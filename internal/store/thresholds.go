@@ -236,13 +236,20 @@ func (s *Store) TryFireAlertState(ctx context.Context, projectID, kind string, r
 }
 
 // ClearAlertState ends the active episode for kind at `at` with the rate
-// that fell back under its threshold. It is a no-op when nothing is active;
-// the evaluator reads GetAlertState first to decide whether to call it.
-func (s *Store) ClearAlertState(ctx context.Context, projectID, kind string, rate float64, at time.Time) error {
-	if _, err := s.db.Exec(ctx, `
+// that fell back under its threshold, but only when the episode still
+// carries expectedFiredAt: a stale evaluator whose read raced a clear
+// plus refire must neither clear the newer episode nor report a clear
+// (and with it a [RESOLVED] notice) for an episode it did not end. It
+// reports whether this call cleared the row (RowsAffected == 1); false
+// with a nil error means nothing matched — already cleared, never
+// fired, or a newer episode owning the row. The evaluator reads
+// GetAlertState first and passes that row's FiredAt.
+func (s *Store) ClearAlertState(ctx context.Context, projectID, kind string, expectedFiredAt time.Time, rate float64, at time.Time) (bool, error) {
+	tag, err := s.db.Exec(ctx, `
 		UPDATE alert_states SET cleared_at = $3, last_rate = $4
-		WHERE project_id = $1 AND kind = $2 AND cleared_at IS NULL`, projectID, kind, at, rate); err != nil {
-		return fmt.Errorf("clear alert state: %w", err)
+		WHERE project_id = $1 AND kind = $2 AND cleared_at IS NULL AND fired_at = $5`, projectID, kind, at, rate, expectedFiredAt)
+	if err != nil {
+		return false, fmt.Errorf("clear alert state: %w", err)
 	}
-	return nil
+	return tag.RowsAffected() == 1, nil
 }

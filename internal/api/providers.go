@@ -18,53 +18,69 @@ import (
 )
 
 type createProviderRequest struct {
-	Name            string  `json:"name"`
-	Type            string  `json:"type"`
-	Region          *string `json:"region"`
-	AccessKeyID     *string `json:"access_key_id"`
-	SecretAccessKey *string `json:"secret_access_key"`
-	ServerToken     *string `json:"server_token"`
-	MessageStream   *string `json:"message_stream"`
-	WebhookUsername *string `json:"webhook_username"`
-	WebhookPassword *string `json:"webhook_password"`
-	APIKey          *string `json:"api_key"`
-	SigningKey      *string `json:"signing_key"`
-	Domain          *string `json:"domain"`
-	PublicKey       *string `json:"public_key"`
-	APIToken        *string `json:"api_token"`
-	AccountID       *string `json:"account_id"`
-	ProjectID       *string `json:"project_id"`
-	Host            *string `json:"host"`
-	Port            *int    `json:"port"`
-	Username        *string `json:"username"`
-	Password        *string `json:"password"`
-	Security        *string `json:"security"`
-	HELO            *string `json:"helo"`
+	Name              string  `json:"name"`
+	Type              string  `json:"type"`
+	Region            *string `json:"region"`
+	AccessKeyID       *string `json:"access_key_id"`
+	SecretAccessKey   *string `json:"secret_access_key"`
+	ServerToken       *string `json:"server_token"`
+	MessageStream     *string `json:"message_stream"`
+	WebhookUsername   *string `json:"webhook_username"`
+	WebhookPassword   *string `json:"webhook_password"`
+	APIKey            *string `json:"api_key"`
+	SigningKey        *string `json:"signing_key"`
+	Domain            *string `json:"domain"`
+	PublicKey         *string `json:"public_key"`
+	APIToken          *string `json:"api_token"`
+	AccountID         *string `json:"account_id"`
+	ProjectID         *string `json:"project_id"`
+	Host              *string `json:"host"`
+	Port              *int    `json:"port"`
+	Username          *string `json:"username"`
+	Password          *string `json:"password"`
+	Security          *string `json:"security"`
+	HELO              *string `json:"helo"`
+	AuthMethod        *string `json:"auth_method"`
+	OAuthProvider     *string `json:"oauth_provider"`
+	OAuthTenantID     *string `json:"oauth_tenant_id"`
+	OAuthClientID     *string `json:"oauth_client_id"`
+	OAuthClientSecret *string `json:"oauth_client_secret"`
+	OAuthRefreshToken *string `json:"oauth_refresh_token"`
+	OAuthScope        *string `json:"oauth_scope"`
+	OAuthTokenURL     *string `json:"oauth_token_url"`
 }
 
 type updateProviderRequest struct {
-	Name            *string `json:"name"`
-	Type            *string `json:"type"`
-	Region          *string `json:"region"`
-	AccessKeyID     *string `json:"access_key_id"`
-	SecretAccessKey *string `json:"secret_access_key"`
-	ServerToken     *string `json:"server_token"`
-	MessageStream   *string `json:"message_stream"`
-	WebhookUsername *string `json:"webhook_username"`
-	WebhookPassword *string `json:"webhook_password"`
-	APIKey          *string `json:"api_key"`
-	SigningKey      *string `json:"signing_key"`
-	Domain          *string `json:"domain"`
-	PublicKey       *string `json:"public_key"`
-	APIToken        *string `json:"api_token"`
-	AccountID       *string `json:"account_id"`
-	ProjectID       *string `json:"project_id"`
-	Host            *string `json:"host"`
-	Port            *int    `json:"port"`
-	Username        *string `json:"username"`
-	Password        *string `json:"password"`
-	Security        *string `json:"security"`
-	HELO            *string `json:"helo"`
+	Name              *string `json:"name"`
+	Type              *string `json:"type"`
+	Region            *string `json:"region"`
+	AccessKeyID       *string `json:"access_key_id"`
+	SecretAccessKey   *string `json:"secret_access_key"`
+	ServerToken       *string `json:"server_token"`
+	MessageStream     *string `json:"message_stream"`
+	WebhookUsername   *string `json:"webhook_username"`
+	WebhookPassword   *string `json:"webhook_password"`
+	APIKey            *string `json:"api_key"`
+	SigningKey        *string `json:"signing_key"`
+	Domain            *string `json:"domain"`
+	PublicKey         *string `json:"public_key"`
+	APIToken          *string `json:"api_token"`
+	AccountID         *string `json:"account_id"`
+	ProjectID         *string `json:"project_id"`
+	Host              *string `json:"host"`
+	Port              *int    `json:"port"`
+	Username          *string `json:"username"`
+	Password          *string `json:"password"`
+	Security          *string `json:"security"`
+	HELO              *string `json:"helo"`
+	AuthMethod        *string `json:"auth_method"`
+	OAuthProvider     *string `json:"oauth_provider"`
+	OAuthTenantID     *string `json:"oauth_tenant_id"`
+	OAuthClientID     *string `json:"oauth_client_id"`
+	OAuthClientSecret *string `json:"oauth_client_secret"`
+	OAuthRefreshToken *string `json:"oauth_refresh_token"`
+	OAuthScope        *string `json:"oauth_scope"`
+	OAuthTokenURL     *string `json:"oauth_token_url"`
 }
 
 func trimmedPtr(s *string, maxRunes int) (*string, bool) {
@@ -102,6 +118,23 @@ func validProviderSecurity(s string) bool {
 	return s == "starttls" || s == "tls" || s == "none"
 }
 
+// validOAuthProvider reports whether s names a token endpoint the SMTP
+// XOAUTH2 exchange knows: empty (Google's default), "google" or
+// "microsoft" (tenant via oauth_tenant_id).
+func validOAuthProvider(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "google", "microsoft":
+		return true
+	}
+	return false
+}
+
+// smtpOAuthConfigured reports whether creds carry the complete OAuth2
+// refresh-token trio an XOAUTH2 sign-in exchanges.
+func smtpOAuthConfigured(creds store.ProviderCredentials) bool {
+	return strings.TrimSpace(creds.OAuthClientID) != "" && strings.TrimSpace(creds.OAuthClientSecret) != "" && strings.TrimSpace(creds.OAuthRefreshToken) != ""
+}
+
 // providerJSON never includes credentials: they are write-only. credentials_set
 // reports whether any secret is stored, computed by decrypting the blob
 // (a blob this instance cannot read reports false rather than failing reads).
@@ -109,7 +142,7 @@ func (h *handlers) providerJSON(p store.Provider) gin.H {
 	set := false
 	if plain, err := secret.Open(h.secretKey, p.CredentialsEncrypted); err == nil {
 		if creds, err := store.UnmarshalProviderCredentials(plain); err == nil {
-			set = creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Username != "" || creds.Password != "" || creds.ServerToken != "" || creds.WebhookPassword != "" || creds.APIKey != "" || creds.SigningKey != "" || creds.APIToken != "" || creds.WebhookPublicKey != ""
+			set = creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Username != "" || creds.Password != "" || creds.ServerToken != "" || creds.WebhookPassword != "" || creds.APIKey != "" || creds.SigningKey != "" || creds.APIToken != "" || creds.WebhookPublicKey != "" || creds.OAuthClientID != "" || creds.OAuthClientSecret != "" || creds.OAuthRefreshToken != ""
 		}
 	}
 	return gin.H{"id": p.ID, "name": p.Name, "type": p.Type, "region": p.Region, "host": p.Host,
@@ -370,6 +403,17 @@ func (h *handlers) createProvider(c *gin.Context) {
 		username, okUser := rawPtr(req.Username, 512)
 		password, okPass := rawPtr(req.Password, 512)
 		helo, okHelo := trimmedPtr(req.HELO, 255)
+		authMethod := ""
+		if req.AuthMethod != nil {
+			authMethod = strings.ToLower(strings.TrimSpace(*req.AuthMethod))
+		}
+		oauthProvider, okOAuthProvider := trimmedPtr(req.OAuthProvider, 32)
+		oauthTenant, okOAuthTenant := trimmedPtr(req.OAuthTenantID, 128)
+		oauthClientID, okOAuthClientID := rawPtr(req.OAuthClientID, 512)
+		oauthClientSecret, okOAuthClientSecret := rawPtr(req.OAuthClientSecret, 512)
+		oauthRefresh, okOAuthRefresh := rawPtr(req.OAuthRefreshToken, 4096)
+		oauthScope, okOAuthScope := trimmedPtr(req.OAuthScope, 512)
+		oauthTokenURL, okOAuthTokenURL := trimmedPtr(req.OAuthTokenURL, 1024)
 		security := "starttls"
 		okSecurity := true
 		if req.Security != nil {
@@ -382,12 +426,17 @@ func (h *handlers) createProvider(c *gin.Context) {
 			port = *req.Port
 			okPort = port >= 1 && port <= 65535
 		}
-		if !okHost || !okUser || !okPass || !okHelo || !okSecurity || !okPort || host == nil || *host == "" || strings.ContainsAny(*host, " \t\r\n") {
-			fail(c, http.StatusBadRequest, "invalid_request", "An smtp provider needs a host; port must be 1-65535 and security one of starttls, tls or none.")
+		if !okHost || !okUser || !okPass || !okHelo || !okOAuthProvider || !okOAuthTenant || !okOAuthClientID || !okOAuthClientSecret || !okOAuthRefresh || !okOAuthScope || !okOAuthTokenURL || !okSecurity || !okPort || host == nil || *host == "" || strings.ContainsAny(*host, " \t\r\n") || !provider.ValidAuthMethod(authMethod) || !validOAuthProvider(strPtrValue(oauthProvider)) || (authMethod == "xoauth2" && (strings.TrimSpace(strPtrValue(oauthClientID)) == "" || strings.TrimSpace(strPtrValue(oauthClientSecret)) == "" || strings.TrimSpace(strPtrValue(oauthRefresh)) == "")) {
+			fail(c, http.StatusBadRequest, "invalid_request", "An smtp provider needs a host; port must be 1-65535, security one of starttls, tls or none, auth_method one of auto, plain, login, cram-md5 or xoauth2, and xoauth2 needs oauth_client_id, oauth_client_secret and oauth_refresh_token.")
 			return
 		}
 		p.Host, p.Port, p.Security, p.HELO = host, &port, &security, helo
-		creds = store.ProviderCredentials{Username: strPtrValue(username), Password: strPtrValue(password)}
+		creds = store.ProviderCredentials{
+			Username: strPtrValue(username), Password: strPtrValue(password),
+			AuthMethod: authMethod, OAuthProvider: strings.ToLower(strPtrValue(oauthProvider)), OAuthTenantID: strPtrValue(oauthTenant),
+			OAuthClientID: strPtrValue(oauthClientID), OAuthClientSecret: strPtrValue(oauthClientSecret), OAuthRefreshToken: strPtrValue(oauthRefresh),
+			OAuthScope: strPtrValue(oauthScope), OAuthTokenURL: strPtrValue(oauthTokenURL),
+		}
 	}
 	sealed, err := h.sealCredentials(creds)
 	if err != nil {
@@ -1079,6 +1128,78 @@ func (h *handlers) updateProvider(c *gin.Context) {
 			}
 			creds.Password = *v
 		}
+		if req.AuthMethod != nil {
+			v := strings.ToLower(strings.TrimSpace(*req.AuthMethod))
+			if utf8.RuneCountInString(v) > 32 {
+				invalid("auth_method must be at most 32 characters.")
+				return
+			}
+			creds.AuthMethod = v
+		}
+		if req.OAuthProvider != nil {
+			v, ok := trimmedPtr(req.OAuthProvider, 32)
+			if !ok {
+				invalid("oauth_provider must be at most 32 characters.")
+				return
+			}
+			creds.OAuthProvider = strings.ToLower(*v)
+		}
+		if req.OAuthTenantID != nil {
+			v, ok := trimmedPtr(req.OAuthTenantID, 128)
+			if !ok {
+				invalid("oauth_tenant_id must be at most 128 characters.")
+				return
+			}
+			creds.OAuthTenantID = *v
+		}
+		if req.OAuthClientID != nil {
+			v, ok := rawPtr(req.OAuthClientID, 512)
+			if !ok {
+				invalid("oauth_client_id must be at most 512 characters.")
+				return
+			}
+			creds.OAuthClientID = *v
+		}
+		if req.OAuthClientSecret != nil {
+			v, ok := rawPtr(req.OAuthClientSecret, 512)
+			if !ok {
+				invalid("oauth_client_secret must be at most 512 characters.")
+				return
+			}
+			creds.OAuthClientSecret = *v
+		}
+		if req.OAuthRefreshToken != nil {
+			v, ok := rawPtr(req.OAuthRefreshToken, 4096)
+			if !ok {
+				invalid("oauth_refresh_token must be at most 4096 characters.")
+				return
+			}
+			creds.OAuthRefreshToken = *v
+		}
+		if req.OAuthScope != nil {
+			v, ok := trimmedPtr(req.OAuthScope, 512)
+			if !ok {
+				invalid("oauth_scope must be at most 512 characters.")
+				return
+			}
+			creds.OAuthScope = *v
+		}
+		if req.OAuthTokenURL != nil {
+			v, ok := trimmedPtr(req.OAuthTokenURL, 1024)
+			if !ok {
+				invalid("oauth_token_url must be at most 1024 characters.")
+				return
+			}
+			creds.OAuthTokenURL = *v
+		}
+		if !provider.ValidAuthMethod(creds.AuthMethod) || !validOAuthProvider(creds.OAuthProvider) {
+			invalid("auth_method must be auto, plain, login, cram-md5 or xoauth2, and oauth_provider google or microsoft.")
+			return
+		}
+		if creds.AuthMethod == "xoauth2" && !smtpOAuthConfigured(creds) {
+			invalid("An smtp provider with auth_method xoauth2 needs oauth_client_id, oauth_client_secret and oauth_refresh_token.")
+			return
+		}
 	}
 	sealed, err := h.sealCredentials(creds)
 	if err != nil {
@@ -1128,9 +1249,20 @@ func postmarkBaseURL(p store.Provider) string {
 	return ""
 }
 
+// smtpOAuthClient is the netguard-guarded client SMTP XOAUTH2 token
+// exchanges ride for test-connection probes; nil (no guard configured)
+// leaves oauth2token's default client in place.
+func (h *handlers) smtpOAuthClient() *http.Client {
+	if h.webhookGuard == nil {
+		return nil
+	}
+	return h.webhookGuard.HTTPClient(15 * time.Second)
+}
+
 // providerTransport builds the outbound transport for a stored row the
 // same way the outbox worker does (internal/outbox buildProvider).
-func providerTransport(p store.Provider, creds store.ProviderCredentials) (provider.Tester, error) {
+// oauthClient carries SMTP XOAUTH2 token exchanges (nil = default).
+func providerTransport(p store.Provider, creds store.ProviderCredentials, oauthClient *http.Client) (provider.Tester, error) {
 	switch p.Type {
 	case "ses":
 		region := ""
@@ -1163,8 +1295,17 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials) (provi
 		if p.HELO != nil && *p.HELO != "" {
 			helo = *p.HELO
 		}
+		oauth := provider.OAuthConfig{
+			Provider: creds.OAuthProvider, TenantID: creds.OAuthTenantID,
+			ClientID: creds.OAuthClientID, ClientSecret: creds.OAuthClientSecret, RefreshToken: creds.OAuthRefreshToken,
+			Scope: creds.OAuthScope, TokenURL: creds.OAuthTokenURL, HTTPClient: oauthClient,
+		}
+		if strings.EqualFold(strings.TrimSpace(creds.AuthMethod), "xoauth2") && !oauth.Configured() {
+			return nil, fmt.Errorf("smtp xoauth2 auth needs oauth_client_id, oauth_client_secret and oauth_refresh_token")
+		}
 		return provider.NewSMTP("smtp", provider.SMTPConfig{
 			Host: host, Port: port, Username: creds.Username, Password: creds.Password, Security: security, HELO: helo,
+			AuthMethod: creds.AuthMethod, OAuthTokenSource: oauth.TokenSource(),
 		})
 	case "postmark":
 		return provider.NewPostmark(provider.PostmarkConfig{
@@ -1242,7 +1383,7 @@ func (h *handlers) testProviderConnection(c *gin.Context) {
 		result(false, "Provider credentials cannot be read with this instance key.")
 		return
 	}
-	transport, err := providerTransport(p, creds)
+	transport, err := providerTransport(p, creds, h.smtpOAuthClient())
 	if err != nil {
 		result(false, err.Error())
 		return

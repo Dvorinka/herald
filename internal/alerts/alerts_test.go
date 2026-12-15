@@ -1,13 +1,16 @@
 package alerts
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -491,6 +494,85 @@ func TestDomainBlocklistedAlertFiresOnceClearsAndRefires(t *testing.T) {
 	}
 }
 
+// Concurrent passes racing to clear one episode produce exactly one
+// [RESOLVED] notice: only the pass whose ClearAlertState matched the
+// episode's fired_at (RowsAffected == 1) delivers; the losers see
+// cleared=false (or an already-cleared row) and stay silent.
+func TestResolvedNoticeOnceUnderConcurrentClears(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	st := store.New(pool)
+	p, _, _, err := st.CreateProject(ctx, "acme", "Acme Inc", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	capture := &webhookCapture{}
+	srv := httptest.NewServer(http.HandlerFunc(capture.handler))
+	t.Cleanup(srv.Close)
+
+	if _, err := st.SetAlertThresholds(ctx, p.ID, store.AlertThresholds{
+		BounceRate: 0.02, ComplaintRate: 0.001, AlertWebhookURL: srv.URL,
+	}, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	guard, err := netguard.New("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), guard, "")
+
+	now := time.Now().UTC().Truncate(time.Hour).Add(30 * time.Minute)
+	at := now.Add(-time.Hour)
+	for i := range 10 {
+		subject := fmt.Sprintf("seed_%d", i)
+		if _, err := pool.Exec(ctx, `INSERT INTO events (id, project_id, type, subject_type, subject_id, created_at) VALUES ($1,$2,'email.sent','email',$3,$4)`, id.New("ev"), p.ID, subject, at); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if _, err := pool.Exec(ctx, `INSERT INTO events (id, project_id, type, subject_type, subject_id, created_at) VALUES ($1,$2,'email.bounced','email',$3,$4)`, id.New("ev"), p.ID, subject, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := e.EvaluateOnce(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if capture.count() != 1 {
+		t.Fatalf("webhook posts after breach: %d, want 1 (the firing)", capture.count())
+	}
+
+	// Eight passes race the clear at a time when the seeded events have
+	// left the 24h window.
+	later := now.Add(25 * time.Hour)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = e.EvaluateOnce(ctx, later)
+		}()
+	}
+	wg.Wait()
+
+	resolved := 0
+	for i := 0; i < capture.count(); i++ {
+		if txt, _ := capture.payload(t, i)["text"].(string); strings.HasPrefix(txt, "[RESOLVED]") {
+			resolved++
+		}
+	}
+	if resolved != 1 {
+		t.Fatalf("[RESOLVED] notices = %d, want exactly 1 (webhook posts=%d)", resolved, capture.count())
+	}
+	state, err := st.GetAlertState(ctx, p.ID, KindBounceRate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.ClearedAt == nil {
+		t.Fatalf("state after concurrent clears: %+v, want cleared", state)
+	}
+}
+
 func TestNoTargetsNoEvaluation(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
@@ -568,6 +650,80 @@ func TestEvaluateOnceConcurrentProjects(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed >= 550*time.Millisecond {
 		t.Fatalf("EvaluateOnce elapsed = %v, want <550ms (sequential would be >=600ms)", elapsed)
+	}
+}
+
+// A failed webhook POST surfaces a *url.Error embedding the full
+// target URL — Slack/Discord token paths and Telegram bot tokens must
+// never reach a returned error or a log line.
+func TestDeliverWebhookErrorRedactsURLSecrets(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	secretURL := srv.URL + "/services/TSECRETTEAM/BSECRETCHAN/supersecrettoken"
+	srv.Close() // connection refused from here on; the path still rides the url.Error
+
+	guard, err := netguard.New("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logBuf bytes.Buffer
+	e := New(nil, slog.New(slog.NewTextHandler(&logBuf, nil)), guard, "")
+	f := firing{
+		target: store.AlertTarget{
+			ProjectID: "pr_1",
+			Thresholds: store.AlertThresholds{
+				BounceRate: 0.02, ComplaintRate: 0.001, AlertWebhookURL: secretURL,
+			},
+		},
+		kind: KindBounceRate, rate: 0.1, threshold: 0.02, firedAt: time.Now(),
+	}
+	err = e.deliverWebhook(ctx, f)
+	if err == nil {
+		t.Fatal("deliverWebhook to a closed server: err=nil, want a failure")
+	}
+	for _, secret := range []string{"supersecrettoken", "TSECRETTEAM", "BSECRETCHAN", "/services/"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("deliverWebhook error leaked %q: %v", secret, err)
+		}
+	}
+	// The delivery log line carries the sanitized error too.
+	e.deliver(ctx, f)
+	logged := logBuf.String()
+	if !strings.Contains(logged, "alert webhook delivery") {
+		t.Fatalf("expected a webhook delivery log line, got:\n%s", logged)
+	}
+	for _, secret := range []string{"supersecrettoken", "TSECRETTEAM", "BSECRETCHAN", "/services/"} {
+		if strings.Contains(logged, secret) {
+			t.Fatalf("webhook delivery log leaked %q:\n%s", secret, logged)
+		}
+	}
+}
+
+func TestSanitizeWebhookErrorStripsURL(t *testing.T) {
+	for _, raw := range []string{
+		"https://api.telegram.org/bot123456:SECRET-BOT-TOKEN/sendMessage?chat_id=42",
+		"https://discord.com/api/webhooks/123456/SECRET-DISCORD-TOKEN",
+		"https://hooks.slack.com/services/T1/B1/SECRET-SLACK-TOKEN",
+	} {
+		ue := &url.Error{Op: "Post", URL: raw, Err: errors.New("dial tcp: connection refused")}
+		got := sanitizeWebhookError(ue)
+		if got == nil || strings.Contains(got.Error(), "SECRET") || strings.Contains(got.Error(), "bot123456") || strings.Contains(got.Error(), raw) {
+			t.Fatalf("sanitize(%q) = %v, want the bare inner error", raw, got)
+		}
+		if !strings.Contains(got.Error(), "connection refused") {
+			t.Fatalf("sanitize(%q) = %v, want the inner diagnosis kept", raw, got)
+		}
+		// Wrapped the same way a caller might wrap it.
+		if wrapped := sanitizeWebhookError(fmt.Errorf("post alert: %w", ue)); strings.Contains(wrapped.Error(), "SECRET") {
+			t.Fatalf("sanitize(wrapped %q) leaked the URL: %v", raw, wrapped)
+		}
+	}
+	if err := sanitizeWebhookError(nil); err != nil {
+		t.Fatalf("sanitize(nil) = %v, want nil", err)
+	}
+	plain := errors.New("plain failure")
+	if got := sanitizeWebhookError(plain); !errors.Is(got, plain) {
+		t.Fatalf("sanitize(plain) = %v, want passthrough", got)
 	}
 }
 
