@@ -1195,7 +1195,10 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
     const mapperValid = (c: InboundSourceCreds | undefined) => {
       if (!c?.mapper_json) return false;
       try {
-        const m = JSON.parse(c.mapper_json) as Record<string, unknown>;
+        const parsed: unknown = JSON.parse(c.mapper_json);
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return false;
+        // SAFETY: parsed is a non-array object checked above; only raw/from/to are read, defensively.
+        const m = parsed as { raw?: unknown; from?: unknown; to?: unknown };
         return typeof m === "object" && m !== null && !Array.isArray(m) && (typeof m.raw === "string" ? m.raw !== "" : typeof m.from === "string" && typeof m.to === "string");
       } catch {
         return false;
