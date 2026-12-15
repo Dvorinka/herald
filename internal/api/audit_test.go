@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/testdb"
 )
 
@@ -468,5 +469,92 @@ func TestAuditLogSessionMutationsScopeFiltersAndIsolation(t *testing.T) {
 	rec = jsonRequest(t, r, "GET", "/v1/audit-log?cursor="+page1[0].ID, globexPlain, nil, nil)
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("foreign cursor: %d, want 400", rec.Code)
+	}
+}
+
+func TestAuditLogExportJSONLCSVAndIsolation(t *testing.T) {
+	ctx := context.Background()
+	d := deps(testdb.New(t))
+	proj, _, key, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, otherKey, err := d.Store.CreateProject(ctx, "globex", "Globex", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+	for i := 0; i < 3; i++ {
+		if _, err := d.Store.AppendAuditRecord(ctx, store.AuditRecordInput{
+			ProjectID: &proj.ID, ActorType: "user", ActorID: "usr_1", ActorName: "=CMD()",
+			Action: "thing.done", ResourceType: "thing", ResourceID: fmt.Sprint(i),
+			Details: json.RawMessage(`{"i":1}`),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := d.Store.AppendAuditRecord(ctx, store.AuditRecordInput{ProjectID: &other.ID, Action: "other.project"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// JSONL page 1 + cursor.
+	rec := jsonRequest(t, r, "GET", "/v1/audit-log/export?limit=2", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("export jsonl: %d %s", rec.Code, rec.Body)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/x-ndjson" {
+		t.Fatalf("jsonl content type %q", ct)
+	}
+	lines := strings.Split(strings.TrimSpace(rec.Body.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("jsonl page1 lines=%d body=%q", len(lines), rec.Body.String())
+	}
+	var first map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &first); err != nil {
+		t.Fatal(err)
+	}
+	if first["prev_hash"] == "" || first["record_hash"] == "" || first["action"] != "thing.done" {
+		t.Fatalf("jsonl row: %v", first)
+	}
+	cursor := rec.Header().Get("X-Next-Cursor")
+	if cursor == "" {
+		t.Fatal("missing X-Next-Cursor")
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/audit-log/export?limit=2&cursor="+cursor, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("export page2: %d %s", rec.Code, rec.Body)
+	}
+	lines = strings.Split(strings.TrimSpace(rec.Body.String()), "\n")
+	if len(lines) != 1 || rec.Header().Get("X-Next-Cursor") != "" {
+		t.Fatalf("jsonl page2: lines=%d cursor=%q body=%q", len(lines), rec.Header().Get("X-Next-Cursor"), rec.Body.String())
+	}
+
+	// CSV with formula neutralization.
+	rec = jsonRequest(t, r, "GET", "/v1/audit-log/export?format=csv", key, nil, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), "text/csv") {
+		t.Fatalf("export csv: %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(rec.Body.String(), "'=CMD()") {
+		t.Fatalf("csv formula not neutralized: %q", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "\n=CMD()") || strings.Contains(rec.Body.String(), ",=CMD()") {
+		t.Fatalf("csv contains raw formula cell: %q", rec.Body.String())
+	}
+
+	// Cross-project isolation + action filter.
+	rec = jsonRequest(t, r, "GET", "/v1/audit-log/export?action=other.project", key, nil, nil)
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "" {
+		t.Fatalf("other project leaked into acme export: %d %q", rec.Code, rec.Body.String())
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/audit-log/export?action=other.project", otherKey, nil, nil)
+	if !strings.Contains(rec.Body.String(), "other.project") {
+		t.Fatalf("globex export missing its record: %q", rec.Body.String())
+	}
+	// Bad cursor / format / limit.
+	for _, q := range []string{"/v1/audit-log/export?format=xml", "/v1/audit-log/export?limit=0", "/v1/audit-log/export?limit=1001", "/v1/audit-log/export?cursor=bogus"} {
+		rec = jsonRequest(t, r, "GET", q, key, nil, nil)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: %d want 400", q, rec.Code)
+		}
 	}
 }

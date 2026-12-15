@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,6 +41,20 @@ func scanContact(row pgx.Row) (Contact, error) {
 
 func contactEventData(c Contact) map[string]any {
 	return map[string]any{"email_address": c.EmailAddress}
+}
+
+// emailSHA256 is the non-reversible stand-in for a deleted/erased
+// contact's address in events that must outlive the contact row.
+func emailSHA256(email string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email))))
+	return hex.EncodeToString(sum[:])
+}
+
+// contactDeletedEventData is the payload of contact.deleted /
+// contact.erased: the contact id and a hash of the address — never the
+// plaintext address, which would outlive the deletion it announces.
+func contactDeletedEventData(c Contact) map[string]any {
+	return map[string]any{"contact_id": c.ID, "email_sha256": emailSHA256(c.EmailAddress)}
 }
 
 // CreateContact inserts one contact and its contact.created event in one
@@ -229,7 +245,7 @@ func (s *Store) DeleteContact(ctx context.Context, projectID, contactID string, 
 	if _, err := tx.Exec(ctx, `DELETE FROM contacts WHERE project_id = $1 AND id = $2`, projectID, contactID); err != nil {
 		return fmt.Errorf("delete contact: %w", err)
 	}
-	if _, err := insertEventActorTx(ctx, tx, projectID, "contact.deleted", "contact", c.ID, contactEventData(c), actor); err != nil {
+	if _, err := insertEventActorTx(ctx, tx, projectID, "contact.deleted", "contact", c.ID, contactDeletedEventData(c), actor); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -276,4 +292,286 @@ func (s *Store) ImportContacts(ctx context.Context, projectID string, entries []
 		return 0, 0, fmt.Errorf("commit contact import: %w", err)
 	}
 	return created, existing, nil
+}
+
+// ContactExport is the GDPR data export for one contact: the record and
+// its properties, topic subscriptions, contact-scoped events, and recent
+// sent-email metadata addressed to the contact. Herald has no separate
+// list-membership table (topics/subscriptions are the consent model), so
+// ListMemberships is always the empty list, kept for shape stability.
+type ContactExport struct {
+	Contact         Contact
+	Subscriptions   []ContactSubscriptionExport
+	ListMemberships []string
+	Events          []ContactEventExport
+	Emails          []ContactEmailExport
+}
+
+type ContactSubscriptionExport struct {
+	TopicID   string
+	TopicName string
+	Status    string
+	UpdatedAt time.Time
+}
+
+type ContactEventExport struct {
+	ID        string
+	Type      string
+	Data      map[string]any
+	CreatedAt time.Time
+}
+
+type ContactEmailExport struct {
+	EmailID   string
+	Subject   string
+	Status    string
+	CreatedAt time.Time
+	SentAt    *time.Time
+	Recipient string
+	Kind      string
+}
+
+// ExportContactData assembles the export strictly within one project;
+// a contact from another project is ErrNotFound.
+func (s *Store) ExportContactData(ctx context.Context, projectID, contactID string) (ContactExport, error) {
+	ct, err := s.GetContact(ctx, projectID, contactID)
+	if err != nil {
+		return ContactExport{}, err
+	}
+	out := ContactExport{Contact: ct, Subscriptions: []ContactSubscriptionExport{}, ListMemberships: []string{}, Events: []ContactEventExport{}, Emails: []ContactEmailExport{}}
+
+	rows, err := s.db.Query(ctx, `
+		SELECT s.topic_id, t.name, s.status, s.updated_at
+		FROM subscriptions s JOIN topics t ON t.id = s.topic_id
+		WHERE s.contact_id = $1 AND t.project_id = $2 ORDER BY t.name`, contactID, projectID)
+	if err != nil {
+		return ContactExport{}, fmt.Errorf("export contact subscriptions: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sub ContactSubscriptionExport
+		if err := rows.Scan(&sub.TopicID, &sub.TopicName, &sub.Status, &sub.UpdatedAt); err != nil {
+			return ContactExport{}, fmt.Errorf("scan subscription export: %w", err)
+		}
+		out.Subscriptions = append(out.Subscriptions, sub)
+	}
+	if err := rows.Err(); err != nil {
+		return ContactExport{}, err
+	}
+	rows.Close()
+
+	rows, err = s.db.Query(ctx, `
+		SELECT id, type, data, created_at FROM events
+		WHERE project_id = $1 AND subject_type = 'contact' AND subject_id = $2
+		ORDER BY created_at ASC, id ASC`, projectID, contactID)
+	if err != nil {
+		return ContactExport{}, fmt.Errorf("export contact events: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ev ContactEventExport
+		if err := rows.Scan(&ev.ID, &ev.Type, &ev.Data, &ev.CreatedAt); err != nil {
+			return ContactExport{}, fmt.Errorf("scan contact event export: %w", err)
+		}
+		out.Events = append(out.Events, ev)
+	}
+	if err := rows.Err(); err != nil {
+		return ContactExport{}, err
+	}
+	rows.Close()
+
+	rows, err = s.db.Query(ctx, `
+		SELECT e.id, e.subject, e.status, e.created_at, e.sent_at, r.kind
+		FROM emails e JOIN email_recipients r ON r.email_id = e.id
+		WHERE e.project_id = $1 AND lower(r.address) = lower($2)
+		ORDER BY e.created_at DESC, e.id DESC LIMIT 100`, projectID, ct.EmailAddress)
+	if err != nil {
+		return ContactExport{}, fmt.Errorf("export contact emails: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var em ContactEmailExport
+		em.Recipient = ct.EmailAddress
+		if err := rows.Scan(&em.EmailID, &em.Subject, &em.Status, &em.CreatedAt, &em.SentAt, &em.Kind); err != nil {
+			return ContactExport{}, fmt.Errorf("scan contact email export: %w", err)
+		}
+		out.Emails = append(out.Emails, em)
+	}
+	if err := rows.Err(); err != nil {
+		return ContactExport{}, err
+	}
+	return out, nil
+}
+
+// EraseResult summarizes one EraseContact call.
+type EraseResult struct {
+	Erased               bool   `json:"erased"`
+	ContactID            string `json:"contact_id"`
+	SuppressionPreserved bool   `json:"suppression_preserved"`
+	EventsRedacted       int    `json:"events_redacted"`
+}
+
+// EraseContact is the GDPR erasure path: transactional and idempotent.
+// It deletes the contact (subscriptions and memberships cascade),
+// redacts the address out of contact-scoped events (replaced by its
+// SHA-256), records contact.erased with the hash only, and — when
+// preserveSuppression is set and the contact had previously
+// unsubscribed, bounced or complained — leaves an exact-address
+// suppression behind so the opt-out keeps being honored. A repeat call
+// (or a contact id unknown to this project) returns Erased=false.
+func (s *Store) EraseContact(ctx context.Context, projectID, contactID string, preserveSuppression bool, actors ...EventActor) (EraseResult, error) {
+	actor := firstActor(actors)
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return EraseResult{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	c, err := scanContact(tx.QueryRow(ctx, `SELECT `+contactColumns+` FROM contacts WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, contactID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return EraseResult{Erased: false, ContactID: contactID}, nil
+	}
+	if err != nil {
+		return EraseResult{}, fmt.Errorf("read contact for erasure: %w", err)
+	}
+	sum := emailSHA256(c.EmailAddress)
+
+	// Did this address opt out? Unsubscribed topic, existing suppression,
+	// or a sent email that bounced/complained.
+	var optedOut bool
+	var supType string
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM subscriptions WHERE contact_id = $1 AND status = 'unsubscribed')`, contactID).Scan(&optedOut); err != nil {
+		return EraseResult{}, fmt.Errorf("read contact consent: %w", err)
+	}
+	var supExists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM suppressions WHERE project_id = $1 AND lower(address) = lower($2))`, projectID, c.EmailAddress).Scan(&supExists); err != nil {
+		return EraseResult{}, fmt.Errorf("read contact suppression: %w", err)
+	}
+	if supExists {
+		optedOut = true
+	}
+	var bounced, complained bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM emails e JOIN email_recipients r ON r.email_id = e.id
+			WHERE e.project_id = $1 AND lower(r.address) = lower($2) AND e.status = 'bounced'),
+		       EXISTS (SELECT 1 FROM emails e JOIN email_recipients r ON r.email_id = e.id
+			WHERE e.project_id = $1 AND lower(r.address) = lower($2) AND e.status = 'complained')`,
+		projectID, c.EmailAddress).Scan(&bounced, &complained); err != nil {
+		return EraseResult{}, fmt.Errorf("read contact email outcomes: %w", err)
+	}
+	optedOut = optedOut || bounced || complained
+	switch {
+	case complained:
+		supType = "complaint"
+	case bounced:
+		supType = "bounce"
+	default:
+		supType = "manual"
+	}
+
+	preserved := false
+	if preserveSuppression && optedOut {
+		if !supExists {
+			reason := "gdpr-erasure-preserved-opt-out"
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO suppressions (id, project_id, type, address, reason)
+				VALUES ($1, $2, $3, $4, $5)`, id.New("sup"), projectID, supType, c.EmailAddress, reason); err != nil {
+				return EraseResult{}, fmt.Errorf("preserve suppression on erasure: %w", err)
+			}
+		}
+		preserved = true
+	}
+
+	// Redact the address out of every contact-scoped event.
+	rows, err := tx.Query(ctx, `
+		SELECT id, data FROM events
+		WHERE project_id = $1 AND subject_type = 'contact' AND subject_id = $2`, projectID, contactID)
+	if err != nil {
+		return EraseResult{}, fmt.Errorf("read contact events for redaction: %w", err)
+	}
+	type evRow struct {
+		id   string
+		data map[string]any
+	}
+	var evs []evRow
+	for rows.Next() {
+		var r evRow
+		if err := rows.Scan(&r.id, &r.data); err != nil {
+			rows.Close()
+			return EraseResult{}, fmt.Errorf("scan contact event: %w", err)
+		}
+		evs = append(evs, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return EraseResult{}, err
+	}
+	rows.Close()
+	redacted := 0
+	for _, r := range evs {
+		data := r.data
+		if data == nil {
+			data = map[string]any{}
+		}
+		changed := false
+		if _, ok := data["email_address"]; ok {
+			delete(data, "email_address")
+			changed = true
+		}
+		if _, ok := data["email_sha256"]; !ok {
+			data["email_sha256"] = sum
+			changed = true
+		}
+		raw, err := json.Marshal(data)
+		if err != nil {
+			return EraseResult{}, fmt.Errorf("redact contact event: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE events SET data = $2 WHERE id = $1 AND project_id = $3`, r.id, raw, projectID); err != nil {
+			return EraseResult{}, fmt.Errorf("redact contact event: %w", err)
+		}
+		if changed {
+			redacted++
+		}
+	}
+
+	if _, err := tx.Exec(ctx, `DELETE FROM contacts WHERE project_id = $1 AND id = $2`, projectID, contactID); err != nil {
+		return EraseResult{}, fmt.Errorf("erase contact: %w", err)
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "contact.erased", "contact", c.ID, contactDeletedEventData(c), actor); err != nil {
+		return EraseResult{}, err
+	}
+	if _, err := AppendAuditRecordTx(ctx, tx, AuditRecordInput{
+		ProjectID:    &projectID,
+		ActorType:    actorTypeOf(actor),
+		ActorID:      actorIDOf(actor),
+		ActorIP:      actor.IP,
+		Action:       "contact.erased",
+		ResourceType: "contact",
+		ResourceID:   contactID,
+		Details:      json.RawMessage(`{"contact_id":"` + contactID + `","email_sha256":"` + sum + `"}`),
+	}); err != nil {
+		return EraseResult{}, fmt.Errorf("audit contact erasure: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return EraseResult{}, fmt.Errorf("commit contact erasure: %w", err)
+	}
+	return EraseResult{Erased: true, ContactID: contactID, SuppressionPreserved: preserved, EventsRedacted: redacted}, nil
+}
+
+func actorTypeOf(a EventActor) string {
+	if a.UserID != "" {
+		return "user"
+	}
+	if a.APIKeyID != "" {
+		return "api_key"
+	}
+	return ""
+}
+
+func actorIDOf(a EventActor) string {
+	if a.UserID != "" {
+		return a.UserID
+	}
+	return a.APIKeyID
 }

@@ -870,6 +870,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/audit-log/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export the durable hash-chained audit trail, oldest first
+         * @description Streams this project's durable `audit_records` chain (the tamper-evident trail that survives project deletion) oldest first. `format=jsonl` (default, `application/x-ndjson`) writes one JSON object per line; `format=csv` writes `text/csv` with a header row, neutralizing spreadsheet formula injection (leading `=`, `+`, `-`, `@`, tab or CR characters are apostrophe-prefixed). Same `admin` scope as `GET /v1/audit-log`. Optional `action`, `from`, `to` filters and `cursor`/`limit` paging (1–1000, default 200); `X-Next-Cursor` is set when more rows exist. Each row carries `prev_hash` and `record_hash` (hex SHA-256) linking it to its predecessor.
+         */
+        get: operations["exportAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/events/stream": {
         parameters: {
             query?: never;
@@ -1431,6 +1451,46 @@ export interface paths {
          * @description Merges `properties` shallowly: supplied keys overwrite, and a key whose value is `null` is removed. `email_address` may be changed to an address the project does not already have (`409 contact_exists` otherwise).
          */
         patch: operations["updateContact"];
+        trace?: never;
+    };
+    "/v1/contacts/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GDPR data export for one contact
+         * @description Everything herald holds about this contact, strictly within the caller's project: the contact record and properties, topic subscriptions, contact-scoped events, and recent sent-email metadata addressed to the contact (subject, status, timestamps, recipient kind — never bodies). A contact id from another project answers `404 not_found`, like every other contact read.
+         */
+        get: operations["exportContact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/{id}/erase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * GDPR erasure of one contact (idempotent)
+         * @description Transactionally erases the contact: the row, its subscriptions and list memberships go, the address is redacted out of contact-scoped events (replaced by a non-reversible SHA-256 `email_sha256`), and a `contact.erased` event plus a durable audit record are written with the hash only — never the plaintext address. With `preserve_suppression` (default true), a contact that had previously unsubscribed, bounced or complained leaves an exact-address suppression behind so the opt-out keeps being honored. Repeating the call (or naming an unknown id) answers `200` with `erased: false`.
+         */
+        post: operations["eraseContact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/topics": {
@@ -4419,6 +4479,73 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        AuditRecord: {
+            /** Format: int64 */
+            seq: number;
+            id: string;
+            organization_id?: string | null;
+            project_id?: string | null;
+            actor_type: string;
+            actor_id: string;
+            actor_name: string;
+            actor_ip: string;
+            action: string;
+            resource_type: string;
+            resource_id: string;
+            details: Record<string, never>;
+            /** @description Hex SHA-256 of the predecessor record (32 zero bytes hex-encoded for genesis). */
+            prev_hash: string;
+            /** @description Hex SHA-256 covering prev_hash and this record's fields. */
+            record_hash: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ContactExport: {
+            contact: components["schemas"]["Contact"];
+            properties: Record<string, never>;
+            subscriptions: {
+                topic_id: string;
+                topic_name: string;
+                /** @enum {string} */
+                status: "subscribed" | "unsubscribed";
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** @description Always empty: herald has no separate list-membership table (topics/subscriptions are the consent model). */
+            list_memberships: string[];
+            events: {
+                id: string;
+                type: string;
+                data: Record<string, never>;
+                /** Format: date-time */
+                created_at: string;
+            }[];
+            emails: {
+                email_id: string;
+                subject: string;
+                status: string;
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
+                sent_at?: string | null;
+                recipient: string;
+                /** @enum {string} */
+                kind: "to" | "cc" | "bcc";
+            }[];
+        };
+        EraseContactRequest: {
+            /**
+             * @description Keep honoring a prior unsubscribe/bounce/complaint via an exact-address suppression after erasure.
+             * @default true
+             */
+            preserve_suppression: boolean;
+        };
+        EraseContactResult: {
+            erased: boolean;
+            contact_id: string;
+            suppression_preserved: boolean;
+            events_redacted: number;
         };
         ContactList: {
             data: components["schemas"]["Contact"][];
@@ -8243,6 +8370,44 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    exportAuditLog: {
+        parameters: {
+            query?: {
+                format?: "jsonl" | "csv";
+                /** @description Only records with this exact action (for example `oidc.login` or `project.deleted`). */
+                action?: string;
+                /** @description Only records at or after this RFC 3339 timestamp. */
+                from?: string;
+                /** @description Only records at or before this RFC 3339 timestamp. */
+                to?: string;
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: number;
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK, oldest first, one record per line or CSV row */
+            200: {
+                headers: {
+                    /** @description Cursor for the next page, set when more rows exist. */
+                    "X-Next-Cursor"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": components["schemas"]["AuditRecord"];
+                    "text/csv": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     streamEvents: {
         parameters: {
             query?: {
@@ -9457,6 +9622,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Contact"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    exportContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactExport"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    eraseContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["EraseContactRequest"];
+            };
+        };
+        responses: {
+            /** @description Erased, or already gone */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EraseContactResult"];
                 };
             };
             default: components["responses"]["Error"];

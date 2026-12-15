@@ -146,6 +146,98 @@ func (s *Store) CreateOIDCUser(ctx context.Context, name, email, passwordHash st
 	return u, nil
 }
 
+// OIDCIdentity is one bound (issuer, subject) pair for a user. The pair —
+// never the email — is the durable sign-in identity: an IdP may reassign
+// an email address to a different person, but a subject stays with the
+// account it was first bound to.
+type OIDCIdentity struct {
+	ID          string
+	UserID      string
+	Issuer      string
+	Subject     string
+	Email       *string
+	CreatedAt   time.Time
+	LastLoginAt time.Time
+}
+
+const oidcIdentityColumns = `id, user_id, issuer, subject, email, created_at, last_login_at`
+
+func scanOIDCIdentity(row pgx.Row) (OIDCIdentity, error) {
+	var o OIDCIdentity
+	err := row.Scan(&o.ID, &o.UserID, &o.Issuer, &o.Subject, &o.Email, &o.CreatedAt, &o.LastLoginAt)
+	return o, err
+}
+
+// UserByOIDCIdentity resolves a bound (issuer, subject) pair to its user.
+// ErrNotFound means the pair was never bound; the caller may then fall
+// back to verified-email linking (which binds the pair on that login).
+func (s *Store) UserByOIDCIdentity(ctx context.Context, issuer, subject string) (User, error) {
+	u, err := scanUser(s.db.QueryRow(ctx, `
+		SELECT u.id, u.name, u.email, u.password_hash, u.created_at FROM users u
+		JOIN user_oidc_identities oi ON oi.user_id = u.id
+		WHERE oi.issuer = $1 AND oi.subject = $2`, strings.TrimRight(strings.TrimSpace(issuer), "/"), subject))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("user by oidc identity: %w", err)
+	}
+	return u, nil
+}
+
+// OIDCIdentityFor returns the binding row for a pair, if any.
+func (s *Store) OIDCIdentityFor(ctx context.Context, issuer, subject string) (OIDCIdentity, error) {
+	o, err := scanOIDCIdentity(s.db.QueryRow(ctx, `SELECT `+oidcIdentityColumns+` FROM user_oidc_identities WHERE issuer = $1 AND subject = $2`, strings.TrimRight(strings.TrimSpace(issuer), "/"), subject))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return OIDCIdentity{}, ErrNotFound
+	}
+	if err != nil {
+		return OIDCIdentity{}, fmt.Errorf("oidc identity: %w", err)
+	}
+	return o, err
+}
+
+// BindOIDCIdentity upserts the (issuer, subject) binding for a user,
+// refreshing last_login_at (and the last-seen email) on repeat sign-ins.
+// A pair already bound to a DIFFERENT user is ErrExists: rebinding never
+// silently re-routes a subject to another account.
+func (s *Store) BindOIDCIdentity(ctx context.Context, userID, issuer, subject, email string) (OIDCIdentity, error) {
+	issuer = strings.TrimRight(strings.TrimSpace(issuer), "/")
+	var emailArg any
+	if e := strings.ToLower(strings.TrimSpace(email)); e != "" {
+		emailArg = e
+	}
+	o, err := scanOIDCIdentity(s.db.QueryRow(ctx, `
+		INSERT INTO user_oidc_identities (id, user_id, issuer, subject, email)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (issuer, subject) DO UPDATE
+			SET last_login_at = now(),
+			    email = COALESCE(EXCLUDED.email, user_oidc_identities.email)
+			WHERE user_oidc_identities.user_id = EXCLUDED.user_id
+		RETURNING `+oidcIdentityColumns, id.New("oid"), userID, issuer, subject, emailArg))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return OIDCIdentity{}, ErrExists
+	}
+	if err != nil {
+		return OIDCIdentity{}, fmt.Errorf("bind oidc identity: %w", err)
+	}
+	return o, nil
+}
+
+// SyncMembershipRole upserts a user's role in one project (the opt-in
+// OIDC group-to-role sync writes through here for projects the user
+// already belongs to).
+func (s *Store) SyncMembershipRole(ctx context.Context, projectID, userID, role string) error {
+	_, err := s.db.Exec(ctx, `
+		INSERT INTO project_memberships (project_id, user_id, role)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role`, projectID, userID, role)
+	if err != nil {
+		return fmt.Errorf("sync membership role: %w", err)
+	}
+	return nil
+}
+
 // UserByEmail finds the account for login. Unknown emails are ErrNotFound;
 // callers answer the same as a wrong password so the endpoint does not
 // enumerate accounts.

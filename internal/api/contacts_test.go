@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/testdb"
 )
 
@@ -257,5 +258,158 @@ func TestContactCSVImportAndScopes(t *testing.T) {
 	rec = jsonRequest(t, r, "POST", "/v1/contacts", readerToken, map[string]any{"email_address": "dee@example.com"}, nil)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("reader create: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestContactExportAndErasure(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	d := deps(pool)
+	proj, _, key, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, otherKey, err := d.Store.CreateProject(ctx, "globex", "Globex", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = other
+	r := New(d)
+
+	rec := jsonRequest(t, r, "POST", "/v1/contacts", key, map[string]any{
+		"email_address": "ada@example.com", "properties": map[string]any{"plan": "pro"},
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	var ada contactBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &ada); err != nil {
+		t.Fatal(err)
+	}
+	topic, err := d.Store.CreateTopic(ctx, proj.ID, "Newsletter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Store.SetSubscription(ctx, proj.ID, ada.ID, topic.ID, "unsubscribed", store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	// A sent email to the contact (metadata only in the export).
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO emails (id, project_id, status, sender, subject, sent_at)
+		VALUES ('em_testexport1', $1, 'delivered', 'noreply@acme.test', 'Hello Ada', now())`, proj.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO email_recipients (email_id, kind, address, status)
+		VALUES ('em_testexport1', 'to', 'ada@example.com', 'delivered')`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Export completeness.
+	rec = jsonRequest(t, r, "GET", "/v1/contacts/"+ada.ID+"/export", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("export: %d %s", rec.Code, rec.Body)
+	}
+	var exp struct {
+		Contact struct {
+			EmailAddress string `json:"email_address"`
+		} `json:"contact"`
+		Properties    map[string]any `json:"properties"`
+		Subscriptions []struct {
+			TopicName string `json:"topic_name"`
+			Status    string `json:"status"`
+		} `json:"subscriptions"`
+		ListMemberships []string `json:"list_memberships"`
+		Events          []struct {
+			Type string `json:"type"`
+		} `json:"events"`
+		Emails []struct {
+			Subject string `json:"subject"`
+			Status  string `json:"status"`
+		} `json:"emails"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &exp); err != nil {
+		t.Fatal(err)
+	}
+	if exp.Contact.EmailAddress != "ada@example.com" || exp.Properties["plan"] != "pro" {
+		t.Fatalf("export contact: %+v", exp)
+	}
+	if len(exp.Subscriptions) != 1 || exp.Subscriptions[0].TopicName != "Newsletter" || exp.Subscriptions[0].Status != "unsubscribed" {
+		t.Fatalf("export subscriptions: %+v", exp.Subscriptions)
+	}
+	if len(exp.Emails) != 1 || exp.Emails[0].Subject != "Hello Ada" {
+		t.Fatalf("export emails: %+v", exp.Emails)
+	}
+	if len(exp.Events) == 0 {
+		t.Fatal("export events empty")
+	}
+
+	// Cross-tenant isolation: 404 for the other project's key, and
+	// erasure from the other project erases nothing.
+	rec = jsonRequest(t, r, "GET", "/v1/contacts/"+ada.ID+"/export", otherKey, nil, nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant export: %d want 404", rec.Code)
+	}
+
+	// Erase (default preserve_suppression=true): unsubscribed opt-out kept.
+	rec = jsonRequest(t, r, "POST", "/v1/contacts/"+ada.ID+"/erase", key, map[string]any{}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("erase: %d %s", rec.Code, rec.Body)
+	}
+	var erased struct {
+		Erased               bool `json:"erased"`
+		SuppressionPreserved bool `json:"suppression_preserved"`
+		EventsRedacted       int  `json:"events_redacted"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &erased); err != nil {
+		t.Fatal(err)
+	}
+	if !erased.Erased || !erased.SuppressionPreserved || erased.EventsRedacted == 0 {
+		t.Fatalf("erase result: %+v", erased)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/contacts/"+ada.ID, key, nil, nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("get erased: %d want 404", rec.Code)
+	}
+	// Opt-out still honored.
+	hits, err := d.Store.SuppressedAddresses(ctx, proj.ID, []string{"ada@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := hits["ada@example.com"]; !ok {
+		t.Fatal("preserved suppression missing after erasure")
+	}
+	// No plaintext email in deletion/erasure events; hash present.
+	events, _, err := d.Store.ListEvents(ctx, proj.ID, ada.ID, "", "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sawErased := false
+	for _, e := range events {
+		for k, v := range e.Data {
+			if s, _ := v.(string); s == "ada@example.com" {
+				t.Fatalf("plaintext email in %s event key %s", e.Type, k)
+			}
+		}
+		if e.Type == "contact.erased" {
+			sawErased = true
+			if e.Data["email_sha256"] == "" || e.Data["contact_id"] != ada.ID {
+				t.Fatalf("erased event data: %v", e.Data)
+			}
+		}
+	}
+	if !sawErased {
+		t.Fatal("contact.erased event missing")
+	}
+	// Idempotent: second erase answers erased=false, still 200.
+	rec = jsonRequest(t, r, "POST", "/v1/contacts/"+ada.ID+"/erase", key, map[string]any{}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("re-erase: %d %s", rec.Code, rec.Body)
+	}
+	var again struct {
+		Erased bool `json:"erased"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &again); err != nil || again.Erased {
+		t.Fatalf("re-erase result: %+v err=%v", again, err)
 	}
 }

@@ -1756,6 +1756,59 @@ paths:
               schema: { $ref: "#/components/schemas/AuditLogList" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/audit-log/export:
+    get:
+      tags: [events]
+      operationId: exportAuditLog
+      summary: Export the durable hash-chained audit trail, oldest first
+      description: >-
+        Streams this project's durable `audit_records` chain (the
+        tamper-evident trail that survives project deletion) oldest
+        first. `format=jsonl` (default, `application/x-ndjson`) writes one
+        JSON object per line; `format=csv` writes `text/csv` with a header
+        row, neutralizing spreadsheet formula injection (leading `=`, `+`,
+        `-`, `@`, tab or CR characters are apostrophe-prefixed). Same
+        `admin` scope as `GET /v1/audit-log`. Optional `action`, `from`,
+        `to` filters and `cursor`/`limit` paging (1–1000, default 200);
+        `X-Next-Cursor` is set when more rows exist. Each row carries
+        `prev_hash` and `record_hash` (hex SHA-256) linking it to its
+        predecessor.
+      x-herald-since: v1.1
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: format
+          in: query
+          schema: { type: string, enum: [jsonl, csv], default: jsonl }
+        - name: action
+          in: query
+          description: Only records with this exact action (for example `oidc.login` or `project.deleted`).
+          schema: { type: string }
+        - name: from
+          in: query
+          description: Only records at or after this RFC 3339 timestamp.
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          description: Only records at or before this RFC 3339 timestamp.
+          schema: { type: string, format: date-time }
+        - $ref: "#/components/parameters/Cursor"
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 200 }
+      responses:
+        "200":
+          description: OK, oldest first, one record per line or CSV row
+          headers:
+            X-Next-Cursor:
+              description: Cursor for the next page, set when more rows exist.
+              schema: { type: string }
+          content:
+            application/x-ndjson:
+              schema: { $ref: "#/components/schemas/AuditRecord" }
+            text/csv:
+              schema: { type: string, format: binary }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/events/stream:
     get:
       tags: [events]
@@ -2839,6 +2892,63 @@ paths:
         - $ref: "#/components/parameters/Id"
       responses:
         "204": { description: Removed }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/contacts/{id}/export:
+    get:
+      tags: [contacts]
+      operationId: exportContact
+      summary: GDPR data export for one contact
+      description: >-
+        Everything herald holds about this contact, strictly within the
+        caller's project: the contact record and properties, topic
+        subscriptions, contact-scoped events, and recent sent-email
+        metadata addressed to the contact (subject, status, timestamps,
+        recipient kind — never bodies). A contact id from another project
+        answers `404 not_found`, like every other contact read.
+      x-herald-since: v1.1
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContactExport" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/contacts/{id}/erase:
+    post:
+      tags: [contacts]
+      operationId: eraseContact
+      summary: GDPR erasure of one contact (idempotent)
+      description: >-
+        Transactionally erases the contact: the row, its subscriptions and
+        list memberships go, the address is redacted out of contact-scoped
+        events (replaced by a non-reversible SHA-256 `email_sha256`), and
+        a `contact.erased` event plus a durable audit record are written
+        with the hash only — never the plaintext address. With
+        `preserve_suppression` (default true), a contact that had
+        previously unsubscribed, bounced or complained leaves an
+        exact-address suppression behind so the opt-out keeps being
+        honored. Repeating the call (or naming an unknown id) answers
+        `200` with `erased: false`.
+      x-herald-since: v1.1
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EraseContactRequest" }
+      responses:
+        "200":
+          description: Erased, or already gone
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EraseContactResult" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/topics:
@@ -7524,6 +7634,87 @@ components:
           type: object
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+
+    AuditRecord:
+      type: object
+      required: [seq, id, actor_type, actor_id, actor_name, actor_ip, action, resource_type, resource_id, details, prev_hash, record_hash, created_at]
+      properties:
+        seq: { type: integer, format: int64 }
+        id: { type: string }
+        organization_id: { type: [string, "null"] }
+        project_id: { type: [string, "null"] }
+        actor_type: { type: string }
+        actor_id: { type: string }
+        actor_name: { type: string }
+        actor_ip: { type: string }
+        action: { type: string }
+        resource_type: { type: string }
+        resource_id: { type: string }
+        details: { type: object }
+        prev_hash: { type: string, description: Hex SHA-256 of the predecessor record (32 zero bytes hex-encoded for genesis). }
+        record_hash: { type: string, description: Hex SHA-256 covering prev_hash and this record's fields. }
+        created_at: { type: string, format: date-time }
+
+    ContactExport:
+      type: object
+      required: [contact, properties, subscriptions, list_memberships, events, emails]
+      properties:
+        contact: { $ref: "#/components/schemas/Contact" }
+        properties: { type: object }
+        subscriptions:
+          type: array
+          items:
+            type: object
+            required: [topic_id, topic_name, status, updated_at]
+            properties:
+              topic_id: { type: string }
+              topic_name: { type: string }
+              status: { type: string, enum: [subscribed, unsubscribed] }
+              updated_at: { type: string, format: date-time }
+        list_memberships:
+          type: array
+          items: { type: string }
+          description: "Always empty: herald has no separate list-membership table (topics/subscriptions are the consent model)."
+        events:
+          type: array
+          items:
+            type: object
+            required: [id, type, data, created_at]
+            properties:
+              id: { type: string }
+              type: { type: string }
+              data: { type: object }
+              created_at: { type: string, format: date-time }
+        emails:
+          type: array
+          items:
+            type: object
+            required: [email_id, subject, status, created_at, recipient, kind]
+            properties:
+              email_id: { type: string }
+              subject: { type: string }
+              status: { type: string }
+              created_at: { type: string, format: date-time }
+              sent_at: { type: [string, "null"], format: date-time }
+              recipient: { type: string }
+              kind: { type: string, enum: [to, cc, bcc] }
+
+    EraseContactRequest:
+      type: object
+      properties:
+        preserve_suppression:
+          type: boolean
+          default: true
+          description: Keep honoring a prior unsubscribe/bounce/complaint via an exact-address suppression after erasure.
+
+    EraseContactResult:
+      type: object
+      required: [erased, contact_id, suppression_preserved, events_redacted]
+      properties:
+        erased: { type: boolean }
+        contact_id: { type: string }
+        suppression_preserved: { type: boolean }
+        events_redacted: { type: integer, minimum: 0 }
 
     ContactList:
       type: object

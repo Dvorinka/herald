@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/oidc"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/testdb"
@@ -396,5 +397,107 @@ func TestOIDCCallbackRejectsBadNext(t *testing.T) {
 	rec := doOIDCCallback(t, r, cookies, u.Query().Get("state"))
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
 		t.Fatalf("off-origin next: %d Location %q, want /", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestOIDCSubjectBindingSurvivesEmailReassignment(t *testing.T) {
+	f := newFakeIssuer(t)
+	f.overrides = map[string]any{"email": "first@example.com", "name": "First"}
+	pool := testdb.New(t)
+	d := deps(pool)
+	d.OIDC = oidc.Config{Issuer: f.srv.URL, ClientID: testOIDCClientID, ClientSecret: testOIDCSecret, RedirectURI: "http://herald.test/v1/auth/oidc/callback"}
+	r := New(d)
+
+	login := func() *httptest.ResponseRecorder {
+		u, cookies := startOIDCLogin(t, r, f, "/v1/auth/oidc/login")
+		return doOIDCCallback(t, r, cookies, u.Query().Get("state"))
+	}
+	rec := login()
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
+		t.Fatalf("first login: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	first, err := d.Store.UserByEmail(context.Background(), "first@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The IdP reassigns first@example.com to a brand-new person —
+	// represented here by an existing local account with that email
+	// changing hands is impossible, so instead: subject-1 now presents
+	// an email belonging to an existing second account. The bound
+	// subject must still land on the FIRST account.
+	second, err := d.Store.CreateOIDCUser(context.Background(), "Second", "second@example.com", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.overrides = map[string]any{"email": "second@example.com", "name": "Second"}
+	rec = login()
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
+		t.Fatalf("second login: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	sess, csrf := sessionCookie(t, rec), csrfCookie(t, rec)
+	meRec, me, _ := doSession(t, r, "GET", "/v1/me", sess, csrf, nil)
+	if meRec.Code != http.StatusOK {
+		t.Fatalf("me: %d %s", meRec.Code, meRec.Body)
+	}
+	user, _ := me["user"].(map[string]any)
+	if user["id"] != first.ID {
+		t.Fatalf("bound subject landed on %v, want first account %s (second %s)", user["id"], first.ID, second.ID)
+	}
+	// Durable audit record for the sign-ins.
+	var n int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_records WHERE action = 'oidc.login' AND actor_id = $1`, first.ID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("oidc.login audit records for first user: %d want 2", n)
+	}
+}
+
+func TestOIDCGroupRoleSyncAndAuditDetails(t *testing.T) {
+	f := newFakeIssuer(t)
+	f.overrides = map[string]any{
+		"email": "sam@example.com", "name": "Sam Ortiz",
+		"groups": []any{"eng", 42, "ops"},
+	}
+	pool := testdb.New(t)
+	d := deps(pool)
+	d.OIDC = oidc.Config{
+		Issuer: f.srv.URL, ClientID: testOIDCClientID, ClientSecret: testOIDCSecret,
+		RedirectURI:  "http://herald.test/v1/auth/oidc/callback",
+		GroupRoleMap: map[string]string{"eng": "developer", "ops": "viewer"},
+	}
+	proj, _, _, err := d.Store.CreateProject(context.Background(), "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+	pwHash, err := hashPassword("correct horse battery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bootUser, err := d.Store.BootstrapUser(context.Background(), "Sam Ortiz", "sam@example.com", pwHash, proj.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bootID := bootUser.ID
+	if role, err := d.Store.MembershipRole(context.Background(), proj.ID, bootID); err != nil || role != "owner" {
+		t.Fatalf("pre-login role: %q err=%v", role, err)
+	}
+
+	u, cookies := startOIDCLogin(t, r, f, "/v1/auth/oidc/login")
+	rec := doOIDCCallback(t, r, cookies, u.Query().Get("state"))
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
+		t.Fatalf("callback: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	// Highest matched group wins (developer > viewer).
+	if role, err := d.Store.MembershipRole(context.Background(), proj.ID, bootID); err != nil || role != "developer" {
+		t.Fatalf("synced role: %q err=%v want developer", role, err)
+	}
+	var details []byte
+	if err := pool.QueryRow(context.Background(), `SELECT details FROM audit_records WHERE action = 'oidc.login' AND actor_id = $1`, bootID).Scan(&details); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(details), `"developer"`) {
+		t.Fatalf("audit details %s want mapped role", details)
 	}
 }
