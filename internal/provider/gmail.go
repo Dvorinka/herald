@@ -67,17 +67,18 @@ type gmailSendResponse struct {
 	Message string `json:"message"`
 }
 
-// Send posts {"raw": base64url(msg.Raw)} to the users.messages.send
-// endpoint and returns the Gmail message id.
+// Send posts {"raw": base64url(envelope-rewritten MIME)} to the
+// users.messages.send endpoint and returns the Gmail message id.
 func (p *Gmail) Send(ctx context.Context, msg Message) (string, error) {
-	if len(msg.Raw) == 0 {
-		return "", Permanent(fmt.Errorf("gmail: no message body"))
+	rewritten, err := rewriteEnvelopeMIME(msg)
+	if err != nil {
+		return "", Permanent(err)
 	}
 	token, err := p.token(ctx)
 	if err != nil {
 		return "", Permanent(fmt.Errorf("gmail token: %w", err))
 	}
-	rawReq, _ := json.Marshal(gmailSendRequest{Raw: base64.RawURLEncoding.EncodeToString(msg.Raw)})
+	rawReq, _ := json.Marshal(gmailSendRequest{Raw: base64.RawURLEncoding.EncodeToString(rewritten)})
 	u := p.cfg.BaseURL + "/gmail/v1/users/" + url.PathEscape(p.cfg.User) + "/messages/send"
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(rawReq))
 	if err != nil {

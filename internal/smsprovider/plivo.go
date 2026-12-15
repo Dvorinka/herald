@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"sort"
 	"strings"
 )
 
@@ -127,16 +129,103 @@ func (p *Plivo) TestConnection(ctx context.Context) error {
 	}
 }
 
-// VerifyPlivoV3Signature verifies a Plivo v3 webhook signature:
-// base64(HMAC-SHA256(authToken, method + fullURL + nonce + body)),
-// compared in constant time.
-func VerifyPlivoV3Signature(authToken, method, fullURL, nonce string, body []byte, sigHeader string) bool {
-	if authToken == "" || sigHeader == "" {
+// VerifyPlivoV2Signature verifies a Plivo (Messaging/SMS) v2 webhook
+// signature: base64(HMAC-SHA256(authToken, baseURL+nonce)) where
+// baseURL is scheme://host/path with query and fragment stripped.
+func VerifyPlivoV2Signature(authToken, fullURL, nonce, sigHeader string) bool {
+	if authToken == "" || nonce == "" || strings.TrimSpace(sigHeader) == "" {
+		return false
+	}
+	u, err := url.Parse(fullURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return false
+	}
+	baseURL := u.Scheme + "://" + u.Host + u.Path
+	mac := hmac.New(sha256.New, []byte(authToken))
+	mac.Write([]byte(baseURL + nonce))
+	expected := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	return hmac.Equal([]byte(expected), []byte(strings.TrimSpace(sigHeader)))
+}
+
+func sortedQueryString(values url.Values) string {
+	if len(values) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var parts []string
+	for _, k := range keys {
+		vals := append([]string{}, values[k]...)
+		sort.Strings(vals)
+		for _, v := range vals {
+			parts = append(parts, k+"="+v)
+		}
+	}
+	return strings.Join(parts, "&")
+}
+
+func sortedPostString(values url.Values) string {
+	if len(values) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		vals := append([]string{}, values[k]...)
+		sort.Strings(vals)
+		for _, v := range vals {
+			b.WriteString(k + v)
+		}
+	}
+	return b.String()
+}
+
+// VerifyPlivoV3Signature verifies a Plivo (Voice) v3 webhook signature:
+// base64(HMAC-SHA256(authToken, base+"."+nonce)) where base is built
+// from the sorted query (and sorted POST params for POST), compared in
+// constant time against any comma-separated candidate.
+func VerifyPlivoV3Signature(authToken, method, fullURL, nonce string, postParams url.Values, sigHeader string) bool {
+	if authToken == "" || nonce == "" || strings.TrimSpace(sigHeader) == "" {
+		return false
+	}
+	u, err := url.Parse(fullURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return false
+	}
+	baseURL := u.Scheme + "://" + u.Host + u.Path
+	sortedQuery := sortedQueryString(u.Query())
+	var base string
+	switch strings.ToUpper(strings.TrimSpace(method)) {
+	case "GET":
+		base = baseURL
+		if sortedQuery != "" {
+			base += "?" + sortedQuery
+		}
+	case "POST":
+		base = baseURL
+		if sortedQuery != "" {
+			base += "?" + sortedQuery
+		}
+		if sortedPost := sortedPostString(postParams); sortedPost != "" {
+			base += "." + sortedPost
+		}
+	default:
 		return false
 	}
 	mac := hmac.New(sha256.New, []byte(authToken))
-	mac.Write([]byte(method + fullURL + nonce))
-	mac.Write(body)
+	mac.Write([]byte(base + "." + nonce))
 	expected := base64.StdEncoding.EncodeToString(mac.Sum(nil))
-	return hmac.Equal([]byte(expected), []byte(strings.TrimSpace(sigHeader)))
+	for _, cand := range strings.Split(sigHeader, ",") {
+		if hmac.Equal([]byte(expected), []byte(strings.TrimSpace(cand))) {
+			return true
+		}
+	}
+	return false
 }

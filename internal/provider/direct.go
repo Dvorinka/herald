@@ -809,10 +809,13 @@ func (d *Direct) fetchMTASSPolicy(ctx context.Context, domain string) *mtastsPol
 	if d.cfg.MTASTSBaseURL != "" {
 		fetchURL = strings.TrimRight(d.cfg.MTASTSBaseURL, "/") + "/.well-known/mta-sts.txt"
 	}
-	client := d.cfg.MTASTSClient
-	if client == nil {
-		client = netguard.NewDefault().HTTPClient(10 * time.Second)
+	baseClient := d.cfg.MTASTSClient
+	if baseClient == nil {
+		baseClient = netguard.NewDefault().HTTPClient(10 * time.Second)
 	}
+	cloned := *baseClient
+	cloned.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	client := &cloned
 	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, fetchURL, nil)
@@ -848,7 +851,7 @@ func parseSemicolonKV(s string) map[string]string {
 
 func parseMTASSPolicy(body string) *mtastsPolicy {
 	p := &mtastsPolicy{}
-	seenV := false
+	seenVersion := false
 	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -860,11 +863,11 @@ func parseMTASSPolicy(body string) *mtastsPolicy {
 		}
 		k, v = strings.ToLower(strings.TrimSpace(k)), strings.TrimSpace(v)
 		switch k {
-		case "v":
+		case "version":
 			if v != "STSv1" {
 				return nil
 			}
-			seenV = true
+			seenVersion = true
 		case "mode":
 			p.mode = strings.ToLower(v)
 		case "mx":
@@ -879,22 +882,25 @@ func parseMTASSPolicy(body string) *mtastsPolicy {
 			p.maxAge = time.Duration(n) * time.Second
 		}
 	}
-	if !seenV || (p.mode != "enforce" && p.mode != "testing") || len(p.mx) == 0 || p.maxAge <= 0 {
+	if !seenVersion || (p.mode != "enforce" && p.mode != "testing") || len(p.mx) == 0 || p.maxAge <= 0 {
 		return nil
 	}
 	return p
 }
 
 // mxMatchesPolicy reports whether host matches any policy mx pattern.
-// A "*.example.com" pattern matches any host with at least one label
+// A "*.example.com" pattern matches a host with exactly one label
 // left of example.com (RFC 8461 §3.3); a bare pattern must match exactly.
 func mxMatchesPolicy(host string, p *mtastsPolicy) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	for _, pat := range p.mx {
 		if strings.HasPrefix(pat, "*.") {
 			suffix := pat[1:] // ".example.com"
-			if strings.HasSuffix(host, suffix) && len(host) > len(suffix) {
-				return true
+			if strings.HasSuffix(host, suffix) {
+				prefix := strings.TrimSuffix(host, suffix)
+				if len(prefix) > 0 && !strings.Contains(prefix, ".") {
+					return true
+				}
 			}
 			continue
 		}

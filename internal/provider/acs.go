@@ -6,7 +6,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -76,7 +75,9 @@ type acsContact struct {
 type acsSendRequest struct {
 	SenderAddress string `json:"senderAddress"`
 	Recipients    struct {
-		To []acsContact `json:"to"`
+		To  []acsContact `json:"to"`
+		Cc  []acsContact `json:"cc,omitempty"`
+		Bcc []acsContact `json:"bcc,omitempty"`
 	} `json:"recipients"`
 	Content struct {
 		Subject   string `json:"subject"`
@@ -120,16 +121,40 @@ func acsRequest(msg Message, senderOverride string) (acsSendRequest, error) {
 		}
 		return out, nil
 	}
-	to, err := collect(pm.To)
+	// Recipients come strictly from the envelope; never fall back to
+	// raw MIME To/Cc headers (postmarkRequest's pm.To/pm.Cc do fall
+	// back, so they must not be used here).
+	collectEnvelope := func(addrsList []string) ([]acsContact, error) {
+		var out []acsContact
+		for _, v := range addrsList {
+			got, err := collect(v)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, got...)
+		}
+		return out, nil
+	}
+	to, err := collectEnvelope(msg.To)
 	if err != nil {
 		return acsSendRequest{}, err
 	}
-	if len(to) == 0 {
+	cc, err := collectEnvelope(msg.CC)
+	if err != nil {
+		return acsSendRequest{}, err
+	}
+	bcc, err := collectEnvelope(msg.BCC)
+	if err != nil {
+		return acsSendRequest{}, err
+	}
+	if len(to)+len(cc)+len(bcc) == 0 {
 		return acsSendRequest{}, fmt.Errorf("acs needs at least one recipient")
 	}
 	var req acsSendRequest
 	req.SenderAddress = sender
 	req.Recipients.To = to
+	req.Recipients.Cc = cc
+	req.Recipients.Bcc = bcc
 	req.Content.Subject = pm.Subject
 	req.Content.PlainText = pm.TextBody
 	req.Content.HTML = pm.HtmlBody
@@ -137,10 +162,10 @@ func acsRequest(msg Message, senderOverride string) (acsSendRequest, error) {
 }
 
 // signACS computes the HMAC-SHA256 Authorization value for one request.
-// stringToSign = METHOD "\n" pathAndQuery "\n" date ";" host ";" contentHashHex
+// stringToSign = METHOD "\n" pathAndQuery "\n" date ";" host ";" contentHashBase64
 func (p *ACS) signACS(method, pathAndQuery, host, date string, body []byte) string {
 	sum := sha256.Sum256(body)
-	contentHash := hex.EncodeToString(sum[:])
+	contentHash := base64.StdEncoding.EncodeToString(sum[:])
 	stringToSign := strings.Join([]string{method, pathAndQuery, date + ";" + host + ";" + contentHash}, "\n")
 	mac := hmac.New(sha256.New, p.key)
 	mac.Write([]byte(stringToSign))
@@ -168,7 +193,7 @@ func (p *ACS) Send(ctx context.Context, msg Message) (string, error) {
 	date := p.cfg.Now().UTC().Format(http.TimeFormat)
 	sum := sha256.Sum256(raw)
 	httpReq.Header.Set("x-ms-date", date)
-	httpReq.Header.Set("x-ms-content-sha256", hex.EncodeToString(sum[:]))
+	httpReq.Header.Set("x-ms-content-sha256", base64.StdEncoding.EncodeToString(sum[:]))
 	httpReq.Header.Set("Authorization", p.signACS(http.MethodPost, pathAndQuery, httpReq.URL.Host, date, raw))
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")

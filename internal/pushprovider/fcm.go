@@ -275,19 +275,23 @@ func (s *FCMSender) sendOnce(ctx context.Context, msg FCMMessage, _ bool) (strin
 		priority = "NORMAL"
 	}
 	notification := map[string]string{"title": msg.Title, "body": msg.Body}
-	if msg.Icon != "" {
-		notification["icon"] = msg.Icon
-	}
 	if b, ok := badgeInt(msg.Badge); ok && b > 0 {
 		_ = b // FCM notification has no badge field; carried in data below
 		data["badge"] = msg.Badge
 	} else if msg.Badge != "" {
 		data["badge"] = msg.Badge
 	}
+	android := map[string]any{"priority": priority, "ttl": ttl}
+	if msg.Topic != "" {
+		android["collapse_key"] = msg.Topic
+	}
+	if msg.Icon != "" {
+		android["notification"] = map[string]any{"icon": msg.Icon}
+	}
 	inner := map[string]any{
 		"token":        msg.Token,
 		"notification": notification,
-		"android":      map[string]any{"priority": priority, "ttl": ttl},
+		"android":      android,
 		"data":         data,
 	}
 	aps := map[string]any{}
@@ -297,11 +301,25 @@ func (s *FCMSender) sendOnce(ctx context.Context, msg FCMMessage, _ bool) (strin
 	if msg.Silent {
 		aps["content-available"] = 1
 	}
+	apns := map[string]any{}
 	if len(aps) > 0 {
-		inner["apns"] = map[string]any{"payload": map[string]any{"aps": aps}}
+		apns["payload"] = map[string]any{"aps": aps}
 	}
 	if msg.Topic != "" {
-		inner["topic"] = msg.Topic
+		apns["headers"] = map[string]any{"apns-collapse-id": msg.Topic}
+	}
+	if len(apns) > 0 {
+		inner["apns"] = apns
+	}
+	if msg.Topic != "" || msg.Icon != "" {
+		webpush := map[string]any{}
+		if msg.Topic != "" {
+			webpush["headers"] = map[string]any{"Topic": msg.Topic}
+		}
+		if msg.Icon != "" {
+			webpush["notification"] = map[string]any{"icon": msg.Icon}
+		}
+		inner["webpush"] = webpush
 	}
 	payload := map[string]any{"message": inner}
 	raw, _ := json.Marshal(payload)

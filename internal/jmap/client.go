@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Dvorinka/herald/internal/netguard"
 )
 
 // Config configures a Client. BaseURL is the server origin (used for
@@ -27,6 +29,10 @@ type Config struct {
 	Username    string
 	Password    string
 	HTTPClient  *http.Client
+	// AllowedOrigins lists extra origins (e.g. https://api.fastmail.com)
+	// session URLs may point at. Empty means strict same-origin with
+	// the configured SessionURL/BaseURL.
+	AllowedOrigins []string
 }
 
 // Session is the discovered JMAP session object (subset).
@@ -48,22 +54,156 @@ func (s Session) MailAccountID() string {
 	return s.PrimaryAccounts["urn:ietf:params:jmap:mail"]
 }
 
+type originKey struct {
+	scheme string
+	host   string
+	port   string
+}
+
+func effectivePort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return "443"
+	}
+	return "80"
+}
+
+func originKeyFor(u *url.URL) originKey {
+	return originKey{
+		scheme: strings.ToLower(u.Scheme),
+		host:   strings.ToLower(u.Hostname()),
+		port:   effectivePort(u),
+	}
+}
+
+func parseAllowedOrigin(raw string) (originKey, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return originKey{}, fmt.Errorf("jmap allowed origin %q must be an http(s) URL with a host", raw)
+	}
+	return originKeyFor(u), nil
+}
+
 type Client struct {
-	cfg     Config
-	client  *http.Client
-	mu      sync.Mutex
-	session *Session
+	cfg           Config
+	client        *http.Client
+	mu            sync.Mutex
+	session       *Session
+	allowed       []originKey
+	primaryScheme string
+}
+
+func (c *Client) validateURL(u *url.URL) error {
+	if u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return fmt.Errorf("jmap URL %q must be http or https with a host", uString(u))
+	}
+	if c.primaryScheme == "https" && u.Scheme == "http" {
+		return fmt.Errorf("jmap URL %s downgrades https to http", u.String())
+	}
+	if len(c.allowed) == 0 {
+		return nil
+	}
+	key := originKeyFor(u)
+	for _, a := range c.allowed {
+		if a == key {
+			return nil
+		}
+	}
+	return fmt.Errorf("jmap URL origin %s is not allowed", u.Scheme+"://"+u.Host)
+}
+
+func uString(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	return u.String()
+}
+
+func (c *Client) validateRawURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("jmap URL %q: %w", raw, err)
+	}
+	return c.validateURL(u)
+}
+
+func (c *Client) checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) > 0 && via[len(via)-1].URL != nil && via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme == "http" {
+		req.Header.Del("Authorization")
+		return fmt.Errorf("jmap redirect downgrades https to http: %s", req.URL)
+	}
+	if err := c.validateURL(req.URL); err != nil {
+		req.Header.Del("Authorization")
+		return err
+	}
+	return nil
 }
 
 func New(cfg Config) (*Client, error) {
 	if cfg.BaseURL == "" && cfg.SessionURL == "" {
 		return nil, fmt.Errorf("jmap needs a base URL or session URL")
 	}
-	client := cfg.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+	c := &Client{cfg: cfg}
+	primaryRaw := cfg.SessionURL
+	if primaryRaw == "" {
+		primaryRaw = cfg.BaseURL
 	}
-	return &Client{cfg: cfg, client: client}, nil
+	if u, err := url.Parse(primaryRaw); err == nil {
+		c.primaryScheme = strings.ToLower(u.Scheme)
+	}
+	addOrigin := func(raw string) {
+		if strings.TrimSpace(raw) == "" {
+			return
+		}
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+			return
+		}
+		key := originKeyFor(u)
+		for _, a := range c.allowed {
+			if a == key {
+				return
+			}
+		}
+		c.allowed = append(c.allowed, key)
+	}
+	addOrigin(cfg.BaseURL)
+	addOrigin(cfg.SessionURL)
+	for _, raw := range cfg.AllowedOrigins {
+		key, err := parseAllowedOrigin(raw)
+		if err != nil {
+			return nil, err
+		}
+		found := false
+		for _, a := range c.allowed {
+			if a == key {
+				found = true
+				break
+			}
+		}
+		if !found {
+			c.allowed = append(c.allowed, key)
+		}
+	}
+	baseClient := cfg.HTTPClient
+	if baseClient == nil {
+		baseClient = netguard.NewDefault().HTTPClient(30 * time.Second)
+	}
+	cloned := *baseClient
+	origRedirect := baseClient.CheckRedirect
+	cloned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if origRedirect != nil {
+			if err := origRedirect(req, via); err != nil {
+				req.Header.Del("Authorization")
+				return err
+			}
+		}
+		return c.checkRedirect(req, via)
+	}
+	c.client = &cloned
+	return c, nil
 }
 
 func (c *Client) authorize(req *http.Request) {
@@ -84,10 +224,14 @@ func (c *Client) resolve(raw string) (string, error) {
 	if u.IsAbs() {
 		return raw, nil
 	}
-	if c.cfg.BaseURL == "" {
+	baseRaw := c.cfg.BaseURL
+	if baseRaw == "" {
+		baseRaw = c.cfg.SessionURL
+	}
+	if baseRaw == "" {
 		return raw, nil
 	}
-	base, err := url.Parse(c.cfg.BaseURL)
+	base, err := url.Parse(baseRaw)
 	if err != nil {
 		return "", err
 	}
@@ -107,6 +251,9 @@ func (c *Client) DiscoverSession(ctx context.Context) (Session, error) {
 	u := c.cfg.SessionURL
 	if u == "" {
 		u = strings.TrimRight(c.cfg.BaseURL, "/") + "/.well-known/jmap"
+	}
+	if err := c.validateRawURL(u); err != nil {
+		return Session{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -135,12 +282,18 @@ func (c *Client) DiscoverSession(ctx context.Context) (Session, error) {
 		return Session{}, err
 	}
 	s.APIURL = apiURL
+	if err := c.validateRawURL(s.APIURL); err != nil {
+		return Session{}, err
+	}
 	if s.DownloadURL != "" {
 		dl, err := c.resolve(s.DownloadURL)
 		if err != nil {
 			return Session{}, err
 		}
 		s.DownloadURL = dl
+		if err := c.validateRawURL(s.DownloadURL); err != nil {
+			return Session{}, err
+		}
 	}
 	c.mu.Lock()
 	c.session = &s
@@ -172,6 +325,9 @@ func call(method string, params any) json.RawMessage {
 func (c *Client) doCall(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	sess, err := c.sessionNow(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := c.validateRawURL(sess.APIURL); err != nil {
 		return nil, err
 	}
 	reqBody := jmapRequest{
@@ -276,11 +432,11 @@ func (c *Client) QueryRecent(ctx context.Context, accountID, mailboxID string, l
 	}
 	params := map[string]any{
 		"accountId": accountID,
-		"sort":      []string{"-receivedAt"},
+		"sort":      []map[string]any{{"property": "receivedAt", "isAscending": false}},
 		"limit":     limit,
 	}
 	if mailboxID != "" {
-		params["filter"] = map[string]string{"mailboxId": mailboxID}
+		params["filter"] = map[string]any{"inMailbox": mailboxID}
 	}
 	raw, err := c.doCall(ctx, "Email/query", params)
 	if err != nil {
@@ -298,30 +454,42 @@ func (c *Client) QueryRecent(ctx context.Context, accountID, mailboxID string, l
 
 // EmailMeta is the Email/get subset the puller needs.
 type EmailMeta struct {
-	ID         string `json:"id"`
-	BlobID     string `json:"blobId"`
-	Size       int64  `json:"size"`
-	ReceivedAt string `json:"receivedAt"`
-	MessageID  string `json:"messageId"`
+	ID         string   `json:"id"`
+	BlobID     string   `json:"blobId"`
+	Size       int64    `json:"size"`
+	ReceivedAt string   `json:"receivedAt"`
+	MessageID  []string `json:"messageId"`
 }
 
 // GetMeta fetches metadata for ids via Email/get.
 func (c *Client) GetMeta(ctx context.Context, accountID string, ids []string) ([]EmailMeta, error) {
+	metas, _, err := c.GetMetaWithState(ctx, accountID, ids)
+	return metas, err
+}
+
+// GetMetaWithState is GetMeta plus the top-level RFC 8621 Email/get
+// "state" token, which bootstrap sync must save as its cursor so the
+// next Email/changes starts from exactly that state.
+func (c *Client) GetMetaWithState(ctx context.Context, accountID string, ids []string) ([]EmailMeta, string, error) {
+	if ids == nil {
+		ids = []string{}
+	}
 	raw, err := c.doCall(ctx, "Email/get", map[string]any{
 		"accountId":  accountID,
 		"ids":        ids,
 		"properties": []string{"id", "blobId", "size", "receivedAt", "messageId"},
 	})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var out struct {
-		List []EmailMeta `json:"list"`
+		List  []EmailMeta `json:"list"`
+		State string      `json:"state"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return out.List, nil
+	return out.List, out.State, nil
 }
 
 // DownloadRaw downloads a blob via the session downloadUrl template,
@@ -348,6 +516,9 @@ func (c *Client) DownloadRaw(ctx context.Context, accountID, blobID string, maxB
 	u = strings.ReplaceAll(u, "{blobId}", url.PathEscape(blobID))
 	u = strings.ReplaceAll(u, "{name}", url.PathEscape(blobID+".eml"))
 	u = strings.ReplaceAll(u, "{type}", url.QueryEscape("application/octet-stream"))
+	if err := c.validateRawURL(u); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err

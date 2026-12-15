@@ -570,7 +570,7 @@ func mtastsServer(t *testing.T, body string, hits *int32) *httptest.Server {
 	return srv
 }
 
-const enforceAllExample = "v: STSv1\r\nmode: enforce\r\nmx: *.example.com\r\nmax_age: 86400\r\n"
+const enforceAllExample = "version: STSv1\r\nmode: enforce\r\nmx: *.example.com\r\nmax_age: 86400\r\n"
 
 func mtastsClient(t *testing.T, routes map[string]string, res MXResolver, pol *httptest.Server, mutate func(*DirectConfig)) (*Direct, *[]string) {
 	t.Helper()
@@ -638,7 +638,7 @@ func TestDirectMTASTSEnforceSucceedsWithSTARTTLS(t *testing.T) {
 
 func TestDirectMTASTSTestingAllowsPlaintextFallback(t *testing.T) {
 	srv := startDirectFake(t, directFakeOptions{}) // no STARTTLS
-	pol := mtastsServer(t, "v: STSv1\r\nmode: testing\r\nmx: mx1.example.com\r\nmax_age: 86400\r\n", nil)
+	pol := mtastsServer(t, "version: STSv1\r\nmode: testing\r\nmx: mx1.example.com\r\nmax_age: 86400\r\n", nil)
 	res := mtastsResolver{
 		fakeMXResolver: fakeMXResolver{mx: map[string][]*net.MX{"example.com": {{Pref: 10, Host: "mx1.example.com."}}}},
 		txt:            map[string][]string{"_mta-sts.example.com": {"v=STSv1; id=20260101"}},
@@ -899,5 +899,65 @@ func TestDirectHTTPConnectProxyCoalescedGreeting(t *testing.T) {
 	}
 	if _, err := d.Send(context.Background(), directMessage()); err != nil {
 		t.Fatalf("send via HTTP CONNECT proxy with coalesced greeting: %v", err)
+	}
+}
+
+func TestParseMTASSPolicyRequiresVersionKey(t *testing.T) {
+	if p := parseMTASSPolicy(enforceAllExample); p == nil || p.mode != "enforce" {
+		t.Fatalf("version: STSv1 policy should parse, got %+v", p)
+	}
+	// RFC 8461 §3.2: the policy file key is "version", not "v"
+	// ("v=STSv1" is only the DNS TXT discovery record).
+	body := "v: STSv1\r\nmode: enforce\r\nmx: *.example.com\r\nmax_age: 86400\r\n"
+	if p := parseMTASSPolicy(body); p != nil {
+		t.Fatalf("policy body with v: STSv1 must be rejected, got %+v", p)
+	}
+}
+
+func TestMXMatchesPolicyStrictSingleLabelWildcard(t *testing.T) {
+	p := &mtastsPolicy{mode: "enforce", mx: []string{"*.example.com"}}
+	if !mxMatchesPolicy("mail.example.com", p) {
+		t.Fatal("mail.example.com should match *.example.com")
+	}
+	if mxMatchesPolicy("a.b.example.com", p) {
+		t.Fatal("a.b.example.com must not match *.example.com (more than one label)")
+	}
+	if mxMatchesPolicy("example.com", p) {
+		t.Fatal("example.com must not match *.example.com")
+	}
+}
+
+func TestDirectMTASTSRedirectNotFollowed(t *testing.T) {
+	for _, code := range []int{301, 302} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			var targetHits int32
+			target := mtastsServer(t, enforceAllExample, &targetHits)
+			redirectSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, target.URL+"/.well-known/mta-sts.txt", code)
+			}))
+			defer redirectSrv.Close()
+			res := mtastsResolver{
+				fakeMXResolver: fakeMXResolver{mx: map[string][]*net.MX{"example.com": {{Pref: 10, Host: "mail.example.com."}}}},
+				txt:            map[string][]string{"_mta-sts.example.com": {"v=STSv1; id=20260101"}},
+			}
+			callerClient := redirectSrv.Client()
+			d, err := NewDirect(DirectConfig{
+				Resolver:      res,
+				MTASTSBaseURL: redirectSrv.URL,
+				MTASTSClient:  callerClient,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p := d.fetchMTASSPolicy(context.Background(), "example.com"); p != nil {
+				t.Fatalf("redirected policy fetch must yield nil, got %+v", p)
+			}
+			if got := atomic.LoadInt32(&targetHits); got != 0 {
+				t.Fatalf("redirect target hit %d times, want 0 (redirect not followed)", got)
+			}
+			if callerClient.CheckRedirect != nil {
+				t.Fatal("caller-supplied client must not be mutated; fetch should clone it")
+			}
+		})
 	}
 }

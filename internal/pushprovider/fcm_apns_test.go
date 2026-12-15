@@ -264,9 +264,27 @@ func TestFCMRichHints(t *testing.T) {
 		t.Fatal(err)
 	}
 	msg, _ := lastPayload["message"].(map[string]any)
+	// Token is the sole target; Topic is a collapse hint only.
+	if _, ok := msg["topic"]; ok {
+		t.Fatalf("top-level topic must never be emitted alongside token: %v", msg)
+	}
+	if msg["token"] != "tok" {
+		t.Fatalf("token=%v", msg["token"])
+	}
+	notification, _ := msg["notification"].(map[string]any)
+	if _, ok := notification["icon"]; ok {
+		t.Fatalf("generic notification must not carry icon: %v", notification)
+	}
 	android, _ := msg["android"].(map[string]any)
 	if android["ttl"] != "120s" || android["priority"] != "NORMAL" {
 		t.Fatalf("android=%v", android)
+	}
+	if android["collapse_key"] != "news" {
+		t.Fatalf("android collapse_key=%v want news", android["collapse_key"])
+	}
+	androidNotif, _ := android["notification"].(map[string]any)
+	if androidNotif["icon"] != "https://x/i.png" {
+		t.Fatalf("android notification=%v", androidNotif)
 	}
 	data, _ := msg["data"].(map[string]any)
 	if data["deep"] != "link" {
@@ -278,8 +296,18 @@ func TestFCMRichHints(t *testing.T) {
 	if apsMap["content-available"] != float64(1) || apsMap["mutable-content"] != float64(1) {
 		t.Fatalf("aps=%v", apsMap)
 	}
-	if msg["topic"] != "news" {
-		t.Fatalf("topic=%v", msg["topic"])
+	apnsHeaders, _ := apns["headers"].(map[string]any)
+	if apnsHeaders["apns-collapse-id"] != "news" {
+		t.Fatalf("apns headers=%v", apnsHeaders)
+	}
+	webpush, _ := msg["webpush"].(map[string]any)
+	webpushHeaders, _ := webpush["headers"].(map[string]any)
+	if webpushHeaders["Topic"] != "news" {
+		t.Fatalf("webpush headers=%v", webpushHeaders)
+	}
+	webpushNotif, _ := webpush["notification"].(map[string]any)
+	if webpushNotif["icon"] != "https://x/i.png" {
+		t.Fatalf("webpush notification=%v", webpushNotif)
 	}
 }
 

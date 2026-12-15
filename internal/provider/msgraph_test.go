@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"io"
@@ -35,8 +36,59 @@ func TestMSGraphSendMIMEUpload(t *testing.T) {
 		t.Fatalf("path=%q auth=%q ct=%q", path, auth, ct)
 	}
 	decoded, err := base64.StdEncoding.DecodeString(string(body))
-	if err != nil || string(decoded) != string(msg.Raw) {
+	if err != nil {
 		t.Fatalf("body not base64 raw MIME: err=%v", err)
+	}
+	s := string(decoded)
+	for _, want := range []string{"To: to@example.com\r\n", "Cc: cc@example.com\r\n", "Bcc: bcc@example.com\r\n", "Subject: Welcome\r\n"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("rewritten raw missing %q:\n%s", want, s)
+		}
+	}
+	origBody := msg.Raw[bytes.Index(msg.Raw, []byte("\r\n\r\n"))+4:]
+	if !bytes.HasSuffix(decoded, origBody) {
+		t.Fatalf("body not preserved verbatim:\n%s", s)
+	}
+}
+
+func TestMSGraphEnvelopeRegression(t *testing.T) {
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+	p, err := NewMSGraph(MSGraphConfig{AccessToken: "tok", BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Send(context.Background(), envelopeTestMessage()); err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(string(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(decoded)
+	for _, want := range []string{"Bcc: bcc@example.com", "body text\r\n"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("graph raw missing %q:\n%s", want, s)
+		}
+	}
+	for _, unwanted := range []string{"stale@example.com", "stale-cc@example.com", "DKIM-Signature"} {
+		if strings.Contains(s, unwanted) {
+			t.Fatalf("graph raw leaked %q:\n%s", unwanted, s)
+		}
+	}
+	bad := envelopeTestMessage()
+	bad.CC = []string{"cc@example.com\nBcc: evil@example.com"}
+	if _, err := p.Send(context.Background(), bad); !IsPermanent(err) {
+		t.Fatalf("injection err=%v want permanent", err)
+	}
+	empty := envelopeTestMessage()
+	empty.To, empty.CC, empty.BCC = nil, nil, nil
+	if _, err := p.Send(context.Background(), empty); !IsPermanent(err) {
+		t.Fatalf("empty envelope err=%v want permanent", err)
 	}
 }
 

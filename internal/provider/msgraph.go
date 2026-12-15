@@ -62,19 +62,20 @@ func (p *MSGraph) sendURL() string {
 	return p.cfg.BaseURL + "/v1.0/users/" + url.PathEscape(p.cfg.User) + "/sendMail"
 }
 
-// Send uploads the raw RFC822 message base64-encoded with
-// Content-Type text/plain, per Graph's MIME sendMail mode. Graph
+// Send uploads the envelope-rewritten RFC822 message base64-encoded
+// with Content-Type text/plain, per Graph's MIME sendMail mode. Graph
 // answers 202 with no message id, so the returned id is the id field
 // when present, else the herald correlation id.
 func (p *MSGraph) Send(ctx context.Context, msg Message) (string, error) {
-	if len(msg.Raw) == 0 {
-		return "", Permanent(fmt.Errorf("msgraph: no message body"))
+	rewritten, err := rewriteEnvelopeMIME(msg)
+	if err != nil {
+		return "", Permanent(err)
 	}
 	token, err := p.token(ctx)
 	if err != nil {
 		return "", Permanent(fmt.Errorf("msgraph token: %w", err))
 	}
-	body := base64.StdEncoding.EncodeToString(msg.Raw)
+	body := base64.StdEncoding.EncodeToString(rewritten)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.sendURL(), strings.NewReader(body))
 	if err != nil {
 		return "", Permanent(fmt.Errorf("msgraph build request: %w", err))

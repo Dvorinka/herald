@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 )
 
@@ -66,23 +67,108 @@ func TestPlivoClassification(t *testing.T) {
 	}
 }
 
-func TestVerifyPlivoV3Signature(t *testing.T) {
-	token, method, fullURL, nonce := "auth-token", "POST", "https://app.example.com/hooks/plivo", "nonce-42"
-	body := []byte(`{"event":"delivered"}`)
+func plivoSig(token, payload string) string {
 	mac := hmac.New(sha256.New, []byte(token))
-	mac.Write([]byte(method + fullURL + nonce))
-	mac.Write(body)
-	sig := base64.StdEncoding.EncodeToString(mac.Sum(nil))
-	if !VerifyPlivoV3Signature(token, method, fullURL, nonce, body, sig) {
-		t.Fatal("valid signature rejected")
+	mac.Write([]byte(payload))
+	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func TestVerifyPlivoV2Signature(t *testing.T) {
+	token, nonce := "auth-token", "nonce-42"
+	fullURL := "https://app.example.com/hooks/plivo"
+	sig := plivoSig(token, fullURL+nonce)
+	if !VerifyPlivoV2Signature(token, fullURL, nonce, sig) {
+		t.Fatal("valid V2 signature rejected")
 	}
-	if VerifyPlivoV3Signature(token, method, fullURL, nonce, []byte("tampered"), sig) {
-		t.Fatal("tampered body accepted")
+	// Query and fragment are stripped before signing.
+	if !VerifyPlivoV2Signature(token, fullURL+"?b=2&a=1#frag", nonce, sig) {
+		t.Fatal("V2 signature with stripped query rejected")
 	}
-	if VerifyPlivoV3Signature("wrong", method, fullURL, nonce, body, sig) {
-		t.Fatal("wrong token accepted")
+	if VerifyPlivoV2Signature(token, fullURL, nonce, plivoSig(token, fullURL+"other")) {
+		t.Fatal("V2 wrong nonce accepted")
 	}
-	if VerifyPlivoV3Signature(token, method, fullURL, nonce, body, "") {
-		t.Fatal("empty signature accepted")
+	if VerifyPlivoV2Signature("", fullURL, nonce, sig) {
+		t.Fatal("V2 empty token accepted")
+	}
+	if VerifyPlivoV2Signature(token, fullURL, "", sig) {
+		t.Fatal("V2 empty nonce accepted")
+	}
+	if VerifyPlivoV2Signature(token, "://bad", nonce, sig) {
+		t.Fatal("V2 invalid URL accepted")
+	}
+	if VerifyPlivoV2Signature(token, "ftp://app.example.com/hooks/plivo", nonce, sig) {
+		t.Fatal("V2 non-http URL accepted")
+	}
+	if VerifyPlivoV2Signature(token, fullURL, nonce, "") {
+		t.Fatal("V2 empty signature accepted")
+	}
+	if VerifyPlivoV2Signature("wrong", fullURL, nonce, sig) {
+		t.Fatal("V2 wrong token accepted")
+	}
+}
+
+func TestVerifyPlivoV3Signature(t *testing.T) {
+	token, nonce := "auth-token", "nonce-42"
+
+	// GET with unsorted query params: sorted a=0&a=1&b=2.
+	getURL := "https://app.example.com/hooks/plivo?b=2&a=1&a=0"
+	getBase := "https://app.example.com/hooks/plivo?a=0&a=1&b=2"
+	getSig := plivoSig(token, getBase+"."+nonce)
+	if !VerifyPlivoV3Signature(token, "GET", getURL, nonce, nil, getSig) {
+		t.Fatal("valid V3 GET signature rejected")
+	}
+	// GET without query.
+	plainURL := "https://app.example.com/hooks/plivo"
+	plainSig := plivoSig(token, plainURL+"."+nonce)
+	if !VerifyPlivoV3Signature(token, "GET", plainURL, nonce, nil, plainSig) {
+		t.Fatal("valid V3 GET (no query) signature rejected")
+	}
+	// POST with query + sorted POST params (k+v concatenation).
+	postURL := "https://app.example.com/hooks/plivo?z=9&y=1"
+	postParams := url.Values{"b": {"2", "1"}, "a": {"x"}}
+	postBase := "https://app.example.com/hooks/plivo?y=1&z=9.axb1b2"
+	postSig := plivoSig(token, postBase+"."+nonce)
+	if !VerifyPlivoV3Signature(token, "POST", postURL, nonce, postParams, postSig) {
+		t.Fatalf("valid V3 POST signature rejected (base %s)", postBase)
+	}
+	// POST without query.
+	postBase2 := "https://app.example.com/hooks/plivo.axb1b2"
+	postSig2 := plivoSig(token, postBase2+"."+nonce)
+	if !VerifyPlivoV3Signature(token, "POST", plainURL, nonce, postParams, postSig2) {
+		t.Fatal("valid V3 POST (no query) signature rejected")
+	}
+	// POST with neither query nor params: base is bare URL.
+	if !VerifyPlivoV3Signature(token, "POST", plainURL, nonce, nil, plainSig) {
+		t.Fatal("valid V3 POST (bare) signature rejected")
+	}
+	// Comma-separated multi-signature header: any candidate may match.
+	if !VerifyPlivoV3Signature(token, "GET", getURL, nonce, nil, "bogus, "+getSig+", other") {
+		t.Fatal("V3 comma-separated signature rejected")
+	}
+	// Rejections.
+	if VerifyPlivoV3Signature(token, "DELETE", getURL, nonce, nil, getSig) {
+		t.Fatal("V3 invalid method accepted")
+	}
+	tampered := url.Values{"b": {"2", "1"}, "a": {"y"}}
+	if VerifyPlivoV3Signature(token, "POST", postURL, nonce, tampered, postSig) {
+		t.Fatal("V3 tampered POST param accepted")
+	}
+	if VerifyPlivoV3Signature(token, "GET", getURL+"x=1", nonce, nil, getSig) {
+		t.Fatal("V3 tampered query accepted")
+	}
+	if VerifyPlivoV3Signature("wrong", "GET", getURL, nonce, nil, getSig) {
+		t.Fatal("V3 wrong token accepted")
+	}
+	if VerifyPlivoV3Signature(token, "GET", getURL, "", nil, getSig) {
+		t.Fatal("V3 empty nonce accepted")
+	}
+	if VerifyPlivoV3Signature(token, "GET", getURL, nonce, nil, "") {
+		t.Fatal("V3 empty signature accepted")
+	}
+	if VerifyPlivoV3Signature("", "GET", getURL, nonce, nil, getSig) {
+		t.Fatal("V3 empty token accepted")
+	}
+	if VerifyPlivoV3Signature(token, "GET", "://bad", nonce, nil, getSig) {
+		t.Fatal("V3 invalid URL accepted")
 	}
 }

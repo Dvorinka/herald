@@ -5,7 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -26,15 +26,16 @@ func TestACSSendSigning(t *testing.T) {
 		// Recompute signature server-side like Azure would.
 		pathAndQuery := r.URL.Path + "?" + r.URL.RawQuery
 		sum := sha256.Sum256(body)
-		stringToSign := strings.Join([]string{"POST", pathAndQuery, gotDate + ";" + r.Host + ";" + hex.EncodeToString(sum[:])}, "\n")
+		contentHash := base64.StdEncoding.EncodeToString(sum[:])
+		stringToSign := strings.Join([]string{"POST", pathAndQuery, gotDate + ";" + r.Host + ";" + contentHash}, "\n")
 		mac := hmac.New(sha256.New, key)
 		mac.Write([]byte(stringToSign))
 		want := "HMAC-SHA256 SignedHeaders=x-ms-date;host;x-ms-content-sha256&Signature=" + base64.StdEncoding.EncodeToString(mac.Sum(nil))
 		if gotAuth != want {
 			t.Errorf("signature mismatch:\n got %s\nwant %s", gotAuth, want)
 		}
-		if gotHash != hex.EncodeToString(sum[:]) {
-			t.Errorf("content hash %q", gotHash)
+		if gotHash != contentHash {
+			t.Errorf("content hash %q want base64 %q", gotHash, contentHash)
 		}
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = io.WriteString(w, `{"id":"op-123","status":"Running"}`)
@@ -82,5 +83,72 @@ func TestACSClassification(t *testing.T) {
 	}
 	if _, err := NewACS(ACSConfig{AccessKey: "a2V5"}); err == nil {
 		t.Fatal("missing base URL accepted")
+	}
+}
+
+func TestACSRecipientsFromEnvelope(t *testing.T) {
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"id":"op-env"}`)
+	}))
+	defer srv.Close()
+	p, err := NewACS(ACSConfig{AccessKey: "a2V5", BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Raw MIME names stale recipients; envelope must win for To/Cc/Bcc.
+	msg := Message{
+		From: "sender@example.com",
+		To:   []string{"to@example.com"},
+		CC:   []string{"cc@example.com"},
+		BCC:  []string{"bcc@example.com"},
+		Raw:  []byte("From: sender@example.com\r\nTo: stale@example.com\r\nCc: stale-cc@example.com\r\nSubject: Hi\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nhello\r\n"),
+	}
+	id, err := p.Send(context.Background(), msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "op-env" {
+		t.Fatalf("id=%q body=%s", id, body)
+	}
+	var decoded struct {
+		Recipients struct {
+			To  []map[string]string `json:"to"`
+			Cc  []map[string]string `json:"cc"`
+			Bcc []map[string]string `json:"bcc"`
+		} `json:"recipients"`
+	}
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	check := func(name string, got []map[string]string, want string) {
+		t.Helper()
+		if len(got) != 1 || got[0]["address"] != want {
+			t.Fatalf("%s=%v want [%s] body=%s", name, got, want, body)
+		}
+	}
+	check("to", decoded.Recipients.To, "to@example.com")
+	check("cc", decoded.Recipients.Cc, "cc@example.com")
+	check("bcc", decoded.Recipients.Bcc, "bcc@example.com")
+	if strings.Contains(string(body), "stale") {
+		t.Fatalf("stale raw recipient leaked: %s", body)
+	}
+	// Empty envelope is permanent (postmarkRequest guard) and BCC-only
+	// sends when only Bcc is set.
+	empty := msg
+	empty.To, empty.CC, empty.BCC = nil, nil, nil
+	if _, err := p.Send(context.Background(), empty); !IsPermanent(err) {
+		t.Fatalf("empty envelope err=%v want permanent", err)
+	}
+	bccOnly := msg
+	bccOnly.To, bccOnly.CC = nil, nil
+	bccOnly.BCC = []string{"bcc@example.com"}
+	if _, err := p.Send(context.Background(), bccOnly); err != nil {
+		t.Fatalf("bcc-only envelope must send: %v body=%s", err, body)
+	}
+	if !strings.Contains(string(body), `"bcc":[{"address":"bcc@example.com"}]`) {
+		t.Fatalf("bcc-only body wrong: %s", body)
 	}
 }
