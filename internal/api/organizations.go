@@ -137,7 +137,13 @@ func (h *handlers) addOrganizationMember(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not add the member. Try again shortly.")
 		return
 	}
-	if err := h.store.AddOrganizationMember(c.Request.Context(), org.ID, target.ID, req.Role); err != nil {
+	if err := h.store.AddOrganizationMember(c.Request.Context(), org.ID, userOf(c).ID, org.Role, target.ID, req.Role); errors.Is(err, store.ErrLastOwner) {
+		fail(c, http.StatusConflict, "last_owner", "The organization must keep an owner.")
+		return
+	} else if errors.Is(err, store.ErrOrgForbidden) {
+		fail(c, http.StatusForbidden, "forbidden", "Only an owner may demote or grant the owner role.")
+		return
+	} else if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not add the member. Try again shortly.")
 		return
 	}
@@ -154,17 +160,15 @@ func (h *handlers) removeOrganizationMember(c *gin.Context) {
 		return
 	}
 	targetID := c.Param("userId")
-	// Owner removal protection: never leave an org ownerless.
-	if n, err := h.store.CountOrganizationOwners(c.Request.Context(), org.ID); err == nil && n <= 1 {
-		members, _ := h.store.ListOrganizationMembers(c.Request.Context(), userOf(c).ID, org.ID)
-		for _, m := range members {
-			if m.UserID == targetID && m.Role == "owner" {
-				fail(c, http.StatusConflict, "last_owner", "The organization must keep an owner.")
-				return
-			}
-		}
-	}
-	if err := h.store.RemoveOrganizationMember(c.Request.Context(), org.ID, targetID); errors.Is(err, store.ErrNotFound) {
+	// The store locks the org's memberships and enforces the last-owner
+	// and owner-only rules atomically (see RemoveOrganizationMember).
+	if err := h.store.RemoveOrganizationMember(c.Request.Context(), org.ID, userOf(c).ID, org.Role, targetID); errors.Is(err, store.ErrLastOwner) {
+		fail(c, http.StatusConflict, "last_owner", "The organization must keep an owner.")
+		return
+	} else if errors.Is(err, store.ErrOrgForbidden) {
+		fail(c, http.StatusForbidden, "forbidden", "Only an owner may remove an owner.")
+		return
+	} else if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "member_not_found", "No such member in this organization.")
 		return
 	} else if err != nil {

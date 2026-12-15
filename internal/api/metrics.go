@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"runtime"
@@ -11,28 +12,84 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/Dvorinka/herald/internal/store"
 )
 
-// metrics is a dependency-free Prometheus registry: per-route request
-// counts and latency histograms, plus Go runtime gauges. Labels use the
-// route template (never the raw path) so cardinality stays bounded and no
-// ids leak into series names.
-type metrics struct {
-	mu      sync.Mutex
-	counts  map[string]int64
-	buckets []float64
-	hist    map[string][]int64
-	sums    map[string]float64
+// metricKey is one HTTP route series. A struct key (not a concatenated
+// string) keeps label values unambiguous whatever route templates do.
+type metricKey struct {
+	method string
+	route  string
+	status int
+}
+
+type providerKey struct {
+	provider string
+	outcome  string
+}
+
+// providerOutcomes is the bounded outcome label set for
+// herald_provider_attempts_total (see outbox.ProviderObserver).
+var providerOutcomes = map[string]bool{
+	"sent":            true,
+	"transient_error": true,
+	"permanent_error": true,
+	"suppressed":      true,
+}
+
+const queueCacheTTL = 5 * time.Second
+
+// Metrics is a dependency-free Prometheus registry: per-route request
+// counts and latency histograms, provider attempt counters/durations,
+// queue depth/age gauges and DB pool gauges, plus Go runtime gauges.
+// Labels use the route template (never the raw path) and bounded label
+// sets only, so cardinality stays bounded and no ids leak into series.
+type Metrics struct {
+	mu               sync.Mutex
+	counts           map[metricKey]int64
+	buckets          []float64
+	hist             map[metricKey][]int64
+	sums             map[metricKey]float64
+	providerAttempts map[providerKey]int64
+	providerHist     map[string][]int64
+	providerSums     map[string]float64
+	providerCounts   map[string]int64
+
+	st *store.Store
+
+	queueMu    sync.Mutex
+	queueCache []store.QueueMetric
+	queueAt    time.Time
 }
 
 var durationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
 
-func newMetrics() *metrics {
-	return &metrics{counts: map[string]int64{}, buckets: durationBuckets, hist: map[string][]int64{}, sums: map[string]float64{}}
+// NewMetrics builds an empty registry. cmd/herald shares one between
+// the HTTP /metrics handler and the outbox worker's provider observer.
+func NewMetrics() *Metrics {
+	return &Metrics{
+		counts:           map[metricKey]int64{},
+		buckets:          durationBuckets,
+		hist:             map[metricKey][]int64{},
+		sums:             map[metricKey]float64{},
+		providerAttempts: map[providerKey]int64{},
+		providerHist:     map[string][]int64{},
+		providerSums:     map[string]float64{},
+		providerCounts:   map[string]int64{},
+	}
 }
 
-func (m *metrics) observe(method, route, status string, d time.Duration) {
-	key := method + "|" + route + "|" + status
+func newMetrics() *Metrics { return NewMetrics() }
+
+// setStore attaches the store queue/pool gauges read from. Called by
+// New before the registry serves; a nil store renders zero gauges.
+func (m *Metrics) setStore(st *store.Store) { m.st = st }
+
+// observe records one HTTP request. The histogram stores per-bucket
+// (non-cumulative) counts; render cumulates them.
+func (m *Metrics) observe(method, route string, status int, d time.Duration) {
+	key := metricKey{method: method, route: route, status: status}
 	secs := d.Seconds()
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -42,16 +99,43 @@ func (m *metrics) observe(method, route, status string, d time.Duration) {
 		b = make([]int64, len(m.buckets)+1)
 		m.hist[key] = b
 	}
-	for i, bound := range m.buckets {
-		if secs <= bound {
-			b[i]++
-		}
-	}
-	b[len(m.buckets)]++
+	b[bucketFor(m.buckets, secs)]++
 	m.sums[key] += secs
 }
 
-func (m *metrics) middleware() gin.HandlerFunc {
+// bucketFor returns the slot index for secs: the first finite bucket
+// whose bound is >= secs, else the trailing +Inf slot.
+func bucketFor(bounds []float64, secs float64) int {
+	for i, bound := range bounds {
+		if secs <= bound {
+			return i
+		}
+	}
+	return len(bounds)
+}
+
+// ObserveProviderAttempt implements outbox.ProviderObserver: one call
+// per provider handoff attempt. Unknown outcomes are dropped so the
+// label set stays bounded.
+func (m *Metrics) ObserveProviderAttempt(providerName, outcome string, d time.Duration) {
+	if !providerOutcomes[outcome] {
+		return
+	}
+	secs := d.Seconds()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.providerAttempts[providerKey{provider: providerName, outcome: outcome}]++
+	m.providerCounts[providerName]++
+	b := m.providerHist[providerName]
+	if b == nil {
+		b = make([]int64, len(m.buckets)+1)
+		m.providerHist[providerName] = b
+	}
+	b[bucketFor(m.buckets, secs)]++
+	m.providerSums[providerName] += secs
+}
+
+func (m *Metrics) middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		c.Next()
@@ -62,7 +146,7 @@ func (m *metrics) middleware() gin.HandlerFunc {
 		if route == "" {
 			route = "unmatched"
 		}
-		m.observe(c.Request.Method, route, strconv.Itoa(c.Writer.Status()), time.Since(start))
+		m.observe(c.Request.Method, route, c.Writer.Status(), time.Since(start))
 	}
 }
 
@@ -71,43 +155,198 @@ func esc(s string) string {
 	return r.Replace(s)
 }
 
-func (m *metrics) render() string {
+// queueMetrics returns the cached queue snapshot, refreshing it when
+// the cache is older than queueCacheTTL. The queue lock is separate
+// from mu and held across the refresh so concurrent scrapes coalesce
+// into one query instead of stampeding.
+func (m *Metrics) queueMetrics(ctx context.Context) []store.QueueMetric {
+	m.queueMu.Lock()
+	defer m.queueMu.Unlock()
+	if m.queueCache != nil && time.Since(m.queueAt) < queueCacheTTL {
+		return append([]store.QueueMetric(nil), m.queueCache...)
+	}
+	if m.st == nil {
+		return zeroQueueMetrics()
+	}
+	got, err := m.st.QueueMetrics(ctx)
+	if err != nil {
+		// Serve the last good snapshot (or zeroes) and retry next TTL.
+		m.queueAt = time.Now()
+		if m.queueCache != nil {
+			return append([]store.QueueMetric(nil), m.queueCache...)
+		}
+		m.queueCache = zeroQueueMetrics()
+		return append([]store.QueueMetric(nil), m.queueCache...)
+	}
+	m.queueCache = got
+	m.queueAt = time.Now()
+	return append([]store.QueueMetric(nil), got...)
+}
+
+func zeroQueueMetrics() []store.QueueMetric {
+	return []store.QueueMetric{
+		{Channel: "email"},
+		{Channel: "webhook"},
+		{Channel: "sms"},
+		{Channel: "push"},
+	}
+}
+
+// snapshot is the render-time copy of every in-memory series, taken
+// under mu so formatting never holds the lock.
+type metricsSnapshot struct {
+	counts           map[metricKey]int64
+	hist             map[metricKey][]int64
+	sums             map[metricKey]float64
+	providerAttempts map[providerKey]int64
+	providerHist     map[string][]int64
+	providerSums     map[string]float64
+	providerCounts   map[string]int64
+}
+
+func (m *Metrics) snapshot() metricsSnapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	snap := metricsSnapshot{
+		counts:           make(map[metricKey]int64, len(m.counts)),
+		hist:             make(map[metricKey][]int64, len(m.hist)),
+		sums:             make(map[metricKey]float64, len(m.sums)),
+		providerAttempts: make(map[providerKey]int64, len(m.providerAttempts)),
+		providerHist:     make(map[string][]int64, len(m.providerHist)),
+		providerSums:     make(map[string]float64, len(m.providerSums)),
+		providerCounts:   make(map[string]int64, len(m.providerCounts)),
+	}
+	for k, v := range m.counts {
+		snap.counts[k] = v
+	}
+	for k, v := range m.hist {
+		snap.hist[k] = append([]int64(nil), v...)
+	}
+	for k, v := range m.sums {
+		snap.sums[k] = v
+	}
+	for k, v := range m.providerAttempts {
+		snap.providerAttempts[k] = v
+	}
+	for k, v := range m.providerHist {
+		snap.providerHist[k] = append([]int64(nil), v...)
+	}
+	for k, v := range m.providerSums {
+		snap.providerSums[k] = v
+	}
+	for k, v := range m.providerCounts {
+		snap.providerCounts[k] = v
+	}
+	return snap
+}
+
+func (m *Metrics) render(ctx context.Context) string {
+	// Queue depths (cached, DB-backed) and the pool stat are fetched
+	// outside mu; the in-memory series are snapshotted under mu and
+	// formatted after it is released.
+	queue := m.queueMetrics(ctx)
+	var pool store.PoolStat
+	if m.st != nil {
+		pool = m.st.PoolStat()
+	}
+	snap := m.snapshot()
+
+	var mem runtime.MemStats
+	runtime.ReadMemStats(&mem)
+	goroutines := runtime.NumGoroutine()
+
 	var b strings.Builder
 	b.WriteString("# HELP herald_http_requests_total Total HTTP requests by route.\n# TYPE herald_http_requests_total counter\n")
-	keys := make([]string, 0, len(m.counts))
-	for k := range m.counts {
+	keys := make([]metricKey, 0, len(snap.counts))
+	for k := range snap.counts {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].method != keys[j].method {
+			return keys[i].method < keys[j].method
+		}
+		if keys[i].route != keys[j].route {
+			return keys[i].route < keys[j].route
+		}
+		return keys[i].status < keys[j].status
+	})
 	for _, k := range keys {
-		parts := strings.Split(k, "|")
-		fmt.Fprintf(&b, "herald_http_requests_total{method=%q,route=%q,status=%q} %d\n", esc(parts[0]), esc(parts[1]), esc(parts[2]), m.counts[k])
+		fmt.Fprintf(&b, "herald_http_requests_total{method=%q,route=%q,status=%q} %d\n", esc(k.method), esc(k.route), strconv.Itoa(k.status), snap.counts[k])
 	}
 	b.WriteString("# HELP herald_http_request_duration_seconds HTTP request latency.\n# TYPE herald_http_request_duration_seconds histogram\n")
 	for _, k := range keys {
-		parts := strings.Split(k, "|")
-		labels := fmt.Sprintf("method=%q,route=%q,status=%q", esc(parts[0]), esc(parts[1]), esc(parts[2]))
-		h := m.hist[k]
-		cum := int64(0)
-		for i, bound := range m.buckets {
-			cum += h[i]
-			fmt.Fprintf(&b, "herald_http_request_duration_seconds_bucket{%s,le=%q} %d\n", labels, strconv.FormatFloat(bound, 'g', -1, 64), cum)
-		}
-		fmt.Fprintf(&b, "herald_http_request_duration_seconds_bucket{%s,le=\"+Inf\"} %d\n", labels, m.counts[k])
-		fmt.Fprintf(&b, "herald_http_request_duration_seconds_sum{%s} %v\n", labels, m.sums[k])
-		fmt.Fprintf(&b, "herald_http_request_duration_seconds_count{%s} %d\n", labels, m.counts[k])
+		labels := fmt.Sprintf("method=%q,route=%q,status=%q", esc(k.method), esc(k.route), strconv.Itoa(k.status))
+		writeHistogram(&b, "herald_http_request_duration_seconds", labels, snap.hist[k], m.buckets, snap.counts[k], snap.sums[k])
 	}
-	var mem runtime.MemStats
-	runtime.ReadMemStats(&mem)
-	fmt.Fprintf(&b, "# HELP go_goroutines Current goroutines.\n# TYPE go_goroutines gauge\ngo_goroutines %d\n", runtime.NumGoroutine())
+
+	b.WriteString("# HELP herald_queue_depth Pending rows per channel queue.\n# TYPE herald_queue_depth gauge\n")
+	for _, q := range queue {
+		fmt.Fprintf(&b, "herald_queue_depth{channel=%q} %d\n", esc(q.Channel), q.Depth)
+	}
+	b.WriteString("# HELP herald_queue_oldest_age_seconds Age of the oldest pending row per channel queue.\n# TYPE herald_queue_oldest_age_seconds gauge\n")
+	for _, q := range queue {
+		fmt.Fprintf(&b, "herald_queue_oldest_age_seconds{channel=%q} %v\n", esc(q.Channel), q.OldestAgeSeconds)
+	}
+
+	b.WriteString("# HELP herald_provider_attempts_total Provider handoff attempts by outcome.\n# TYPE herald_provider_attempts_total counter\n")
+	pkeys := make([]providerKey, 0, len(snap.providerAttempts))
+	for k := range snap.providerAttempts {
+		pkeys = append(pkeys, k)
+	}
+	sort.Slice(pkeys, func(i, j int) bool {
+		if pkeys[i].provider != pkeys[j].provider {
+			return pkeys[i].provider < pkeys[j].provider
+		}
+		return pkeys[i].outcome < pkeys[j].outcome
+	})
+	for _, k := range pkeys {
+		fmt.Fprintf(&b, "herald_provider_attempts_total{provider=%q,outcome=%q} %d\n", esc(k.provider), esc(k.outcome), snap.providerAttempts[k])
+	}
+	b.WriteString("# HELP herald_provider_send_duration_seconds Provider handoff latency.\n# TYPE herald_provider_send_duration_seconds histogram\n")
+	pnames := make([]string, 0, len(snap.providerCounts))
+	for name := range snap.providerCounts {
+		pnames = append(pnames, name)
+	}
+	sort.Strings(pnames)
+	for _, name := range pnames {
+		labels := fmt.Sprintf("provider=%q", esc(name))
+		writeHistogram(&b, "herald_provider_send_duration_seconds", labels, snap.providerHist[name], m.buckets, snap.providerCounts[name], snap.providerSums[name])
+	}
+
+	b.WriteString("# HELP herald_db_pool_conns pgxpool connections by state.\n# TYPE herald_db_pool_conns gauge\n")
+	fmt.Fprintf(&b, "herald_db_pool_conns{state=\"total\"} %d\n", pool.TotalConns)
+	fmt.Fprintf(&b, "herald_db_pool_conns{state=\"idle\"} %d\n", pool.IdleConns)
+	fmt.Fprintf(&b, "herald_db_pool_conns{state=\"acquired\"} %d\n", pool.AcquiredConns)
+	b.WriteString("# HELP herald_db_pool_max_conns pgxpool maximum connections.\n# TYPE herald_db_pool_max_conns gauge\n")
+	fmt.Fprintf(&b, "herald_db_pool_max_conns %d\n", pool.MaxConns)
+	b.WriteString("# HELP herald_db_pool_empty_acquire_total pgxpool acquires that found no idle connection.\n# TYPE herald_db_pool_empty_acquire_total counter\n")
+	fmt.Fprintf(&b, "herald_db_pool_empty_acquire_total %d\n", pool.EmptyAcquireCount)
+
+	fmt.Fprintf(&b, "# HELP go_goroutines Current goroutines.\n# TYPE go_goroutines gauge\ngo_goroutines %d\n", goroutines)
 	fmt.Fprintf(&b, "# HELP go_memstats_alloc_bytes Allocated heap bytes.\n# TYPE go_memstats_alloc_bytes gauge\ngo_memstats_alloc_bytes %d\n", mem.Alloc)
 	return b.String()
 }
 
-func (m *metrics) handler() gin.HandlerFunc {
+// writeHistogram renders per-bucket storage as cumulative Prometheus
+// buckets: each finite bucket is the running sum up to that bound, so
+// values are monotonically non-decreasing and never exceed count.
+func writeHistogram(b *strings.Builder, name, labels string, hist []int64, bounds []float64, count int64, sum float64) {
+	var cum int64
+	for i, bound := range bounds {
+		if i < len(hist) {
+			cum += hist[i]
+		}
+		fmt.Fprintf(b, "%s_bucket{%s,le=%q} %d\n", name, labels, strconv.FormatFloat(bound, 'g', -1, 64), cum)
+	}
+	fmt.Fprintf(b, "%s_bucket{%s,le=\"+Inf\"} %d\n", name, labels, count)
+	fmt.Fprintf(b, "%s_sum{%s} %v\n", name, labels, sum)
+	fmt.Fprintf(b, "%s_count{%s} %d\n", name, labels, count)
+}
+
+func (m *Metrics) handler() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Data(http.StatusOK, "text/plain; version=0.0.4; charset=utf-8", []byte(m.render()))
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		defer cancel()
+		c.Data(http.StatusOK, "text/plain; version=0.0.4; charset=utf-8", []byte(m.render(ctx)))
 	}
 }

@@ -71,3 +71,50 @@ func TestCreateEmailConcurrentSameIdempotencyKey(t *testing.T) {
 		t.Fatalf("stored emails=%d keys=%d, want 1/1", emails, keys)
 	}
 }
+
+func TestIdempotencyIsolatedAcrossTransportAndMode(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := New(pool)
+	project, _, _, err := s.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := "body"
+	namespaces := []struct {
+		transport string
+		mode      string
+		hash      []byte
+	}{
+		{"http", "live", []byte("h-http-live")},
+		{"http", "test", []byte("h-http-test")},
+		{"smtp", "live", []byte("h-smtp-live")},
+		{"smtp", "test", []byte("h-smtp-test")},
+	}
+	seenIDs := map[string]bool{}
+	for _, ns := range namespaces {
+		e, dup, err := s.CreateEmail(ctx, CreateEmailInput{
+			ProjectID: project.ID, Mode: ns.mode, Sender: "sender@example.com", Subject: ns.transport + "-" + ns.mode,
+			Text: &text, To: []string{"to@example.net"},
+			IdempotencyKey: "shared-key", IdempotencyTransport: ns.transport, BodyHash: ns.hash,
+		})
+		if err != nil {
+			t.Fatalf("namespace %s/%s create: %v", ns.transport, ns.mode, err)
+		}
+		if dup {
+			t.Fatalf("namespace %s/%s unexpectedly treated as duplicate", ns.transport, ns.mode)
+		}
+		if seenIDs[e.ID] {
+			t.Fatalf("namespace %s/%s reused email id %s", ns.transport, ns.mode, e.ID)
+		}
+		seenIDs[e.ID] = true
+
+		// Conflict inside the same namespace must still error.
+		if _, _, cerr := s.FindIdempotentEmailScoped(ctx, project.ID, ns.transport, ns.mode, "shared-key", []byte("different")); cerr != ErrIdempotencyConflict {
+			t.Fatalf("namespace %s/%s conflict check err=%v, want ErrIdempotencyConflict", ns.transport, ns.mode, cerr)
+		}
+	}
+	if len(seenIDs) != 4 {
+		t.Fatalf("created %d distinct emails, want 4", len(seenIDs))
+	}
+}

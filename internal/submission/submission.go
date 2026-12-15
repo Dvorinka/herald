@@ -118,6 +118,9 @@ func smtpError(code int, enhanced [3]int, msg string) error {
 type session struct {
 	b         *backend
 	projectID string
+	apiKeyID  string
+	mode      string
+	keyHash   []byte
 	from      string
 	rcpts     []string
 }
@@ -148,6 +151,9 @@ func (s *session) Auth(mech string) (sasl.Server, error) {
 			return errors.New("invalid credentials")
 		}
 		s.projectID = key.ProjectID
+		s.apiKeyID = key.ID
+		s.mode = key.Mode
+		s.keyHash = apikey.Hash(password)
 		return nil
 	}), nil
 }
@@ -386,6 +392,17 @@ func (s *session) Data(r io.Reader) error {
 	if s.projectID == "" {
 		return gosmtp.ErrAuthRequired
 	}
+	// Re-authenticate against the stored hash so a key revoked (or no
+	// longer send-only) mid-session cannot queue further mail.
+	{
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		key, err := s.b.st.Authenticate(ctx, s.keyHash)
+		cancel()
+		if err != nil || key.ID != s.apiKeyID || !apikey.SendOnly(key.Scopes) {
+			return smtpError(535, [3]int{5, 7, 8}, "Authentication credentials were revoked or changed.")
+		}
+		s.mode = key.Mode
+	}
 	raw, err := io.ReadAll(io.LimitReader(r, s.b.maxMessage+1))
 	if err != nil {
 		return smtpError(451, [3]int{4, 3, 0}, "Temporary local problem; try again later.")
@@ -455,7 +472,8 @@ func (s *session) Data(r io.Reader) error {
 	}
 	// Message-ID is submission's idempotency key (docs/transports.md):
 	// the same Message-ID from the same project within 24h returns the
-	// same email instead of queueing a second copy.
+	// same email instead of queueing a second copy. Test and live keys use
+	// separate namespaces so a test send never swallows a live send.
 	var idemKey string
 	var bodyHash []byte
 	if p.messageID != "" {
@@ -469,13 +487,16 @@ func (s *session) Data(r io.Reader) error {
 		})
 		h := sha256.Sum256(canon)
 		bodyHash = h[:]
-		idemKey = "smtp:" + p.messageID
+		idemKey = p.messageID
 	}
-	e, _, err := s.b.st.CreateEmail(ctx, store.CreateEmailInput{
-		ProjectID: s.projectID, Sender: s.from, Subject: p.subject, Text: textPtr, HTML: htmlPtr,
+	e, _, err := s.b.st.CreateSubmissionEmail(ctx, s.keyHash, s.apiKeyID, store.CreateEmailInput{
+		ProjectID: s.projectID, Mode: s.mode, APIKeyID: s.apiKeyID, Sender: s.from, Subject: p.subject, Text: textPtr, HTML: htmlPtr,
 		ReplyTo: p.replyTo, Headers: p.headers, Tags: map[string]string{},
-		To: to, CC: cc, Attachments: p.attachments, IdempotencyKey: idemKey, BodyHash: bodyHash, Dropped: hits,
+		To: to, CC: cc, Attachments: p.attachments, IdempotencyKey: idemKey, IdempotencyTransport: "smtp", BodyHash: bodyHash, Dropped: hits,
 	})
+	if errors.Is(err, store.ErrKeyRevoked) {
+		return smtpError(535, [3]int{5, 7, 8}, "Authentication credentials were revoked or changed.")
+	}
 	if errors.Is(err, store.ErrIdempotencyConflict) {
 		return smtpError(550, [3]int{5, 6, 0}, "This Message-ID was already used with different content.")
 	}
