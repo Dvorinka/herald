@@ -400,7 +400,7 @@ Resend swap test, 14-day Invico run on the tagged release).
 
 
 **Transports** ([docs/transports.md](docs/transports.md))
-- [x] SMTP MX listener on port 25, opt-in: store before `250`, `451` when storage fails, no relaying, recipient checks at `RCPT`, STARTTLS, SPF/DKIM/DMARC/ARC results kept as metadata
+- [x] SMTP MX listener on port 25, opt-in: store before `250`, `451` when storage fails, no relaying, recipient checks at `RCPT`, STARTTLS, SPF/DKIM/DMARC/ARC results kept as metadata (partially implemented: herald parses `Authentication-Results` headers only; a live SPF/DKIM/DMARC/ARC check moves to v1.1)
 - [x] SMTP submission on 587 and 465 for apps that only speak SMTP: send-only `hk_` keys, the same path as `POST /v1/emails`
 - [x] Local MTA profile in Compose (Postfix or Stalwart) behind the `smtp` provider, with herald signing DKIM, plus a guide
 - [x] Inbound sources and providers managed over the API and in the dashboard, credentials encrypted and write-only
@@ -459,9 +459,9 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 - [x] `include: ["raw" | "parsed" | "attachments"]` on inbound webhooks
 - [x] Threading: link replies to the outbound email they answer; conversation view in UI
 - [x] Reply detection event `email.replied` on the original outbound message
-- [x] Spam/virus verdicts surfaced from the source (SES verdict headers, Cloudflare); optional rspamd hook for the MX source — herald does not scan by itself
+- [x] Spam/virus verdicts surfaced from the source (SES verdict headers, Cloudflare); optional rspamd hook for the MX source — herald does not scan by itself (partially implemented: the rspamd hook is unbuilt and moves to v1.1)
 - [x] Provider inbound adapters: SES (S3 + SNS, no Lambda), Mailgun, Postmark, SendGrid Inbound Parse: raw MIME, provider authenticity checked, store before `2xx`
-- [x] IMAP source: pull from an existing mailbox (IDLE or polling, OAuth2 for Gmail and Microsoft 365), acknowledge after commit by flag, move or delete
+- [x] IMAP source: pull from an existing mailbox (IDLE or polling, OAuth2 for Gmail and Microsoft 365), acknowledge after commit by flag, move or delete (partially implemented: acknowledgement is `\Seen` only; folder, move and delete actions move to v1.1)
 - [x] Packaged pushers and guides: Cloudflare Worker template, SES Lambda
 - [x] Inbound authentication results: parse `Authentication-Results` (SPF/DKIM/DMARC pass/fail) into metadata
 
@@ -476,8 +476,8 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 - [x] TLS-RPT ingestion; MTA-STS policy hosting helper for receiving domains
 - [x] Blocklist checks for sending domains and (if dedicated) IPs
 - [x] Provider failover chains per §4.3, provider health dashboard
-- [x] Provider API adapters with their native event feeds: Postmark, Mailgun, SendGrid, Brevo, Scaleway TEM, Cloudflare Email Service, Resend, SES v2, SparkPost
-- [x] Direct delivery (`direct` provider): MX lookup, per-destination queues in Postgres, MTA-STS, herald-signed DKIM, RFC 5321 retries; `herald doctor direct` checks port 25, reverse DNS, HELO, SPF and blocklists first
+- [x] Provider API adapters with their native event feeds: Postmark, Mailgun, SendGrid, Brevo, Scaleway TEM, Cloudflare Email Service, Resend, SES v2, SparkPost, Mailjet
+- [x] Direct delivery (`direct` provider): MX lookup, per-destination queues in Postgres, MTA-STS, herald-signed DKIM, RFC 5321 retries; `herald doctor direct` checks port 25, reverse DNS, HELO, SPF and blocklists first (partially implemented: outbound MTA-STS enforcement for direct delivery moves to v1.2; MTA-STS policy hosting for receiving domains already shipped)
 - [x] Alerts: complaint rate > 0.1 %, bounce rate > 2 %, webhook endpoint failing, DNS drift —
       delivered by email (via herald), webhook, or Slack-compatible URL
 - [x] Aggregate rollups for fast dashboards (`event_daily_rollups`, `GET /v1/stats/rollups`); events table partitioned monthly by `created_at` (PK `(id, created_at)`, shared `events_seq` sequence, `webhook_deliveries.event_id` FK replaced by an index — deliveries are only created for persisted events and fan out from denormalized data); the retention sweeper creates current/next-month partitions (`events_YYYY_MM`) ahead of time, with an `events_default` catch-all
@@ -495,7 +495,7 @@ Stable promises, not new surface.
 - [x] Backup / restore guide and `herald backup verify`
 - [x] Audit log UI: every admin action, by whom, from where (`GET /v1/audit-log`, admin scope, events-backed with actor and peer IP per row; Settings → Audit log)
 - [x] SSO via OIDC (instance-level, env-configured issuer, authorization-code flow with PKCE; verified-email linking)
-- [x] Fine-grained API key scopes per resource (35 granular `<resource>:<action>` scopes alongside legacy bundles, anti-escalation `CanGrant`, #283)
+- [x] Fine-grained API key scopes per resource (41 granular `<resource>:<action>` scopes, 45 total including the 4 legacy bundles, anti-escalation `CanGrant`, #283)
 - [x] Organizations above projects for agencies (billing-free — see [not planned yet](#not-planned-yet))
 - [ ] External security review; published threat model (threat model published; external review pending — see [docs/threat-model.md](docs/threat-model.md))
 - [x] Docs site with guides, API reference from OpenAPI, recipes — [docs/site/README.md](docs/site/README.md); build with `just docs-build`
@@ -507,12 +507,82 @@ Stable promises, not new surface.
 Each moves up as soon as someone needs it. Say so in a
 [Discussion](https://github.com/Dvorinka/herald/discussions).
 
-- High-volume direct delivery: IP pools and warm-up schedules (direct delivery itself is v0.5)
-- Drag-and-drop email editor (MJML-based output) alongside code templates
-- [x] SMS as an additional channel behind the same event + suppression model (senders: Twilio, generic HTTP, Android-device gateway with enrollment tokens; `POST /v1/sms/messages`, dashboard SMS screens, `android/sms-agent` app — #305/#306)
-- Hosted multi-tenant mode for people who want to offer herald to their own clients
-- AI assistance: subject-line linting, spam-trigger warnings, template generation
+#### v1.0.x - shipped after v1.0
 
+- [x] SMS as an additional channel behind the same event and suppression model (senders: Twilio, SNS, Vonage, generic HTTP and Android-device gateway with enrollment tokens; delivery receipts, inbound SMS with keyword opt-in/out, replies via `in_reply_to`, MMS `media_urls` on Twilio/HTTP senders, server-side resend; `POST /v1/sms/messages`, dashboard SMS screens, `android/sms-agent` app)
+- [x] Push as an additional channel (WebPush with VAPID, FCM and APNs senders; subscriptions, messages, cancellation and `push.subscription_gone` handling; `POST /v1/push/messages`, dashboard Push screens)
+- [x] HTML block editor with versioned blocks (blocks persisted per template version, generated HTML imported back, dashboard editor alongside code templates)
+
+#### v1.1 - Performance, Enterprise Hardening and Transports
+
+Additive `/v1` work. No new channel families; this release closes the
+remaining v1.0 gaps (section 7.4) and hardens transports and operations.
+
+**Performance and resource footprint**
+
+- [ ] Compact the send-accept and rate-limit paths (fewer queries and allocations per accepted message)
+- [ ] Bounded non-direct outbox claim, plus batch event and webhook writes instead of per-row writes
+- [ ] Cached database, SMTP/provider connection pools and DKIM signers (no per-send setup)
+- [ ] Inbound zero-copy report gating (skip copies/work that a report cannot need)
+- [ ] N+1 list elimination on the dashboard list endpoints
+- [ ] pgxpool sizing exposed and documented for small hosts
+- [ ] Lock-free fixed Prometheus metrics, plus operational gauges for queue depth, providers and pools
+- [ ] Strip embedded `.map` source maps from the shipped dashboard and zero-copy asset serving - closes section 7.4 with margin
+
+**Enterprise security and HA**
+
+- [ ] Full netguard egress enforcement (SMS, IMAP, SMTP and redirect-following fetches ride the same guard as webhooks)
+- [ ] Opt-in strict provider callback authentication and SES TopicArn binding (reject unsigned/unbound callbacks when configured)
+- [ ] Single-owner renewable Postgres IMAP leases and fenced OAuth refresh (one replica polls a mailbox; refresh-token rotation cannot race)
+- [ ] Graceful shutdown drain and claim-generation outcome fencing (a stale claim cannot write outcomes for a newer claim)
+- [ ] `HERALD_SECRET_KEYS` multi-key keyring and `herald secrets rotate` (rotate the sealing key without losing stored secrets)
+- [ ] Per-IP callback and session rate limits, plus startup warnings for proxy and cookie misconfiguration
+- [ ] OIDC (issuer, subject) binding and group-to-role mapping
+- [ ] API key expiry, CIDR allowlists and per-organization quotas
+- [ ] Durable, exportable audit log (CSV/JSONL export and SIEM-friendly shape)
+- [ ] Go `Fuzz*` targets in CI, plus release CycloneDX SBOM, govulncheck and Cosign attestation
+- [ ] Helm chart, Prometheus alert rules and a Grafana dashboard
+- [ ] Contact GDPR export and erasure flows
+
+**Connections and developer experience**
+
+- [ ] SMTP AUTH LOGIN/CRAM-MD5/XOAUTH2 (Microsoft 365 and Google Workspace) plus submission AUTH LOGIN
+- [ ] SendGrid Basic Auth hardening for the event webhook, and a Generic Inbound Webhook Mapper source
+- [ ] IMAP folder/move/delete actions, live MX authentication checks (SPF/DKIM/DMARC/ARC), and an optional rspamd hook; ACME for the MX listener
+- [ ] herald-mcp v1.1 (about 30 scoped tools over the public API)
+- [ ] Full-coverage Go and TypeScript SDKs, a clean-room Python SDK, and a webhook signature verifier helper
+- [ ] Expanded `herald` CLI (the operations the dashboard can do, from a terminal)
+- [ ] `/resend/*` parity wave 2 (the remaining Resend surfaces worth mirroring)
+- [ ] Push payload options, plus ntfy and Gotify senders
+- [ ] Telnyx SMS sender
+- [ ] Native alert channels (Slack, Discord, Teams, Telegram) alongside email and webhook alerts
+
+#### v1.2 - Cloud Mail APIs, Modern Pull and High-Volume Direct Delivery
+
+Additive `/v1` work. New cloud pull APIs and high-volume direct delivery;
+still one binary and one Postgres database by default.
+
+- [ ] Microsoft Graph mail (SendMail outbound, delta-query inbound pull)
+- [ ] Gmail API (send outbound, history-based inbound pull)
+- [ ] JMAP pull source (modern mailbox pull alongside IMAP)
+- [ ] Azure Communication Services and MailerSend email adapters
+- [ ] Plivo and Sinch SMS senders
+- [ ] Source-IP binding and SOCKS5/HTTP proxy support for outbound delivery
+- [ ] IP pools and automated warm-up schedules for direct delivery
+- [ ] Outbound MTA-STS enforcement for `direct`, and ARF complaint parsing through an inbound source
+- [ ] Optional MJML pre-compile for templates
+- [ ] Terraform provider and an n8n node
+- [ ] Optional chat channel (Telegram, WhatsApp, Slack, Discord), gated by demand - built only if a real deployment asks
+
+#### v2.0 - Unified Multi-Channel Core, Agency Multi-Tenancy and Scale Tier
+
+The next major version. Anything deprecated in 1.x may be removed here
+(the 6-month deprecation window in docs/api-stability.md applies).
+
+- [ ] Post-deprecation-window cleanups (remove surfaces deprecated in the 1.x line)
+- [ ] Optional channel-agnostic `/v2/messages` fallback API (one message shape over email/SMS/push where a caller wants it; `/v1` per-channel APIs remain)
+- [ ] Hosted multi-tenant organization control plane (quotas, custom domains, per-org OIDC/SCIM, KMS/KEK rotation) for operators who offer herald to their clients
+- [ ] Opt-in River/NATS queue driver and read-replica routing for very large deployments (zero-dependency Postgres remains the default)
 ---
 
 ## 6. Dashboard UI
@@ -543,12 +613,14 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 | **Triggers** | Event → template rules, recent firings | v0.3 |
 | **Routes** | Inbound rules editor with test-against-a-sample-message | v0.4 |
 | **Analytics** | Charts by project/domain/tag, DMARC reports | v0.5 |
-| **Settings** | Project, members & roles, retention, tracking, rate limits (per-project overrides over the instance sizes), audit log, personal preferences (theme/density/time zone) | v0.2 → v1.0 |
-| **Sandbox** | Test-mode inbox showing what would have been sent | v0.2 |
-| **Command palette** | Jump to any email, inbound message, event, webhook delivery, domain or provider by id, address or subject; actions include Add webhook endpoint | v0.2 |
 | **Settings** | Project, members & roles, account security (password, sessions with sign-in provenance), retention, tracking, rate limits (per-project overrides over the instance sizes, edited in the Settings tab), audit log, personal preferences (theme/density/time zone) | v0.2 → v1.0 |
 | **Sandbox** | Test-mode inbox showing what would have been sent, with clear (stored attachment objects included) | v0.2 |
-| **Command palette** | Jump to any email/contact/domain by id, address or subject | v0.2 |
+| **Command palette** | Jump to any email, inbound message, event, webhook delivery, contact, domain or provider by id, address or subject; actions include Add webhook endpoint | v0.2 |
+| **Organizations** | Organizations above projects, members and project assignment | v1.0 |
+| **Projects** | Project list and management (create, rename, delete with protections) | v0.2 → v1.0 |
+| **Events** | Event log inspector by id, type and subject, deep-linked from the command palette | v0.2 → v1.0 |
+| **SMS** | Senders (Twilio, SNS, Vonage, generic HTTP, Android device), messages, inbound texts, resend and replies/MMS | v1.0 |
+| **Push** | Subscriptions, senders (WebPush, FCM, APNs), messages and sender lifecycle | v1.0 |
 
 ---
 
@@ -592,22 +664,17 @@ These run through every release rather than landing once.
 | Webhook fan-out lag | p95 < 5 s from event to first attempt |
 | Dashboard list views | < 300 ms on 10 M emails |
 
-Measured 2026-12-13 (1M-row seed, larger-than-reference host):
-[docs/load-testing.md](docs/load-testing.md) — send/inbound/webhook pass,
-outbound throughput and 10M list views miss. A same-day re-run under a
-2 vCPU / 4 GB approximation (Postgres + harness pinned to logical CPUs
-0–1, combined 4 GiB ceilings): send-accept p99 ~84 ms and outbound at
-1 worker 71.8/s (best rep) still miss, inbound/webhook/1M lists pass —
-see the constrained section in docs/load-testing.md. The §7.4 item
-above stays unticked on those two numbers. A later same-day re-run
-under the same constraint, after #299 (send trim), #301 (SMTP
-connection pooling), #302 (batched outcome commits) and #308
-(materialized batch claim), still missed send-accept (p99 median
-96.5 ms over 3 reps) and outbound at 1 worker (steady ~13/s over
-3 reps; #298's best mode was 71.8/s); inbound/webhook also missed
-that evening under heavier host load and await a calm re-run, while
-lists still pass at 1M — see the post-perf re-run section in
-docs/load-testing.md. The item stays unticked.
+Latest calm-window re-run (#329, 2026-12-14, 2 vCPU / 4 GB approximation):
+send-accept p99 median 60.7 ms with 1 of 3 reps passing at 41.0 ms
+(target p99 < 50 ms, still a MISS on the median); outbound
+at 1 worker median 92.6/s with 1 of 3 reps hitting 100.0/s (target
+100/s); inbound 1 MB p99 about 179 ms PASS; webhook fan-out lag
+1.2-2.3 s PASS; dashboard lists PASS at 1M rows (the 10M `q` caveat
+from docs/load-testing.md still applies). Earlier noisy-window runs
+(#298, #310) are recorded in [docs/load-testing.md](docs/load-testing.md).
+The checkbox above stays unticked until the send-accept and outbound
+targets pass reliably (not just on a single rep) under the same
+constraint; closing that gap with margin is v1.1 work.
 
 ### 7.5 Developer experience
 
@@ -673,6 +740,14 @@ append-only once merged.
 | `dmarc_reports`, `tlsrpt_reports`, `domain_checks` | Deliverability data | v0.5 |
 | `audit_log` | Admin actions (rows in `events` with actor + peer IP; dedicated `GET /v1/audit-log` read) | v0.2 (events) → v1.0 (events, admin read) |
 | `organizations` | Grouping above projects | v1.0 |
+| `sms_senders` | SMS sender rows (Twilio, SNS, Vonage, HTTP, Android) with sealed credentials | v1.0 |
+| `sms_messages` | Outbound SMS outbox and statuses | v1.0 |
+| `sms_inbound_messages` | Inbound SMS, keyword opt-in/out actions, MMS media URLs | v1.0 |
+| `push_senders` | Push sender rows (WebPush/VAPID, FCM, APNs) with sealed credentials | v1.0 |
+| `push_subscriptions` | Browser/mobile push subscriptions per project endpoint | v1.0 |
+| `push_messages` | Outbound push outbox and statuses | v1.0 |
+| `alert_states` | Alert episode dedupe state (one notice per breach episode) | v0.5 |
+| `event_daily_rollups` | Materialized daily event rollups for fast dashboards | v0.5 |
 
 ---
 
@@ -725,6 +800,15 @@ Every event is stored, shown in the UI timeline, and deliverable by webhook.
 | `provider.created` / `provider.updated` / `provider.deleted` | Outbound provider lifecycle | v1.0 |
 | `settings.retention_changed` / `.tracking_changed` / `.rate_limits_changed` / `.alert_thresholds_changed` | Project settings changed | v1.0 |
 
+| `email.failover` | Provider failover to the next provider in a domain chain after transient failures | v0.5 |
+| `sms.queued` / `sms.sent` / `sms.delivered` / `sms.failed` / `sms.suppressed` / `sms.canceled` | SMS message lifecycle | v1.0 |
+| `sms.opted_out` / `sms.opted_in` | Inbound SMS keyword opt-out / opt-in processed | v1.0 |
+| `sms_sender.created` / `.updated` / `.deleted` / `.token_rotated` | SMS sender lifecycle and Android device token rotation | v1.0 |
+| `push.queued` / `push.sent` / `push.failed` / `push.canceled` | Push message lifecycle | v1.0 |
+| `push.subscription_gone` | Push provider reported the subscription endpoint gone (410-class) | v1.0 |
+| `push_subscription.created` / `.updated` / `.deleted` | Push subscription lifecycle | v1.0 |
+| `push_sender.created` / `.updated` / `.deleted` | Push sender lifecycle | v1.0 |
+
 Transports add no event types. `data.source` on `inbound.*` and
 `data.provider` on `email.*` say which transport carried the message.
 
@@ -754,21 +838,26 @@ maintainer will help write the design doc.
 
 ## 11. Open questions
 
-Decisions still open, with the current leaning. Resolved ones move to the
-relevant section with the decision.
+Decisions still open, with the current leaning. The resolved v0.1-v0.5
+questions are archived here as settled decisions (handwritten pgx queries;
+SES via SMTP first with SES v2 shipped alongside; Mustache-style template
+variables with an optional MJML pre-compile planned for v1.2; own sessions
+plus optional OIDC; same binary with `herald worker` and
+`herald serve --no-worker` shipped; free JSONB contact properties; the
+operator's proxy documented for tracking-domain TLS; certificate files
+first for the MX listener with ACME planned for v1.1; no built-in spam
+scanning, with an optional rspamd hook planned for v1.1; the RFC 5321
+retry schedule for `direct`). Active questions for v1.1 and later:
 
 | Question | Leaning | Decide by |
 |---|---|---|
-| sqlc or handwritten pgx queries? | sqlc if it stays out of the way; pick one and stay consistent | v0.1 skeleton |
-| SES via SMTP interface or SES v2 HTTP API? | SMTP first (shared code path with `smtp`), HTTP API when we need configuration sets per message | v0.1 |
-| Templates: Go `html/template`, Handlebars-style, or MJML? | Mustache-style `{{var}}` for portability with Resend users; MJML as optional pre-compile | v0.2 |
-| Dashboard auth: own sessions or OIDC-only? | Own sessions + optional OIDC at v1.0 | v0.2 |
-| Separate worker process? | Same binary; decided and shipped in v0.2: `herald worker` plus `herald serve --no-worker` | v0.2 |
-| Contact properties typed or free JSONB? | JSONB with an optional declared schema for segment UI | v0.3 |
-| Tracking domain TLS: herald-managed ACME or operator's proxy? | Operator's proxy documented; ACME only if asked | v0.3 |
-| MX listener TLS certificate: files, ACME, or both? | Both: files first, `autocert` when a host name is configured | v0.2 |
-| Spam scoring on the MX source: none, an rspamd hook, or built in? | rspamd over its HTTP API, opt-in; nothing built in | v0.4 |
-| `direct` retry lifetime and per-destination limits | RFC 5321 schedule, 5 days, conservative per-domain concurrency with overrides | v0.5 |
+| How far does v1.1 go on the section 7.4 performance items before the checkbox can tick? | Measure after each item lands; tick only on a reliable pass under the 2 vCPU / 4 GB constraint, not a single rep | v1.1 |
+| Is the Helm chart the supported Kubernetes path, or stays an example? | Supported chart if a deployment needs it; Compose remains the reference | v1.1 |
+| Do push payload options and ntfy/Gotify senders arrive together, or is WebPush/FCM/APNs enough? | Payload options first; extra senders on demand | v1.1 |
+| Which cloud mail API comes first in v1.2: Microsoft Graph, Gmail, or both? | Whichever a real deployment needs first; both are designed pull sources, not push webhooks | v1.2 |
+| Does the optional chat channel clear the demand bar? | Build only with a named deployment asking; otherwise it stays a design note | v1.2 |
+| Does `/v2/messages` earn its place over the per-channel `/v1` APIs? | Only if a multi-channel caller proves the per-channel shapes are friction; otherwise v2.0 is cleanups plus the scale tier | v2.0 |
+| When does Postgres need River/NATS or read replicas? | Measured load only; zero-dependency Postgres stays the default until then | v2.0 |
 
 ---
 

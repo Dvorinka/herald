@@ -92,13 +92,13 @@ export function Hero() {
         <div className="hero-text">
           <a className="status-pill rise" style={after(0)} href={doc("ROADMAP.md")}>
             <span className="beacon" aria-hidden="true" />
-            v1.0 is shipped - send, receive, audiences and SMS, self-hosted
+            v1.0 is shipped - send, receive, audiences, SMS and Push, self-hosted
           </a>
           <h1 id="hero-title">
             <span className="h1-line">Email you run yourself.</span> <span className="h1-line dim">Every step announced.</span>
           </h1>
           <p className="lede lift" style={after(180)}>
-            herald is open-source email for your app. Send through SES or any SMTP relay, take in mail over HTTPS or on port 25, and get a signed webhook every time a message moves.
+            herald is open-source email for your app. Send through SES or any SMTP relay, take in mail over HTTPS or on port 25, text and push from the same core, and get a signed webhook every time a message moves.
           </p>
           <div className="ctas rise" style={after(260)}>
             <CallButton href="#run" onInk>

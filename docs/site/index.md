@@ -34,6 +34,10 @@ reference generated from the machine-readable contract in
   transports, and the clean-room policy.
 - [Design](../design/system.md) — the dashboard's design system and UI notes;
   the source of truth stays in `docs/design/`.
+- [Threat model](../threat-model.md) — assets, adversaries, and the controls
+  actually implemented today, with accepted risks stated plainly.
+- [Load testing](../load-testing.md) — the section 7.4 targets, how they are
+  measured, and the latest calm-window results.
 
 ## Building this site
 

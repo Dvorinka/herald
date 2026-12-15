@@ -81,8 +81,9 @@ contract. If a header is ever added it will itself be additive.
   `v0.2.0`, `v0.3.0`) predate it; per SemVer, 0.x minors may break. Nothing
   in v1 depends on 0.x behavior staying put.
 - **`x-herald-since` is the per-operation record.** Every operation in
-  `api/openapi.yaml` carries it today (183 operations: `/v1`, `/resend/*`,
-  `/feedback/ses`), with values like `v0.1` … `v0.5`, plus the historical
+  `api/openapi.yaml` carries it today (every operation: `/v1`, `/resend/*`,
+  `/feedback/ses` - count from the spec, do not hardcode it here), with
+  values like `v0.1` … `v1.0`, plus the historical
   `proposed` label on operations documented before they were implemented
   (the session and `/resend/*` operations). A test
   (`TestEveryOperationHasXHeraldSince`) fails if a new operation ships

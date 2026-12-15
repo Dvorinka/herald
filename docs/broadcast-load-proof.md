@@ -93,7 +93,7 @@ the outbox claim (`store.ClaimEmail`) was strictly FIFO by
 `next_attempt_at`: broadcast sends queued first were claimed first, so
 transactional mail inserted during a drain waited behind the entire
 backlog — exactly the blocking the exit criterion forbids. Two small
-changes fix it (`migrations/2026…_outbox_broadcast_priority.sql`,
+changes fix it (`migrations/20261212211044_outbox_broadcast_priority.sql`,
 `ClaimEmail`):
 
 - claim order leads with *is-not-a-broadcast-send* (the fan-out-only

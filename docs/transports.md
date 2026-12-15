@@ -130,16 +130,20 @@ directly with nothing in between.
   (herald is never an open relay). In v0.2 any localpart on a receiving domain
   is accepted; explicit address routing is v0.4. A message over the limit gets
   `552 5.3.4` (advertised with `SIZE`).
-- **TLS:** offers STARTTLS with a certificate from files or from ACME. TLS
-  is opportunistic by default, as for any MX. Hosting an MTA-STS policy and
-  ingesting TLS-RPT reports are in v0.5.
-- **Authentication results:** SPF, DKIM, DMARC and ARC are checked and kept
-  on the message as metadata. By default they never cause a rejection; the
-  routing rules (v0.4) can act on them.
+- **TLS:** offers STARTTLS with a certificate from files
+  (`HERALD_SMTP_MX_TLS_CERT_FILE` / `HERALD_SMTP_MX_TLS_KEY_FILE`). There is
+  no ACME issuance for the MX listener today; ACME moves to v1.1. TLS is
+  opportunistic by default, as for any MX. Hosting an MTA-STS policy and
+  ingesting TLS-RPT reports shipped in v0.5.
+- **Authentication results:** herald parses the `Authentication-Results`
+  header a sending server stamped (SPF/DKIM/DMARC/ARC pass/fail as
+  metadata). It does not run a live SPF/DKIM/DMARC/ARC check itself; that
+  live check moves to v1.1. Parsed results never cause a rejection by
+  themselves; routing rules (v0.4) can act on them.
 - **Abuse limits:** connection caps per IP, the RFC 5321 command timeouts,
   and a limit on recipients per message. Herald does not scan for spam or
   viruses itself. An optional rspamd hook, called over its HTTP API, is
-  planned for v0.4.
+  unbuilt and moves to v1.1.
 - **Many recipients** share one stored raw message with one envelope listing
   them all.
 
@@ -153,9 +157,6 @@ the commit.
 | Provider | How the raw message arrives |
 |---|---|
 | Amazon SES | A receipt rule writes to S3 and notifies SNS. Herald reads the object from S3, so no Lambda is needed. |
-| Mailgun | A route forwards to a URL ending in `mime`, which posts the full message as `body-mime`. |
-| Postmark | The inbound webhook carries the raw message when the server's raw-content option is on. |
-| SendGrid | Inbound Parse with the raw option posts the full message as the `email` field. |
 | Mailgun | A route forwards (with MIME) to `POST /v1/inbound/mailgun/{token}` as multipart; the raw message arrives in `message` (or `body-mime`). Without it, herald reconstructs from the posted fields (best-effort, no attachments or original headers). |
 | Postmark | The inbound webhook posts JSON to `POST /v1/inbound/postmark/{token}`; `RawEmail` (base64 RFC 822, raw-content option on) is decoded and stored byte-identical. |
 | SendGrid | Inbound Parse with the raw option posts the full message as one field. |
@@ -317,11 +318,13 @@ sends whatever credentials it has in cleartext.
 
 ### `http:<provider>`: a provider's API (v0.5)
 
-Adapters for Postmark, Mailgun, Brevo, Scaleway TEM, Mailjet and SparkPost (shipped), SendGrid,
-Cloudflare Email Service, Resend and the SES v2 API. Their APIs already work through
-`smtp`. An adapter adds native message ids, tags, and the provider's event
-webhook, so delivered, bounced and complained events arrive without DSN
-parsing.
+Ten HTTP adapters ship today: Postmark, Mailgun, SendGrid, Brevo,
+Scaleway TEM, Mailjet, SparkPost, Cloudflare Email Service, Resend and
+SES v2. Their APIs already work through `smtp` too. An adapter adds
+native message ids, tags, and the provider's event webhook, so
+delivered, bounced and complained events arrive without DSN parsing.
+(SES v2 has no dedicated webhook path; its feedback arrives through the
+same SES SNS event destinations as the `ses` SMTP-interface provider.)
 
 #### `postmark` (v0.5, shipped)
 
@@ -584,6 +587,70 @@ when the payload carries one, else the same message id for the same
 event kind — does not apply twice. Unknown event types are accepted
 and ignored.
 
+#### `sendgrid` (v0.5, shipped)
+
+SendGrid through the Mail Send API (`POST /v3/mail/send`, the provider's
+sealed `api_key` sent as a Bearer token). The outbox MIME is parsed into
+personalizations (`to`/`cc`/`bcc`, custom headers, base64 attachments);
+the personalization `custom_args.herald_email_id` carries the herald
+email id for event correlation, and SendGrid's message id is the stored
+provider message id. An optional `host` value overrides the API base
+URL. SendGrid signs with sender-domain authentication configured in
+SendGrid, so herald adds no signature for SendGrid domains. HTTP 429 and
+5xx (and network failures) are transient; other 4xx responses are
+permanent, and a permanent response naming an envelope recipient
+auto-suppresses it. The `test-connection` probe authenticates with the
+stored key and sends no mail.
+
+Delivery events arrive at `POST /v1/providers/sendgrid/webhook/{id}` as a
+JSON array. When the row stores `public_key`, the ECDSA signature over
+timestamp plus body must verify; without one the unguessable provider
+row id is the only credential, so configuring a key is recommended.
+`delivered`, `bounce`, `blocked`, `dropped`, `spamreport`, `open`,
+`click` and `deferred` apply through the same feedback path as SES SNS,
+correlated by `herald_email_id` or `sg_message_id`. A repeated
+`sg_event_id` does not apply twice.
+
+#### `resend` (v0.5, shipped)
+
+Resend through its REST API (`POST /emails`, the provider's sealed
+`api_key` sent as a Bearer token). The outbox MIME is parsed into
+`from`/`to`/`cc`/`bcc`/`reply_to`/`subject`/`html`/`text`, custom
+headers and attachments; a `herald_email_id` tag carries the herald
+email id (Resend echoes tags on webhook payloads), and Resend's email
+id is the stored provider message id. An optional `host` value overrides
+the API base URL. Resend signs with the sender domain's DKIM configured
+in Resend, so herald adds no signature for Resend domains. HTTP 429 and
+5xx (and network failures) are transient; other 4xx responses are
+permanent, and a permanent response naming an envelope recipient
+auto-suppresses it. The `test-connection` probe authenticates with the
+stored key and sends no mail.
+
+Delivery events arrive at `POST /v1/providers/resend/webhook/{id}`. When
+the row stores `signing_key`, the Svix signature must verify (timestamp
+within five minutes); without one the unguessable provider row id is
+the only credential, so configuring a signing key is recommended.
+`email.delivered`, `email.bounced`, `email.complained`,
+`email.delivery_delayed`, `email.opened` and `email.clicked` apply
+through the same feedback path as SES SNS, correlated by the
+`herald_email_id` tag or Resend's `data.email_id`. A repeated `svix-id`
+does not apply twice.
+
+#### `sesv2` (v0.5, shipped)
+
+Amazon SES v2 through its SendEmail API (SigV4-signed with the sealed
+`access_key_id`/`secret_access_key` and `region`; no SMTP credential
+derivation). Unlike the other HTTP adapters, herald sends the raw MIME
+as-is (`Content.Raw.Data`, base64), so per-message configuration sets
+and tags ride the SES v2 `EmailTags` (`herald-email-id`). An optional
+`host` value overrides the regional endpoint. SES signs accepted mail
+(Easy DKIM), so herald adds no second signature and stores no herald
+DKIM key for sesv2 domains. Throttling, timeouts and 5xx are transient;
+other 4xx responses are permanent. The `test-connection` probe sends no
+mail. Feedback arrives through SES event destinations over SNS, the
+same `/feedback/ses` path as the `ses` provider - there is no sesv2
+webhook path.
+
 ### `direct`: herald delivers itself (v0.5, shipped)
 
 Herald looks up the recipient's MX and delivers over port 25, with no
@@ -788,6 +855,16 @@ curl -X POST https://herald.example/v1/sms/messages \
   -d '{"to":"+420777123456","body":"Your invoice is ready."}'
 ```
 
+Replies and MMS: a send may carry `in_reply_to` naming an inbound SMS
+message - `to` and `sender_id` then default to (or must equal) that
+message's sender number and receiving sender, and `metadata.reply_to`
+records the link. Alphanumeric-Sender-ID inbound cannot be replied to
+(409 `sms_reply_not_possible`). MMS attachment URLs ride `media_urls`
+(at most 10 http(s) URLs) and are supported by the `twilio` and `http`
+senders only; `sns`, `vonage` and `android` refuse them at send
+acceptance (400 `unsupported_media`). Inbound Twilio MMS media URLs are
+stored on the inbound row.
+
 Rules shared with mail: suppression is checked before queueing and again
 before every provider handoff (a suppressed send still returns 201 with
 status `suppressed`); `Idempotency-Key` (header wins over the body field)
@@ -870,6 +947,36 @@ is E.164-normalized when possible; non-E.164 originators are kept raw
 an E.164 send). Deleting a sender nulls `sender_id` on inbound rows
 (history survives).
 
+### push: browser and mobile push (v1.0)
+
+Push is a second non-mail channel behind the same event model, with its
+own outbox (`push_messages`) and sender rows (`push_senders`) at
+`/v1/push/senders`, subscriptions at `/v1/push/subscriptions` and
+messages at `/v1/push/messages` (scopes `push:read` / `push:send` /
+`push:write`; legacy mail bundles never imply them - only legacy
+`admin` passes). A sender is one of:
+
+- **`webpush`** - Web Push (RFC 8292) to browser subscription endpoints,
+  signed with the instance VAPID keypair (`HERALD_VAPID_PUBLIC_KEY` /
+  `HERALD_VAPID_PRIVATE_KEY` / `HERALD_VAPID_SUBJECT` in `.env.example`).
+  Subscriptions are tenant-supplied endpoint URLs, so sends ride the
+  netguard-guarded HTTP client. A 410-class response marks the
+  subscription gone (`push.subscription_gone`) and fails the message.
+- **`fcm`** - Firebase Cloud Messaging for mobile targets, using the
+  sender's sealed service-account/FCM credentials (`config` names the
+  project; test-connection exchanges credentials and sends nothing).
+- **`apns`** - Apple Push Notification service for iOS targets, using
+  the sender's sealed APNs key material and topic; a gone-device
+  response retires the subscription the same way.
+
+Rules shared with mail and SMS: suppression is checked before handoff,
+`Idempotency-Key` dedupes sends, a queued message can be canceled, and
+events are `push.queued`, `push.sent`, `push.failed`, `push.canceled`
+and `push.subscription_gone`, plus `push_sender.*` and
+`push_subscription.*` lifecycle events. Sender and subscription
+credentials/endpoints are write-only at rest, sealed like provider
+credentials.
+
 ## Submission: apps that only speak SMTP (v0.2)
 
 Many tools can only send over SMTP, for example WordPress, Ghost, Gitea,
@@ -907,9 +1014,10 @@ Grafana and Keycloak. Herald accepts SMTP AUTH on 587 (STARTTLS) and 465
 |---|---|---|
 | `ses` | SNS notifications, signature-verified | v0.2 |
 | `smtp` | DSNs to the VERP return path, through any inbound source | v0.2 |
-| `http:*` (`postmark`, `mailgun` shipped) | The provider's event webhook | v0.5 |
+| `http:*` (postmark, mailgun, sendgrid, brevo, scaleway, cloudflare, resend, mailjet, sparkpost shipped) | The provider's event webhook | v0.5 |
+| `sesv2` | SES event destinations over SNS (same path as `ses`) | v0.5 |
 | `direct` | The SMTP reply at once, then DSNs for anything later | v0.5 |
-| any | Complaint reports (ARF) through an inbound source | v0.5 |
+| any | Complaint reports (ARF) through an inbound source - unshipped; planned for v1.2 | v1.2 (planned) |
 
 Every channel maps onto the same events: `email.delivered`, `email.delayed`,
 `email.bounced` and `email.complained`.
@@ -946,8 +1054,8 @@ Every channel maps onto the same events: `email.delivered`, `email.delayed`,
   `smtp`, `provider` and `imap` rows hold the configuration their transports
   consume. The Providers screen ([ui.md §3.10](design/ui.md)) gains an
   *Inbound* tab with a setup snippet for each source.
-- **Providers shipped (v0.2, Postmark/Mailgun/direct v0.5):** `POST/GET/PATCH/DELETE /v1/providers` manage
-  project-scoped `ses`/`smtp`/`postmark`/`mailgun`/`direct` rows with AES-GCM-encrypted, write-only
+- **Providers shipped (v0.2; HTTP adapters and `direct` in v0.5):** `POST/GET/PATCH/DELETE /v1/providers` manage
+  project-scoped `ses`/`sesv2`/`smtp`/`postmark`/`mailgun`/`sendgrid`/`brevo`/`scaleway`/`cloudflare`/`resend`/`mailjet`/`sparkpost`/`direct` rows with AES-GCM-encrypted, write-only
   credentials; a domain selects one with `provider_id` (create or
   `PATCH /v1/domains/:id`) and sends through it. A project may also name a
   default provider (`default_provider_id` on `PATCH /v1/projects/:slug`,
@@ -990,7 +1098,7 @@ For contributors and agents. A new transport is a small, self-contained PR.
 - `github.com/emersion/go-imap/v2` for IMAP.
 - `github.com/emersion/go-msgauth` for DKIM and DMARC.
 - `github.com/emersion/go-message` for MIME.
-- `golang.org/x/crypto/acme/autocert` for certificates.
+- `golang.org/x/crypto/acme/autocert` is an approved library for future ACME issuance (MX ACME is planned for v1.1; today the MX listener takes certificate files).
 
 These are MIT or BSD. Name any new dependency in the PR, per
 [CONTRIBUTING.md](../CONTRIBUTING.md).
@@ -1018,10 +1126,13 @@ These are MIT or BSD. Name any new dependency in the PR, per
 | DSN feedback through VERP, SES feedback over SNS | feedback | v0.2 |
 | `provider` adapters (SES S3, Mailgun, Postmark, SendGrid) | in | v0.4 |
 | `imap` source | in | v0.4 |
-| rspamd hook | in | v0.4 |
+| rspamd hook | in | v1.1 (unbuilt) |
 | `http:*` adapters and their event feeds, `cloudflare` | out | v0.5 |
 | `direct` delivery and `herald doctor direct` | out | v0.5 |
-| IP pools and warm-up for high volume | out | beyond 1.0 |
+| IP pools and warm-up for high volume | out | v1.2 |
+| SMS senders (Twilio, SNS, Vonage, HTTP, Android), inbound SMS, replies/MMS | out/in | v1.0 (shipped) |
+| Push senders (WebPush, FCM, APNs) | out | v1.0 (shipped) |
+| ARF complaint parsing | feedback | v1.2 (planned) |
 
 Something you need that is not on this list? Open a
 [Discussion](https://github.com/Dvorinka/herald/discussions) with the

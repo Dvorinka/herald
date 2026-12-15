@@ -60,7 +60,7 @@ client ──HTTPS──> api (Gin) ──> Postgres (goose migrations, pgx/v5)
 Later transports are more goroutines in the same binary, not more services:
 an SMTP listener for the MX and for submission (v0.2), an IMAP poller (v0.4),
 and the `direct` delivery queue (v0.5). All of these ship today, alongside
-the SMS senders (#309) behind the same event/suppression model. The loops can also run as their own
+the SMS senders and the Push channel behind the same event/suppression model. The loops can also run as their own
 process — `herald worker` with `herald serve --no-worker` — for operators who
 want the API and the workers scaled or restarted independently; claims use
 `FOR UPDATE SKIP LOCKED`, so the split needs no extra coordination.
