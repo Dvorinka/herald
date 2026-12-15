@@ -205,12 +205,31 @@ func (s *FCMSender) TestConnection(ctx context.Context) error {
 }
 
 // FCMMessage is one notification for one registration token.
+// The hint fields mirror Message; zero values preserve prior behaviour.
 type FCMMessage struct {
 	Token     string
 	Title     string
 	Body      string
 	URL       string
 	MessageID string
+
+	TTLSeconds     int
+	Urgency        string
+	Topic          string
+	Icon           string
+	Badge          string
+	Data           map[string]string
+	Silent         bool
+	MutableContent bool
+}
+
+// FCMMessageFrom builds an FCMMessage from the generic Message.
+func FCMMessageFrom(m Message) FCMMessage {
+	return FCMMessage{
+		Token: m.Token, Title: m.Title, Body: m.Body, URL: m.URL, MessageID: m.MessageID,
+		TTLSeconds: m.TTLSeconds, Urgency: m.Urgency, Topic: m.Topic, Icon: m.Icon,
+		Badge: m.Badge, Data: m.Data, Silent: m.Silent, MutableContent: m.MutableContent,
+	}
 }
 
 // Send delivers one message; the returned id is the FCM message name
@@ -239,18 +258,52 @@ func (s *FCMSender) sendOnce(ctx context.Context, msg FCMMessage, _ bool) (strin
 	if err != nil {
 		return "", err
 	}
-	data := map[string]string{"herald_message_id": msg.MessageID}
+	data := map[string]string{}
+	for k, v := range msg.Data {
+		data[k] = v
+	}
+	data["herald_message_id"] = msg.MessageID
 	if msg.URL != "" {
 		data["url"] = msg.URL
 	}
-	payload := map[string]any{
-		"message": map[string]any{
-			"token":        msg.Token,
-			"notification": map[string]string{"title": msg.Title, "body": msg.Body},
-			"android":      map[string]any{"priority": "HIGH", "ttl": "3600s"},
-			"data":         data,
-		},
+	ttl := "3600s"
+	if msg.TTLSeconds > 0 {
+		ttl = fmt.Sprintf("%ds", msg.TTLSeconds)
 	}
+	priority := "HIGH"
+	if msg.Urgency == "normal" || msg.Urgency == "low" || msg.Urgency == "very-low" {
+		priority = "NORMAL"
+	}
+	notification := map[string]string{"title": msg.Title, "body": msg.Body}
+	if msg.Icon != "" {
+		notification["icon"] = msg.Icon
+	}
+	if b, ok := badgeInt(msg.Badge); ok && b > 0 {
+		_ = b // FCM notification has no badge field; carried in data below
+		data["badge"] = msg.Badge
+	} else if msg.Badge != "" {
+		data["badge"] = msg.Badge
+	}
+	inner := map[string]any{
+		"token":        msg.Token,
+		"notification": notification,
+		"android":      map[string]any{"priority": priority, "ttl": ttl},
+		"data":         data,
+	}
+	aps := map[string]any{}
+	if msg.MutableContent {
+		aps["mutable-content"] = 1
+	}
+	if msg.Silent {
+		aps["content-available"] = 1
+	}
+	if len(aps) > 0 {
+		inner["apns"] = map[string]any{"payload": map[string]any{"aps": aps}}
+	}
+	if msg.Topic != "" {
+		inner["topic"] = msg.Topic
+	}
+	payload := map[string]any{"message": inner}
 	raw, _ := json.Marshal(payload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.cfg.sendURL(), bytes.NewReader(raw))
 	if err != nil {

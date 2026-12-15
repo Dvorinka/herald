@@ -7,9 +7,14 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -528,5 +533,311 @@ func TestNewDirectDefaults(t *testing.T) {
 	}
 	if _, err := NewDirect(DirectConfig{Port: 70000}); err == nil {
 		t.Fatal("invalid port accepted")
+	}
+}
+
+// --- MTA-STS + proxy + source-IP tests --------------------------------
+
+type mtastsResolver struct {
+	fakeMXResolver
+	txt  map[string][]string
+	txtN *int32
+}
+
+func (r mtastsResolver) LookupTXT(_ context.Context, name string) ([]string, error) {
+	if r.txtN != nil {
+		atomic.AddInt32(r.txtN, 1)
+	}
+	if v, ok := r.txt[name]; ok {
+		return v, nil
+	}
+	return nil, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
+}
+
+func mtastsServer(t *testing.T, body string, hits *int32) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits != nil {
+			atomic.AddInt32(hits, 1)
+		}
+		if r.URL.Path != "/.well-known/mta-sts.txt" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+const enforceAllExample = "v: STSv1\r\nmode: enforce\r\nmx: *.example.com\r\nmax_age: 86400\r\n"
+
+func mtastsClient(t *testing.T, routes map[string]string, res MXResolver, pol *httptest.Server, mutate func(*DirectConfig)) (*Direct, *[]string) {
+	t.Helper()
+	return directClient(t, routes, res, func(cfg *DirectConfig) {
+		cfg.MTASTSBaseURL = pol.URL
+		cfg.MTASTSClient = pol.Client()
+		if mutate != nil {
+			mutate(cfg)
+		}
+	})
+}
+
+func TestDirectMTASTSEnforceRejectsNonSTARTTLS(t *testing.T) {
+	srv := startDirectFake(t, directFakeOptions{}) // no STARTTLS offered
+	pol := mtastsServer(t, enforceAllExample, nil)
+	var txtN int32
+	res := mtastsResolver{
+		fakeMXResolver: fakeMXResolver{mx: map[string][]*net.MX{"example.com": {{Pref: 10, Host: "mx1.example.com."}}}},
+		txt:            map[string][]string{"_mta-sts.example.com": {"v=STSv1; id=20260101"}}, txtN: &txtN,
+	}
+	d, _ := mtastsClient(t, map[string]string{"mx1.example.com": srv.addr}, res, pol, nil)
+	_, err := d.Send(context.Background(), directMessage())
+	if err == nil || !IsTransient(err) || !strings.Contains(err.Error(), "MTA-STS enforce requires STARTTLS") {
+		t.Fatalf("want transient MTA-STS STARTTLS rejection, got %v", err)
+	}
+	cmds, datas, _ := srv.snapshot()
+	if len(datas) != 0 || countPrefix(cmds, "MAIL FROM:") != 0 {
+		t.Fatalf("mail handed off under enforce without TLS: cmds=%#v datas=%#v", cmds, datas)
+	}
+}
+
+func TestDirectMTASTSEnforceRejectsMismatchedMX(t *testing.T) {
+	srv := startDirectFake(t, directFakeOptions{offerStartTLS: true, certName: "mx.other.net"})
+	pol := mtastsServer(t, enforceAllExample, nil)
+	res := mtastsResolver{
+		fakeMXResolver: fakeMXResolver{mx: map[string][]*net.MX{"example.com": {{Pref: 10, Host: "mx.other.net."}}}},
+		txt:            map[string][]string{"_mta-sts.example.com": {"v=STSv1; id=20260101"}},
+	}
+	d, dialed := mtastsClient(t, map[string]string{"mx.other.net": srv.addr}, res, pol, func(cfg *DirectConfig) {
+		cfg.rootCAs = srv.rootCAs
+	})
+	_, err := d.Send(context.Background(), directMessage())
+	if err == nil || !IsTransient(err) || !strings.Contains(err.Error(), "MTA-STS enforce policy") {
+		t.Fatalf("want transient MTA-STS MX rejection, got %v", err)
+	}
+	if len(*dialed) != 0 {
+		t.Fatalf("dialed a non-policy MX host: %#v", *dialed)
+	}
+}
+
+func TestDirectMTASTSEnforceSucceedsWithSTARTTLS(t *testing.T) {
+	srv := startDirectFake(t, directFakeOptions{offerStartTLS: true, certName: "mx1.example.com"})
+	pol := mtastsServer(t, enforceAllExample, nil)
+	res := mtastsResolver{
+		fakeMXResolver: fakeMXResolver{mx: map[string][]*net.MX{"example.com": {{Pref: 10, Host: "mx1.example.com."}}}},
+		txt:            map[string][]string{"_mta-sts.example.com": {"v=STSv1; id=20260101"}},
+	}
+	d, _ := mtastsClient(t, map[string]string{"mx1.example.com": srv.addr}, res, pol, func(cfg *DirectConfig) {
+		cfg.rootCAs = srv.rootCAs
+	})
+	if _, err := d.Send(context.Background(), directMessage()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDirectMTASTSTestingAllowsPlaintextFallback(t *testing.T) {
+	srv := startDirectFake(t, directFakeOptions{}) // no STARTTLS
+	pol := mtastsServer(t, "v: STSv1\r\nmode: testing\r\nmx: mx1.example.com\r\nmax_age: 86400\r\n", nil)
+	res := mtastsResolver{
+		fakeMXResolver: fakeMXResolver{mx: map[string][]*net.MX{"example.com": {{Pref: 10, Host: "mx1.example.com."}}}},
+		txt:            map[string][]string{"_mta-sts.example.com": {"v=STSv1; id=20260101"}},
+	}
+	d, _ := mtastsClient(t, map[string]string{"mx1.example.com": srv.addr}, res, pol, nil)
+	if _, err := d.Send(context.Background(), directMessage()); err != nil {
+		t.Fatalf("testing mode must allow opportunistic plaintext: %v", err)
+	}
+}
+
+func TestDirectMTASTSPolicyCaching(t *testing.T) {
+	srv := startDirectFake(t, directFakeOptions{offerStartTLS: true, certName: "mx1.example.com"})
+	var hits int32
+	pol := mtastsServer(t, enforceAllExample, &hits)
+	var txtN int32
+	res := mtastsResolver{
+		fakeMXResolver: fakeMXResolver{mx: map[string][]*net.MX{"example.com": {{Pref: 10, Host: "mx1.example.com."}}}},
+		txt:            map[string][]string{"_mta-sts.example.com": {"v=STSv1; id=20260101"}}, txtN: &txtN,
+	}
+	d, _ := mtastsClient(t, map[string]string{"mx1.example.com": srv.addr}, res, pol, func(cfg *DirectConfig) {
+		cfg.rootCAs = srv.rootCAs
+	})
+	for i := 0; i < 2; i++ {
+		if _, err := d.Send(context.Background(), directMessage()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := atomic.LoadInt32(&hits); got != 1 {
+		t.Fatalf("policy fetched %d times, want 1 (cached)", got)
+	}
+	if got := atomic.LoadInt32(&txtN); got != 1 {
+		t.Fatalf("TXT looked up %d times, want 1 (cached)", got)
+	}
+}
+
+func TestDirectMTASTSNoPolicyStaysOpportunistic(t *testing.T) {
+	srv := startDirectFake(t, directFakeOptions{})
+	res := mtastsResolver{
+		fakeMXResolver: fakeMXResolver{mx: map[string][]*net.MX{"example.com": {{Pref: 10, Host: "mx1.example.com."}}}},
+	}
+	d, _ := mtastsClient(t, map[string]string{"mx1.example.com": srv.addr}, res, mtastsServer(t, enforceAllExample, nil), nil)
+	if _, err := d.Send(context.Background(), directMessage()); err != nil {
+		t.Fatalf("no published policy must not change delivery: %v", err)
+	}
+}
+
+func TestDirectLocalAddrBinding(t *testing.T) {
+	srv := startDirectFake(t, directFakeOptions{})
+	_, port, _ := net.SplitHostPort(srv.addr)
+	pnum, _ := strconv.Atoi(port)
+	res := fakeMXResolver{mx: map[string][]*net.MX{"example.com": {{Pref: 10, Host: "127.0.0.1."}}}}
+	d, err := NewDirect(DirectConfig{HELO: "mail.example.com", Resolver: res, Port: pnum, LocalAddr: "127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := d.dialMX(context.Background(), srv.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if !strings.HasPrefix(conn.LocalAddr().String(), "127.0.0.1:") {
+		t.Fatalf("local addr %q, want 127.0.0.1:*", conn.LocalAddr())
+	}
+	if _, err := NewDirect(DirectConfig{LocalAddr: "999.999.0.1"}); err == nil {
+		t.Fatal("invalid local_addr accepted")
+	}
+	if _, err := NewDirect(DirectConfig{ProxyURL: "ftp://proxy:21"}); err == nil {
+		t.Fatal("unsupported proxy scheme accepted")
+	}
+}
+
+// --- proxy test servers ------------------------------------------------
+
+func pipeConns(a, b net.Conn) {
+	go func() { _, _ = io.Copy(a, b); _ = a.Close() }()
+	go func() { _, _ = io.Copy(b, a); _ = b.Close() }()
+}
+
+func startSOCKS5Proxy(t *testing.T, target string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+				br := bufio.NewReader(c)
+				head, err := br.ReadByte()
+				if err != nil {
+					return
+				}
+				_ = head
+				nb, _ := br.ReadByte()
+				_, _ = io.CopyN(io.Discard, br, int64(nb))
+				_, _ = c.Write([]byte{0x05, 0x00})
+				req := make([]byte, 4)
+				if _, err := io.ReadFull(br, req); err != nil {
+					return
+				}
+				var atyp byte = req[3]
+				switch atyp {
+				case 0x01:
+					_, _ = io.CopyN(io.Discard, br, 4)
+				case 0x03:
+					lb, _ := br.ReadByte()
+					_, _ = io.CopyN(io.Discard, br, int64(lb))
+				case 0x04:
+					_, _ = io.CopyN(io.Discard, br, 16)
+				}
+				_, _ = io.CopyN(io.Discard, br, 2)
+				up, err := net.Dial("tcp", target)
+				if err != nil {
+					return
+				}
+				defer up.Close()
+				_, _ = c.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+				pipeConns(c, up)
+				time.Sleep(50 * time.Millisecond)
+			}(c)
+		}
+	}()
+	return ln.Addr().String()
+}
+
+func startHTTPConnectProxy(t *testing.T, target string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+				br := bufio.NewReader(c)
+				line, err := br.ReadString('\n')
+				if err != nil || !strings.HasPrefix(line, "CONNECT ") {
+					return
+				}
+				for {
+					l, err := br.ReadString('\n')
+					if err != nil || l == "\r\n" || l == "\n" {
+						break
+					}
+				}
+				up, err := net.Dial("tcp", target)
+				if err != nil {
+					return
+				}
+				defer up.Close()
+				_, _ = io.WriteString(c, "HTTP/1.1 200 Connection Established\r\n\r\n")
+				pipeConns(c, up)
+				time.Sleep(50 * time.Millisecond)
+			}(c)
+		}
+	}()
+	return ln.Addr().String()
+}
+
+func TestDirectSOCKS5ProxyDelivery(t *testing.T) {
+	srv := startDirectFake(t, directFakeOptions{})
+	proxyAddr := startSOCKS5Proxy(t, srv.addr)
+	_, port, _ := net.SplitHostPort(srv.addr)
+	pnum, _ := strconv.Atoi(port)
+	res := fakeMXResolver{mx: map[string][]*net.MX{"example.com": {{Pref: 10, Host: "mx1.example.com."}}}}
+	d, err := NewDirect(DirectConfig{HELO: "mail.example.com", Resolver: res, Port: pnum, ProxyURL: "socks5://" + proxyAddr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Send(context.Background(), directMessage()); err != nil {
+		t.Fatalf("send via SOCKS5 proxy: %v", err)
+	}
+}
+
+func TestDirectHTTPConnectProxyDelivery(t *testing.T) {
+	srv := startDirectFake(t, directFakeOptions{})
+	proxyAddr := startHTTPConnectProxy(t, srv.addr)
+	_, port, _ := net.SplitHostPort(srv.addr)
+	pnum, _ := strconv.Atoi(port)
+	res := fakeMXResolver{mx: map[string][]*net.MX{"example.com": {{Pref: 10, Host: "mx1.example.com."}}}}
+	d, err := NewDirect(DirectConfig{HELO: "mail.example.com", Resolver: res, Port: pnum, ProxyURL: "http://" + proxyAddr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Send(context.Background(), directMessage()); err != nil {
+		t.Fatalf("send via HTTP CONNECT proxy: %v", err)
 	}
 }

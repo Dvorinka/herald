@@ -241,3 +241,122 @@ func TestAPNSSignAndSend(t *testing.T) {
 		t.Fatalf("503 err=%v want transient", err)
 	}
 }
+
+func TestFCMRichHints(t *testing.T) {
+	privPEM, _ := rsaPEM(t)
+	var lastPayload map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			_, _ = w.Write([]byte(`{"access_token":"ya29.x","expires_in":3600}`))
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &lastPayload)
+		_, _ = w.Write([]byte(`{"name":"projects/p/messages/m1"}`))
+	}))
+	defer srv.Close()
+	s, err := NewFCMSender(FCMConfig{ProjectID: "p", Email: "svc@p.iam.gserviceaccount.com", PrivateKeyPEM: privPEM, TokenURI: srv.URL + "/token", SendURL: srv.URL + "/send"}, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Send(context.Background(), FCMMessage{Token: "tok", Title: "T", Body: "B", TTLSeconds: 120, Urgency: "low", Icon: "https://x/i.png", Data: map[string]string{"deep": "link"}, Silent: true, MutableContent: true, Topic: "news"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, _ := lastPayload["message"].(map[string]any)
+	android, _ := msg["android"].(map[string]any)
+	if android["ttl"] != "120s" || android["priority"] != "NORMAL" {
+		t.Fatalf("android=%v", android)
+	}
+	data, _ := msg["data"].(map[string]any)
+	if data["deep"] != "link" {
+		t.Fatalf("data=%v", data)
+	}
+	apns, _ := msg["apns"].(map[string]any)
+	aps, _ := apns["payload"].(map[string]any)
+	apsMap, _ := aps["aps"].(map[string]any)
+	if apsMap["content-available"] != float64(1) || apsMap["mutable-content"] != float64(1) {
+		t.Fatalf("aps=%v", apsMap)
+	}
+	if msg["topic"] != "news" {
+		t.Fatalf("topic=%v", msg["topic"])
+	}
+}
+
+func TestAPNSRichHints(t *testing.T) {
+	privPEM, _ := ecPEM(t)
+	var lastExp, lastCollapse, lastPrio string
+	var lastPayload map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lastExp = r.Header.Get("apns-expiration")
+		lastCollapse = r.Header.Get("apns-collapse-id")
+		lastPrio = r.Header.Get("apns-priority")
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &lastPayload)
+		w.Header().Set("apns-id", "apns-1")
+	}))
+	defer srv.Close()
+	s, err := NewAPNSSender(APNSConfig{TeamID: "T", KeyID: "K", BundleID: "com.x.app", PrivateKeyPEM: privPEM, BaseURL: srv.URL}, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Send(context.Background(), APNSMessage{Token: "dev", Title: "T", Body: "B", TTLSeconds: 60, Urgency: "low", Topic: "collapse-1", Badge: "3", MutableContent: true, Silent: true, Data: map[string]string{"link": "/inbox"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lastExp == "" || lastCollapse != "collapse-1" || lastPrio != "5" {
+		t.Fatalf("exp=%q collapse=%q prio=%q", lastExp, lastCollapse, lastPrio)
+	}
+	aps, _ := lastPayload["aps"].(map[string]any)
+	if aps["badge"] != float64(3) || aps["mutable-content"] != float64(1) || aps["content-available"] != float64(1) {
+		t.Fatalf("aps=%v", aps)
+	}
+	if lastPayload["link"] != "/inbox" {
+		t.Fatalf("custom data missing: %v", lastPayload)
+	}
+}
+
+func TestWebPushSendMessageHints(t *testing.T) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privBytes := make([]byte, 32)
+	privBytesBig := priv.D.Bytes()
+	copy(privBytes[32-len(privBytesBig):], privBytesBig)
+	pubPoint := elliptic.Marshal(elliptic.P256(), priv.X, priv.Y)
+	cfg := Config{
+		PublicKey:  base64.RawURLEncoding.EncodeToString(pubPoint),
+		PrivateKey: base64.RawURLEncoding.EncodeToString(privBytes),
+		Subject:    "mailto:test@example.com",
+	}
+	var hdrs http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hdrs = r.Header
+		w.Header().Set("Location", "https://push.example.com/sub/1")
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	ua, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := Subscription{Endpoint: srv.URL + "/push", P256DH: elliptic.Marshal(elliptic.P256(), ua.X, ua.Y), Auth: make([]byte, 16)}
+	s, err := NewWebPushSender(cfg, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SendMessage(context.Background(), sub, Message{Title: "Hi", Body: "there", TTLSeconds: 300, Urgency: "low", Topic: "t1", Icon: "https://x/i.png", Silent: true}); err != nil {
+		t.Fatal(err)
+	}
+	if hdrs.Get("TTL") != "300" || hdrs.Get("Urgency") != "low" || hdrs.Get("Topic") != "t1" {
+		t.Fatalf("headers TTL=%q Urgency=%q Topic=%q", hdrs.Get("TTL"), hdrs.Get("Urgency"), hdrs.Get("Topic"))
+	}
+	// Zero hints keep historic defaults.
+	if _, err := s.Send(context.Background(), sub, []byte(`{"title":"x"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if hdrs.Get("TTL") != "86400" || hdrs.Get("Urgency") != "high" || hdrs.Get("Topic") != "" {
+		t.Fatalf("defaults TTL=%q Urgency=%q Topic=%q", hdrs.Get("TTL"), hdrs.Get("Urgency"), hdrs.Get("Topic"))
+	}
+}
