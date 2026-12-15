@@ -525,7 +525,7 @@ remaining v1.0 gaps (section 7.4) and hardens transports and operations.
 - [x] Cached database, SMTP/provider connection pools and DKIM signers (no per-send setup) (#341)
 - [x] Inbound zero-copy report gating (skip copies/work that a report cannot need) (#333)
 - [x] N+1 list elimination on the dashboard list endpoints (#333)
-- [ ] pgxpool sizing exposed and documented for small hosts (pool gauges shipped #335; env sizing pending)
+- [x] pgxpool sizing exposed and documented for small hosts (`HERALD_DB_MAX_CONNS`/`HERALD_DB_MIN_CONNS`, pool gauges #335)
 - [x] Lock-free fixed Prometheus metrics, plus operational gauges for queue depth, providers and pools (bounded series keys + `herald_queue_depth`/`herald_provider_*`/`herald_db_pool_*` gauges, #335)
 - [x] Strip embedded `.map` source maps from the shipped dashboard and zero-copy asset serving (#333; the §7.4 constrained re-run that decides the section 7.4 targets is still owed — see §7.4)
 

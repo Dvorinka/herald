@@ -21,6 +21,8 @@ import (
 type config struct {
 	addr                    string     // HERALD_ADDR, default ":8080"
 	databaseURL             string     // HERALD_DATABASE_URL, required
+	dbMaxConns              int32      // HERALD_DB_MAX_CONNS, 0 = pgxpool default
+	dbMinConns              int32      // HERALD_DB_MIN_CONNS, 0 = pgxpool default
 	logLevel                slog.Level // HERALD_LOG_LEVEL: debug | info | warn | error, default info
 	secretKey               string     // HERALD_SECRET_KEY, base64 32 bytes, required for serve
 	secretKeys              string     // HERALD_SECRET_KEYS, "k2=<b64>,k1=<b64>" multi-key ring; first entry seals, all open
@@ -246,6 +248,24 @@ func loadConfig(getenv func(string) string) (config, error) {
 		if _, err := secret.ParseKeyring(c.secretKey, c.secretKeys); err != nil {
 			return c, err
 		}
+	}
+	for _, tc := range []struct {
+		env string
+		dst *int32
+	}{
+		{"HERALD_DB_MAX_CONNS", &c.dbMaxConns},
+		{"HERALD_DB_MIN_CONNS", &c.dbMinConns},
+	} {
+		if v := strings.TrimSpace(getenv(tc.env)); v != "" {
+			n, err := strconv.ParseInt(v, 10, 32)
+			if err != nil || n < 0 {
+				return c, fmt.Errorf("%s %q is not a non-negative count", tc.env, v)
+			}
+			*tc.dst = int32(n)
+		}
+	}
+	if c.dbMaxConns > 0 && c.dbMinConns > c.dbMaxConns {
+		return c, fmt.Errorf("HERALD_DB_MIN_CONNS (%d) must not exceed HERALD_DB_MAX_CONNS (%d)", c.dbMinConns, c.dbMaxConns)
 	}
 	if threshold := getenv("HERALD_SOFT_BOUNCE_THRESHOLD"); threshold != "" {
 		n, err := strconv.Atoi(threshold)
