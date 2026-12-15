@@ -523,7 +523,7 @@ func TestEvaluateOnceConcurrentProjects(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(150 * time.Millisecond)
+		time.Sleep(250 * time.Millisecond)
 		inflight.Add(-1)
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -566,8 +566,8 @@ func TestEvaluateOnceConcurrentProjects(t *testing.T) {
 	if got := maxInflight.Load(); got < 3 {
 		t.Fatalf("max concurrent webhook deliveries = %d, want >=3", got)
 	}
-	if elapsed := time.Since(start); elapsed >= 550*time.Millisecond {
-		t.Fatalf("EvaluateOnce elapsed = %v, want <550ms (sequential would be >=600ms)", elapsed)
+	if elapsed := time.Since(start); elapsed >= 700*time.Millisecond {
+		t.Fatalf("EvaluateOnce elapsed = %v, want <700ms (sequential would be >=1000ms)", elapsed)
 	}
 }
 

@@ -801,7 +801,7 @@ func TestPollOnceConcurrentSourcesBounded(t *testing.T) {
 			maxSeen = inflight
 		}
 		mu.Unlock()
-		time.Sleep(150 * time.Millisecond)
+		time.Sleep(250 * time.Millisecond)
 		mu.Lock()
 		inflight--
 		mu.Unlock()
@@ -821,8 +821,8 @@ func TestPollOnceConcurrentSourcesBounded(t *testing.T) {
 	if maxSeen != 2 {
 		t.Fatalf("max concurrent dials = %d, want bound 2", maxSeen)
 	}
-	// Sequential would take >=600ms; two-at-a-time takes ~300ms.
-	if elapsed >= 550*time.Millisecond {
+	// Sequential would take >=1000ms; two-at-a-time takes ~500ms.
+	if elapsed >= 800*time.Millisecond {
 		t.Fatalf("poll took %v; sources do not appear to poll concurrently", elapsed)
 	}
 }

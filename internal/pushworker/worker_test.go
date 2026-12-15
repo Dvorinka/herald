@@ -78,14 +78,14 @@ func TestPushWorkerDeliversBatchConcurrently(t *testing.T) {
 		}
 		ids = append(ids, m.ID)
 	}
-	sender := &slowSender{delay: 150 * time.Millisecond}
+	sender := &slowSender{delay: 250 * time.Millisecond}
 	w := New(st, secret.Key{}, pushprovider.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), WithSender(sender))
 	start := time.Now()
 	if _, err := w.ProcessOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if elapsed := time.Since(start); elapsed >= 450*time.Millisecond {
-		t.Fatalf("batch took %v; deliveries appear serialized (4x150ms)", elapsed)
+	if elapsed := time.Since(start); elapsed >= 700*time.Millisecond {
+		t.Fatalf("batch took %v; deliveries appear serialized (4x250ms)", elapsed)
 	}
 	if sender.maxSeen.Load() < 3 {
 		t.Fatalf("max concurrent sends=%d want >=3 of 4", sender.maxSeen.Load())
