@@ -537,6 +537,16 @@ func (s *session) Data(r io.Reader) error {
 		bodyHash = h[:]
 		idemKey = p.messageID
 	}
+	if s.mode != string(apikey.Test) {
+		over, qerr := s.b.st.OrgQuotaExceeded(ctx, s.projectID)
+		if qerr != nil {
+			s.b.log.Error("submission quota check", "error", qerr)
+			return smtpError(451, [3]int{4, 3, 0}, "Temporary local problem; try again later.")
+		}
+		if over {
+			return smtpError(550, [3]int{5, 7, 0}, "Organization monthly message quota exceeded.")
+		}
+	}
 	e, _, err := s.b.st.CreateSubmissionEmail(ctx, s.keyHash, s.apiKeyID, store.CreateEmailInput{
 		ProjectID: s.projectID, Mode: s.mode, APIKeyID: s.apiKeyID, Sender: s.from, Subject: p.subject, Text: textPtr, HTML: htmlPtr,
 		ReplyTo: p.replyTo, Headers: p.headers, Tags: map[string]string{},

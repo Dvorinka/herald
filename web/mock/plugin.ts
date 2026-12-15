@@ -1551,7 +1551,7 @@ function triggerFilter(v: unknown) {
 }
 
 
-type MockOrg = { id: string; name: string; role: "owner" | "admin" | "member"; created_at: string; members: { user_id: string; name: string; email: string; role: "owner" | "admin" | "member"; joined_at: string }[]; projects: { id: string; slug: string; name: string; created_at: string }[] };
+type MockOrg = { id: string; name: string; role: "owner" | "admin" | "member"; created_at: string; monthly_message_limit?: number; members: { user_id: string; name: string; email: string; role: "owner" | "admin" | "member"; joined_at: string }[]; projects: { id: string; slug: string; name: string; created_at: string }[] };
 
 /** A known account by email, across the seeded project stores — the mock's UserByEmail. */
 function knownUser(email: string): { user_id: string; name: string; email: string } | null {
@@ -2146,7 +2146,7 @@ const routes: Route[] = [
     const body = await readJson(req);
     const name = isObj(body) && typeof field(body, "name") === "string" ? String(field(body, "name")).trim() : "";
     if (!name || name.length > 120) throw new HttpError(400, "invalid_request", "Name must be 1 to 120 characters.");
-    const org = { id: newId("org_"), name, role: "owner" as const, created_at: iso(Date.now()) };
+    const org = { id: newId("org_"), name, role: "owner" as const, created_at: iso(Date.now()), monthly_message_limit: 0 };
     mockOrgs.push({ ...org, members: [{ user_id: me.user.id, name: me.user.name, email: me.user.email, role: "owner" as const, joined_at: org.created_at }], projects: [] });
     return [201, org];
   }],
@@ -2155,6 +2155,17 @@ const routes: Route[] = [
     const org = mockOrgs.find((o) => o.id === id);
     if (!org) throw new HttpError(404, "organization_not_found", "No such organization.");
     return [200, org];
+  }],
+  ["PATCH", /^\/v1\/organizations\/([\w-]+)$/, async ([, id = ""], req) => {
+    const org = mockOrgs.find((o) => o.id === id);
+    if (!org) throw new HttpError(404, "organization_not_found", "No such organization.");
+    const body = await readJson(req);
+    const limit = isObj(body) ? field(body, "monthly_message_limit") : undefined;
+    if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 0 || limit > 100000000) {
+      throw new HttpError(400, "invalid_request", "monthly_message_limit must be an integer between 0 and 100000000.");
+    }
+    org.monthly_message_limit = limit;
+    return [200, { id: org.id, name: org.name, role: org.role, created_at: org.created_at, monthly_message_limit: limit }];
   }],
   ["POST", /^\/v1\/organizations\/([\w-]+)\/members$/, async ([, id = ""], req) => {
     const org = mockOrgs.find((o) => o.id === id);

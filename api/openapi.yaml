@@ -697,6 +697,37 @@ paths:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/OrganizationDetail" } } } }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [session]
+      operationId: updateOrganizationQuota
+      summary: Set the organization monthly message limit
+      description: >-
+        Sets the per-organization monthly cap on live-mode messages
+        accepted across its projects (0 = unlimited). Owner/admin only.
+        Enforcement is soft (checked at acceptance; concurrent sends can
+        overshoot slightly) and counts live-mode mail only.
+      x-herald-since: v1.2
+      security: [{session: []}]
+      parameters: [{ $ref: "#/components/parameters/CSRF" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [monthly_message_limit]
+              properties:
+                monthly_message_limit: { type: integer, minimum: 0, maximum: 100000000 }
+      responses:
+        "200":
+          description: The organization
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Organization" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 
   /v1/organizations/{orgId}/members:
     parameters: [{ name: orgId, in: path, required: true, schema: { type: string } }]
@@ -7038,6 +7069,7 @@ components:
         name: { type: string }
         role: { type: string, enum: [owner, admin, member] }
         created_at: { type: string, format: date-time }
+        monthly_message_limit: { type: integer, minimum: 0, description: "Live-mode messages accepted per calendar month across the organization projects; 0 means unlimited" }
     OrganizationList:
       type: object
       required: [organizations]

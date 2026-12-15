@@ -538,7 +538,7 @@ remaining v1.0 gaps (section 7.4) and hardens transports and operations.
 - [x] `HERALD_SECRET_KEYS` multi-key keyring and `herald secrets rotate` (rotate the sealing key without losing stored secrets) (#336, CLI dispatch #346)
 - [x] Per-IP callback and session rate limits, plus startup warnings for proxy and cookie misconfiguration (session buckets + pre-bind login throttle + posture warnings #340; per-IP callback limiter over provider feedback/inbound/SMS callbacks and token push)
 - [x] OIDC (issuer, subject) binding and group-to-role mapping (#338)
-- [ ] API key expiry, CIDR allowlists and per-organization quotas (expiry + CIDR allowlists shipped; per-organization quotas pending)
+- [x] API key expiry, CIDR allowlists and per-organization quotas (expiry/CIDR allowlists + org monthly message quotas)
 - [x] Durable, exportable audit log (CSV/JSONL export and SIEM-friendly shape) (#338)
 - [x] Go `Fuzz*` targets in CI, plus release CycloneDX SBOM, govulncheck and Cosign attestation (#336; release gate repaired #342/#343)
 - [x] Helm chart, Prometheus rules and a Grafana dashboard (`deploy/helm/herald`, `deploy/monitoring/`, #337)

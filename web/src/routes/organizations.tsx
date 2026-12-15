@@ -13,12 +13,13 @@ import {
   useOrganizations,
   useRemoveOrganizationMember,
   useUnassignOrganizationProject,
+  useUpdateOrganizationQuota,
 } from "@/api/queries";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { formatRelative } from "@/lib/format";
+import { formatNumber, formatRelative } from "@/lib/format";
 import { getLocale, t, tText, useLocale } from "@/lib/i18n";
 import { canManageOrg, canManageOrgMember, orgNameValid, ungroupedProjects, type OrgMember, type OrgRole } from "@/lib/organizations";
 import { useProject } from "@/lib/project";
@@ -193,6 +194,8 @@ function OrgDetail({ id }: { id: string }) {
   const detail = useOrganization(id);
   const addMember = useAddOrganizationMember(id);
   const assign = useAssignOrganizationProject(id);
+  const updateQuota = useUpdateOrganizationQuota(id);
+  const [quotaText, setQuotaText] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<OrgRole>("member");
   const [choice, setChoice] = useState("");
@@ -255,7 +258,31 @@ function OrgDetail({ id }: { id: string }) {
         <div><dt>{t("Organization ID")}</dt><dd className="mono">{org.id}</dd></div>
         <div><dt>{t("Your role")}</dt><dd className="capitalize">{tText(org.role)}</dd></div>
         <div><dt>{t("Created")}</dt><dd>{created(org.created_at)}</dd></div>
+        <div><dt>{t("Monthly message limit")}</dt><dd>{org.monthly_message_limit ? formatNumber(org.monthly_message_limit) : t("Unlimited")}</dd></div>
       </dl>
+      {manage && (
+        <form
+          className="card mt-3 flex flex-wrap items-end gap-3"
+          data-testid="org-quota-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const n = Number(quotaText ?? org.monthly_message_limit ?? 0);
+            if (!Number.isInteger(n) || n < 0) return;
+            updateQuota.mutate(n, {
+              onSuccess: () => toast.success(t("Monthly message limit updated"), { description: org.name }),
+              onError: fail(t("Could not update the monthly message limit")),
+            });
+          }}
+        >
+          <div className="grid min-w-56 flex-1 gap-1.5">
+            <Label htmlFor="org-quota-limit">{t("Monthly message limit (0 = unlimited)")}</Label>
+            <Input id="org-quota-limit" inputMode="numeric" value={quotaText ?? String(org.monthly_message_limit ?? 0)} onChange={(e) => setQuotaText(e.target.value)} data-testid="org-quota-limit" />
+          </div>
+          <Button type="submit" disabled={updateQuota.isPending} data-testid="org-quota-submit">
+            {updateQuota.isPending ? t("Saving") : t("Save limit")}
+          </Button>
+        </form>
+      )}
 
       <section className="section" aria-label={t("Projects")}>
         <div className="section-head"><h2>{t("Projects")}</h2></div>

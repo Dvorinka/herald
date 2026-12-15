@@ -349,7 +349,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Set the organization monthly message limit
+         * @description Sets the per-organization monthly cap on live-mode messages accepted across its projects (0 = unlimited). Owner/admin only. Enforcement is soft (checked at acceptance; concurrent sends can overshoot slightly) and counts live-mode mail only.
+         */
+        patch: operations["updateOrganizationQuota"];
         trace?: never;
     };
     "/v1/organizations/{orgId}/members": {
@@ -3949,6 +3953,8 @@ export interface components {
             role: "owner" | "admin" | "member";
             /** Format: date-time */
             created_at: string;
+            /** @description Live-mode messages accepted per calendar month across the organization projects; 0 means unlimited */
+            monthly_message_limit?: number;
         };
         OrganizationList: {
             organizations: components["schemas"]["Organization"][];
@@ -7370,6 +7376,41 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateOrganizationQuota: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path: {
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    monthly_message_limit: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The organization */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Organization"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
         };
     };

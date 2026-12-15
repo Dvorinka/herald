@@ -496,6 +496,7 @@ func (h *handlers) registerAuthRoutes(r *gin.Engine) {
 	r.POST("/v1/organizations", session, h.createOrganization)
 	r.GET("/v1/organizations", session, h.listOrganizations)
 	r.GET("/v1/organizations/:orgId", session, h.getOrganization)
+	r.PATCH("/v1/organizations/:orgId", session, h.updateOrganizationQuota)
 	r.POST("/v1/organizations/:orgId/members", session, h.addOrganizationMember)
 	r.DELETE("/v1/organizations/:orgId/members/:userId", session, h.removeOrganizationMember)
 	r.POST("/v1/organizations/:orgId/projects", session, h.assignOrganizationProject)

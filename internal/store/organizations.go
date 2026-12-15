@@ -16,6 +16,9 @@ type Organization struct {
 	Name      string
 	Role      string
 	CreatedAt time.Time
+	// MonthlyMessageLimit caps live-mode emails accepted per
+	// calendar month across the org's projects; 0 = unlimited.
+	MonthlyMessageLimit int
 }
 
 type OrganizationMember struct {
@@ -42,7 +45,7 @@ func (s *Store) CreateOrganization(ctx context.Context, userID, name string) (Or
 }
 
 func (s *Store) ListOrganizationsForUser(ctx context.Context, userID string) ([]Organization, error) {
-	rows, err := s.db.Query(ctx, `SELECT o.id, o.name, m.role, o.created_at FROM organizations o JOIN organization_memberships m ON m.organization_id = o.id WHERE m.user_id = $1 ORDER BY o.created_at, o.id`, userID)
+	rows, err := s.db.Query(ctx, `SELECT o.id, o.name, m.role, o.created_at, o.monthly_message_limit FROM organizations o JOIN organization_memberships m ON m.organization_id = o.id WHERE m.user_id = $1 ORDER BY o.created_at, o.id`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list organizations: %w", err)
 	}
@@ -50,7 +53,7 @@ func (s *Store) ListOrganizationsForUser(ctx context.Context, userID string) ([]
 	var out []Organization
 	for rows.Next() {
 		var o Organization
-		if err := rows.Scan(&o.ID, &o.Name, &o.Role, &o.CreatedAt); err != nil {
+		if err := rows.Scan(&o.ID, &o.Name, &o.Role, &o.CreatedAt, &o.MonthlyMessageLimit); err != nil {
 			return nil, err
 		}
 		out = append(out, o)
@@ -61,7 +64,7 @@ func (s *Store) ListOrganizationsForUser(ctx context.Context, userID string) ([]
 // OrganizationForUser returns ErrNotFound for unknown and foreign orgs alike.
 func (s *Store) OrganizationForUser(ctx context.Context, userID, orgID string) (Organization, error) {
 	var o Organization
-	err := s.db.QueryRow(ctx, `SELECT o.id, o.name, m.role, o.created_at FROM organizations o JOIN organization_memberships m ON m.organization_id = o.id WHERE m.user_id = $1 AND o.id = $2`, userID, orgID).Scan(&o.ID, &o.Name, &o.Role, &o.CreatedAt)
+	err := s.db.QueryRow(ctx, `SELECT o.id, o.name, m.role, o.created_at, o.monthly_message_limit FROM organizations o JOIN organization_memberships m ON m.organization_id = o.id WHERE m.user_id = $1 AND o.id = $2`, userID, orgID).Scan(&o.ID, &o.Name, &o.Role, &o.CreatedAt, &o.MonthlyMessageLimit)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Organization{}, ErrNotFound
 	}
@@ -264,4 +267,47 @@ func (s *Store) ListOrganizationProjects(ctx context.Context, userID, orgID stri
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// SetOrganizationMonthlyLimit replaces an organization's monthly
+// live-message quota (0 = unlimited). Callers enforce the
+// owner/admin role check.
+func (s *Store) SetOrganizationMonthlyLimit(ctx context.Context, orgID string, limit int) error {
+	if limit < 0 {
+		return fmt.Errorf("monthly message limit must not be negative")
+	}
+	_, err := s.db.Exec(ctx, `UPDATE organizations SET monthly_message_limit = $2 WHERE id = $1`, orgID, limit)
+	if err != nil {
+		return fmt.Errorf("set organization monthly limit: %w", err)
+	}
+	return nil
+}
+
+// OrgQuotaExceeded reports whether the project's organization has a
+// monthly message limit and this calendar month's live-mode sends
+// across its projects have reached it. Projects without an
+// organization or with a zero limit never exceed. The count check
+// runs before the email insert (separately), so concurrent sends
+// can overshoot slightly — documented soft enforcement.
+func (s *Store) OrgQuotaExceeded(ctx context.Context, projectID string) (bool, error) {
+	var limit int
+	var over bool
+	err := s.db.QueryRow(ctx, `
+		SELECT o.monthly_message_limit > 0 AND (
+			SELECT count(*) FROM emails e
+			JOIN projects p2 ON p2.id = e.project_id
+			WHERE p2.organization_id = o.id AND e.mode = 'live'
+			  AND e.created_at >= date_trunc('month', now())
+		) >= o.monthly_message_limit
+		FROM projects p
+		JOIN organizations o ON o.id = p.organization_id
+		WHERE p.id = $1`, projectID).Scan(&over)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	_ = limit
+	if err != nil {
+		return false, fmt.Errorf("check organization quota: %w", err)
+	}
+	return over, nil
 }
