@@ -475,16 +475,19 @@ func (h *handlers) senderDomainGate(ctx context.Context, projectID, mode, from s
 	if !ok || domain == "" {
 		return nil
 	}
-	d, err := h.store.DomainByName(ctx, projectID, domain)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
-	}
+	// Lightweight read: name + sending only. The full DomainByName row
+	// carries the encrypted DKIM private key, which the accept path must
+	// never pull (or risk logging) just to answer this gate.
+	name, sending, found, err := h.store.DomainSendingByName(ctx, projectID, domain)
 	if err != nil {
 		h.log.ErrorContext(ctx, "read sender domain", "error", err)
 		return &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check the sender domain. Try again shortly."}
 	}
-	if !d.Sending {
-		return &requestError{status: http.StatusUnprocessableEntity, code: "domain_sending_disabled", msg: "Sending is disabled for the domain " + d.Name + ". Re-enable it in the Domains screen to send from it."}
+	if !found {
+		return nil
+	}
+	if !sending {
+		return &requestError{status: http.StatusUnprocessableEntity, code: "domain_sending_disabled", msg: "Sending is disabled for the domain " + name + ". Re-enable it in the Domains screen to send from it."}
 	}
 	return nil
 }
@@ -503,8 +506,12 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 	if len(idemKey) > 255 {
 		return store.Email{}, false, badRequest("invalid_idempotency_key", "Idempotency-Key may be at most 255 characters.")
 	}
-	hash := sha256.Sum256(canonicalBody(req))
+	// The canonical-body hash exists only to dedupe/conflict-check a
+	// keyed send; hashing every non-keyed request was pure accept-path
+	// CPU (and a full second marshal of the bodies).
+	var hash [sha256.Size]byte
 	if idemKey != "" {
+		hash = sha256.Sum256(canonicalBody(req))
 		e, duplicate, err := h.store.FindIdempotentEmailScoped(ctx, projectID, "http", mode, idemKey, hash[:])
 		if errors.Is(err, store.ErrIdempotencyConflict) {
 			return store.Email{}, false, &requestError{status: http.StatusConflict, code: "idempotency_conflict", msg: "That Idempotency-Key was already used with a different payload."}
@@ -693,7 +700,10 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 			results[i] = batchError("invalid_idempotency_key", "idempotency_key may be at most 255 characters.")
 			continue
 		}
-		hash := sha256.Sum256(canonicalBody(item.sendEmailRequest))
+		var hash [sha256.Size]byte
+		if item.IdempotencyKey != "" {
+			hash = sha256.Sum256(canonicalBody(item.sendEmailRequest))
+		}
 		if item.IdempotencyKey != "" {
 			e, duplicate, err := h.store.FindIdempotentEmailScoped(c.Request.Context(), projectID, "http", keyOf(c).Mode, item.IdempotencyKey, hash[:])
 			if errors.Is(err, store.ErrIdempotencyConflict) {

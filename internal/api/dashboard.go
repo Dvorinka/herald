@@ -61,15 +61,11 @@ func reservedPath(p string) bool {
 	return strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/resend/")
 }
 
-// serveDashboardFile reads the asset fully first: fs.File makes no Seek
-// promise, and the dashboard build (a few MB) is served from memory anyway.
+// serveDashboardFile serves one asset. Seekable files (embed.FS, MapFS)
+// go straight to http.ServeContent with no copy; the io.ReadAll fallback
+// covers fs.File implementations that make no Seek promise.
 func serveDashboardFile(c *gin.Context, f fs.File, info fs.FileInfo, name string) {
 	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(f)
-	if err != nil {
-		fail(c, http.StatusInternalServerError, "internal_error", "Something went wrong on our side. Quote the request id if you report it.")
-		return
-	}
 	c.Header("X-Content-Type-Options", "nosniff")
 	switch {
 	case name == "index.html":
@@ -79,6 +75,15 @@ func serveDashboardFile(c *gin.Context, f fs.File, info fs.FileInfo, name string
 		c.Header("Cache-Control", "public, max-age=31536000, immutable")
 	default:
 		c.Header("Cache-Control", "public, max-age=3600")
+	}
+	if rs, ok := f.(io.ReadSeeker); ok {
+		http.ServeContent(c.Writer, c.Request, path.Base(name), info.ModTime(), rs)
+		return
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "internal_error", "Something went wrong on our side. Quote the request id if you report it.")
+		return
 	}
 	http.ServeContent(c.Writer, c.Request, path.Base(name), info.ModTime(), bytes.NewReader(data))
 }

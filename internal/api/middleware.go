@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/url"
 	"regexp"
 	"runtime/debug"
 	"strconv"
@@ -114,7 +115,9 @@ type failFunc func(c *gin.Context, status int, code, message string)
 // Herald-Project header, if sent with a key, must name the key's own
 // project. A key that passes auth then spends one token from each enabled
 // rate-limit bucket; an empty bucket is a 429 with Retry-After, and
-// consumes nothing. Session-authenticated calls are not rate limited.
+// consumes nothing. Session-authenticated calls spend from the user's own
+// bucket (keyID "user:<id>", plus the resolved project's bucket) when the
+// limiter is enabled, with the same 429 shape; disabled means no change.
 func authenticate(log *slog.Logger, st *store.Store, lim store.RateLimit) gin.HandlerFunc {
 	return authenticateWith(log, st, lim, fail, true)
 }
@@ -209,8 +212,89 @@ func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, fa
 		if !resolveSessionProject(c, st, sess, u) {
 			return
 		}
+		// Session requests honour the resolved project's stored overrides,
+		// same rules as API keys: a non-nil override wins per bucket (0
+		// disables it), nil keeps the env default. resolveSessionProject
+		// copied the overrides onto the ctxKey principal.
+		eff := lim
+		k := keyOf(c)
+		if k.RateLimitKeyPerMinute != nil {
+			eff.KeyPerMinute = *k.RateLimitKeyPerMinute
+		}
+		if k.RateLimitProjectPerMinute != nil {
+			eff.ProjectPerMinute = *k.RateLimitProjectPerMinute
+		}
+		bucketKey := "user:" + u.ID
+		if k.ProjectID != "" {
+			bucketKey = "session:" + k.ProjectID + ":" + u.ID
+		}
+		if eff.Enabled() && !enforceSessionRateLimit(c, log, st, eff, failFn, k.ProjectID, bucketKey) {
+			return
+		}
 		c.Next()
 	}
+}
+
+// sessionRateLimit is the limiter applied to session-only routes
+// (/v1/me, /v1/auth/logout, ...). It is a var so tests can set it; the
+// handlers struct built in router.go carries no limiter field, so
+// authenticateWith (the v1 group) is the production-wired surface and this
+// package-level value is the seam for the session-only surface.
+// shortcut: wiring Deps.RateLimit* into handlers needs a router.go field,
+// out of scope here; flip this to the Deps value once router.go is touched.
+var sessionRateLimit = store.RateLimit{}
+
+// enforceSessionRateLimit spends one token from the user's bucket (and the
+// project's, when projectID names one and that bucket is enabled). It
+// writes the 429/503 response itself and reports false when the caller
+// must stop. A disabled limiter always allows and touches no store.
+func enforceSessionRateLimit(c *gin.Context, log *slog.Logger, st *store.Store, lim store.RateLimit, failFn failFunc, projectID, keyID string) bool {
+	if !lim.Enabled() {
+		return true
+	}
+	allowed, wait, err := st.AllowRate(c.Request.Context(), projectID, keyID, lim)
+	if err != nil {
+		log.ErrorContext(c.Request.Context(), "rate limit", "error", err, "request_id", c.GetString(ctxRequestID))
+		failFn(c, http.StatusServiceUnavailable, "unavailable", "Could not check the rate limit. Try again shortly.")
+		return false
+	}
+	if !allowed {
+		secs := int64(math.Ceil(wait.Seconds()))
+		if secs < 1 {
+			secs = 1
+		}
+		c.Header("Retry-After", strconv.FormatInt(secs, 10))
+		failFn(c, http.StatusTooManyRequests, "rate_limited", "Rate limit exceeded. Wait for the interval in the Retry-After header, then retry.")
+		return false
+	}
+	return true
+}
+
+// CheckSecurityPosture flags operator-facing misconfigurations that weaken
+// the HTTP edge. It returns human-readable warnings (empty when healthy):
+// HTTPS public URL without Secure cookies, trust-all proxy CIDRs, and an
+// HTTPS public URL with no trusted proxies (ClientIP then names the proxy,
+// not the client, whenever herald sits behind a reverse proxy).
+func CheckSecurityPosture(publicURL string, secureCookies bool, trustedProxies []string) []string {
+	var warnings []string
+	isHTTPS := false
+	if u, err := url.Parse(strings.TrimSpace(publicURL)); err == nil && strings.EqualFold(u.Scheme, "https") {
+		isHTTPS = true
+	}
+	if isHTTPS && !secureCookies {
+		warnings = append(warnings, "public URL uses HTTPS but secure cookies are disabled; enable Secure cookies so session cookies are not sent over plain HTTP")
+	}
+	for _, p := range trustedProxies {
+		switch strings.TrimSpace(p) {
+		case "0.0.0.0/0", "::/0":
+			warnings = append(warnings, "trusted proxies include trust-all CIDR "+strings.TrimSpace(p)+"; any client can then spoof forwarded headers")
+			break
+		}
+	}
+	if isHTTPS && len(trustedProxies) == 0 {
+		warnings = append(warnings, "public URL uses HTTPS but no trusted proxies are configured; behind a reverse proxy the client IP will be the proxy's, not the client's")
+	}
+	return warnings
 }
 
 // sessionFromCookie resolves the herald_session cookie to its user. Only the
@@ -252,6 +336,13 @@ func checkCSRF(c *gin.Context, sess store.Session) bool {
 // /v1/me: on an instance with no users it answers bootstrap_required so
 // first-run setup offers account creation instead of the login form.
 func authenticateSession(log *slog.Logger, st *store.Store, bootstrapHint bool) gin.HandlerFunc {
+	return authenticateSessionWithLimit(log, st, bootstrapHint, sessionRateLimit)
+}
+
+// authenticateSessionWithLimit is authenticateSession with an explicit
+// limiter. Only the per-user bucket applies here: these routes have no
+// resolved project, so the project bucket is not spent.
+func authenticateSessionWithLimit(log *slog.Logger, st *store.Store, bootstrapHint bool, lim store.RateLimit) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		sess, u, err := sessionFromCookie(c, st)
 		if errors.Is(err, store.ErrNotFound) {
@@ -276,6 +367,9 @@ func authenticateSession(log *slog.Logger, st *store.Store, bootstrapHint bool) 
 			return
 		}
 		if !checkCSRF(c, sess) {
+			return
+		}
+		if lim.KeyPerMinute > 0 && !enforceSessionRateLimit(c, log, st, store.RateLimit{KeyPerMinute: lim.KeyPerMinute}, fail, "", "user:"+u.ID) {
 			return
 		}
 		c.Set(ctxSession, sess)
@@ -319,6 +413,7 @@ func resolveSessionProject(c *gin.Context, st *store.Store, sess store.Session, 
 	c.Set(ctxKey, store.APIKey{
 		ID: "session:" + sess.ID, ProjectID: m.ProjectID, ProjectSlug: m.ProjectSlug,
 		Name: "dashboard session", Scopes: roleScopes(m.Role),
+		RateLimitKeyPerMinute: m.RateLimitKeyPerMinute, RateLimitProjectPerMinute: m.RateLimitProjectPerMinute,
 	})
 	c.Set(ctxSession, sess)
 	c.Set(ctxUser, u)

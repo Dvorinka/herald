@@ -17,6 +17,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -125,6 +126,9 @@ type firing struct {
 	// domains names the flagged domains for a dns_drift or
 	// domain_blocklisted firing.
 	domains []string
+	// resolved marks the one recovery notice sent when a firing episode
+	// clears (see evaluateKind).
+	resolved bool
 }
 
 // EvaluateOnce runs one evaluation pass at `now` over every project with a
@@ -244,9 +248,16 @@ func (e *Evaluator) evaluateKind(ctx context.Context, f firing) error {
 	if state.ClearedAt != nil {
 		return nil
 	}
-	// The rate fell back under its threshold: end the episode silently. A
-	// later breach fires a fresh notice.
-	return e.store.ClearAlertState(ctx, f.target.ProjectID, f.kind, f.rate, f.firedAt)
+	// The rate fell back under its threshold: end the episode and send
+	// the one [RESOLVED] recovery notice for it. The cleared state row
+	// (checked above) makes the recovery once-only; a later breach fires
+	// a fresh notice.
+	if err := e.store.ClearAlertState(ctx, f.target.ProjectID, f.kind, f.rate, f.firedAt); err != nil {
+		return err
+	}
+	f.resolved = true
+	e.deliver(ctx, f)
+	return nil
 }
 
 // deliver sends the email and webhook notices for one firing. Each leg is
@@ -281,6 +292,13 @@ func rateLabel(kind string) string {
 // noticeText renders the one-line summary of a firing for the webhook
 // payload and the email body.
 func (f firing) noticeText() string {
+	if f.resolved {
+		label := rateLabel(f.kind)
+		if f.kind == KindDNSDrift || f.kind == KindDomainBlocklisted {
+			return fmt.Sprintf("[RESOLVED] [herald] %s alert for %s (%s) cleared: the flagged domains are no longer reported.", label, f.target.Name, f.target.Slug)
+		}
+		return fmt.Sprintf("[RESOLVED] [herald] %s alert for %s (%s) cleared: %.2f%% is no longer over the %.2f%% threshold over the last 24h (%d of %d sent).", label, f.target.Name, f.target.Slug, f.rate*100, f.threshold*100, f.count, f.sent)
+	}
 	if f.kind == KindDNSDrift {
 		return fmt.Sprintf("[herald] DNS drift alert for %s (%s): %d domain(s) no longer publish their verified DNS records: %s.",
 			f.target.Name, f.target.Slug, f.count, strings.Join(f.domains, ", "))
@@ -315,13 +333,21 @@ func (e *Evaluator) deliverEmail(ctx context.Context, f firing) error {
 		lead = fmt.Sprintf("The daily blocklist check found a sending domain listed on a DNS blocklist for project %s (%s, %s).", f.target.Name, f.target.Slug, f.target.ProjectID)
 		detail = fmt.Sprintf("Blocklisted domains: %s", strings.Join(f.domains, ", "))
 	}
+	if f.resolved {
+		subject = fmt.Sprintf("[herald] [RESOLVED] %s alert for %s", rateLabel(f.kind), f.target.Slug)
+		lead = fmt.Sprintf("%s for project %s (%s, %s) is back under its alert threshold.", rateLabel(f.kind), f.target.Name, f.target.Slug, f.target.ProjectID)
+		detail = fmt.Sprintf("Rate over the last 24h: %.2f%% (%d of %d sent)\nThreshold: %.2f%%", f.rate*100, f.count, f.sent, f.threshold*100)
+		if f.kind == KindDNSDrift || f.kind == KindDomainBlocklisted {
+			detail = "No domains are currently flagged."
+		}
+	}
 	text := fmt.Sprintf(`%s
 
 Kind: %s
 %s
 Fired at: %s
 
-This notice fires once per breach episode. It will not repeat while the problem persists, and no recovery notice is sent when it clears.
+This notice fires once per breach episode. It will not repeat while the problem persists; a [RESOLVED] notice is sent when it clears.
 
 — herald alerts
 `, lead, f.kind, detail, f.firedAt.UTC().Format(time.RFC3339))
@@ -393,6 +419,10 @@ type webhookPayload struct {
 	// Text is the Slack-compatible message body; Slack incoming webhooks
 	// render it and ignore the remaining fields.
 	Text string `json:"text"`
+	// Alert names the alert kind for generic consumers; the native
+	// Discord/Teams/Telegram shapes below carry the text in their own
+	// fields and omit the rest.
+	Alert string `json:"alert"`
 }
 
 func (e *Evaluator) deliverWebhook(ctx context.Context, f firing) error {
@@ -408,8 +438,9 @@ func (e *Evaluator) deliverWebhook(ctx context.Context, f firing) error {
 		FiredAt:   f.firedAt.UTC().Format(time.RFC3339),
 		Domains:   f.domains,
 		Text:      f.noticeText(),
+		Alert:     f.kind,
 	}
-	body, err := json.Marshal(payload)
+	body, err := marshalAlertWebhook(rawURL, payload)
 	if err != nil {
 		return err
 	}
@@ -428,4 +459,75 @@ func (e *Evaluator) deliverWebhook(ctx context.Context, f firing) error {
 		return fmt.Errorf("alert webhook answered %s", resp.Status)
 	}
 	return nil
+}
+
+// alertWebhookFormat names the native payload shape for a target URL.
+type alertWebhookFormat string
+
+const (
+	alertFormatSlack    alertWebhookFormat = "slack"
+	alertFormatDiscord  alertWebhookFormat = "discord"
+	alertFormatTeams    alertWebhookFormat = "teams"
+	alertFormatTelegram alertWebhookFormat = "telegram"
+)
+
+// detectAlertFormat classifies a webhook target URL: Discord and
+// Teams/Power Automate and Telegram get their native shapes, everything
+// else (Slack and generic) keeps the default payload.
+func detectAlertFormat(rawURL string) alertWebhookFormat {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return alertFormatSlack
+	}
+	host := strings.ToLower(u.Hostname())
+	path := strings.ToLower(u.Path)
+	switch {
+	case (host == "discord.com" || host == "discordapp.com") && strings.Contains(path, "/api/webhooks/"):
+		return alertFormatDiscord
+	case strings.HasSuffix(host, "webhook.office.com") || strings.HasSuffix(host, "logic.azure.com") || strings.HasSuffix(host, "powerplatform.com"):
+		return alertFormatTeams
+	case host == "api.telegram.org" && strings.Contains(path, "/sendmessage"):
+		return alertFormatTelegram
+	default:
+		return alertFormatSlack
+	}
+}
+
+// marshalAlertWebhook renders payload in the target's native shape.
+// Slack/generic keeps the full webhookPayload (text + alert + metadata);
+// Discord gets {"content": ...}, Teams an Adaptive Card message, and
+// Telegram {"text": ...} plus any chat_id the target URL carries as a
+// query parameter.
+func marshalAlertWebhook(rawURL string, payload webhookPayload) ([]byte, error) {
+	switch detectAlertFormat(rawURL) {
+	case alertFormatDiscord:
+		return json.Marshal(map[string]string{"content": payload.Text})
+	case alertFormatTeams:
+		return json.Marshal(map[string]any{
+			"type": "message",
+			"attachments": []any{
+				map[string]any{
+					"contentType": "application/vnd.microsoft.card.adaptive",
+					"content": map[string]any{
+						"$schema": "https://adaptivecards.io/schemas/adaptive-card.json",
+						"type":    "AdaptiveCard",
+						"version": "1.2",
+						"body": []any{
+							map[string]any{"type": "TextBlock", "text": payload.Text, "wrap": true},
+						},
+					},
+				},
+			},
+		})
+	case alertFormatTelegram:
+		body := map[string]string{"text": payload.Text}
+		if u, err := url.Parse(rawURL); err == nil {
+			if chatID := u.Query().Get("chat_id"); chatID != "" {
+				body["chat_id"] = chatID
+			}
+		}
+		return json.Marshal(body)
+	default:
+		return json.Marshal(payload)
+	}
 }

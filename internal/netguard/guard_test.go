@@ -2,6 +2,8 @@ package netguard
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
@@ -123,6 +125,96 @@ func TestInvalidNewInputs(t *testing.T) {
 		if err := g.ValidateURL(context.Background(), raw); err == nil {
 			t.Errorf("%s accepted", raw)
 		}
+	}
+}
+
+func TestIPv4MappedIPv6Blocked(t *testing.T) {
+	g := guardWithLookup(t, "", lookupIPs("::ffff:127.0.0.1"))
+	for _, raw := range []string{"http://[::ffff:127.0.0.1]/hook", "http://mapped.example/hook"} {
+		if err := g.ValidateURL(context.Background(), raw); err == nil {
+			t.Errorf("%s accepted (IPv4-mapped loopback)", raw)
+		}
+	}
+	g2 := guardWithLookup(t, "", lookupIPs("::ffff:10.0.0.8", "8.8.8.8"))
+	if err := g2.ValidateURL(context.Background(), "http://mixed.example/hook"); err == nil {
+		t.Fatal("mixed mapped-private + public accepted")
+	}
+	// Explicit allowlist for the mapped address admits it.
+	g3 := guardWithLookup(t, "127.0.0.1", lookupIPs("::ffff:127.0.0.1"))
+	if err := g3.ValidateURL(context.Background(), "http://[::ffff:127.0.0.1]/hook"); err != nil {
+		t.Errorf("allowlisted mapped loopback rejected: %v", err)
+	}
+}
+
+func TestMixedPublicPrivateAllowlistByHostAdmits(t *testing.T) {
+	// Host explicitly allowlisted: mixed answers are operator-intended.
+	g := guardWithLookup(t, "hooks.internal", lookupIPs("8.8.8.8", "10.0.0.8"))
+	if err := g.ValidateURL(context.Background(), "http://hooks.internal/hook"); err != nil {
+		t.Fatalf("host-allowlisted mixed destination rejected: %v", err)
+	}
+	// Prefix allowlist covering only the private answer also admits.
+	g2 := guardWithLookup(t, "10.0.0.0/8", lookupIPs("8.8.8.8", "10.0.0.8"))
+	if err := g2.ValidateURL(context.Background(), "http://mixed.example/hook"); err != nil {
+		t.Fatalf("prefix-allowlisted mixed destination rejected: %v", err)
+	}
+}
+
+func TestDialContextBlocksPrivate(t *testing.T) {
+	g := guardWithLookup(t, "", lookupIPs("127.0.0.1"))
+	if _, err := g.DialContext(context.Background(), "tcp", "example.com:993"); err == nil {
+		t.Fatal("guarded dial to loopback answer succeeded")
+	}
+	// TLS dialer must fail before any handshake on a blocked answer.
+	if _, err := g.DialTLSContext(context.Background(), "tcp", "example.com:993", nil); err == nil {
+		t.Fatal("guarded TLS dial to loopback answer succeeded")
+	}
+}
+
+func TestCheckRedirectRejectsUserinfoAndDowngrade(t *testing.T) {
+	g := guardWithLookup(t, "", lookupIPs("8.8.8.8"))
+	mkReq := func(raw string) *http.Request {
+		req, err := http.NewRequest(http.MethodGet, raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return req
+	}
+	via := []*http.Request{mkReq("https://public.example/start")}
+	if err := g.checkRedirect(mkReq("https://user:pass@public.example/next"), via); err == nil {
+		t.Fatal("redirect with URL credentials accepted")
+	}
+	if err := g.checkRedirect(mkReq("http://public.example/next"), via); err == nil {
+		t.Fatal("https->http redirect downgrade accepted")
+	}
+	if err := g.checkRedirect(mkReq("https://public.example/next"), via); err != nil {
+		t.Fatalf("plain public redirect rejected: %v", err)
+	}
+	if err := g.checkRedirect(mkReq("ftp://public.example/next"), via); err == nil {
+		t.Fatal("non-http redirect accepted")
+	}
+	// Private redirect target rejected by DNS policy.
+	gPriv := guardWithLookup(t, "", lookupIPs("192.168.1.1"))
+	if err := gPriv.checkRedirect(mkReq("https://internal.example/next"), via); err == nil {
+		t.Fatal("redirect to private answer accepted")
+	}
+}
+
+func TestHTTPClientNoRedirectsReturnsLastResponse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://127.0.0.1:1/evil", http.StatusFound)
+	}))
+	defer srv.Close()
+	g, err := New("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := g.HTTPClientNoRedirects(2 * time.Second).Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("status = %d, want the 302 itself (no redirect followed)", resp.StatusCode)
 	}
 }
 

@@ -2,8 +2,10 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -267,5 +269,171 @@ func TestCommitSendOutcomesSkipsAlreadyResolvedRow(t *testing.T) {
 	}
 	if got := countEvents(t, ctx, pool, p.ID, "email.suppression_checked"); got != 1 {
 		t.Fatalf("suppression_checked events=%d, want 1", got)
+	}
+}
+
+// normalizedWebhookBody replaces the per-row event id and timestamp so a
+// batch-path body and a single-event-path body can be compared byte for
+// byte apart from those two fields.
+func normalizedWebhookBody(t *testing.T, body string) string {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(body), &m); err != nil {
+		t.Fatal(err)
+	}
+	m["occurred_at"] = "fixed"
+	if data, ok := m["data"].(map[string]any); ok {
+		data["event_id"] = "fixed"
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+func deliveryBodies(t *testing.T, ctx context.Context, pool *pgxpool.Pool, projectID, eventType string) []string {
+	t.Helper()
+	rows, err := pool.Query(ctx, `SELECT request_body FROM webhook_deliveries WHERE project_id = $1 AND event_type = $2 ORDER BY created_at, id`, projectID, eventType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var b string
+		if err := rows.Scan(&b); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, b)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// The batch outcome path must produce webhook bodies byte-identical (modulo
+// event id/timestamp) to the single-event RecordEvent path for the same
+// terminal event.
+func TestCommitSendOutcomesWebhookBodiesMatchSingleEventPath(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := store.New(pool)
+	p, _, _, err := s.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateWebhookEndpoint(ctx, p.ID, "https://hooks.example.test/x", "test", []string{"email.*"}, nil, []byte("sealed")); err != nil {
+		t.Fatal(err)
+	}
+	claimed := seedClaimed(t, ctx, s, p.ID, 1)
+	oc := sentOutcome(claimed[0])
+	if err := s.CommitSendOutcomes(ctx, []store.SendOutcome{oc}); err != nil {
+		t.Fatal(err)
+	}
+	batchBodies := deliveryBodies(t, ctx, pool, p.ID, "email.sent")
+	if len(batchBodies) != 1 {
+		t.Fatalf("batch deliveries=%d, want 1: %v", len(batchBodies), batchBodies)
+	}
+	// Same event through the single-event path, same subject and fields as
+	// the terminal event the outcome wrote.
+	if _, err := s.RecordEvent(ctx, p.ID, "email.sent", "email", claimed[0].ID, map[string]any{
+		"detail": oc.Detail, "response": oc.Response, "provider": "fake",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	all := deliveryBodies(t, ctx, pool, p.ID, "email.sent")
+	if len(all) != 2 {
+		t.Fatalf("deliveries after single-event path=%d, want 2", len(all))
+	}
+	var singleBody string
+	for _, b := range all {
+		if b != batchBodies[0] {
+			singleBody = b
+		}
+	}
+	if singleBody == "" {
+		t.Fatal("single-event delivery body not found")
+	}
+	if got, want := normalizedWebhookBody(t, batchBodies[0]), normalizedWebhookBody(t, singleBody); got != want {
+		t.Fatalf("batch body differs from single-event body:\nbatch:  %s\nsingle: %s", got, want)
+	}
+	// The pending suppression_checked event also fanned out once per path
+	// shape: batch wrote it, single path is not expected to duplicate it.
+	if got := len(deliveryBodies(t, ctx, pool, p.ID, "email.suppression_checked")); got != 1 {
+		t.Fatalf("suppression_checked deliveries=%d, want 1", got)
+	}
+}
+
+// A stale outcome (ExpectedAttempts from an older claim generation) writes
+// zero state changes, zero events and zero bounce suppressions; the same
+// outcome with the current attempts commits.
+func TestCommitSendOutcomesStaleClaimFenced(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := store.New(pool)
+	p, _, _, err := s.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed := seedClaimed(t, ctx, s, p.ID, 1)
+	var attempts int
+	if err := pool.QueryRow(ctx, `SELECT attempts FROM emails WHERE id = $1`, claimed[0].ID).Scan(&attempts); err != nil {
+		t.Fatal(err)
+	}
+	bounceAddr := "bounce-target@example.net"
+	oc := sentOutcome(claimed[0])
+	oc.ExpectedAttempts = attempts + 5
+	oc.Suppressions = []store.OutcomeSuppression{{
+		ProjectID: p.ID, Type: "bounce", Address: &bounceAddr, Reason: "hard bounce",
+	}}
+	if err := s.CommitSendOutcomes(ctx, []store.SendOutcome{oc}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetEmail(ctx, p.ID, claimed[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "sending" {
+		t.Fatalf("stale outcome changed status to %s, want sending", got.Status)
+	}
+	if n := countEvents(t, ctx, pool, p.ID, "email.sent"); n != 0 {
+		t.Fatalf("stale outcome wrote %d sent events, want 0", n)
+	}
+	if n := countEvents(t, ctx, pool, p.ID, "email.suppression_checked"); n != 0 {
+		t.Fatalf("stale outcome wrote %d pending events, want 0", n)
+	}
+	var sups int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM suppressions WHERE project_id = $1 AND address = $2`, p.ID, bounceAddr).Scan(&sups); err != nil {
+		t.Fatal(err)
+	}
+	if sups != 0 {
+		t.Fatalf("stale outcome wrote %d bounce suppressions, want 0", sups)
+	}
+	if strings.Contains(got.Status, "sent") {
+		t.Fatal("stale outcome marked email sent")
+	}
+
+	// The current claim generation commits cleanly with its suppression.
+	oc.ExpectedAttempts = attempts
+	if err := s.CommitSendOutcomes(ctx, []store.SendOutcome{oc}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.GetEmail(ctx, p.ID, claimed[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "sent" {
+		t.Fatalf("current-generation outcome status=%s, want sent", got.Status)
+	}
+	if n := countEvents(t, ctx, pool, p.ID, "email.sent"); n != 1 {
+		t.Fatalf("sent events=%d after fenced commit, want 1", n)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM suppressions WHERE project_id = $1 AND address = $2`, p.ID, bounceAddr).Scan(&sups); err != nil {
+		t.Fatal(err)
+	}
+	if sups != 1 {
+		t.Fatalf("bounce suppressions=%d after fenced commit, want 1", sups)
 	}
 }

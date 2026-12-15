@@ -29,12 +29,13 @@ export function useLogin() {
 export function useBootstrap() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ name, email, password, adminKey }: { name: string; email: string; password: string; adminKey?: string }) =>
+    mutationFn: ({ name, email, password, adminKey, bootstrapToken }: { name: string; email: string; password: string; adminKey?: string; bootstrapToken?: string }) =>
       unwrap(
         api.POST("/v1/auth/bootstrap", {
           body: { name, email, password },
           // The contract carries the upgrade-guard admin key as a Bearer header.
           ...(adminKey ? { headers: { Authorization: `Bearer ${adminKey}` } } : {}),
+          ...(bootstrapToken ? { params: { header: { "X-Herald-Bootstrap-Token": bootstrapToken } } } : {}),
         }),
       ),
     onSuccess: (data) => qc.setQueryData(["me"], data),

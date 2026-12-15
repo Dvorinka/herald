@@ -1512,6 +1512,13 @@ const routes: Route[] = [
     return [200, me];
   }],
   ["POST", /^\/v1\/auth\/bootstrap$/, async (_m, req) => {
+    // Mirrors the server's optional bootstrap token: only when the fixture
+    // configures one (herald_mock_bootstrap_token cookie) must the
+    // X-Herald-Bootstrap-Token header match it; blank always passes here.
+    const requiredBootstrapToken = cookieValue(req, "herald_mock_bootstrap_token");
+    if (requiredBootstrapToken && req.headers["x-herald-bootstrap-token"] !== requiredBootstrapToken) {
+      throw new HttpError(403, "invalid_bootstrap_token", "Send the bootstrap token in the X-Herald-Bootstrap-Token header.");
+    }
     const v = await readJson(req);
     if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
     const rawName = field(v, "name");

@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -61,6 +62,19 @@ func (h *handlers) sendgridInbound(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "The message could not be checked; it was not acknowledged.")
 		return
 	}
+	creds := h.storedCredentials(src)
+	// Optional HTTP Basic Auth, mirroring the Postmark inbound source:
+	// when the source stores a webhook_username/webhook_password pair
+	// the post must carry matching credentials (constant-time compared)
+	// before any body is read or stored.
+	if creds.WebhookUsername != "" {
+		user, pass, ok := c.Request.BasicAuth()
+		if !ok || subtle.ConstantTimeCompare([]byte(user), []byte(creds.WebhookUsername)) != 1 || subtle.ConstantTimeCompare([]byte(pass), []byte(creds.WebhookPassword)) != 1 {
+			c.Header("WWW-Authenticate", `Basic realm="herald-sendgrid-inbound"`)
+			fail(c, http.StatusUnauthorized, "unauthorized", "The SendGrid Inbound Parse credentials are missing or wrong.")
+			return
+		}
+	}
 	// The multipart body may carry the raw message plus separate
 	// attachment copies, so allow slack over the raw-message limit;
 	// the extracted raw message itself is capped below.
@@ -74,7 +88,6 @@ func (h *handlers) sendgridInbound(c *gin.Context) {
 		fail(c, http.StatusRequestEntityTooLarge, "message_too_large", "The inbound message is over the configured size limit.")
 		return
 	}
-	creds := h.storedCredentials(src)
 	if strings.TrimSpace(creds.WebhookPublicKey) != "" {
 		ts := c.GetHeader("X-Twilio-Email-Event-Webhook-Timestamp")
 		sig := c.GetHeader("X-Twilio-Email-Event-Webhook-Signature")

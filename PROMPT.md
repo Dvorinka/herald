@@ -87,14 +87,17 @@ it in the PR description, and keep moving.
 - Dashboard/site: React, Vite, strict TypeScript, Tailwind, shadcn/ui on Base
   UI, Motion. Dashboard calls only the public API; `web/mock/` exists for dev.
 
-## Current release: v1.0 production-grade (shipped)
+## Current release: v1.0.7 production-grade (shipped); v1.1 next
 
-v0.1–v1.0 are shipped on `main` (tagged `v0.2.0` … `v1.0.0`; the 14-day
-Invico dogfood is deferred past v0.1). Remaining roadmap items are
-the external security review and the §7.4 load targets (see
-`docs/load-testing.md`); new work comes from the
-"Beyond 1.0" section or explicit direction. Check `ROADMAP.md` for what the
-current release already covers before starting new work.
+v0.1-v1.0.7 are shipped on `main` (tagged through `v1.0.0` and the v1.0.x
+line; the 14-day Invico dogfood is deferred past v0.1). Since v1.0.0, SMS
+(full stack: Twilio, SNS, Vonage, HTTP and Android senders, delivery
+receipts, inbound, replies/MMS), Push (WebPush, FCM, APNs) and the HTML
+block editor with versioned blocks have shipped. Remaining roadmap items
+are the external security review and the section 7.4 load targets (see
+`docs/load-testing.md`); new work comes from the v1.1 section in
+`ROADMAP.md` ("Beyond 1.0") or explicit direction. Check `ROADMAP.md` for
+what the current release already covers before starting new work.
 
 The v0.1 tracks, for reference, were implemented in this order, each as
 its own small PR or PR stack:

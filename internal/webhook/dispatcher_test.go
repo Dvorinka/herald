@@ -603,10 +603,298 @@ func TestDispatcherRunDeliversConcurrently(t *testing.T) {
 	}
 }
 
+// setupContactDelivery builds a project with a contact.* endpoint and
+// one created contact (queuing a contact.created delivery whose body
+// carries the plaintext address), returning everything a test needs.
+func setupContactDelivery(t *testing.T) (*store.Store, string, *Dispatcher, store.Contact, chan []byte) {
+	t.Helper()
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	projectID := testProjectID(t, pool, st)
+	got := make(chan []byte, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got <- body
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+	key := secret.Key{}
+	sec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
+	if _, err := st.CreateWebhookEndpoint(ctx, projectID, server.URL, "test", []string{"contact.*"}, nil, sealSecret(t, key, sec)); err != nil {
+		t.Fatal(err)
+	}
+	ct, err := st.CreateContact(ctx, projectID, "ada@example.com", json.RawMessage(`{}`), store.EventActor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st, projectID, newTestDispatcher(t, st, key, "127.0.0.1"), ct, got
+}
+
+func drainBodies(t *testing.T, got chan []byte, n int) []string {
+	t.Helper()
+	bodies := []string{}
+	for len(bodies) < n {
+		select {
+		case b := <-got:
+			bodies = append(bodies, string(b))
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for deliveries: got %d of %d", len(bodies), n)
+		}
+	}
+	return bodies
+}
+
+func TestDispatcherQueuedContactDeliveryRedactedAfterErasure(t *testing.T) {
+	ctx := context.Background()
+	st, _, d, ct, got := setupContactDelivery(t)
+	if _, err := st.EraseContact(ctx, ct.ProjectID, ct.ID, false, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ProcessOnce(ctx); err != nil {
+		t.Fatalf("ProcessOnce: %v", err)
+	}
+	// contact.created (redacted in the queue) plus contact.erased
+	// (hash-only by construction): neither may carry the plaintext.
+	for _, body := range drainBodies(t, got, 2) {
+		if strings.Contains(body, "ada@example.com") {
+			t.Fatalf("queued delivery dispatched plaintext after erasure: %s", body)
+		}
+	}
+}
+
+func TestDispatcherClaimedContactDeliveryReloadsRedactedBody(t *testing.T) {
+	ctx := context.Background()
+	st, _, d, ct, got := setupContactDelivery(t)
+	// Claim first: the dispatcher's in-memory copy still holds the
+	// plaintext body, exactly the stale-claim race.
+	claimed, err := st.ClaimWebhookDeliveries(ctx, 1)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim: len=%d err=%v", len(claimed), err)
+	}
+	if !strings.HasPrefix(claimed[0].Delivery.EventType, "contact.") {
+		t.Fatalf("claimed type %q", claimed[0].Delivery.EventType)
+	}
+	if !strings.Contains(claimed[0].Delivery.RequestBody, "ada@example.com") {
+		t.Fatalf("claimed body setup lacks plaintext: %s", claimed[0].Delivery.RequestBody)
+	}
+	if _, err := st.EraseContact(ctx, ct.ProjectID, ct.ID, false, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.deliverOne(ctx, claimed[0].Delivery, claimed[0].Endpoint); err != nil {
+		t.Fatalf("deliverOne: %v", err)
+	}
+	body := drainBodies(t, got, 1)[0]
+	if strings.Contains(body, "ada@example.com") {
+		t.Fatalf("claimed delivery dispatched stale plaintext after erasure: %s", body)
+	}
+	if !strings.Contains(body, "email_sha256") {
+		t.Fatalf("claimed delivery body lacks redacted hash: %s", body)
+	}
+}
+
 func TestHmacKeyRejectsMalformedSecret(t *testing.T) {
 	for _, sec := range []string{"whsec_%%%", base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901")), "whsec_" + base64.StdEncoding.EncodeToString([]byte("short"))} {
 		if _, err := hmacKey(sec); err == nil {
 			t.Errorf("%q accepted", sec)
 		}
+	}
+}
+
+func countEndpointUpdatesTrigger(t *testing.T, pool *pgxpool.Pool) func() int {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `
+		CREATE TABLE endpoint_update_counter (n int NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO endpoint_update_counter VALUES (0)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		CREATE FUNCTION count_endpoint_update() RETURNS trigger AS $$
+		BEGIN UPDATE endpoint_update_counter SET n = n + 1; RETURN NEW; END;
+		$$ LANGUAGE plpgsql`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		CREATE TRIGGER count_endpoint_update BEFORE UPDATE ON webhook_endpoints
+		FOR EACH ROW EXECUTE FUNCTION count_endpoint_update()`); err != nil {
+		t.Fatal(err)
+	}
+	return func() int {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT n FROM endpoint_update_counter`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+}
+
+// A successful delivery to a healthy endpoint must not rewrite the
+// endpoint row (no write lock on every delivery).
+func TestDispatcherHealthyEndpointNotRewrittenOnSuccess(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	projectID := testProjectID(t, pool, st)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	key := secret.Key{}
+	sec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
+	ep := queueEndpointEvent(t, st, projectID, server.URL, sealSecret(t, key, sec))
+	updates := countEndpointUpdatesTrigger(t, pool)
+	d := newTestDispatcher(t, st, key, "127.0.0.1")
+	processed, err := d.ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+	if n := updates(); n != 0 {
+		t.Fatalf("healthy endpoint rewritten %d times on success, want 0", n)
+	}
+	got, err := st.GetWebhookEndpoint(ctx, projectID, ep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "enabled" || got.FailingSince != nil {
+		t.Fatalf("endpoint after healthy success: %+v, want enabled/no failing_since", got)
+	}
+}
+
+// A failing endpoint that delivers successfully recovers: status back to
+// enabled and failing_since cleared (exactly one rewrite).
+func TestDispatcherFailedEndpointRecoversOnSuccess(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	projectID := testProjectID(t, pool, st)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	key := secret.Key{}
+	sec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
+	ep := queueEndpointEvent(t, st, projectID, server.URL, sealSecret(t, key, sec))
+	if _, err := pool.Exec(ctx, `UPDATE webhook_endpoints SET status = 'failing', failing_since = now() WHERE id = $1`, ep.ID); err != nil {
+		t.Fatal(err)
+	}
+	d := newTestDispatcher(t, st, key, "127.0.0.1")
+	processed, err := d.ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+	got, err := st.GetWebhookEndpoint(ctx, projectID, ep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "enabled" || got.FailingSince != nil {
+		t.Fatalf("endpoint after recovery success: %+v, want enabled/no failing_since", got)
+	}
+}
+
+// The overdue sweep runs on the coarse cadence: a first pass disables an
+// overdue endpoint, an immediate second pass does not sweep again, and
+// resetting the sweep clock lets the next pass disable the next one.
+func TestDispatcherOverdueSweepCadence(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	projectID := testProjectID(t, pool, st)
+	key := secret.Key{}
+	sec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
+	mkOverdue := func() store.WebhookEndpoint {
+		t.Helper()
+		ep, err := st.CreateWebhookEndpoint(ctx, projectID, "https://hooks.example.test/x", "test", []string{"email.*"}, nil, sealSecret(t, key, sec))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE webhook_endpoints SET status = 'failing', failing_since = now() - interval '6 days' WHERE id = $1`, ep.ID); err != nil {
+			t.Fatal(err)
+		}
+		return ep
+	}
+	d := newTestDispatcher(t, st, key, "127.0.0.1")
+	if d.overdueInterval != 0 {
+		t.Fatalf("default overdue interval override=%v, want 0 (const %v)", d.overdueInterval, overdueSweepInterval)
+	}
+	ep1 := mkOverdue()
+	if _, err := d.ProcessOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetWebhookEndpoint(ctx, projectID, ep1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "disabled" {
+		t.Fatalf("first overdue endpoint status=%s, want disabled (first pass sweeps immediately)", got.Status)
+	}
+	ep2 := mkOverdue()
+	if _, err := d.ProcessOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err = st.GetWebhookEndpoint(ctx, projectID, ep2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "failing" {
+		t.Fatalf("second overdue endpoint status=%s on immediate pass, want failing (sweep cadence not due)", got.Status)
+	}
+	d.lastOverdueSweep = time.Time{}
+	if _, err := d.ProcessOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err = st.GetWebhookEndpoint(ctx, projectID, ep2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "disabled" {
+		t.Fatalf("second overdue endpoint status=%s after clock reset, want disabled", got.Status)
+	}
+}
+
+// One ProcessOnce claims and delivers a whole burst at the default
+// concurrency.
+func TestDispatcherBurstDelivery(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	projectID := testProjectID(t, pool, st)
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	key := secret.Key{}
+	sec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
+	const n = 8
+	for range n {
+		queueEndpointEvent(t, st, projectID, server.URL, sealSecret(t, key, sec))
+	}
+	d := newTestDispatcher(t, st, key, "127.0.0.1")
+	processed, err := d.ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+	if got := hits.Load(); got != n {
+		t.Fatalf("burst hits=%d, want %d in one pass", got, n)
+	}
+}
+
+func TestNextBackoff(t *testing.T) {
+	interval := time.Second
+	if got := nextBackoff(interval, interval, false); got != 2*time.Second {
+		t.Fatalf("empty poll backoff=%v, want 2s", got)
+	}
+	if got := nextBackoff(2*time.Second, interval, false); got != 4*time.Second {
+		t.Fatalf("second empty poll backoff=%v, want 4s (cap)", got)
+	}
+	if got := nextBackoff(4*time.Second, interval, false); got != 4*time.Second {
+		t.Fatalf("capped backoff=%v, want 4s", got)
+	}
+	if got := nextBackoff(4*time.Second, interval, true); got != interval {
+		t.Fatalf("work backoff=%v, want reset to %v", got, interval)
 	}
 }

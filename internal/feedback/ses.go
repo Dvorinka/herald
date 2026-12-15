@@ -174,7 +174,7 @@ func verifySNSSignature(ctx context.Context, client *http.Client, env SNSEnvelop
 	if err != nil {
 		return err
 	}
-	resp, err := client.Do(req)
+	resp, err := noRedirectClient(client).Do(req)
 	if err != nil {
 		return fmt.Errorf("fetch signing certificate: %w", err)
 	}
@@ -244,6 +244,24 @@ func confirmSubscription(ctx context.Context, client *http.Client, raw string) e
 		return fmt.Errorf("confirm subscription: %s", resp.Status)
 	}
 	return nil
+}
+
+// noRedirectClient clones client with redirects disabled (a 3xx is
+// returned as the response, which verifySNSSignature then rejects as
+// non-200): a redirect from the cert URL must never bounce the fetch
+// to an attacker-chosen host. The caller's client is not mutated;
+// a nil client gets a plain no-redirect client.
+func noRedirectClient(client *http.Client) *http.Client {
+	if client == nil {
+		return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}}
+	}
+	clone := *client
+	clone.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &clone
 }
 
 // emailIDFromMessageID extracts the herald email id from an RFC Message-ID

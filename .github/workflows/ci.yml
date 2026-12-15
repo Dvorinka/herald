@@ -59,6 +59,15 @@ jobs:
         run: go build ./...
       - name: test
         run: go test ./... -race -count=1
+      - name: fuzz smoke (2s per target)
+        run: |
+          go test -run='^$' -fuzz='^FuzzParse$' -fuzztime=2s ./internal/inbound
+          go test -run='^$' -fuzz='^FuzzDedupeHash$' -fuzztime=2s ./internal/inbound
+          go test -run='^$' -fuzz='^FuzzParts$' -fuzztime=2s ./internal/inbound
+          go test -run='^$' -fuzz='^FuzzParseDSN$' -fuzztime=2s ./internal/feedback
+          go test -run='^$' -fuzz='^FuzzVerifyVERP$' -fuzztime=2s ./internal/feedback
+          go test -run='^$' -fuzz='^FuzzSignAndVerify$' -fuzztime=2s ./internal/webhook
+          go test -run='^$' -fuzz='^FuzzRender$' -fuzztime=2s ./internal/render
       - name: Go SDK test
         working-directory: sdk/go
         run: |

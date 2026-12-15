@@ -63,7 +63,7 @@ func TestSMSSWorkerDeliversViaTwilio(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := New(st, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w := New(st, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)), WithHTTPClient(srv.Client()))
 	processed, err := w.ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce = %v, %v", processed, err)
@@ -104,7 +104,7 @@ func TestSMSWorkerPermanentRecipientSuppresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := New(st, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w := New(st, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)), WithHTTPClient(srv.Client()))
 	if _, err := w.ProcessOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestSMSWorkerRechecksSuppressionBeforeHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := New(st, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w := New(st, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)), WithHTTPClient(srv.Client()))
 	if _, err := w.ProcessOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestSMSWorkerReclaimsExpiredProviderClaim(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE sms_messages SET status='sending', claimed_at = now() - interval '10 minutes' WHERE id = $1`, m.ID); err != nil {
 		t.Fatal(err)
 	}
-	w := New(st, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w := New(st, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)), WithHTTPClient(srv.Client()))
 	if _, err := w.ProcessOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestSMSWorkerDeliversBatchConcurrently(t *testing.T) {
 		}
 		ids = append(ids, m.ID)
 	}
-	w := New(st, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w := New(st, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)), WithHTTPClient(srv.Client()))
 	start := time.Now()
 	if _, err := w.ProcessOnce(ctx); err != nil {
 		t.Fatal(err)
@@ -233,5 +233,39 @@ func TestSMSWorkerDeliversBatchConcurrently(t *testing.T) {
 		if got.Status != "sent" {
 			t.Fatalf("message %s status=%s want sent", id, got.Status)
 		}
+	}
+}
+
+// TestSMSWorkerDefaultClientBlocksLoopbackProvider: without an
+// explicit test override the worker's netguard client must refuse a
+// loopback provider base_url before any HTTP call lands.
+func TestSMSWorkerDefaultClientBlocksLoopbackProvider(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	projectID := smsProject(t, st)
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		_, _ = w.Write([]byte(`{"sid":"SM999","status":"queued"}`))
+	}))
+	defer srv.Close()
+	snd := createTwilioSender(t, ctx, st, projectID, srv.URL)
+	m, _, err := st.CreateSMSMessage(ctx, store.CreateSMSInput{
+		ProjectID: projectID, SenderID: &snd.ID, ToNumber: "+14155550132", Body: "hello",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := New(st, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if _, err := w.ProcessOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 0 {
+		t.Fatalf("provider calls=%d, want 0 (guarded default must block loopback)", calls)
+	}
+	got, _ := st.GetSMSMessage(ctx, projectID, m.ID)
+	if got.Status == "sent" {
+		t.Fatalf("message sent through guarded client to loopback provider: %+v", got)
 	}
 }

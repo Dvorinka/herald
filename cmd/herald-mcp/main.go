@@ -13,8 +13,11 @@
 //	                 fallback, matching `herald send`)
 //	HERALD_API_KEY   API key sent as Authorization: Bearer; required, and a
 //	                 missing key is fatal before any stdin is read
-//	HERALD_PROJECT   optional project slug sent as Herald-Project; without
-//	                 it the key's own project is used, server-side
+//	HERALD_PROJECT          optional project slug sent as Herald-Project; without
+//	                        it the key's own project is used, server-side
+//	HERALD_MCP_MAX_RAW_BYTES optional raw MIME download cap in bytes
+//	                        (default 41943040 / 40 MiB, matching Herald's
+//	                        HERALD_INBOUND_MAX_BYTES default)
 //
 // stdout carries only protocol messages; diagnostics go to stderr.
 package main
@@ -27,6 +30,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -35,9 +39,10 @@ import (
 var version = "dev"
 
 type config struct {
-	baseURL string // HERALD_BASE_URL (fallback HERALD_API_URL), default http://127.0.0.1:8080
-	apiKey  string // HERALD_API_KEY, required; never logged
-	project string // HERALD_PROJECT, optional Herald-Project header value
+	baseURL     string // HERALD_BASE_URL (fallback HERALD_API_URL), default http://127.0.0.1:8080
+	apiKey      string // HERALD_API_KEY, required; never logged
+	project     string // HERALD_PROJECT, optional Herald-Project header value
+	maxRawBytes int64  // HERALD_MCP_MAX_RAW_BYTES, default defaultMaxRawBytes (40 MiB)
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -56,10 +61,19 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if key == "" {
 		return config{}, errors.New("HERALD_API_KEY is not set; herald-mcp needs an API key (Authorization: Bearer hk_...), create one with `herald init` or the API keys screen")
 	}
+	maxRawBytes := int64(defaultMaxRawBytes)
+	if rawCap := strings.TrimSpace(getenv("HERALD_MCP_MAX_RAW_BYTES")); rawCap != "" {
+		n, err := strconv.ParseInt(rawCap, 10, 64)
+		if err != nil || n <= 0 {
+			return config{}, fmt.Errorf("HERALD_MCP_MAX_RAW_BYTES %q must be a positive integer byte count", rawCap)
+		}
+		maxRawBytes = n
+	}
 	return config{
-		baseURL: base,
-		apiKey:  key,
-		project: strings.TrimSpace(getenv("HERALD_PROJECT")),
+		baseURL:     base,
+		apiKey:      key,
+		project:     strings.TrimSpace(getenv("HERALD_PROJECT")),
+		maxRawBytes: maxRawBytes,
 	}, nil
 }
 

@@ -136,7 +136,7 @@ export function Routes() {
       </div>
 
       <p className="sw-say" aria-live="polite">
-        {a.says}, and {b.says}. <b>{when === "v0.1" ? "Both are part of v0.1." : `This pair arrives in ${when}.`}</b> Nothing else changes: the API,
+        {a.says}, and {b.says}. <b>{when === "v0.1" ? "Both are part of v0.1." : `Shipped in ${when}.`}</b> Nothing else changes: the API,
         the events and the raw bytes are the same on every route.
       </p>
     </div>

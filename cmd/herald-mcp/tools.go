@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 )
 
 // Tool definitions. Every argument mirrors a parameter or field in
@@ -50,7 +52,7 @@ func toolList() []any {
 func init() {
 	statusEnum := []string{"scheduled", "queued", "sending", "sent", "delayed", "delivered", "bounced", "complained", "failed", "suppressed", "canceled", "test", "in_flight"}
 	inboundStatusEnum := []string{"received", "parsed", "duplicate", "routed", "failed", "dropped"}
-	suppressionTypeEnum := []string{"bounce", "complaint", "manual"}
+	suppressionTypeEnum := []string{"bounce", "complaint", "manual", "sms"}
 
 	toolRegistry = []toolDef{
 		{
@@ -86,16 +88,7 @@ func init() {
 				"id": stringProp("The email id (em_...)."),
 			}, []string{"id"}),
 			readOnly: true,
-			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
-				var a idArgs
-				if err := decodeArguments(raw, &a); err != nil {
-					return nil, invalidParams("%s: %v", "get_email", err)
-				}
-				if strings.TrimSpace(a.ID) == "" {
-					return nil, invalidParams("get_email needs a non-empty id")
-				}
-				return s.callAPI(ctx, http.MethodGet, "/v1/emails/"+url.PathEscape(a.ID), nil, nil, nil), nil
-			},
+			call:     idOnly("get_email", http.MethodGet, "/v1/emails/", ""),
 		},
 		{
 			name:        "list_inbound",
@@ -130,16 +123,7 @@ func init() {
 				"id": stringProp("The inbound message id (in_...)."),
 			}, []string{"id"}),
 			readOnly: true,
-			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
-				var a idArgs
-				if err := decodeArguments(raw, &a); err != nil {
-					return nil, invalidParams("%s: %v", "get_inbound", err)
-				}
-				if strings.TrimSpace(a.ID) == "" {
-					return nil, invalidParams("get_inbound needs a non-empty id")
-				}
-				return s.callAPI(ctx, http.MethodGet, "/v1/inbound/"+url.PathEscape(a.ID), nil, nil, nil), nil
-			},
+			call:     idOnly("get_inbound", http.MethodGet, "/v1/inbound/", ""),
 		},
 		{
 			name:        "list_events",
@@ -204,14 +188,25 @@ func init() {
 		},
 		{
 			name:        "send_email",
-			description: "Queue an email (POST /v1/emails). At least one of html or text must be non-empty. A fresh Idempotency-Key is generated per call.",
+			description: "Queue an email (POST /v1/emails). Without template_id, at least one of html or text and a subject are required; with template_id the template provides bodies (and subject unless overridden). A fresh Idempotency-Key is generated per call unless idempotency_key is given.",
 			schema: objectSchema(map[string]any{
-				"from":    stringProp("Sender mailbox, e.g. \"Acme Billing <billing@mail.acme.test>\" or a bare address."),
-				"to":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "maxItems": 50, "description": "Recipient mailboxes, 1 to 50."},
-				"subject": map[string]any{"type": "string", "maxLength": 998, "description": "Subject line."},
-				"html":    stringProp("HTML body. At least one of html or text is required."),
-				"text":    stringProp("Plain-text body. At least one of html or text is required."),
-			}, []string{"from", "to", "subject"}),
+				"from":             stringProp("Sender mailbox, e.g. \"Acme Billing <billing@mail.acme.test>\" or a bare address."),
+				"to":               map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "maxItems": 50, "description": "Recipient mailboxes, 1 to 50."},
+				"subject":          map[string]any{"type": "string", "maxLength": 998, "description": "Subject line. Required unless template_id is set."},
+				"html":             stringProp("HTML body. Required (with text as alternative) unless template_id is set; must be omitted with template_id."),
+				"text":             stringProp("Plain-text body. Required (with html as alternative) unless template_id is set; must be omitted with template_id."),
+				"cc":               stringArrayProp("Cc mailboxes (max 50)."),
+				"bcc":              stringArrayProp("Bcc mailboxes (max 50)."),
+				"reply_to":         stringProp("Reply-To mailbox."),
+				"template_id":      stringProp("Template id (tmpl_... style id from GET /v1/templates) to render instead of html/text."),
+				"template_version": map[string]any{"type": "integer", "minimum": 1, "description": "Template version to pin. Omit for the current version."},
+				"variables":        map[string]any{"type": "object", "description": "Template variables. Only valid with template_id."},
+				"scheduled_at":     stringProp("RFC3339 time to send at; future values schedule the email."),
+				"tags":             map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Tag key/value pairs."},
+				"headers":          map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Custom headers (herald-controlled fields are rejected server-side)."},
+				"topic_id":         stringProp("Subscription topic id for unsubscribe filtering."),
+				"idempotency_key":  stringProp("Idempotency-Key to send. Omit to generate a fresh one per call."),
+			}, []string{"from", "to"}),
 			readOnly: false,
 			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
 				var a sendArgs
@@ -229,24 +224,670 @@ func init() {
 						return nil, invalidParams("send_email to contains an empty recipient")
 					}
 				}
-				if a.Subject == "" {
-					return nil, invalidParams("send_email needs a subject")
+				if a.TemplateID == "" {
+					if a.Subject == "" {
+						return nil, invalidParams("send_email needs a subject (or a template_id whose subject is used)")
+					}
+					if a.HTML == "" && a.Text == "" {
+						return nil, invalidParams("send_email needs at least one of html or text (or a template_id)")
+					}
+					if len(a.Variables) > 0 {
+						return nil, invalidParams("send_email variables require template_id")
+					}
+				} else if a.HTML != "" || a.Text != "" {
+					return nil, invalidParams("send_email html/text must be omitted when template_id is set")
 				}
-				if a.HTML == "" && a.Text == "" {
-					return nil, invalidParams("send_email needs at least one of html or text")
+				payload := map[string]any{"from": a.From, "to": a.To}
+				if a.Subject != "" {
+					payload["subject"] = a.Subject
 				}
-				payload := map[string]any{"from": a.From, "to": a.To, "subject": a.Subject}
 				if a.HTML != "" {
 					payload["html"] = a.HTML
 				}
 				if a.Text != "" {
 					payload["text"] = a.Text
 				}
+				if len(a.CC) > 0 {
+					payload["cc"] = a.CC
+				}
+				if len(a.BCC) > 0 {
+					payload["bcc"] = a.BCC
+				}
+				if a.ReplyTo != "" {
+					payload["reply_to"] = a.ReplyTo
+				}
+				if a.TemplateID != "" {
+					payload["template_id"] = a.TemplateID
+				}
+				if a.TemplateVersion != nil {
+					payload["template_version"] = *a.TemplateVersion
+				}
+				if len(a.Variables) > 0 {
+					payload["variables"] = a.Variables
+				}
+				if a.ScheduledAt != "" {
+					payload["scheduled_at"] = a.ScheduledAt
+				}
+				if len(a.Tags) > 0 {
+					payload["tags"] = a.Tags
+				}
+				if len(a.Headers) > 0 {
+					payload["headers"] = a.Headers
+				}
+				if a.TopicID != "" {
+					payload["topic_id"] = a.TopicID
+				}
 				body, _ := json.Marshal(payload)
-				extra := map[string]string{"Idempotency-Key": newIdempotencyKey()}
+				key := a.IdempotencyKey
+				if key == "" {
+					key = newIdempotencyKey()
+				}
+				extra := map[string]string{"Idempotency-Key": key}
 				return s.callAPI(ctx, http.MethodPost, "/v1/emails", nil, body, extra), nil
 			},
 		},
+		{
+			name:        "cancel_email",
+			description: "Cancel a scheduled email before it sends (POST /v1/emails/{id}/cancel).",
+			schema:      objectSchema(map[string]any{"id": stringProp("The email id (em_...).")}, []string{"id"}),
+			readOnly:    false,
+			call:        idOnly("cancel_email", http.MethodPost, "/v1/emails/", "/cancel"),
+		},
+		{
+			name:        "resend_email",
+			description: "Re-queue a copy of an email (POST /v1/emails/{id}/resend).",
+			schema:      objectSchema(map[string]any{"id": stringProp("The email id (em_...).")}, []string{"id"}),
+			readOnly:    false,
+			call:        idOnly("resend_email", http.MethodPost, "/v1/emails/", "/resend"),
+		},
+		{
+			name:        "get_inbound_raw",
+			description: "Get the raw RFC 822 message exactly as stored (GET /v1/inbound/{id}/raw). UTF-8 bodies return as text; binary bodies return base64 in raw_base64.",
+			schema:      objectSchema(map[string]any{"id": stringProp("The inbound message id (in_...).")}, []string{"id"}),
+			readOnly:    true,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a idArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "get_inbound_raw", err)
+				}
+				if strings.TrimSpace(a.ID) == "" {
+					return nil, invalidParams("get_inbound_raw needs a non-empty id")
+				}
+				return s.callAPIRaw(ctx, "/v1/inbound/"+url.PathEscape(a.ID)+"/raw"), nil
+			},
+		},
+		{
+			name:        "reprocess_inbound",
+			description: "Replay processing for a stored inbound message from its raw body (POST /v1/inbound/{id}/reprocess).",
+			schema:      objectSchema(map[string]any{"id": stringProp("The inbound message id (in_...).")}, []string{"id"}),
+			readOnly:    false,
+			call:        idOnly("reprocess_inbound", http.MethodPost, "/v1/inbound/", "/reprocess"),
+		},
+		{
+			name:        "list_inbound_routes",
+			description: "List inbound routing rules in order (GET /v1/inbound-routes).",
+			schema:      objectSchema(map[string]any{}, nil),
+			readOnly:    true,
+			call:        noArgsCall(http.MethodGet, "/v1/inbound-routes"),
+		},
+		{
+			name:        "test_inbound_route",
+			description: "Test a synthetic message against the inbound routing rules without storing it (POST /v1/inbound-routes/test).",
+			schema: objectSchema(map[string]any{
+				"recipients": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "description": "Envelope recipients (RCPT TO)."},
+				"to":         stringArrayProp("Parsed To header values."),
+				"from":       stringProp("From header value (display name allowed)."),
+				"subject":    stringProp("Subject header value."),
+				"headers":    map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Extra headers to match against."},
+			}, []string{"recipients"}),
+			readOnly: true,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a testRouteArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "test_inbound_route", err)
+				}
+				if len(a.Recipients) == 0 {
+					return nil, invalidParams("test_inbound_route needs at least one recipient")
+				}
+				payload := map[string]any{"recipients": a.Recipients}
+				if len(a.To) > 0 {
+					payload["to"] = a.To
+				}
+				if a.From != "" {
+					payload["from"] = a.From
+				}
+				if a.Subject != "" {
+					payload["subject"] = a.Subject
+				}
+				if len(a.Headers) > 0 {
+					payload["headers"] = a.Headers
+				}
+				body, _ := json.Marshal(payload)
+				return s.callAPI(ctx, http.MethodPost, "/v1/inbound-routes/test", nil, body, nil), nil
+			},
+		},
+		{
+			name:        "create_domain",
+			description: "Register a sending/receiving domain (POST /v1/domains).",
+			schema: objectSchema(map[string]any{
+				"name":           stringProp("Domain name, e.g. mail.acme.test."),
+				"provider":       stringProp("Provider type (ses, smtp, direct, ...); must match the instance/provider row."),
+				"provider_id":    stringProp("Provider row id from GET /v1/providers."),
+				"provider_chain": stringArrayProp("Ordered failover chain of provider row ids (max 5)."),
+				"region":         stringProp("Region hint, e.g. eu-west-1."),
+			}, []string{"name"}),
+			readOnly: false,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a createDomainArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "create_domain", err)
+				}
+				if strings.TrimSpace(a.Name) == "" {
+					return nil, invalidParams("create_domain needs a non-empty name")
+				}
+				payload := map[string]any{"name": a.Name}
+				if a.Provider != "" {
+					payload["provider"] = a.Provider
+				}
+				if a.ProviderID != "" {
+					payload["provider_id"] = a.ProviderID
+				}
+				if len(a.ProviderChain) > 0 {
+					payload["provider_chain"] = a.ProviderChain
+				}
+				if a.Region != "" {
+					payload["region"] = a.Region
+				}
+				body, _ := json.Marshal(payload)
+				return s.callAPI(ctx, http.MethodPost, "/v1/domains", nil, body, nil), nil
+			},
+		},
+		{
+			name:        "get_domain_records",
+			description: "Get the DNS records a domain requires (GET /v1/domains/{id}/records).",
+			schema:      objectSchema(map[string]any{"id": stringProp("The domain id (dom_...).")}, []string{"id"}),
+			readOnly:    true,
+			call:        idOnly("get_domain_records", http.MethodGet, "/v1/domains/", "/records"),
+		},
+		{
+			name:        "verify_domain",
+			description: "Run a live DNS check and update the domain's verification state (POST /v1/domains/{id}/verify).",
+			schema:      objectSchema(map[string]any{"id": stringProp("The domain id (dom_...).")}, []string{"id"}),
+			readOnly:    false,
+			call:        idOnly("verify_domain", http.MethodPost, "/v1/domains/", "/verify"),
+		},
+		{
+			name:        "get_domain_health_history",
+			description: "List recent daily domain health checks: DNS drift and blocklist state (GET /v1/domains/{id}/health-history).",
+			schema: objectSchema(map[string]any{
+				"id":     stringProp("The domain id (dom_...)."),
+				"limit":  limitProp(),
+				"cursor": cursorProp(),
+			}, []string{"id"}),
+			readOnly: true,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a idPagingArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "get_domain_health_history", err)
+				}
+				if strings.TrimSpace(a.ID) == "" {
+					return nil, invalidParams("get_domain_health_history needs a non-empty id")
+				}
+				if err := checkLimit("get_domain_health_history", a.Limit); err != nil {
+					return nil, err
+				}
+				q := url.Values{}
+				setLimit(q, a.Limit)
+				setStr(q, "cursor", a.Cursor)
+				return s.callAPI(ctx, http.MethodGet, "/v1/domains/"+url.PathEscape(a.ID)+"/health-history", q, nil, nil), nil
+			},
+		},
+		{
+			name:        "add_suppression",
+			description: "Add a suppression entry (POST /v1/suppressions). Needs a reason and an address or a domain.",
+			schema: objectSchema(map[string]any{
+				"type":    enumProp(suppressionTypeEnum, "Suppression type. Omit for manual."),
+				"address": stringProp("Email address to suppress (normalized server-side)."),
+				"domain":  stringProp("Exact recipient domain to suppress instead of an address."),
+				"reason":  stringProp("Why this entry exists (required)."),
+				"notes":   stringProp("Free-form notes."),
+			}, []string{"reason"}),
+			readOnly: false,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a suppressionCreateArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "add_suppression", err)
+				}
+				if strings.TrimSpace(a.Reason) == "" {
+					return nil, invalidParams("add_suppression needs a non-empty reason")
+				}
+				if a.Address == "" && a.Domain == "" {
+					return nil, invalidParams("add_suppression needs an address or a domain")
+				}
+				payload := map[string]any{"reason": a.Reason}
+				if a.Type != "" {
+					payload["type"] = a.Type
+				}
+				if a.Address != "" {
+					payload["address"] = a.Address
+				}
+				if a.Domain != "" {
+					payload["domain"] = a.Domain
+				}
+				if a.Notes != "" {
+					payload["notes"] = a.Notes
+				}
+				body, _ := json.Marshal(payload)
+				return s.callAPI(ctx, http.MethodPost, "/v1/suppressions", nil, body, nil), nil
+			},
+		},
+		{
+			name:        "remove_suppression",
+			description: "Delete a suppression entry by id (DELETE /v1/suppressions/{id}).",
+			schema:      objectSchema(map[string]any{"id": stringProp("The suppression id.")}, []string{"id"}),
+			readOnly:    false,
+			call:        idOnly("remove_suppression", http.MethodDelete, "/v1/suppressions/", ""),
+		},
+		{
+			name:        "list_webhooks",
+			description: "List webhook endpoints (GET /v1/webhook-endpoints).",
+			schema:      objectSchema(map[string]any{}, nil),
+			readOnly:    true,
+			call:        noArgsCall(http.MethodGet, "/v1/webhook-endpoints"),
+		},
+		{
+			name:        "list_webhook_deliveries",
+			description: "List deliveries for one webhook endpoint, newest first (GET /v1/webhook-endpoints/{id}/deliveries).",
+			schema: objectSchema(map[string]any{
+				"id":     stringProp("The webhook endpoint id (we_...)."),
+				"limit":  limitProp(),
+				"cursor": cursorProp(),
+			}, []string{"id"}),
+			readOnly: true,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a idPagingArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "list_webhook_deliveries", err)
+				}
+				if strings.TrimSpace(a.ID) == "" {
+					return nil, invalidParams("list_webhook_deliveries needs a non-empty id")
+				}
+				if err := checkLimit("list_webhook_deliveries", a.Limit); err != nil {
+					return nil, err
+				}
+				q := url.Values{}
+				setLimit(q, a.Limit)
+				setStr(q, "cursor", a.Cursor)
+				return s.callAPI(ctx, http.MethodGet, "/v1/webhook-endpoints/"+url.PathEscape(a.ID)+"/deliveries", q, nil, nil), nil
+			},
+		},
+		{
+			name:        "replay_webhook_delivery",
+			description: "Re-queue one webhook delivery (POST /v1/webhook-deliveries/{id}/replay).",
+			schema:      objectSchema(map[string]any{"id": stringProp("The delivery id (wd_...).")}, []string{"id"}),
+			readOnly:    false,
+			call:        idOnly("replay_webhook_delivery", http.MethodPost, "/v1/webhook-deliveries/", "/replay"),
+		},
+		{
+			name:        "list_templates",
+			description: "List templates (GET /v1/templates).",
+			schema:      objectSchema(map[string]any{}, nil),
+			readOnly:    true,
+			call:        noArgsCall(http.MethodGet, "/v1/templates"),
+		},
+		{
+			name:        "preview_template",
+			description: "Render a template with variables without sending (POST /v1/templates/{id}/preview).",
+			schema: objectSchema(map[string]any{
+				"id":        stringProp("The template id."),
+				"variables": map[string]any{"type": "object", "description": "Variables to render with."},
+				"version":   map[string]any{"type": "integer", "minimum": 1, "description": "Version to render. Omit for current."},
+			}, []string{"id"}),
+			readOnly: true,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a previewArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "preview_template", err)
+				}
+				if strings.TrimSpace(a.ID) == "" {
+					return nil, invalidParams("preview_template needs a non-empty id")
+				}
+				payload := map[string]any{}
+				if len(a.Variables) > 0 {
+					payload["variables"] = a.Variables
+				}
+				if a.Version != nil {
+					payload["version"] = *a.Version
+				}
+				body, _ := json.Marshal(payload)
+				return s.callAPI(ctx, http.MethodPost, "/v1/templates/"+url.PathEscape(a.ID)+"/preview", nil, body, nil), nil
+			},
+		},
+		{
+			name:        "list_contacts",
+			description: "List audience contacts, newest first (GET /v1/contacts).",
+			schema: objectSchema(map[string]any{
+				"q":      stringProp("Substring match on the contact email address."),
+				"limit":  limitProp(),
+				"cursor": cursorProp(),
+			}, nil),
+			readOnly: true,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a listArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "list_contacts", err)
+				}
+				if err := checkLimit("list_contacts", a.Limit); err != nil {
+					return nil, err
+				}
+				q := url.Values{}
+				setStr(q, "q", a.Q)
+				setLimit(q, a.Limit)
+				setStr(q, "cursor", a.Cursor)
+				return s.callAPI(ctx, http.MethodGet, "/v1/contacts", q, nil, nil), nil
+			},
+		},
+		{
+			name:        "list_broadcasts",
+			description: "List broadcasts (GET /v1/broadcasts).",
+			schema:      objectSchema(map[string]any{}, nil),
+			readOnly:    true,
+			call:        noArgsCall(http.MethodGet, "/v1/broadcasts"),
+		},
+		{
+			name:        "get_stats",
+			description: "Delivery/receive totals, buckets and thresholds for a range (GET /v1/stats).",
+			schema: objectSchema(map[string]any{
+				"range":    enumProp([]string{"24h", "7d", "30d"}, "Time range (default 24h)."),
+				"domain":   stringProp("Exact sender domain filter."),
+				"tag":      stringProp("Exact tag pair as key=value."),
+				"group_by": enumProp([]string{"domain", "tag", "provider", "template", "topic"}, "Per-key grouping for the totals."),
+			}, nil),
+			readOnly: true,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a statsArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "get_stats", err)
+				}
+				q := url.Values{}
+				setStr(q, "range", a.Range)
+				setStr(q, "domain", a.Domain)
+				setStr(q, "tag", a.Tag)
+				setStr(q, "group_by", a.GroupBy)
+				return s.callAPI(ctx, http.MethodGet, "/v1/stats", q, nil, nil), nil
+			},
+		},
+		{
+			name:        "get_audit_log",
+			description: "List the events-backed audit log, newest first (GET /v1/audit-log). Requires the admin scope server-side.",
+			schema: objectSchema(map[string]any{
+				"type":       stringProp("Only audit entries of this event type."),
+				"actor_type": stringProp("Only entries by this actor type (api_key, user, system)."),
+				"actor_id":   stringProp("Only entries by this actor id."),
+				"from":       stringProp("Only entries at or after this RFC3339 time."),
+				"to":         stringProp("Only entries at or before this RFC3339 time."),
+				"limit":      limitProp(),
+				"cursor":     cursorProp(),
+			}, nil),
+			readOnly: true,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a auditArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "get_audit_log", err)
+				}
+				if err := checkLimit("get_audit_log", a.Limit); err != nil {
+					return nil, err
+				}
+				q := url.Values{}
+				setStr(q, "type", a.Type)
+				setStr(q, "actor_type", a.ActorType)
+				setStr(q, "actor_id", a.ActorID)
+				setStr(q, "from", a.From)
+				setStr(q, "to", a.To)
+				setLimit(q, a.Limit)
+				setStr(q, "cursor", a.Cursor)
+				return s.callAPI(ctx, http.MethodGet, "/v1/audit-log", q, nil, nil), nil
+			},
+		},
+		{
+			name:        "search",
+			description: "Search emails, inbound, suppressions and domains in one query (GET /v1/search).",
+			schema: objectSchema(map[string]any{
+				"q": stringProp("Search text (required, non-blank)."),
+			}, []string{"q"}),
+			readOnly: true,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a searchArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "search", err)
+				}
+				if strings.TrimSpace(a.Q) == "" {
+					return nil, invalidParams("search needs a non-empty q")
+				}
+				q := url.Values{}
+				q.Set("q", a.Q)
+				return s.callAPI(ctx, http.MethodGet, "/v1/search", q, nil, nil), nil
+			},
+		},
+		{
+			name:        "list_sms",
+			description: "List outbound SMS messages, newest first (GET /v1/sms/messages).",
+			schema: objectSchema(map[string]any{
+				"status":    stringProp("Exact SMS status."),
+				"sender_id": stringProp("Only messages via this sender."),
+				"to":        stringProp("Only messages to this number."),
+				"limit":     limitProp(),
+				"cursor":    cursorProp(),
+			}, nil),
+			readOnly: true,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a smsListArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "list_sms", err)
+				}
+				if err := checkLimit("list_sms", a.Limit); err != nil {
+					return nil, err
+				}
+				q := url.Values{}
+				setStr(q, "status", a.Status)
+				setStr(q, "sender_id", a.SenderID)
+				setStr(q, "to", a.To)
+				setLimit(q, a.Limit)
+				setStr(q, "cursor", a.Cursor)
+				return s.callAPI(ctx, http.MethodGet, "/v1/sms/messages", q, nil, nil), nil
+			},
+		},
+		{
+			name:        "send_sms",
+			description: "Queue an SMS (POST /v1/sms/messages). Needs body plus a recipient (to, or in_reply_to naming an inbound SMS).",
+			schema: objectSchema(map[string]any{
+				"to":              stringProp("Recipient number (E.164). Required unless in_reply_to is set."),
+				"body":            stringProp("Message text (1-1600 chars)."),
+				"sender_id":       stringProp("Explicit sender; defaults to the oldest enabled sender."),
+				"in_reply_to":     stringProp("Inbound SMS id (smsin_...) this send replies to."),
+				"media_urls":      stringArrayProp("MMS attachment http(s) URLs (max 10)."),
+				"metadata":        map[string]any{"type": "object", "description": "Free-form metadata stored with the message."},
+				"idempotency_key": stringProp("Idempotency-Key header value. Omit to send none."),
+			}, []string{"body"}),
+			readOnly: false,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a sendSMSArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "send_sms", err)
+				}
+				if strings.TrimSpace(a.Body) == "" {
+					return nil, invalidParams("send_sms needs a non-empty body")
+				}
+				if a.To == "" && a.InReplyTo == "" {
+					return nil, invalidParams("send_sms needs to (or in_reply_to)")
+				}
+				payload := map[string]any{"body": a.Body}
+				if a.To != "" {
+					payload["to"] = a.To
+				}
+				if a.SenderID != "" {
+					payload["sender_id"] = a.SenderID
+				}
+				if a.InReplyTo != "" {
+					payload["in_reply_to"] = a.InReplyTo
+				}
+				if len(a.MediaURLs) > 0 {
+					payload["media_urls"] = a.MediaURLs
+				}
+				if len(a.Metadata) > 0 {
+					payload["metadata"] = a.Metadata
+				}
+				body, _ := json.Marshal(payload)
+				var extra map[string]string
+				if a.IdempotencyKey != "" {
+					extra = map[string]string{"Idempotency-Key": a.IdempotencyKey}
+				}
+				return s.callAPI(ctx, http.MethodPost, "/v1/sms/messages", nil, body, extra), nil
+			},
+		},
+		{
+			name:        "list_sms_inbound",
+			description: "List inbound SMS messages (GET /v1/sms/inbound).",
+			schema: objectSchema(map[string]any{
+				"sender_id":   stringProp("Only messages on this sender."),
+				"from_number": stringProp("Only messages from this number."),
+				"action":      stringProp("Only messages with this routed action."),
+				"limit":       limitProp(),
+				"cursor":      cursorProp(),
+			}, nil),
+			readOnly: true,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a smsInboundArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "list_sms_inbound", err)
+				}
+				if err := checkLimit("list_sms_inbound", a.Limit); err != nil {
+					return nil, err
+				}
+				q := url.Values{}
+				setStr(q, "sender_id", a.SenderID)
+				setStr(q, "from_number", a.FromNumber)
+				setStr(q, "action", a.Action)
+				setLimit(q, a.Limit)
+				setStr(q, "cursor", a.Cursor)
+				return s.callAPI(ctx, http.MethodGet, "/v1/sms/inbound", q, nil, nil), nil
+			},
+		},
+		{
+			name:        "list_push_messages",
+			description: "List push messages, newest first (GET /v1/push/messages).",
+			schema: objectSchema(map[string]any{
+				"status":          stringProp("Exact push message status."),
+				"subscription_id": stringProp("Only messages to this subscription."),
+				"sender_id":       stringProp("Only messages via this sender."),
+				"limit":           limitProp(),
+				"cursor":          cursorProp(),
+			}, nil),
+			readOnly: true,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a pushListArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "list_push_messages", err)
+				}
+				if err := checkLimit("list_push_messages", a.Limit); err != nil {
+					return nil, err
+				}
+				q := url.Values{}
+				setStr(q, "status", a.Status)
+				setStr(q, "subscription_id", a.SubscriptionID)
+				setStr(q, "sender_id", a.SenderID)
+				setLimit(q, a.Limit)
+				setStr(q, "cursor", a.Cursor)
+				return s.callAPI(ctx, http.MethodGet, "/v1/push/messages", q, nil, nil), nil
+			},
+		},
+		{
+			name:        "send_push",
+			description: "Queue a web-push message (POST /v1/push/messages).",
+			schema: objectSchema(map[string]any{
+				"subscription_id": stringProp("Push subscription id (required)."),
+				"sender_id":       stringProp("Optional; must equal the subscription's bound sender."),
+				"title":           stringProp("Notification title (required, max 200)."),
+				"body":            stringProp("Notification body (required, max 2000)."),
+				"url":             stringProp("URL opened on click (http(s) URL or absolute path)."),
+				"metadata":        map[string]any{"type": "object", "description": "Free-form metadata stored with the message."},
+				"idempotency_key": stringProp("Idempotency-Key header value. Omit to send none."),
+			}, []string{"subscription_id", "title", "body"}),
+			readOnly: false,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a sendPushArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "send_push", err)
+				}
+				if a.SubscriptionID == "" || a.Title == "" || a.Body == "" {
+					return nil, invalidParams("send_push needs subscription_id, title and body")
+				}
+				payload := map[string]any{"subscription_id": a.SubscriptionID, "title": a.Title, "body": a.Body}
+				if a.SenderID != "" {
+					payload["sender_id"] = a.SenderID
+				}
+				if a.URL != "" {
+					payload["url"] = a.URL
+				}
+				if len(a.Metadata) > 0 {
+					payload["metadata"] = a.Metadata
+				}
+				body, _ := json.Marshal(payload)
+				var extra map[string]string
+				if a.IdempotencyKey != "" {
+					extra = map[string]string{"Idempotency-Key": a.IdempotencyKey}
+				}
+				return s.callAPI(ctx, http.MethodPost, "/v1/push/messages", nil, body, extra), nil
+			},
+		},
+	}
+}
+
+// idOnly builds a handler for a tool whose only argument is an id path
+// segment: method prefix+{id}suffix.
+func idOnly(tool, method, prefix, suffix string) func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+	return func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+		var a idArgs
+		if err := decodeArguments(raw, &a); err != nil {
+			return nil, invalidParams("%s: %v", tool, err)
+		}
+		if strings.TrimSpace(a.ID) == "" {
+			return nil, invalidParams("%s needs a non-empty id", tool)
+		}
+		return s.callAPI(ctx, method, prefix+url.PathEscape(a.ID)+suffix, nil, nil, nil), nil
+	}
+}
+
+func noArgsCall(method, path string) func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+	return func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+		return s.callAPI(ctx, method, path, nil, nil, nil), nil
+	}
+}
+
+// callAPIRaw handles message/rfc822 responses (GET /v1/inbound/{id}/raw):
+// valid UTF-8 is returned as text, anything else as base64, so the model
+// always sees a JSON-safe payload.
+func (s *server) callAPIRaw(ctx context.Context, path string) any {
+	status, body, err := s.client.doRaw(ctx, http.MethodGet, path, nil, nil, nil)
+	if err != nil {
+		return toolErrorResult(err.Error())
+	}
+	if status < 200 || status >= 300 {
+		return toolErrorResult(apiErrorText(status, body))
+	}
+	if utf8.Valid(body) {
+		text := string(body)
+		return map[string]any{
+			"content":           []any{map[string]any{"type": "text", "text": text}},
+			"structuredContent": map[string]any{"encoding": "utf-8", "raw": text},
+			"isError":           false,
+		}
+	}
+	enc := base64.StdEncoding.EncodeToString(body)
+	return map[string]any{
+		"content":           []any{map[string]any{"type": "text", "text": fmt.Sprintf("raw message (%d bytes, not UTF-8) base64 in structuredContent", len(body))}},
+		"structuredContent": map[string]any{"encoding": "base64", "raw_base64": enc},
+		"isError":           false,
 	}
 }
 
@@ -259,6 +900,12 @@ type listArgs struct {
 
 type idArgs struct {
 	ID string `json:"id"`
+}
+
+type idPagingArgs struct {
+	ID     string `json:"id"`
+	Limit  *int   `json:"limit"`
+	Cursor string `json:"cursor"`
 }
 
 type eventsArgs struct {
@@ -276,11 +923,117 @@ type suppressionsArgs struct {
 }
 
 type sendArgs struct {
-	From    string   `json:"from"`
-	To      []string `json:"to"`
-	Subject string   `json:"subject"`
-	HTML    string   `json:"html"`
-	Text    string   `json:"text"`
+	From            string            `json:"from"`
+	To              []string          `json:"to"`
+	Subject         string            `json:"subject"`
+	HTML            string            `json:"html"`
+	Text            string            `json:"text"`
+	CC              []string          `json:"cc"`
+	BCC             []string          `json:"bcc"`
+	ReplyTo         string            `json:"reply_to"`
+	TemplateID      string            `json:"template_id"`
+	TemplateVersion *int              `json:"template_version"`
+	Variables       map[string]any    `json:"variables"`
+	ScheduledAt     string            `json:"scheduled_at"`
+	Tags            map[string]string `json:"tags"`
+	Headers         map[string]string `json:"headers"`
+	TopicID         string            `json:"topic_id"`
+	IdempotencyKey  string            `json:"idempotency_key"`
+}
+
+type testRouteArgs struct {
+	Recipients []string          `json:"recipients"`
+	To         []string          `json:"to"`
+	From       string            `json:"from"`
+	Subject    string            `json:"subject"`
+	Headers    map[string]string `json:"headers"`
+}
+
+type createDomainArgs struct {
+	Name          string   `json:"name"`
+	Provider      string   `json:"provider"`
+	ProviderID    string   `json:"provider_id"`
+	ProviderChain []string `json:"provider_chain"`
+	Region        string   `json:"region"`
+}
+
+type suppressionCreateArgs struct {
+	Type    string `json:"type"`
+	Address string `json:"address"`
+	Domain  string `json:"domain"`
+	Reason  string `json:"reason"`
+	Notes   string `json:"notes"`
+}
+
+type previewArgs struct {
+	ID        string         `json:"id"`
+	Variables map[string]any `json:"variables"`
+	Version   *int           `json:"version"`
+}
+
+type statsArgs struct {
+	Range   string `json:"range"`
+	Domain  string `json:"domain"`
+	Tag     string `json:"tag"`
+	GroupBy string `json:"group_by"`
+}
+
+type auditArgs struct {
+	Type      string `json:"type"`
+	ActorType string `json:"actor_type"`
+	ActorID   string `json:"actor_id"`
+	From      string `json:"from"`
+	To        string `json:"to"`
+	Limit     *int   `json:"limit"`
+	Cursor    string `json:"cursor"`
+}
+
+type searchArgs struct {
+	Q string `json:"q"`
+}
+
+type smsListArgs struct {
+	Status   string `json:"status"`
+	SenderID string `json:"sender_id"`
+	To       string `json:"to"`
+	Limit    *int   `json:"limit"`
+	Cursor   string `json:"cursor"`
+}
+
+type smsInboundArgs struct {
+	SenderID   string `json:"sender_id"`
+	FromNumber string `json:"from_number"`
+	Action     string `json:"action"`
+	Limit      *int   `json:"limit"`
+	Cursor     string `json:"cursor"`
+}
+
+type pushListArgs struct {
+	Status         string `json:"status"`
+	SubscriptionID string `json:"subscription_id"`
+	SenderID       string `json:"sender_id"`
+	Limit          *int   `json:"limit"`
+	Cursor         string `json:"cursor"`
+}
+
+type sendSMSArgs struct {
+	To             string         `json:"to"`
+	Body           string         `json:"body"`
+	SenderID       string         `json:"sender_id"`
+	InReplyTo      string         `json:"in_reply_to"`
+	MediaURLs      []string       `json:"media_urls"`
+	Metadata       map[string]any `json:"metadata"`
+	IdempotencyKey string         `json:"idempotency_key"`
+}
+
+type sendPushArgs struct {
+	SubscriptionID string         `json:"subscription_id"`
+	SenderID       string         `json:"sender_id"`
+	Title          string         `json:"title"`
+	Body           string         `json:"body"`
+	URL            string         `json:"url"`
+	Metadata       map[string]any `json:"metadata"`
+	IdempotencyKey string         `json:"idempotency_key"`
 }
 
 func setStr(q url.Values, name, value string) {
@@ -315,6 +1068,10 @@ func objectSchema(props map[string]any, required []string) map[string]any {
 
 func stringProp(desc string) map[string]any {
 	return map[string]any{"type": "string", "description": desc}
+}
+
+func stringArrayProp(desc string) map[string]any {
+	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": desc}
 }
 
 func enumProp(values []string, desc string) map[string]any {

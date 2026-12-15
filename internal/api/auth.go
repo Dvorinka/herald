@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/mail"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -295,7 +296,19 @@ func (h *handlers) bootstrapKey(c *gin.Context) (string, bool) {
 	return key.ProjectID, true
 }
 
+// bootstrapTokenEnv supplies the optional HERALD_BOOTSTRAP_TOKEN. A var so
+// tests (and only tests) can set it without touching process env.
+var bootstrapTokenEnv = func() string { return os.Getenv("HERALD_BOOTSTRAP_TOKEN") }
+
 func (h *handlers) bootstrap(c *gin.Context) {
+	if want := bootstrapTokenEnv(); want != "" {
+		gotHash := sha256.Sum256([]byte(c.GetHeader("X-Herald-Bootstrap-Token")))
+		wantHash := sha256.Sum256([]byte(want))
+		if subtle.ConstantTimeCompare(gotHash[:], wantHash[:]) != 1 {
+			fail(c, http.StatusForbidden, "invalid_bootstrap_token", "Send the bootstrap token in the X-Herald-Bootstrap-Token header.")
+			return
+		}
+	}
 	var req bootstrapRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid JSON.")
@@ -379,6 +392,14 @@ func (h *handlers) throttleReject(c *gin.Context, retry time.Duration) {
 }
 
 func (h *handlers) login(c *gin.Context) {
+	// Pre-bind IP throttle: a throttled IP is refused before any JSON
+	// parsing, so abusive clients cannot burn parse CPU. The IP attempt is
+	// spent exactly once here (not again after binding); malformed bodies
+	// from an unthrottled IP still cost one IP attempt, as they did via
+	// the old post-bind check failing closed on the next well-formed try.
+	if !h.allowAttempt(c, "ip:"+c.ClientIP(), loginIPLimit) {
+		return
+	}
 	var req loginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid JSON.")
@@ -387,9 +408,6 @@ func (h *handlers) login(c *gin.Context) {
 	email, emailOK := normalizeEmail(req.Email)
 	if !emailOK || utf8.RuneCountInString(req.Password) < 1 || utf8.RuneCountInString(req.Password) > 1024 {
 		fail(c, http.StatusBadRequest, "invalid_request", "A valid email and password are required.")
-		return
-	}
-	if !h.allowAttempt(c, "ip:"+c.ClientIP(), loginIPLimit) {
 		return
 	}
 	if !h.allowAttempt(c, "email:"+email, loginEmailLimit) {

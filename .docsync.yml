@@ -34,6 +34,41 @@ ignore:
   - POSTGRES_DB
   - POSTGRES_PASSWORD
   - POSTGRES_USER
+  # Installer overrides, not runtime env inputs (scripts/install.sh).
+  - HERALD_OS
+  - HERALD_ARCH
+  - PREFIX
+  # Read through loadConfig(getenv) rather than os.Getenv directly; these
+  # are declared in .env.example but docsync's code scan does not reach the
+  # getenv indirection.
+  - HERALD_BOUNCE_DOMAIN
+  - HERALD_DIRECT_HELO
+  - HERALD_OIDC_CLIENT_ID
+  - HERALD_OIDC_CLIENT_SECRET
+  - HERALD_OIDC_ISSUER
+  - HERALD_OTLP_ENDPOINT
+  - HERALD_OTLP_SAMPLE_RATIO
+  - HERALD_PUBLIC_URL
+  - HERALD_RETENTION_INBOUND_DAYS
+  - HERALD_RETENTION_OUTBOUND_DAYS
+  - HERALD_SUBMISSION_ADDR
+  - HERALD_SUBMISSION_DOMAIN
+  - HERALD_SUBMISSION_TLS_ADDR
+  - HERALD_SUBMISSION_TLS_CERT_FILE
+  - HERALD_SUBMISSION_TLS_KEY_FILE
+  - HERALD_VAPID_PRIVATE_KEY
+  - HERALD_VAPID_PUBLIC_KEY
+  - HERALD_VAPID_SUBJECT
+  - RESEND_API_KEY
+  # Prose notes there is no hand-kept changelog; the GitHub Release is it.
+  - CHANGELOG.md
+  # Slug regex quoted in docs/api.md; a pattern, not a path.
+  - "[a-z0-9-]{0,61}[a-z0-9]"
+  # Scratch dir named in docs/load-testing.md; created on demand, not committed.
+  - .cache-tmp
+  # Compose host-port knob for the api-2 replica in docker-compose.ha.yml;
+  # documented (commented) in .env.example, not a binary runtime input.
+  - HERALD_API2_PORT
   # Build outputs and release artifacts referenced by docs but generated, not committed.
   - dist-site
   - web/dist-site

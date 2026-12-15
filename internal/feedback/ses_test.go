@@ -138,6 +138,37 @@ func TestVerifySNSSignatureRejectsTampering(t *testing.T) {
 	}
 }
 
+// TestVerifySNSSignatureDoesNotFollowRedirects: a 3xx from the cert
+// URL must be treated as a failed fetch, never followed to another host.
+func TestVerifySNSSignatureDoesNotFollowRedirects(t *testing.T) {
+	s := newTestSigner(t)
+	env := sampleEnvelope()
+	s.sign(t, &env)
+	var hits []string
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		hits = append(hits, r.URL.String())
+		hdr := make(http.Header)
+		hdr.Set("Location", "https://evil.example.com/cert.pem")
+		return &http.Response{
+			StatusCode: http.StatusFound,
+			Body:       io.NopCloser(strings.NewReader("")),
+			Header:     hdr,
+			Request:    r,
+		}, nil
+	})}
+	if err := verifySNSSignature(context.Background(), client, env); err == nil {
+		t.Fatal("redirecting cert fetch accepted")
+	}
+	for _, h := range hits {
+		if strings.Contains(h, "evil.example.com") {
+			t.Fatalf("redirect was followed to %s", h)
+		}
+	}
+	if client.CheckRedirect != nil {
+		t.Fatal("caller's client was mutated by noRedirectClient")
+	}
+}
+
 func TestVerifySNSSignatureRejectsWrongKey(t *testing.T) {
 	s := newTestSigner(t)
 	other := newTestSigner(t)

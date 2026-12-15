@@ -68,7 +68,8 @@ Herald is at v1.0: the full pipeline - send, receive, audiences, broadcasts, tem
 - **Reach audiences** — contacts, topics, segments, broadcasts and triggered sends, with one-click unsubscribe (v0.3)
 - **Measure** — per-project stats and rollups, domain health, DMARC/TLS-RPT reports, alerts, and Prometheus `/metrics`
 - **Swap in for Resend** — a `/resend/*` compatibility layer, so existing Resend SDKs work by changing base URL and key
-- **Text** — SMS behind the same event and suppression model (#309: Twilio, generic HTTP and Android-device gateway senders)
+- **Text** — SMS behind the same event and suppression model (Twilio, SNS, Vonage and HTTP senders, Android-device gateway, delivery receipts, inbound texts, replies and MMS)
+- **Push** — browser and mobile push behind the same event model (WebPush, FCM and APNs senders, subscriptions and cancellations)
 
 ## Your route, your choice
 
@@ -79,7 +80,8 @@ How mail reaches herald and how it leaves are choices, not requirements. Every t
 | v0.1 | HTTPS push: Cloudflare Email Worker, SES, a script, `curl` | Amazon SES, any SMTP relay |
 | v0.2 | herald as your MX on port 25; SMTP submission for apps that only speak SMTP | A local MTA (Postfix, Stalwart) through the relay path |
 | v0.4 | Provider webhooks (SES via S3, Mailgun, Postmark, SendGrid); pulling from an IMAP mailbox | |
-| v0.5 | | Provider APIs (Postmark, Mailgun, SendGrid, Brevo, Scaleway, Cloudflare, Resend); direct delivery to the recipient's server |
+| v0.5 | | Provider APIs (Postmark, Mailgun, SendGrid, Brevo, Scaleway, Cloudflare, Resend, Mailjet, SparkPost, SES v2); direct delivery to the recipient's server |
+| v1.0 (plus SMS and Push) | | SMS (Twilio, SNS, Vonage, HTTP, Android) and Push (WebPush, FCM, APNs) behind the same core |
 
 No port 25 needed, and port 25 if you want it. The design and the reasoning are in [docs/transports.md](docs/transports.md); something missing from the table is a [Discussion](https://github.com/Dvorinka/herald/discussions) away.
 
@@ -159,7 +161,7 @@ static host; see [docs/site/README.md](docs/site/README.md).
 - [Transports](docs/transports.md) - every way mail gets in and out, and how to add one
 - [Inbound pusher examples](examples/) - Cloudflare Email Worker (R2-first) and SES → Lambda (S3-first)
 - [Competitors](docs/competitors/README.md) - Resend, Plunk, useSend, Nightmail, Reloop and Cloudflare, and where herald differs
-- [API surface](docs/api.md) — endpoints and payload shapes, current through v1.0 (plus SMS)
+- [API surface](docs/api.md) — endpoints and payload shapes, current through v1.0 (plus SMS and Push)
 - [API stability](docs/api-stability.md) — the v1 guarantee: `/v1` additive-only, deprecation policy, versioning
 - [Development setup](docs/development.md) — stack, layout, testing philosophy, the dashboard
 - [Backup and restore](docs/backup.md) — what to back up (database, env/secrets, bucket), restore order, and `herald backup verify`
