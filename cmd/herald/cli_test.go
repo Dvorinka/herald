@@ -568,3 +568,69 @@ func TestSMSPushCLIAndProjectJSON(t *testing.T) {
 		t.Fatalf("send --json out=%q projects=%v", out.String(), projects)
 	}
 }
+
+func TestRunDispatchesResourceCommandsWithoutDB(t *testing.T) {
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		json.NewEncoder(w).Encode(map[string]any{"id": "x_1", "status": "ok", "data": []any{}})
+	}))
+	defer srv.Close()
+	// No HERALD_DATABASE_URL: every command must reach the API via run()
+	// without loadConfig/pool touching Postgres.
+	env := map[string]string{"HERALD_API_URL": srv.URL, "HERALD_API_KEY": "hk_live_x"}
+	getenv := func(k string) string { return env[k] }
+	cases := [][]string{
+		{"domains", "list", "--json"},
+		{"providers", "list", "--json"},
+		{"inbound", "list", "--json"},
+		{"suppressions", "list", "--json"},
+		{"sms", "list", "--json"},
+		{"push", "list", "--json"},
+	}
+	for _, args := range cases {
+		var out bytes.Buffer
+		if err := run(context.Background(), args, getenv, &out); err != nil {
+			t.Fatalf("run %v: %v", args, err)
+		}
+	}
+	want := "GET /v1/domains|GET /v1/providers|GET /v1/inbound|GET /v1/suppressions|GET /v1/sms/messages|GET /v1/push/messages"
+	if got := strings.Join(calls, "|"); got != want {
+		t.Fatalf("calls=%s want %s", got, want)
+	}
+}
+
+func TestInboundRawLargePayload(t *testing.T) {
+	payload := bytes.Repeat([]byte("x"), (1<<20)+(1<<19)) // 1.5 MiB
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/inbound/in_big/raw" {
+			t.Errorf("path=%s", r.URL.Path)
+		}
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+	env := map[string]string{"HERALD_API_URL": srv.URL, "HERALD_API_KEY": "hk_live_x"}
+	getenv := func(k string) string { return env[k] }
+	var out bytes.Buffer
+	if err := inboundCLI(context.Background(), []string{"raw", "in_big"}, getenv, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(out.Bytes(), payload) {
+		t.Fatalf("raw len=%d want %d", out.Len(), len(payload))
+	}
+	out.Reset()
+	if err := inboundCLI(context.Background(), []string{"raw", "in_big", "--json"}, getenv, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		ID        string `json:"id"`
+		RawBase64 string `json:"raw_base64"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	got, err := base64.StdEncoding.DecodeString(decoded.RawBase64)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("json raw len=%d err=%v", len(got), err)
+	}
+}

@@ -178,8 +178,15 @@ func (c *Client) ListEmails(ctx context.Context, params url.Values) (ListEmailsR
 	return out, err
 }
 
+// BatchEmailItem is one entry of POST /v1/emails/batch: a send plus its
+// per-item idempotency key.
+type BatchEmailItem struct {
+	SendEmailRequest
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+}
+
 // BatchSend queues many emails (POST /v1/emails/batch).
-func (c *Client) BatchSend(ctx context.Context, emails []SendEmailRequest) (BatchSendResponse, error) {
+func (c *Client) BatchSend(ctx context.Context, emails []BatchEmailItem) (BatchSendResponse, error) {
 	var out BatchSendResponse
 	err := c.do(ctx, http.MethodPost, "/v1/emails/batch", map[string]any{"emails": emails}, nil, &out)
 	return out, err

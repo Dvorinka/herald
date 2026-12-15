@@ -59,7 +59,10 @@ func (c *Client) GetInboundRaw(ctx context.Context, id string) ([]byte, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var wrap struct {
 			Error Error `json:"error"`
@@ -110,7 +113,7 @@ func (c *Client) CreateDomain(ctx context.Context, req CreateDomainRequest) (Dom
 }
 
 type DomainRecords struct {
-	Domain       string            `json:"domain"`
+	Domain       Domain            `json:"domain"`
 	Records      []json.RawMessage `json:"records"`
 	Instructions []string          `json:"instructions"`
 }
@@ -216,8 +219,15 @@ func (c *Client) ListWebhooks(ctx context.Context) (WebhookEndpointList, error) 
 	return out, err
 }
 
-func (c *Client) CreateWebhook(ctx context.Context, req CreateWebhookEndpointRequest) (WebhookEndpoint, error) {
-	var out WebhookEndpoint
+// CreateWebhookEndpointResponse is POST /v1/webhook-endpoints' result:
+// the endpoint plus its signing secret, returned only on creation.
+type CreateWebhookEndpointResponse struct {
+	WebhookEndpoint
+	Secret string `json:"secret"`
+}
+
+func (c *Client) CreateWebhook(ctx context.Context, req CreateWebhookEndpointRequest) (CreateWebhookEndpointResponse, error) {
+	var out CreateWebhookEndpointResponse
 	err := c.do(ctx, http.MethodPost, "/v1/webhook-endpoints", req, nil, &out)
 	return out, err
 }

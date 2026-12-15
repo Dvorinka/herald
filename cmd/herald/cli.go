@@ -894,19 +894,35 @@ func inboundCLI(ctx context.Context, args []string, getenv func(string) string, 
 		if len(args) != 2 || args[1] == "" || strings.HasPrefix(args[1], "--") {
 			return errors.New(use)
 		}
-		body, status, err := apiCall(ctx, c, http.MethodGet, "/v1/inbound/"+url.PathEscape(args[1])+"/raw", nil, nil, nil)
+		// Raw MIME can exceed apiCall's 1 MiB JSON cap; fetch directly and
+		// stream (or read whole for --json) without that limit.
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/v1/inbound/"+url.PathEscape(args[1])+"/raw", nil)
 		if err != nil {
 			return err
 		}
-		if status < 200 || status >= 300 {
+		req.Header.Set("Authorization", "Bearer "+c.key)
+		if c.project != "" {
+			req.Header.Set("Herald-Project", c.project)
+		}
+		resp, err := c.hc.Do(req)
+		if err != nil {
+			return fmt.Errorf("%s %s: %w (is herald serving at %s?)", req.Method, req.URL.Path, err, c.base)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			body, _ := io.ReadAll(resp.Body)
 			return failBody(body)
 		}
 		if g.jsonOut {
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return err
+			}
 			raw, _ := json.Marshal(map[string]any{"id": args[1], "raw_base64": base64.StdEncoding.EncodeToString(body)})
-			_, err := fmt.Fprintln(stdout, string(raw))
+			_, err = fmt.Fprintln(stdout, string(raw))
 			return err
 		}
-		_, err = stdout.Write(body)
+		_, err = io.Copy(stdout, resp.Body)
 		return err
 	case "reprocess":
 		if len(args) != 2 || args[1] == "" || strings.HasPrefix(args[1], "--") {

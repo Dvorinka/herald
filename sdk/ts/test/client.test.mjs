@@ -37,6 +37,7 @@ test("resource groups map to /v1 paths and send Herald-Project", async () => {
       status: 200,
       json: async () => ({ id: "x_1", status: "ok", data: [], next_cursor: "cur_2" }),
       text: async () => "From: a@b.co\r\n\r\nhello",
+      arrayBuffer: async () => new TextEncoder().encode("From: a@b.co\r\n\r\nhello").buffer,
     };
   };
   const h = new Herald({ baseURL: "http://herald.test", apiKey: "hk_test_x", project: "acme", fetch: fake });
@@ -74,7 +75,9 @@ test("resource groups map to /v1 paths and send Herald-Project", async () => {
     assert.equal(seen.init.headers["herald-project"], "acme", path);
   }
   const raw = await h.inbound.getRaw("in_1");
-  assert.equal(raw, "From: a@b.co\r\n\r\nhello");
+  // getRaw uses arrayBuffer, so the fake must supply it; text() is not used.
+  assert.ok(raw instanceof Uint8Array || raw.length !== undefined);
+  assert.equal(new TextDecoder().decode(raw), "From: a@b.co\r\n\r\nhello");
   // Cursor pagination surface: list responses carry next_cursor untouched.
   const page = await h.emails.list({ cursor: "cur_1" });
   assert.equal(page.next_cursor, "cur_2");
@@ -104,4 +107,69 @@ test("verifyWebhookSignature valid, rotated, tampered, expired", async () => {
   await assert.rejects(() =>
     verifyWebhookSignature(secret, "msg_1", old, body, sign(secret.slice(6), "msg_1", old, body)),
   );
+});
+
+test("inbound.getRaw returns non-UTF-8 bytes byte-identical", async () => {
+  const { Herald } = await import("../dist/index.js");
+  const bytes = new Uint8Array([0xff, 0x00, 0xfe, 0x41]);
+  const fake = async () => ({
+    ok: true,
+    status: 200,
+    arrayBuffer: async () => bytes.buffer,
+    text: async () => {
+      throw new Error("text() must not be used for raw");
+    },
+  });
+  const h = new Herald({ baseURL: "http://herald.test", apiKey: "k", fetch: fake });
+  const raw = await h.inbound.getRaw("in_1");
+  assert.deepEqual([...raw], [0xff, 0x00, 0xfe, 0x41]);
+});
+
+test("webhooks.create returns secret and domains records carry Domain object", async () => {
+  const { Herald } = await import("../dist/index.js");
+  let payload;
+  const fake = async (url, init = {}) => {
+    if (url.endsWith("/v1/webhook-endpoints")) {
+      payload = JSON.parse(init.body);
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({ id: "we_1", url: "https://x.test/h", events: ["email.sent"], status: "enabled", secret: "whsec_created" }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        domain: { id: "d_1", name: "mail.acme.test", status: "verified" },
+        records: [],
+        instructions: [],
+      }),
+    };
+  };
+  const h = new Herald({ baseURL: "http://herald.test", apiKey: "k", fetch: fake });
+  const wh = await h.webhooks.create({ url: "https://x.test/h", events: ["email.sent"] });
+  assert.equal(wh.secret, "whsec_created");
+  assert.equal(wh.id, "we_1");
+  const recs = await h.domains.records("d_1");
+  assert.equal(recs.domain.id, "d_1");
+  assert.equal(recs.domain.name, "mail.acme.test");
+  const ver = await h.domains.verify("d_1");
+  assert.equal(ver.domain.status, "verified");
+});
+
+test("emails.batch serializes per-item idempotency_key", async () => {
+  const { Herald } = await import("../dist/index.js");
+  let body;
+  const fake = async (url, init = {}) => {
+    body = JSON.parse(init.body);
+    return { ok: true, status: 200, json: async () => ({ data: [] }) };
+  };
+  const h = new Herald({ baseURL: "http://herald.test", apiKey: "k", fetch: fake });
+  await h.emails.batch([
+    { from: "a@b.co", to: ["c@d.co"], text: "x", idempotency_key: "batch-k1" },
+    { from: "a@b.co", to: ["c@d.co"], text: "y" },
+  ]);
+  assert.equal(body.emails[0].idempotency_key, "batch-k1");
+  assert.equal(body.emails[1].idempotency_key, undefined);
 });

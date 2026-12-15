@@ -25,6 +25,28 @@ class HeraldError(Exception):
         self.request_id = request_id
 
 
+class _NoCrossOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject redirects that change origin or downgrade https -> http.
+
+    The Authorization header is installed as an *unredirected* header, so
+    urllib already drops it on redirect; this handler additionally refuses
+    to follow a redirect to a different (scheme, hostname, port) at all, so
+    a compromised or misbehaving endpoint can never bounce the request
+    (and its body, e.g. a send payload) to a third party.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: N802 - stdlib name
+        old = urllib.parse.urlparse(req.full_url)
+        new = urllib.parse.urlparse(newurl)
+        old_port = old.port or (443 if old.scheme == "https" else 80)
+        new_port = new.port or (443 if new.scheme == "https" else 80)
+        if old.scheme == "https" and new.scheme == "http":
+            raise HeraldError(0, "redirect_downgrade", f"refusing https -> http redirect to {newurl}")
+        if (old.scheme, old.hostname, old_port) != (new.scheme, new.hostname, new_port):
+            raise HeraldError(0, "redirect_cross_origin", f"refusing cross-origin redirect to {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 @dataclass
 class HeraldClient:
     base_url: str
@@ -51,14 +73,19 @@ class HeraldClient:
             url += "?" + urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method)
-        req.add_header("Authorization", f"Bearer {self.api_key}")
+        # Unredirected: urllib strips this on any redirect, same-origin or
+        # not, so the key can never leak to a redirect target.
+        req.add_unredirected_header("Authorization", f"Bearer {self.api_key}")
         if self.project:
             req.add_header("Herald-Project", self.project)
         if data is not None:
             req.add_header("Content-Type", "application/json")
         if idempotency_key:
             req.add_header("Idempotency-Key", idempotency_key)
-        opener = self._opener or urllib.request.urlopen
+        if self._opener is not None:
+            opener = self._opener
+        else:
+            opener = urllib.request.build_opener(_NoCrossOriginRedirectHandler()).open
         try:
             with opener(req, timeout=self.timeout) as resp:
                 payload = resp.read()

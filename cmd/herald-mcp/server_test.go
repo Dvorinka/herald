@@ -748,6 +748,31 @@ func TestSendEmailTemplateAndExtras(t *testing.T) {
 	}
 }
 
+func TestOversizedResponseIsToolError(t *testing.T) {
+	big := strings.Repeat("x", maxResponseBytes+1024)
+	_, srv := newFakeHerald(200, big)
+	defer srv.Close()
+	input := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_emails","arguments":{}}}` + "\n"
+	out := runSession(t, testConfig(srv.URL), input)
+	tr := mustToolResult(t, parseLines(t, out)[0])
+	if !tr.IsError {
+		t.Fatalf("isError=false, want explicit error for oversized body: %+v", tr)
+	}
+	text := ""
+	if len(tr.Content) > 0 {
+		text = tr.Content[0].Text
+	}
+	if !strings.Contains(text, "exceeds") {
+		t.Fatalf("tool error text = %q, want exceeds", text)
+	}
+	input2 := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_inbound_raw","arguments":{"id":"in_1"}}}` + "\n"
+	out2 := runSession(t, testConfig(srv.URL), input2)
+	tr2 := mustToolResult(t, parseLines(t, out2)[0])
+	if !tr2.IsError {
+		t.Fatalf("raw isError=false, want explicit error for oversized body")
+	}
+}
+
 func TestGetInboundRaw(t *testing.T) {
 	_, srv := newFakeHerald(200, "From: a@b.co\r\nSubject: hi\r\n\r\nhello\r\n")
 	defer srv.Close()

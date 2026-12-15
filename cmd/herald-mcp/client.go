@@ -72,8 +72,14 @@ func (c heraldClient) do(ctx context.Context, method, path string, query url.Val
 		return 0, nil, fmt.Errorf("%s %s: %w (is herald serving at %s?)", method, path, err, c.baseURL)
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
-	return resp.StatusCode, b, err
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	if err != nil {
+		return resp.StatusCode, b, err
+	}
+	if int64(len(b)) > maxResponseBytes {
+		return resp.StatusCode, b, fmt.Errorf("response exceeds %d bytes", maxResponseBytes)
+	}
+	return resp.StatusCode, b, nil
 }
 
 // newIdempotencyKey mints the per-call Idempotency-Key send_email sends.

@@ -127,6 +127,59 @@ class ClientTests(unittest.TestCase):
             seen = Handler.seen[0]
             self.assertEqual((seen["method"], seen["path"]), (method, path))
 
+    def test_cross_origin_redirect_rejected_and_auth_not_forwarded(self):
+        seen_target = []
+
+        class Target(BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen_target.append(self.headers.get("Authorization"))
+                payload = b'{"id":"leaked"}'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        target2 = HTTPServer(("127.0.0.1", 0), Target)
+        threading.Thread(target=target2.serve_forever, daemon=True).start()
+        target2_port = target2.server_address[1]
+
+        class Redir(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{target2_port}/v1/emails")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        redir = HTTPServer(("127.0.0.1", 0), Redir)
+        threading.Thread(target=redir.serve_forever, daemon=True).start()
+        try:
+            client = HeraldClient(f"http://127.0.0.1:{redir.server_address[1]}", "hk_test_secret")
+            with self.assertRaises(Exception) as cm:
+                client.get_email("em_1")
+            self.assertIn("redirect", str(cm.exception).lower())
+            self.assertEqual(seen_target, [])
+            # HTTPS -> HTTP downgrade is also rejected by the handler directly.
+            from herald_sdk.client import _NoCrossOriginRedirectHandler
+            import urllib.request
+
+            handler = _NoCrossOriginRedirectHandler()
+            req = urllib.request.Request("https://example.com/v1/emails")
+            with self.assertRaises(Exception):
+                handler.redirect_request(req, None, 302, "Found", {}, "http://example.com/v1/emails")
+            # Cross-origin (different host) also rejected.
+            with self.assertRaises(Exception):
+                handler.redirect_request(
+                    urllib.request.Request("https://example.com/v1/emails"),
+                    None, 302, "Found", {}, "https://evil.test/v1/emails",
+                )
+        finally:
+            redir.shutdown(); redir.server_close(); target2.shutdown(); target2.server_close()
+
     def test_raw_and_error(self):
         self.assertEqual(self.client.get_inbound_raw("in_1"), b"From: a@b.co\r\n\r\nhello")
         with self.assertRaises(HeraldError) as cm:

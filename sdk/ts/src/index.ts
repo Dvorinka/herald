@@ -77,7 +77,7 @@ export class Herald {
     return this.#handle<T>(res);
   }
 
-  async #reqText(path: string): Promise<string> {
+  async #reqBytes(path: string): Promise<Uint8Array> {
     const res = await this.#fetch(`${this.#base}${path}`, {
       headers: {
         authorization: `Bearer ${this.#key}`,
@@ -85,12 +85,11 @@ export class Herald {
       },
     });
     if (!res.ok) {
-      const body = await this.#handle<Record<string, never>>(res).catch((e: unknown) => {
+      await this.#handle<Record<string, never>>(res).catch((e: unknown) => {
         throw e;
       });
-      void body;
     }
-    return res.text();
+    return new Uint8Array(await res.arrayBuffer());
   }
 
   #qs(params?: Params): string {
@@ -136,7 +135,7 @@ export class Herald {
   get emails() {
     return {
       send: (req: SendEmailRequest, opts?: { idempotencyKey?: string }) => this.sendEmail(req, opts),
-      batch: (emails: SendEmailRequest[]) =>
+      batch: (emails: components["schemas"]["BatchEmailItem"][]) =>
         this.#req<components["schemas"]["BatchSendResponse"]>("/v1/emails/batch", {
           method: "POST",
           body: JSON.stringify({ emails }),
@@ -154,7 +153,7 @@ export class Herald {
     return {
       list: (params?: Params) => this.#req<components["schemas"]["InboundList"]>(`/v1/inbound${this.#qs(params)}`),
       get: (id: string) => this.#req<components["schemas"]["Inbound"]>(`/v1/inbound/${encodeURIComponent(id)}`),
-      getRaw: (id: string) => this.#reqText(`/v1/inbound/${encodeURIComponent(id)}/raw`),
+      getRaw: (id: string) => this.#reqBytes(`/v1/inbound/${encodeURIComponent(id)}/raw`),
       reprocess: (id: string) =>
         this.#req<components["schemas"]["InboundSummary"]>(`/v1/inbound/${encodeURIComponent(id)}/reprocess`, {
           method: "POST",
@@ -206,7 +205,7 @@ export class Herald {
     return {
       list: () => this.#req<components["schemas"]["WebhookEndpointList"]>("/v1/webhook-endpoints"),
       create: (req: components["schemas"]["CreateWebhookEndpointRequest"]) =>
-        this.#req<components["schemas"]["WebhookEndpoint"]>("/v1/webhook-endpoints", {
+        this.#req<components["schemas"]["CreateWebhookEndpointResponse"]>("/v1/webhook-endpoints", {
           method: "POST",
           body: JSON.stringify(req),
         }),

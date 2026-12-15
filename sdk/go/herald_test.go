@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -122,7 +123,7 @@ func TestResourceMethods(t *testing.T) {
 		{"POST", "/v1/emails/em_1/cancel", func() error { _, e := c.CancelEmail(ctx, "em_1"); return e }},
 		{"POST", "/v1/emails/em_1/resend", func() error { _, e := c.ResendEmail(ctx, "em_1"); return e }},
 		{"POST", "/v1/emails/batch", func() error {
-			_, e := c.BatchSend(ctx, []SendEmailRequest{{From: "a@b.co", To: []string{"c@d.co"}, Text: "x"}})
+			_, e := c.BatchSend(ctx, []BatchEmailItem{{SendEmailRequest: SendEmailRequest{From: "a@b.co", To: []string{"c@d.co"}, Text: "x"}, IdempotencyKey: "batch-k1"}})
 			return e
 		}},
 		{"GET", "/v1/inbound", func() error { _, e := c.ListInbound(ctx, url.Values{"limit": {"5"}}); return e }},
@@ -205,6 +206,64 @@ func TestResourceMethods(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("SendSMS Idempotency-Key header not sent: %+v", recs)
+	}
+	// Batch per-item idempotency_key serialized in the body.
+	foundBatch := false
+	for _, r := range recs {
+		if r.path == "/v1/emails/batch" && r.method == "POST" && strings.Contains(r.body, `"idempotency_key":"batch-k1"`) {
+			foundBatch = true
+		}
+	}
+	if !foundBatch {
+		t.Errorf("BatchSend per-item idempotency_key not serialized: %+v", recs)
+	}
+}
+
+type failingBody struct{}
+
+func (failingBody) Read([]byte) (int, error) { return 0, fmt.Errorf("body read failed") }
+func (failingBody) Close() error             { return nil }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestGetInboundRawReturnsReadError(t *testing.T) {
+	c := New("http://herald.test", "hk_test_x")
+	c.HTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: failingBody{}, Header: make(http.Header)}, nil
+	})}
+	if _, err := c.GetInboundRaw(context.Background(), "in_1"); err == nil {
+		t.Fatal("want error from failing body, got nil")
+	}
+}
+
+func TestDomainRecordsAndWebhookSecretDecode(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/records"), strings.HasSuffix(r.URL.Path, "/verify"):
+			_, _ = w.Write([]byte(`{"domain":{"id":"d_1","name":"mail.acme.test","status":"verified"},"records":[],"instructions":[]}`))
+		case r.URL.Path == "/v1/webhook-endpoints" && r.Method == http.MethodPost:
+			_, _ = w.Write([]byte(`{"id":"we_1","url":"https://x.test/h","events":["email.sent"],"status":"enabled","secret":"whsec_created"}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "hk_test_x")
+	ctx := context.Background()
+	recs, err := c.GetDomainRecords(ctx, "d_1")
+	if err != nil || recs.Domain.ID != "d_1" || recs.Domain.Name != "mail.acme.test" {
+		t.Fatalf("records = %+v err=%v", recs, err)
+	}
+	ver, err := c.VerifyDomain(ctx, "d_1")
+	if err != nil || ver.Domain.Status != "verified" {
+		t.Fatalf("verify = %+v err=%v", ver, err)
+	}
+	wh, err := c.CreateWebhook(ctx, CreateWebhookEndpointRequest{URL: "https://x.test/h", Events: []string{"email.sent"}})
+	if err != nil || wh.Secret != "whsec_created" || wh.ID != "we_1" {
+		t.Fatalf("webhook = %+v err=%v", wh, err)
 	}
 }
 
