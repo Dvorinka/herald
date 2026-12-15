@@ -307,6 +307,20 @@ pass syncs at most a bounded number of sources concurrently. There
 is no JMAP push (EventSource) watcher: like the IMAP poll interval,
 new mail lands within one poll interval.
 
+### `graph`: mailbox pull over Microsoft Graph (v1.2)
+
+A `graph` source delta-syncs a Microsoft 365 mailbox
+(`GET /users/{user}/messages/delta`) through the same
+store-before-cursor path as IMAP and JMAP: each pass downloads the
+raw MIME (`$value`) for every new/changed message, stores it, and
+only then saves the new delta token (the cursor). Mid-pass failures
+replay the same delta next pass; content dedupe absorbs repeats.
+Configuration: `username` is the mailbox user id or UPN (empty =
+`me`), `host` is an optional `https://` base-URL override, and
+`credentials.access_token` is a static bearer token with
+`Mail.Read` scope (sealed; rotate like any API key). Delta/next
+links are followed only same-origin with the configured base.
+
 ## Outbound providers
 
 ### `ses` (v0.1)

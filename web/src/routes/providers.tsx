@@ -304,6 +304,8 @@ function inboundCreds(f: InboundSourceForm): Schemas["InboundSourceCredentials"]
   if (f.type === "provider") {
     if (f.apiKey !== "") creds.api_key = f.apiKey;
     if (f.signingSecret !== "") creds.signing_secret = f.signingSecret;
+  } else if (f.type === "graph") {
+    if (f.accessToken !== "") creds.access_token = f.accessToken;
   } else if (f.type === "jmap") {
     if (f.accessToken !== "") creds.access_token = f.accessToken;
     if (f.password !== "") creds.password = f.password;
@@ -822,6 +824,7 @@ function InboundSourceDialog({
                   { value: "provider", label: t("Provider") },
                   { value: "imap", label: "IMAP" },
                   { value: "jmap", label: "JMAP" },
+                  { value: "graph", label: "Microsoft Graph" },
                 ]}
               />
             </div>
@@ -849,10 +852,10 @@ function InboundSourceDialog({
           ) : (
             <>
               <Field id="inbound-source-host" label={type === "imap" || type === "jmap" ? t("Host") : t("Host (optional)")} help={type === "imap" ? t("An IMAP source polls this mailbox host.") : type === "jmap" ? t("A JMAP source needs its server base URL over HTTPS.") : undefined}>
-                <Input id="inbound-source-host" required={type === "imap" || type === "jmap"} maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder={type === "jmap" ? "https://mail.example.com" : "imap.example.net"} data-testid="inbound-source-host" />
+                <Input id="inbound-source-host" required={type === "imap" || type === "jmap"} maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder={type === "jmap" ? "https://mail.example.com" : type === "graph" ? "https://graph.microsoft.com" : "imap.example.net"} data-testid="inbound-source-host" />
               </Field>
               <div className="grid grid-cols-2 gap-4">
-                {type !== "jmap" && (
+                {type !== "jmap" && type !== "graph" && (
                   <Field id="inbound-source-port" label={t("Port (optional)")}>
                     <Input id="inbound-source-port" inputMode="numeric" value={form.port} onChange={(e) => set({ port: e.target.value })} data-testid="inbound-source-port" />
                   </Field>
@@ -861,14 +864,17 @@ function InboundSourceDialog({
                   <Input id="inbound-source-username" autoComplete="off" value={form.username} onChange={(e) => set({ username: e.target.value })} data-testid="inbound-source-username" />
                 </Field>
               </div>
-              {type === "jmap" ? (
+              {type === "jmap" || type === "graph" ? (
                 <>
                   <Field id="inbound-source-access-token" label={t("Access token")} help={credHelp}>
                     <Input id="inbound-source-access-token" type="password" autoComplete="new-password" value={form.accessToken} onChange={(e) => set({ accessToken: e.target.value })} data-testid="inbound-source-access-token" />
                   </Field>
-                  <Field id="inbound-source-password" label={t("Password (Basic auth alternative)")} help={credHelp}>
-                    <Input id="inbound-source-password" type="password" autoComplete="new-password" value={form.password} onChange={(e) => set({ password: e.target.value })} data-testid="inbound-source-password" />
-                  </Field>
+                  {type === "jmap" && (
+                    <Field id="inbound-source-password" label={t("Password (Basic auth alternative)")} help={credHelp}>
+                      <Input id="inbound-source-password" type="password" autoComplete="new-password" value={form.password} onChange={(e) => set({ password: e.target.value })} data-testid="inbound-source-password" />
+                    </Field>
+                  )}
+                  {type === "jmap" && (
                   <div className="grid grid-cols-2 gap-4">
                     <Field id="inbound-source-mailbox-id" label={t("Mailbox ID (optional)")} help={t("Blank syncs the whole account.")}>
                       <Input id="inbound-source-mailbox-id" maxLength={253} value={form.mailboxId} onChange={(e) => set({ mailboxId: e.target.value })} data-testid="inbound-source-mailbox-id" />
@@ -877,6 +883,7 @@ function InboundSourceDialog({
                       <Input id="inbound-source-account-id" maxLength={253} value={form.accountId} onChange={(e) => set({ accountId: e.target.value })} data-testid="inbound-source-account-id" />
                     </Field>
                   </div>
+                  )}
                 </>
               ) : type === "provider" ? (
                 <>

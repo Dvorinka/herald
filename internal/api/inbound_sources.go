@@ -91,7 +91,7 @@ func srcSecret(s *string, maxRunes int) (*string, bool) {
 
 func validInboundSourceType(t string) bool {
 	switch t {
-	case store.InboundSourcePush, store.InboundSourceSMTP, store.InboundSourceProvider, store.InboundSourceIMAP, store.InboundSourceSES, store.InboundSourceMailgun, store.InboundSourcePostmark, store.InboundSourceSendGrid, store.InboundSourceJMAP:
+	case store.InboundSourcePush, store.InboundSourceSMTP, store.InboundSourceProvider, store.InboundSourceIMAP, store.InboundSourceSES, store.InboundSourceMailgun, store.InboundSourcePostmark, store.InboundSourceSendGrid, store.InboundSourceJMAP, store.InboundSourceGraph:
 		return true
 	}
 	return false
@@ -343,6 +343,25 @@ func (r *inboundSourceCredentialsRequest) jmapCredentials(current store.InboundS
 	return current, true
 }
 
+// graphCredentials merges a graph credential update onto the
+// stored blob: only the bearer access token is read.
+func (r *inboundSourceCredentialsRequest) graphCredentials(current store.InboundSourceCredentials) (store.InboundSourceCredentials, bool) {
+	sent, ok := r.credentials()
+	if !ok {
+		return store.InboundSourceCredentials{}, false
+	}
+	if r.AccessToken != nil {
+		current.AccessToken = sent.AccessToken
+	}
+	return current, true
+}
+
+// validGraphCredentials reports whether merged graph credentials
+// carry a bearer token.
+func validGraphCredentials(c store.InboundSourceCredentials) bool {
+	return strings.TrimSpace(c.AccessToken) != ""
+}
+
 // storedCredentials decodes a source's sealed blob; a blob this instance
 // cannot read decodes as empty (the operator re-sends the secrets).
 func (h *handlers) storedCredentials(src store.InboundSource) store.InboundSourceCredentials {
@@ -403,7 +422,7 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 	host, okHost := srcField(req.Host, 253)
 	username, okUsername := srcField(req.Username, 512)
 	if !okName || name == nil || *name == "" || !validInboundSourceType(typ) {
-		invalid("name and a type of push, smtp, provider, imap, ses, mailgun, postmark, sendgrid or jmap are required.")
+		invalid("name and a type of push, smtp, provider, imap, ses, mailgun, postmark, sendgrid, jmap or graph are required.")
 		return
 	}
 	if !okHost || !okUsername {
@@ -420,6 +439,10 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 	}
 	if typ == store.InboundSourceIMAP && (username == nil || *username == "") {
 		invalid("An imap source needs a username (the mailbox address to sign in as).")
+		return
+	}
+	if typ == store.InboundSourceGraph && host != nil && *host != "" && !strings.HasPrefix(strings.ToLower(*host), "https://") {
+		invalid("A graph source host must be an https:// base URL when set; cleartext Graph endpoints are refused.")
 		return
 	}
 	if typ == store.InboundSourceJMAP {
@@ -465,6 +488,22 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 		creds, ok := req.Credentials.imapCredentials(store.InboundSourceCredentials{})
 		if !ok || !validIMAPCredentials(creds) {
 			invalid("An imap source needs a non-empty credentials.password, or oauth_client_id, oauth_client_secret and oauth_refresh_token (password/client fields at most 512 characters, refresh token at most 4096).")
+			return
+		}
+		sealed, err := h.sealInboundCredentials(creds)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Source credentials cannot be encrypted with this configuration.")
+			return
+		}
+		src.CredentialsEncrypted = sealed
+	} else if typ == store.InboundSourceGraph {
+		if req.Credentials == nil {
+			invalid("A graph source needs credentials.access_token (a Microsoft Graph bearer token with Mail.Read scope).")
+			return
+		}
+		creds, ok := req.Credentials.graphCredentials(store.InboundSourceCredentials{})
+		if !ok || !validGraphCredentials(creds) {
+			invalid("A graph source needs a non-empty credentials.access_token (at most 4096 characters).")
 			return
 		}
 		sealed, err := h.sealInboundCredentials(creds)
@@ -708,6 +747,9 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 		if src.Type == store.InboundSourceIMAP && (src.Username == nil || *src.Username == "") {
 			return invalid("An imap source needs a username (the mailbox address to sign in as).")
 		}
+		if src.Type == store.InboundSourceGraph && src.Host != nil && *src.Host != "" && !strings.HasPrefix(strings.ToLower(*src.Host), "https://") {
+			return invalid("A graph source host must be an https:// base URL when set; cleartext Graph endpoints are refused.")
+		}
 		if src.Type == store.InboundSourceJMAP {
 			if src.Host == nil || *src.Host == "" {
 				return invalid("A jmap source needs a host (the JMAP server base URL, e.g. https://mail.example.com).")
@@ -737,7 +779,12 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 			}
 			var creds store.InboundSourceCredentials
 			var ok bool
-			if src.Type == store.InboundSourceJMAP {
+			if src.Type == store.InboundSourceGraph {
+				creds, ok = req.Credentials.graphCredentials(h.storedCredentials(src))
+				if !ok || !validGraphCredentials(creds) {
+					return invalid("A graph source needs a non-empty credentials.access_token (at most 4096 characters).")
+				}
+			} else if src.Type == store.InboundSourceJMAP {
 				creds, ok = req.Credentials.jmapCredentials(h.storedCredentials(src))
 				if !ok || !validJMAPCredentials(creds, src.Username) {
 					return invalid("A jmap source needs a non-empty credentials.access_token, or credentials.password together with a username (token at most 4096 characters, password at most 512).")
