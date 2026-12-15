@@ -307,6 +307,18 @@ pass syncs at most a bounded number of sources concurrently. There
 is no JMAP push (EventSource) watcher: like the IMAP poll interval,
 new mail lands within one poll interval.
 
+### `gmail`: mailbox pull over the Gmail API (v1.2)
+
+A `gmail` source syncs a Gmail mailbox through the same
+store-before-cursor path: bootstrap captures the profile
+`historyId` first, then ingests one `messages.list` pass (raw
+downloads), and saves that historyId; later passes run
+`history.list` from the saved id and ingest `messagesAdded`.
+An expired history id (404) re-bootstraps in the same pass.
+Configuration: `username` is the mailbox user (default `me`),
+`host` is an optional `https://` base-URL override, and
+`credentials.access_token` is a static bearer token (sealed).
+
 ### `graph`: mailbox pull over Microsoft Graph (v1.2)
 
 A `graph` source delta-syncs a Microsoft 365 mailbox

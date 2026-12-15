@@ -26,6 +26,7 @@ const (
 	InboundSourcePostmark = "postmark"
 	InboundSourceJMAP     = "jmap"
 	InboundSourceGraph    = "graph"
+	InboundSourceGmail    = "gmail"
 )
 
 // InboundSource is one configured way mail enters a project. Non-secret

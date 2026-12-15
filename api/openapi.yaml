@@ -8339,7 +8339,7 @@ components:
 
     InboundSourceType:
       type: string
-      enum: [push, smtp, provider, imap, ses, mailgun, postmark, sendgrid, jmap, graph]
+      enum: [push, smtp, provider, imap, ses, mailgun, postmark, sendgrid, jmap, graph, gmail]
 
     InboundSourceCredentials:
       type: object
