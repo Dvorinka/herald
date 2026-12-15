@@ -546,7 +546,7 @@ remaining v1.0 gaps (section 7.4) and hardens transports and operations.
 
 **Connections and developer experience**
 
-- [ ] SMTP AUTH LOGIN/CRAM-MD5/XOAUTH2 (Microsoft 365 and Google Workspace) plus submission AUTH LOGIN (provider-side shipped #337; submission listener remains PLAIN-only)
+- [x] SMTP AUTH LOGIN/CRAM-MD5/XOAUTH2 (Microsoft 365 and Google Workspace) plus submission AUTH LOGIN (provider-side #337; submission LOGIN)
 - [ ] SendGrid Basic Auth hardening for the event webhook, and a Generic Inbound Webhook Mapper source (SendGrid inbound Basic Auth shipped #337; generic mapper pending)
 - [ ] IMAP folder/move/delete actions, live MX authentication checks (SPF/DKIM/DMARC/ARC), and an optional rspamd hook; ACME for the MX listener (live MX auth + rspamd shipped #340; IMAP folder/move/delete and ACME pending)
 - [x] herald-mcp v1.1 (35 scoped tools over the public API, #334)
