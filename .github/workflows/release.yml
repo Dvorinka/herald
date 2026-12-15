@@ -54,20 +54,32 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # Per-registry metadata so each push step carries only its own
+      # registry's tags (and its own login). GHCR always pushes (the
+      # workflow-level permissions grant packages: write); Docker Hub
+      # dual-pushes additionally when its secrets are configured. The
+      # previous single-step shape gated BOTH registries on the Docker
+      # Hub secret: with no secret set, push=false left the build
+      # digest empty and the cosign steps failed on an empty reference.
       - uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
-        id: meta
+        id: meta-ghcr
         with:
           images: |
             ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+      - uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        id: meta-dockerhub
+        if: env.DOCKERHUB_PUSH == 'true'
+        with:
+          images: |
             docker.io/tdv0rak/herald
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest
-      # Ployz production pulls the public Docker Hub mirror; the GHCR
-      # package is private and currently denies the workflow token
-      # write access (permission_denied: read_package). Dual-push
-      # when Docker Hub secrets are configured (see the PR/docs).
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         if: env.DOCKERHUB_PUSH == 'true'
         with:
@@ -75,28 +87,45 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
-        id: build
+        id: build-ghcr
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: ${{ env.DOCKERHUB_PUSH }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          push: true
+          tags: ${{ steps.meta-ghcr.outputs.tags }}
+          labels: ${{ steps.meta-ghcr.outputs.labels }}
+          build-args: VERSION=${{ github.ref_name }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
+        id: build-dockerhub
+        if: env.DOCKERHUB_PUSH == 'true'
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta-dockerhub.outputs.tags }}
+          labels: ${{ steps.meta-dockerhub.outputs.labels }}
           build-args: VERSION=${{ github.ref_name }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+        if: steps.build-ghcr.outputs.digest != ''
       - name: Sign image (keyless)
-        run: cosign sign --yes ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}
+        if: steps.build-ghcr.outputs.digest != ''
+        run: cosign sign --yes ghcr.io/${{ github.repository }}@${{ steps.build-ghcr.outputs.digest }}
       - name: Generate CycloneDX SBOM (image)
+        if: steps.build-ghcr.outputs.digest != ''
         uses: anchore/sbom-action@aa0e114b2e19480f157109b9922bda359bd98b90 # v0.20.8
         with:
-          image: ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}
+          image: ghcr.io/${{ github.repository }}@${{ steps.build-ghcr.outputs.digest }}
           format: cyclonedx-json
           output-file: herald-image-${{ github.ref_name }}.cdx.json
       - name: Attest image SBOM (keyless Cosign)
-        run: cosign attest --yes --predicate herald-image-${{ github.ref_name }}.cdx.json --type cyclonedx ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}
+        if: steps.build-ghcr.outputs.digest != ''
+        run: cosign attest --yes --predicate herald-image-${{ github.ref_name }}.cdx.json --type cyclonedx ghcr.io/${{ github.repository }}@${{ steps.build-ghcr.outputs.digest }}
       - name: Upload image SBOM to the release
+        if: steps.build-ghcr.outputs.digest != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "${{ github.ref_name }}" "herald-image-${{ github.ref_name }}.cdx.json" --clobber
