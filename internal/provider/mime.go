@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"mime"
 	"sort"
 	"strings"
@@ -82,22 +83,70 @@ func encodeHeader(v string) string {
 	return v
 }
 
-func b64lines(s string) string {
-	var b strings.Builder
-	for len(s) > 76 {
-		b.WriteString(s[:76])
-		b.WriteString("\r\n")
-		s = s[76:]
+// base64LineWriter wraps base64 output at 76 chars with CRLF (RFC 2045)
+// as a streaming io.Writer, so callers never materialize the whole encoded
+// body or attachment. Finish emits the trailing CRLF, matching the
+// historical b64lines output byte for byte (including the empty body,
+// which encodes to a single CRLF).
+type base64LineWriter struct {
+	w    io.Writer
+	line []byte
+	// flushed records a full 76-char line already terminated with CRLF,
+	// so Finish does not add a second one at an exact boundary.
+	flushed bool
+}
+
+func (b *base64LineWriter) Write(p []byte) (int, error) {
+	total := len(p)
+	for len(p) > 0 {
+		room := 76 - len(b.line)
+		if room > len(p) {
+			room = len(p)
+		}
+		b.line = append(b.line, p[:room]...)
+		p = p[room:]
+		if len(b.line) == 76 {
+			if _, err := b.w.Write(b.line); err != nil {
+				return 0, err
+			}
+			if _, err := io.WriteString(b.w, "\r\n"); err != nil {
+				return 0, err
+			}
+			b.line = b.line[:0]
+			b.flushed = true
+		}
 	}
-	b.WriteString(s)
-	b.WriteString("\r\n")
-	return b.String()
+	return total, nil
+}
+
+func (b *base64LineWriter) Finish() error {
+	if len(b.line) == 0 && b.flushed {
+		return nil
+	}
+	if len(b.line) > 0 {
+		if _, err := b.w.Write(b.line); err != nil {
+			return err
+		}
+		b.line = nil
+	}
+	_, err := io.WriteString(b.w, "\r\n")
+	return err
+}
+
+// writeBase64 streams data base64-encoded with 76-char CRLF wrapping
+// directly into buf.
+func writeBase64(buf *bytes.Buffer, data []byte) {
+	wrapped := &base64LineWriter{w: buf}
+	enc := base64.NewEncoder(base64.StdEncoding, wrapped)
+	_, _ = enc.Write(data)
+	_ = enc.Close()
+	_ = wrapped.Finish()
 }
 
 func writePart(buf *bytes.Buffer, contentType, body string) {
 	fmt.Fprintf(buf, "Content-Type: %s; charset=utf-8\r\n", contentType)
 	buf.WriteString("Content-Transfer-Encoding: base64\r\n\r\n")
-	buf.WriteString(b64lines(base64.StdEncoding.EncodeToString([]byte(body))))
+	writeBase64(buf, []byte(body))
 }
 
 // BuildMIME makes the exact RFC 822 message handed to the provider. Bcc is an
@@ -165,7 +214,7 @@ func BuildMIME(e store.Email, to, cc []string) ([]byte, error) {
 			}
 			fmt.Fprintf(&buf, "Content-Type: %s; charset=utf-8\r\n", contentType)
 			buf.WriteString("Content-Transfer-Encoding: base64\r\n\r\n")
-			buf.WriteString(b64lines(base64.StdEncoding.EncodeToString([]byte(body))))
+			writeBase64(&buf, []byte(body))
 		}
 	}
 	if len(e.Attachments) == 0 {
@@ -187,7 +236,7 @@ func BuildMIME(e store.Email, to, cc []string) ([]byte, error) {
 			fmt.Fprintf(&buf, "Content-Type: %s; name=%q\r\n", ct, a.Filename)
 			buf.WriteString("Content-Transfer-Encoding: base64\r\n")
 			fmt.Fprintf(&buf, "Content-Disposition: attachment; filename=%q\r\n\r\n", a.Filename)
-			buf.WriteString(b64lines(base64.StdEncoding.EncodeToString(a.Content)))
+			writeBase64(&buf, a.Content)
 		}
 		fmt.Fprintf(&buf, "--%s--\r\n", mixed)
 	}

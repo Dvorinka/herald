@@ -394,3 +394,69 @@ func TestSESInboundSourceCredentialsAndToken(t *testing.T) {
 		t.Fatalf("disabled ses source: %d, want 404", rec.Code)
 	}
 }
+
+func seedSESTopicARN(t *testing.T, d Deps, sourceID, topicARN string) {
+	t.Helper()
+	plain, err := json.Marshal(map[string]any{
+		"access_key_id": "AKIDEXAMPLE", "secret_access_key": "test-secret",
+		"region": "eu-west-1", "topic_arn": topicARN,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := secret.Seal(d.SecretKey, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.DB.Exec(context.Background(), `UPDATE inbound_sources SET credentials_encrypted = $1 WHERE id = $2`, sealed, sourceID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSESInboundTopicARNPin(t *testing.T) {
+	s := newSESInboundSetup(t)
+	s.s3.objects["inbound/mail1"] = []byte(sesRawMail)
+	key := projectAndKey(t, s.d)
+	r := New(s.d)
+	src := s.createSES(t, r, key)
+	msg := sesReceiptMessage("inbound@example.com", "mail-bucket", "inbound/mail1")
+
+	// Pinned to a different topic: the (validly signed) notification from
+	// testTopicARN is rejected 403 with no S3 read and nothing stored.
+	seedSESTopicARN(t, s.d, src.ID, "arn:aws:sns:us-east-1:123456789012:other-topic")
+	if rec := s.post(t, r, *src.Token, s.notification(t, msg)); rec.Code != http.StatusForbidden {
+		t.Fatalf("mismatched topic notification: %d, want 403 (%s)", rec.Code, rec.Body)
+	}
+	if n, _, _ := s.s3.seen(); n != 0 {
+		t.Fatalf("s3 fetched %d times after topic mismatch, want 0", n)
+	}
+	if n := inboundCount(t, r, key); n != 0 {
+		t.Fatalf("stored %d messages after topic mismatch, want 0", n)
+	}
+
+	// A subscription confirmation from the wrong topic is likewise
+	// rejected without confirming the SubscribeURL.
+	env := s.signer.signSNS(t, map[string]string{
+		"Type": "SubscriptionConfirmation", "MessageId": "sns-sub-2",
+		"TopicArn": testTopicARN, "Message": "You have chosen to subscribe to the topic.",
+		"Timestamp":    "2026-12-09T10:00:00.000Z",
+		"SubscribeURL": "https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&Token=abc123",
+		"Token":        "abc123",
+	})
+	if rec := s.post(t, r, *src.Token, env); rec.Code != http.StatusForbidden {
+		t.Fatalf("mismatched topic subscription: %d, want 403 (%s)", rec.Code, rec.Body)
+	}
+	if len(s.confirmed) != 0 {
+		t.Fatalf("subscribe URLs confirmed after topic mismatch: %v, want none", s.confirmed)
+	}
+
+	// Pinned to the signing topic: the same notification stores.
+	seedSESTopicARN(t, s.d, src.ID, testTopicARN)
+	rec := s.post(t, r, *src.Token, s.notification(t, msg))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pinned-topic notification: %d, want 200 (%s)", rec.Code, rec.Body)
+	}
+	if n := inboundCount(t, r, key); n != 1 {
+		t.Fatalf("stored %d messages after pinned-topic post, want 1", n)
+	}
+}

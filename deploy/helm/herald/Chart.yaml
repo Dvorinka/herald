@@ -1,0 +1,9 @@
+apiVersion: v2
+name: herald
+description: Herald — self-hosted transactional email API (API, worker, migrations)
+type: application
+version: 1.1.0
+appVersion: "latest"
+maintainers:
+  - name: TDvorak
+    email: info@tdvorak.dev

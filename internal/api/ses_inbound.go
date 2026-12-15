@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"github.com/Dvorinka/herald/internal/blobstore"
 	"github.com/Dvorinka/herald/internal/feedback"
 	"github.com/Dvorinka/herald/internal/inbound"
+	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -85,6 +87,14 @@ func (h *handlers) sesInbound(c *gin.Context) {
 	if err := feedback.VerifySNSSignature(ctx, client, env); err != nil {
 		h.log.WarnContext(ctx, "ses inbound rejected", "error", err, "type", env.Type, "source", src.ID)
 		fail(c, http.StatusUnauthorized, "unauthorized", "The SNS message could not be authenticated.")
+		return
+	}
+	// When the source configures an expected topic ARN, a message from
+	// any other topic is rejected before anything else happens: no
+	// SubscribeURL confirmation and no S3 read.
+	if expected := h.sesConfiguredTopicARN(src); expected != "" && subtle.ConstantTimeCompare([]byte(env.TopicARN), []byte(expected)) != 1 {
+		h.log.WarnContext(ctx, "ses inbound topic mismatch", "source", src.ID, "type", env.Type)
+		fail(c, http.StatusForbidden, "forbidden", "The SNS message is not from the configured topic.")
 		return
 	}
 	switch env.Type {
@@ -200,4 +210,23 @@ func (h *handlers) sesInbound(c *gin.Context) {
 
 func (h *handlers) registerSESInboundRoute(r *gin.Engine) {
 	r.POST("/v1/inbound/ses/:token", h.sesInbound)
+}
+
+// sesConfiguredTopicARN reads the optional topic_arn pinned on an ses
+// source's sealed credentials. The pin is decoded from the sealed blob
+// here (rather than via storedCredentials) so the JSON field is honored
+// without widening the shared credentials struct. Empty means unpinned:
+// any authenticated SNS topic may post, as before.
+func (h *handlers) sesConfiguredTopicARN(src store.InboundSource) string {
+	plain, err := secret.Open(h.secretKey, src.CredentialsEncrypted)
+	if err != nil {
+		return ""
+	}
+	var raw struct {
+		TopicARN string `json:"topic_arn"`
+	}
+	if err := json.Unmarshal(plain, &raw); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(raw.TopicARN)
 }

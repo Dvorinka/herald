@@ -650,14 +650,21 @@ func (s *Store) FinishWebhookDelivery(ctx context.Context, deliveryID string, st
 	if len(responseBody) > 4096 {
 		responseBody = responseBody[:4096]
 	}
-	_, err = tx.Exec(ctx, `
+	tag, err := tx.Exec(ctx, `
 		UPDATE webhook_deliveries SET status = $2, attempts = $3, response_body = $4, next_attempt_at = $5, updated_at = now()
-		WHERE id = $1`, deliveryID, newStatus, string(attemptsRaw), responseBody, next)
+		WHERE id = $1 AND status IN ('pending', 'retrying')`, deliveryID, newStatus, string(attemptsRaw), responseBody, next)
 	if err != nil {
 		return fmt.Errorf("finish webhook delivery: %w", err)
 	}
+	if tag.RowsAffected() == 0 {
+		// Already finished elsewhere: fencing means no endpoint write and
+		// no duplicate failure bookkeeping for this delivery.
+		return tx.Commit(ctx)
+	}
 	if success {
-		if _, err := tx.Exec(ctx, `UPDATE webhook_endpoints SET status = 'enabled', failing_since = NULL WHERE id = $1 AND status <> 'disabled'`, d.EndpointID); err != nil {
+		// Only endpoints that actually need recovery are rewritten, so a
+		// healthy endpoint is not write-locked on every delivery.
+		if _, err := tx.Exec(ctx, `UPDATE webhook_endpoints SET status = 'enabled', failing_since = NULL WHERE id = $1 AND status <> 'disabled' AND (failing_since IS NOT NULL OR status = 'failing')`, d.EndpointID); err != nil {
 			return err
 		}
 	} else {

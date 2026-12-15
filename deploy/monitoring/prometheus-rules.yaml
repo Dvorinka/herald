@@ -1,0 +1,106 @@
+# Herald Prometheus alert rules.
+#
+# Series emitted by the API today (internal/api/metrics.go):
+#   herald_http_requests_total{method,route,status}
+#   herald_http_request_duration_seconds_{bucket,sum,count}{method,route,status,le}
+#   go_goroutines, go_memstats_alloc_bytes
+#
+# Queue-age/backlog, provider-error and DB-pool rules below reference the
+# herald_* series those subsystems are expected to export. Until those
+# gauges/counters are emitted by /metrics the rules are inert (they
+# simply never match) — they are included so the alerting contract is
+# defined ahead of the instrumentation, and each summary says so.
+groups:
+  - name: herald_http
+    interval: 30s
+    rules:
+      - alert: HeraldHTTP5xxRateHigh
+        expr: |
+          sum by (route) (rate(herald_http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum by (route) (rate(herald_http_requests_total[5m])), 1e-9)
+            > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Herald HTTP 5xx rate above 5% for 5m on {{ $labels.route }}"
+          description: "More than 5% of requests to {{ $labels.route }} returned 5xx over the last 5 minutes."
+      - alert: HeraldHTTPLatencyHigh
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le, route) (rate(herald_http_request_duration_seconds_bucket[5m])))
+            > 2.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Herald p95 latency above 2.5s for 10m on {{ $labels.route }}"
+          description: "The 95th percentile request duration for {{ $labels.route }} has exceeded 2.5s for 10 minutes."
+      - alert: HeraldTargetDown
+        expr: up{job=~".*herald.*"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Herald scrape target down: {{ $labels.instance }}"
+          description: "Prometheus has not been able to scrape Herald for over 2 minutes."
+
+  - name: herald_queues
+    interval: 30s
+    rules:
+      # Requires herald_outbox_queue_age_seconds (inert until exported).
+      - alert: HeraldQueueAgeHigh
+        expr: herald_outbox_queue_age_seconds > 60
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Herald outbox queue age above 60s"
+          description: "The oldest queued email has waited over 60s. Inert until herald_outbox_queue_age_seconds is exported by /metrics."
+      # Requires herald_outbox_backlog / herald_webhook_backlog (inert until exported).
+      - alert: HeraldBacklogGrowing
+        expr: |
+          deriv(herald_outbox_backlog[10m]) > 0
+            and deriv(herald_webhook_backlog[10m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Herald email and webhook backlogs are growing"
+          description: "Both outbox and webhook backlog gauges have a positive derivative over 10m. Inert until the backlog gauges are exported by /metrics."
+
+  - name: herald_providers
+    interval: 30s
+    rules:
+      # Requires herald_provider_errors_total (inert until exported).
+      - alert: HeraldProviderPermanentErrors
+        expr: |
+          sum by (provider) (rate(herald_provider_errors_total{outcome="permanent"}[5m])) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Herald provider permanent error spike on {{ $labels.provider }}"
+          description: "Permanent provider rejections exceed 0.5/s for 5m. Inert until herald_provider_errors_total is exported by /metrics."
+      - alert: HeraldProviderTransientErrors
+        expr: |
+          sum by (provider) (rate(herald_provider_errors_total{outcome="transient"}[5m])) > 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Herald provider transient error spike on {{ $labels.provider }}"
+          description: "Transient provider failures exceed 1/s for 5m. Inert until herald_provider_errors_total is exported by /metrics."
+
+  - name: herald_database
+    interval: 30s
+    rules:
+      # Requires herald_db_pool_waiters (inert until exported).
+      - alert: HeraldDBPoolExhausted
+        expr: herald_db_pool_waiters > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Herald database pool has waiting goroutines"
+          description: "DB pool waiters have been non-zero for 2m. Inert until herald_db_pool_waiters is exported by /metrics."
