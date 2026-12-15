@@ -13,6 +13,7 @@ import (
 	"net/textproto"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -51,9 +52,28 @@ const defaultSMTPIdleTimeout = 60 * time.Second
 const smtpPoolSize = 8
 
 type SMTP struct {
-	name string
-	cfg  SMTPConfig
-	idle chan *smtpConn
+	name   string
+	cfg    SMTPConfig
+	idle   chan *smtpConn
+	closed atomic.Bool
+}
+
+// Close drains and closes every idle pooled connection. Idempotent;
+// connections released after Close are closed by release instead of
+// pooling, so a send racing eviction of this adapter completes on a
+// fresh dial and its socket is retired on release.
+func (s *SMTP) Close() error {
+	if !s.closed.CompareAndSwap(false, true) || s.idle == nil {
+		return nil
+	}
+	for {
+		select {
+		case c := <-s.idle:
+			c.close()
+		default:
+			return nil
+		}
+	}
 }
 
 func NewSMTP(name string, cfg SMTPConfig) (*SMTP, error) {
@@ -154,7 +174,7 @@ func (s *SMTP) acquire(ctx context.Context) (*smtpConn, error) {
 
 func (s *SMTP) release(c *smtpConn) {
 	c.lastUsed = time.Now()
-	if s.idle == nil {
+	if s.idle == nil || s.closed.Load() {
 		c.close()
 		return
 	}

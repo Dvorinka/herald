@@ -62,8 +62,9 @@ type SendOutcome struct {
 	ProjectID string
 
 	// Terminal transition. Status is sent, failed, suppressed, or
-	// queued (a retry, with NextAttempt set). HasTerminal is false only
-	// for an outcome the caller discarded; the worker never commits one.
+	// queued (a retry, with NextAttempt set). HasTerminal is false for
+	// an outcome the caller discarded and for a RequeueForDirect
+	// outcome, which CommitSendOutcomes handles before this check.
 	HasTerminal       bool
 	Status            string
 	Detail            string
@@ -77,6 +78,16 @@ type SendOutcome struct {
 	Health               []ProviderHealthWrite
 	Suppressions         []OutcomeSuppression
 
+	// RequeueForDirect hands a fast-path-claimed email that now
+	// resolves to a direct provider back to 'queued' without a
+	// terminal transition, an error, or a consumed attempt (the
+	// claim's attempts increment is undone), so the next
+	// direct-aware claim enforces the per-destination caps. It
+	// carries no HasTerminal/status and writes no event. When
+	// ExpectedAttempts > 0, it only resets the claim that matches
+	// that attempts generation so a stale worker cannot reset a
+	// newer replica's reclaim.
+	RequeueForDirect bool
 	// ExpectedAttempts fences the terminal transition on the claim
 	// generation: 0 keeps the plain status='sending' guard, >0 also
 	// requires attempts = ExpectedAttempts (the value ClaimEmails stamped
@@ -122,6 +133,22 @@ func (s *Store) CommitSendOutcomes(ctx context.Context, outcomes []SendOutcome) 
 	// outcome. A fenced-out outcome contributes nothing further.
 	applied := make([]appliedOutcome, 0, len(outcomes))
 	for _, oc := range outcomes {
+		if oc.RequeueForDirect {
+			if oc.ExpectedAttempts > 0 {
+				if _, err := tx.Exec(ctx, `
+					UPDATE emails SET status = 'queued', next_attempt_at = now(), attempts = GREATEST(attempts - 1, 0), updated_at = now()
+					WHERE id = $1 AND status = 'sending' AND attempts = $2`, oc.EmailID, oc.ExpectedAttempts); err != nil {
+					return fmt.Errorf("requeue email for direct claim: %w", err)
+				}
+			} else {
+				if _, err := tx.Exec(ctx, `
+					UPDATE emails SET status = 'queued', next_attempt_at = now(), attempts = GREATEST(attempts - 1, 0), updated_at = now()
+					WHERE id = $1 AND status = 'sending'`, oc.EmailID); err != nil {
+					return fmt.Errorf("requeue email for direct claim: %w", err)
+				}
+			}
+			continue
+		}
 		if !oc.HasTerminal {
 			continue
 		}
