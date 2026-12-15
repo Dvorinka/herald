@@ -45,6 +45,7 @@ type Worker struct {
 	directHELO    string
 	directProxy   string
 	directBind    string
+	directBinds   []string
 	interval      time.Duration
 	health        *providerHealth
 	tracer        trace.Tracer
@@ -89,6 +90,12 @@ func WithDirectProxy(proxy string) WorkerOption {
 // address (instance config).
 func WithDirectBind(addr string) WorkerOption {
 	return func(w *Worker) { w.directBind = addr }
+}
+
+// WithDirectLocalAddrs round-robins direct-delivery dials across
+// the given source-address pool (instance config).
+func WithDirectLocalAddrs(addrs []string) WorkerOption {
+	return func(w *Worker) { w.directBinds = addrs }
 }
 
 // WithDeliveryConcurrency bounds how many claimed emails ProcessOnce
@@ -563,7 +570,7 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 		if row.HELO != nil && *row.HELO != "" {
 			helo = *row.HELO
 		}
-		p, err := provider.NewDirect(provider.DirectConfig{HELO: helo, ProxyURL: w.directProxy, LocalAddr: w.directBind})
+		p, err := provider.NewDirect(provider.DirectConfig{HELO: helo, ProxyURL: w.directProxy, LocalAddr: w.directBind, LocalAddrs: w.directBinds})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
 		}
