@@ -26,6 +26,9 @@ type smtpTestServerOptions struct {
 	username      string
 	password      string
 	dataReply     string
+	// dataHold, when set, blocks the DATA acceptance reply until the
+	// channel is closed, holding a send in flight at the server.
+	dataHold <-chan struct{}
 }
 
 type smtpTestServer struct {
@@ -203,6 +206,9 @@ func (s *smtpTestServer) handle(conn net.Conn, cert tls.Certificate, opts smtpTe
 				body.WriteString(strings.TrimPrefix(dataLine, "."))
 			}
 			s.data <- body.String()
+			if opts.dataHold != nil {
+				<-opts.dataHold
+			}
 			write(opts.dataReply)
 		case upper == "QUIT":
 			write("221 Bye")
@@ -251,6 +257,24 @@ func countPrefix(commands []string, prefix string) int {
 		}
 	}
 	return count
+}
+
+// waitForCommand polls the server's command channel until a command
+// with prefix is seen (the server records QUIT asynchronously after
+// the client closes a pooled socket), accumulating everything seen.
+func waitForCommand(t *testing.T, srv *smtpTestServer, prefix string) []string {
+	t.Helper()
+	var seen []string
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		seen = append(seen, commandsSeen(srv)...)
+		if countPrefix(seen, prefix) > 0 {
+			return seen
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s command; seen %#v", prefix, seen)
+	return seen
 }
 
 func indexCommand(commands []string, exact string) int {
@@ -475,6 +499,71 @@ func TestSMTPFailedSendDiscardsConnection(t *testing.T) {
 	if got := countPrefix(commands, "EHLO"); got != 1 {
 		t.Fatalf("second send EHLO count=%d, want 1 fresh connection: %#v", got, commands)
 	}
+}
+
+// Close must shut idle pooled sockets at once (QUIT on the wire),
+// not leave them for the server to reap — an evicted cached SMTP
+// adapter otherwise leaks one socket per eviction. Idempotent.
+func TestSMTPCloseClosesIdlePooledConnection(t *testing.T) {
+	srv := startSMTPTestServer(t, smtpTestServerOptions{})
+	p := smtpClient(t, srv, "none", "", "")
+	if _, err := p.Send(context.Background(), testMessage()); err != nil {
+		t.Fatal(err)
+	}
+	<-srv.data
+	commandsSeen(srv) // drain EHLO/MAIL/RCPT/DATA; the conn now sits idle in the pool
+
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitForCommand(t, srv, "QUIT")
+	// Idempotent: a second Close neither panics nor re-closes.
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A connection a send is still holding when Close runs is not idle,
+// so Close leaves it alone; when the in-flight send finishes and
+// releases it, release must close it instead of pooling it.
+func TestSMTPCloseClosesConnectionReturnedAfterClose(t *testing.T) {
+	hold := make(chan struct{})
+	srv := startSMTPTestServer(t, smtpTestServerOptions{dataHold: hold})
+	p := smtpClient(t, srv, "none", "", "")
+
+	type result struct {
+		id  string
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		id, err := p.Send(context.Background(), testMessage())
+		done <- result{id: id, err: err}
+	}()
+
+	// The server has the DATA body and is holding its 250: the send
+	// is in flight on a checked-out connection.
+	select {
+	case <-srv.data:
+	case <-time.After(3 * time.Second):
+		t.Fatal("server received no DATA")
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	close(hold) // let the acceptance reply through; the send completes
+
+	select {
+	case res := <-done:
+		if res.err != nil {
+			t.Fatalf("in-flight send failed after Close: %v", res.err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("in-flight send did not finish")
+	}
+	// Release after Close closed the returned connection (QUIT)
+	// rather than pooling a socket on a closed provider.
+	waitForCommand(t, srv, "QUIT")
 }
 
 func TestAcceptanceID(t *testing.T) {

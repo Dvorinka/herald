@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/textproto"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -31,7 +32,10 @@ const smtpPoolSize = 8
 type SMTP struct {
 	name string
 	cfg  SMTPConfig
-	idle chan *smtpConn
+
+	mu     sync.Mutex
+	closed bool
+	idle   []*smtpConn
 }
 
 func NewSMTP(name string, cfg SMTPConfig) (*SMTP, error) {
@@ -50,7 +54,7 @@ func NewSMTP(name string, cfg SMTPConfig) (*SMTP, error) {
 	if cfg.HELO == "" {
 		cfg.HELO = "localhost"
 	}
-	return &SMTP{name: name, cfg: cfg, idle: make(chan *smtpConn, smtpPoolSize)}, nil
+	return &SMTP{name: name, cfg: cfg}, nil
 }
 
 func (s *SMTP) Name() string { return s.name }
@@ -91,27 +95,46 @@ func (s *SMTP) Send(ctx context.Context, msg Message) (string, error) {
 // it — the send is classified transient and retried on a new
 // connection, exactly as a dial failure is today.
 func (s *SMTP) acquire(ctx context.Context) (*smtpConn, error) {
-	if s.idle != nil {
-		select {
-		case c := <-s.idle:
-			_ = c.conn.SetDeadline(time.Now().Add(30 * time.Second))
-			return c, nil
-		default:
-		}
+	s.mu.Lock()
+	if !s.closed && len(s.idle) > 0 {
+		c := s.idle[len(s.idle)-1]
+		s.idle = s.idle[:len(s.idle)-1]
+		s.mu.Unlock()
+		_ = c.conn.SetDeadline(time.Now().Add(30 * time.Second))
+		return c, nil
 	}
+	s.mu.Unlock()
 	return s.connect(ctx)
 }
 
 func (s *SMTP) release(c *smtpConn) {
-	if s.idle == nil {
+	s.mu.Lock()
+	if s.closed || len(s.idle) >= smtpPoolSize {
+		s.mu.Unlock()
 		c.close()
 		return
 	}
-	select {
-	case s.idle <- c:
-	default:
+	s.idle = append(s.idle, c)
+	s.mu.Unlock()
+}
+
+// Close marks the provider closed and closes every idle pooled
+// connection immediately, outside the lock. Connections still in
+// flight are closed by release when their send finishes (release
+// sees closed). Close is idempotent, and a later acquire still
+// dials a fresh connection (whose release will close it), so a
+// send racing an eviction of this adapter completes normally
+// instead of failing on a pooled socket that vanished.
+func (s *SMTP) Close() error {
+	s.mu.Lock()
+	s.closed = true
+	draining := s.idle
+	s.idle = nil
+	s.mu.Unlock()
+	for _, c := range draining {
 		c.close()
 	}
+	return nil
 }
 
 // TestConnection runs the same connect path Send uses (dial, greeting,

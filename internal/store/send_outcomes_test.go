@@ -244,6 +244,78 @@ func TestCommitSendOutcomesFailureRollsBackWholeBatch(t *testing.T) {
 	}
 }
 
+// A RequeueForDirect outcome (a fast-path claim that turned out to
+// resolve to a direct provider) returns the row to 'queued'
+// immediately claimable, undoes the claim's attempts increment, and
+// writes no error or failure event — and committing it again once
+// the row has left 'sending' is a no-op.
+func TestCommitSendOutcomesRequeueForDirectRestoresQueuedWithoutAttempt(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := store.New(pool)
+	p, _, _, err := s.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed := seedClaimed(t, ctx, s, p.ID, 1)
+	e := claimed[0]
+	if e.Attempts != 1 || !e.FastPathClaim {
+		t.Fatalf("claimed attempts=%d fastPath=%v, want 1/true (fast path, no direct rows)", e.Attempts, e.FastPathClaim)
+	}
+
+	oc := store.SendOutcome{EmailID: e.ID, RequeueForDirect: true}
+	if err := s.CommitSendOutcomes(ctx, []store.SendOutcome{oc}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetEmail(ctx, p.ID, e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "queued" || got.Attempts != 0 || got.LastError != nil {
+		t.Fatalf("after requeue status=%s attempts=%d last_error=%v, want queued/0/nil", got.Status, got.Attempts, got.LastError)
+	}
+	// No terminal/error event from the requeue: the trail is exactly
+	// the acceptance queued + the claim's attempted.
+	for typ, want := range map[string]int{
+		"email.queued":              1,
+		"email.attempted":           1,
+		"email.failed":              0,
+		"email.sent":                0,
+		"email.suppression_checked": 0,
+	} {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE subject_id = $1 AND type = $2`, e.ID, typ).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != want {
+			t.Fatalf("events %s=%d after requeue, want %d", typ, n, want)
+		}
+	}
+
+	// Committing the same requeue again (row no longer sending) is a
+	// no-op, not a second decrement or a resurfaced row.
+	if err := s.CommitSendOutcomes(ctx, []store.SendOutcome{oc}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.GetEmail(ctx, p.ID, e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "queued" || got.Attempts != 0 {
+		t.Fatalf("after second requeue commit status=%s attempts=%d, want queued/0", got.Status, got.Attempts)
+	}
+
+	// Immediately claimable again (next_attempt_at = now()): the
+	// next claim is a fresh attempt 1, not attempt 2.
+	reclaimed, err := s.ClaimEmails(ctx, "fake", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reclaimed) != 1 || reclaimed[0].ID != e.ID || reclaimed[0].Attempts != 1 {
+		t.Fatalf("reclaim after requeue = %+v, want %s at attempt 1", reclaimed, e.ID)
+	}
+}
+
 // Re-committing an outcome whose row already left 'sending' (lost commit
 // acknowledgement, lease race) is a no-op, not a duplicate event trail.
 func TestCommitSendOutcomesSkipsAlreadyResolvedRow(t *testing.T) {

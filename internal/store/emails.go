@@ -80,6 +80,13 @@ type Email struct {
 	// original DKIM signature still verifies); nil for ordinary sends.
 	// Loaded on the claim path only, never on list/detail reads.
 	RawMIME []byte
+	// FastPathClaim is in-memory claim metadata (never persisted):
+	// true when this row was picked by the bounded fast-path claim,
+	// which applies no direct per-destination caps/fairness. The
+	// worker uses it to requeue, untouched, an email whose routing
+	// has become direct since the claim, so the next direct-aware
+	// claim enforces the caps.
+	FastPathClaim bool
 }
 
 // Bounce is the classified bounce fact carried on the email detail read.
@@ -1261,47 +1268,24 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 	// same due predicate (queued due, scheduled due, stale-sending lease
 	// reclaim), same broadcast-then-FIFO order, LIMIT applied before the
 	// lock so only the claimed rows are ever locked or returned, raw_mime
-	// riding along. Whenever providerName is 'direct' or any direct
-	// provider row exists anywhere, the materialized path below runs
-	// unchanged. The id tiebreaker only orders rows the original order
-	// left tied (identical broadcast class, next_attempt_at, created_at).
-	fastPath := false
-	if providerName != "direct" {
-		var anyDirect bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM providers WHERE type = 'direct')`).Scan(&anyDirect); err != nil {
-			return nil, fmt.Errorf("check direct providers: %w", err)
-		}
-		fastPath = !anyDirect
-	}
+	// riding along. Whenever providerName is 'direct' the materialized
+	// path below runs unchanged. The id tiebreaker only orders rows the
+	// original order left tied (identical broadcast class,
+	// next_attempt_at, created_at).
+	//
+	// The fast path is gated inside its own SQL statement
+	// (AND NOT EXISTS direct provider), so the decision and the picks
+	// share one statement snapshot: a direct provider committed
+	// before that statement executes makes it return zero rows, and
+	// the claim then falls back to the materialized direct-aware
+	// query in this same transaction instead of delaying direct
+	// sends to a later claim. A direct provider committed after the
+	// fast statement but before handoff is caught by the worker
+	// (FastPathClaim requeue in send_outcomes.go / worker.go): the
+	// stamped flag travels on every returned Email.
+	fastPath := providerName != "direct"
 	destDomain := "lower(regexp_replace(split_part(r.address, '@', 2), '[^a-zA-Z0-9.-].*$', ''))"
-	var claimQuery string
-	claimArgs := []any{providerName, DirectPerDestinationConcurrency, limit}
-	if fastPath {
-		claimQuery = `
-		SELECT e.id, e.status AS prior_status, e.project_id,
-			coalesce(pv.id, '') AS provider_id, coalesce(pv.type, '') AS provider_type, e.raw_mime
-		FROM (
-			SELECT * FROM emails e0
-			WHERE e0.mode = 'live'
-			  AND ((e0.status = 'queued' AND e0.next_attempt_at <= now())
-			   OR (e0.status = 'scheduled' AND e0.scheduled_at <= now())
-			   OR (e0.status = 'sending' AND e0.updated_at < now() - interval '2 minutes'))
-			ORDER BY (e0.tags ? 'broadcast'), e0.next_attempt_at, e0.created_at, e0.id
-			LIMIT $1
-			FOR UPDATE SKIP LOCKED
-		) e
-		LEFT JOIN domains d ON d.project_id = e.project_id
-			AND lower(d.name) = lower(split_part(regexp_replace(e.sender, '^.*@', ''), '>', 1))
-		LEFT JOIN projects pr ON pr.id = e.project_id
-		LEFT JOIN providers pv ON pv.id = coalesce(d.provider_id, pr.default_provider_id)
-		WHERE e.mode = 'live' AND e.status IN ('queued', 'scheduled', 'sending')
-		  AND ((e.status = 'queued' AND e.next_attempt_at <= now())
-		   OR (e.status = 'scheduled' AND e.scheduled_at <= now())
-		   OR (e.status = 'sending' AND e.updated_at < now() - interval '2 minutes'))
-		ORDER BY (e.tags ? 'broadcast'), e.next_attempt_at, e.created_at, e.id`
-		claimArgs = []any{limit}
-	} else {
-		claimQuery = fmt.Sprintf(`
+	materializedQuery := fmt.Sprintf(`
 		WITH RECURSIVE
 		sending_dest AS MATERIALIZED (
 			SELECT e2.id AS email_id, %s AS dest_domain
@@ -1364,32 +1348,88 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 			WHERE pk.rn < $3
 		)
 		SELECT id, prior_status, project_id, provider_id, provider_type FROM picks ORDER BY rn`, destDomain)
+	var claimQuery string
+	claimArgs := []any{providerName, DirectPerDestinationConcurrency, limit}
+	if fastPath {
+		claimQuery = `
+		SELECT e.id, e.status AS prior_status, e.project_id,
+			coalesce(pv.id, '') AS provider_id, coalesce(pv.type, '') AS provider_type, e.raw_mime
+		FROM (
+			SELECT * FROM emails e0
+			WHERE e0.mode = 'live'
+			  AND NOT EXISTS (SELECT 1 FROM providers WHERE type = 'direct')
+			  AND ((e0.status = 'queued' AND e0.next_attempt_at <= now())
+			   OR (e0.status = 'scheduled' AND e0.scheduled_at <= now())
+			   OR (e0.status = 'sending' AND e0.updated_at < now() - interval '2 minutes'))
+			ORDER BY (e0.tags ? 'broadcast'), e0.next_attempt_at, e0.created_at, e0.id
+			LIMIT $1
+			FOR UPDATE SKIP LOCKED
+		) e
+		LEFT JOIN domains d ON d.project_id = e.project_id
+			AND lower(d.name) = lower(split_part(regexp_replace(e.sender, '^.*@', ''), '>', 1))
+		LEFT JOIN projects pr ON pr.id = e.project_id
+		LEFT JOIN providers pv ON pv.id = coalesce(d.provider_id, pr.default_provider_id)
+		WHERE e.mode = 'live' AND e.status IN ('queued', 'scheduled', 'sending')
+		  AND ((e.status = 'queued' AND e.next_attempt_at <= now())
+		   OR (e.status = 'scheduled' AND e.scheduled_at <= now())
+		   OR (e.status = 'sending' AND e.updated_at < now() - interval '2 minutes'))
+		ORDER BY (e.tags ? 'broadcast'), e.next_attempt_at, e.created_at, e.id`
+		claimArgs = []any{limit}
+	} else {
+		claimQuery = materializedQuery
 	}
-	rows, err := tx.Query(ctx, claimQuery, claimArgs...)
-	if err != nil {
-		return nil, fmt.Errorf("claim emails: %w", err)
-	}
-	var picks []pickedRow
-	for rows.Next() {
-		var p pickedRow
-		var scanErr error
-		if fastPath {
-			scanErr = rows.Scan(&p.id, &p.priorStatus, &p.projectID, &p.providerID, &p.providerType, &p.rawMIME)
-			p.hasRaw = true
-		} else {
-			scanErr = rows.Scan(&p.id, &p.priorStatus, &p.projectID, &p.providerID, &p.providerType)
+	runClaim := func(query string, isFast bool, args ...any) ([]pickedRow, error) {
+		rows, err := tx.Query(ctx, query, args...)
+		if err != nil {
+			return nil, fmt.Errorf("claim emails: %w", err)
 		}
-		if scanErr != nil {
+		var got []pickedRow
+		for rows.Next() {
+			var p pickedRow
+			var scanErr error
+			if isFast {
+				scanErr = rows.Scan(&p.id, &p.priorStatus, &p.projectID, &p.providerID, &p.providerType, &p.rawMIME)
+				p.hasRaw = true
+			} else {
+				scanErr = rows.Scan(&p.id, &p.priorStatus, &p.projectID, &p.providerID, &p.providerType)
+			}
+			if scanErr != nil {
+				rows.Close()
+				return nil, fmt.Errorf("scan claim pick: %w", scanErr)
+			}
+			got = append(got, p)
+		}
+		if err := rows.Err(); err != nil {
 			rows.Close()
-			return nil, fmt.Errorf("scan claim pick: %w", scanErr)
+			return nil, fmt.Errorf("claim emails: %w", err)
 		}
-		picks = append(picks, p)
-	}
-	if err := rows.Err(); err != nil {
 		rows.Close()
-		return nil, fmt.Errorf("claim emails: %w", err)
+		return got, nil
 	}
-	rows.Close()
+	picks, err := runClaim(claimQuery, fastPath, claimArgs...)
+	if err != nil {
+		return nil, err
+	}
+	// Gated fast path returned nothing: a direct provider committed
+	// before its statement snapshot explains the zero rows (the gate
+	// filtered every due row). Run the materialized direct-aware
+	// query now, in this same transaction, so direct sends are not
+	// delayed to a later claim. With no direct provider this was a
+	// genuinely empty due set and there is nothing to fall back to.
+	if fastPath && len(picks) == 0 {
+		var anyDirect bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM providers WHERE type = 'direct')`).Scan(&anyDirect); err != nil {
+			return nil, fmt.Errorf("check direct providers: %w", err)
+		}
+		if anyDirect {
+			matPicks, err := runClaim(materializedQuery, false, providerName, DirectPerDestinationConcurrency, limit)
+			if err != nil {
+				return nil, err
+			}
+			picks = matPicks
+			fastPath = false
+		}
+	}
 	if len(picks) == 0 {
 		return nil, nil
 	}
@@ -1590,6 +1630,9 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 			return nil, fmt.Errorf("read claimed raw mime: %w", err)
 		}
 		rawRows.Close()
+	}
+	for i := range out {
+		out[i].FastPathClaim = fastPath
 	}
 	return out, nil
 }

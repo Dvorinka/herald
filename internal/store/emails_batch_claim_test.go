@@ -414,3 +414,77 @@ func TestClaimEmailsBoundedFastPathAndDirectFallbackIdentical(t *testing.T) {
 		t.Fatalf("direct-instance fallback batch %v, want FIFO %v", got, want)
 	}
 }
+
+// Fast-path picks are stamped FastPathClaim (the worker requeues
+// such a pick untouched if its routing has become direct), and the
+// moment a direct provider row exists the very next claim falls
+// back — in the same ClaimEmails call — to the direct-aware
+// materialized path: picks are unstamped and the per-destination
+// cap binds against the still-sending fast-path picks, which now
+// resolve to direct.
+func TestClaimEmailsFastPathStampAndDirectFallbackAppliesCap(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := store.New(pool)
+	p, _, _, err := s.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := 0
+	alphas := seedDirectClaimEmails(t, ctx, pool, s, p.ID, &seq, "alpha.test", 6)
+	seedDirectClaimEmails(t, ctx, pool, s, p.ID, &seq, "beta.test", 2)
+
+	// No direct provider anywhere: the bounded fast path claims
+	// FIFO and stamps every pick.
+	batch := claimBatch(t, ctx, s, "smtp", 2)
+	if got, want := batchIDs(batch), []string{alphas[0].ID, alphas[1].ID}; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("fast-path batch %v, want FIFO %v", got, want)
+	}
+	for _, e := range batch {
+		if !e.FastPathClaim {
+			t.Fatalf("fast-path pick %s unstamped, want FastPathClaim=true", e.ID)
+		}
+	}
+
+	// A direct provider row appears and the sending domain selects
+	// it. The next claim must not return an empty batch (gated fast
+	// path) nor an uncapped one (fast picks): in this same call it
+	// falls back to the materialized path, where the two sending
+	// alphas now count in flight, so exactly one more alpha fits
+	// under the cap alongside both betas — all unstamped.
+	directType := "direct"
+	row, err := s.CreateProvider(ctx, store.Provider{
+		ProjectID: p.ID, Name: "direct", Type: "direct", CredentialsEncrypted: []byte("{}"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateDomain(ctx, p.ID, "example.com", &directType, &row.ID, nil, []byte("test-key"), nil); err != nil {
+		t.Fatal(err)
+	}
+	batch = claimBatch(t, ctx, s, "smtp", 8)
+	counts := map[string]int{}
+	claimedAlpha := ""
+	for _, e := range batch {
+		if e.FastPathClaim {
+			t.Fatalf("fallback pick %s stamped FastPathClaim, want materialized (false)", e.ID)
+		}
+		for _, d := range destinationDomains([]store.Email{e}) {
+			counts[d]++
+			if d == "alpha.test" {
+				claimedAlpha = e.ID
+			}
+		}
+	}
+	if len(batch) != 3 || counts["alpha.test"] != 1 || counts["beta.test"] != 2 {
+		t.Fatalf("fallback batch domains=%v counts=%v, want 1x alpha.test + 2x beta.test in the same call", destinationDomains(batch), counts)
+	}
+	if claimedAlpha != alphas[2].ID {
+		t.Fatalf("fallback alpha pick = %s, want next FIFO alpha %s", claimedAlpha, alphas[2].ID)
+	}
+	// The cap now binds (3 alphas in flight): a further claim in
+	// the same state returns nothing rather than uncapped alphas.
+	if batch = claimBatch(t, ctx, s, "smtp", 8); len(batch) != 0 {
+		t.Fatalf("capped claim returned %v, want nothing claimable", batchIDs(batch))
+	}
+}

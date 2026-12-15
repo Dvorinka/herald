@@ -109,6 +109,7 @@ func (w *Worker) Close() {
 }
 
 func (w *Worker) Run(ctx context.Context) {
+	defer w.Close()
 	for {
 		for {
 			processed, err := w.ProcessOnce(ctx)
@@ -729,6 +730,18 @@ func (w *Worker) send(ctx context.Context, e store.Email) (store.SendOutcome, er
 	candidates, err := w.resolveCandidates(ctx, e, senderDomain)
 	if err != nil {
 		return store.SendOutcome{}, err
+	}
+	// A fast-path claim was taken without the direct per-destination
+	// caps/fairness (see ClaimEmails). If routing has since become
+	// direct, hand the email back untouched — no provider call, no
+	// consumed attempt — so the next, direct-aware claim applies
+	// the caps instead of this claim bypassing them uncapped.
+	if e.FastPathClaim {
+		for _, cand := range candidates {
+			if cand.name == "direct" {
+				return store.SendOutcome{EmailID: e.ID, RequeueForDirect: true}, nil
+			}
+		}
 	}
 	// Mail queued or scheduled before the operator disabled sending for this
 	// domain fails permanently here instead of being handed to a provider.
