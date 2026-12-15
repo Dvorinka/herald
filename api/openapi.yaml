@@ -3819,7 +3819,7 @@ paths:
     post:
       tags: [sms]
       operationId: createSMSSender
-      summary: Configure an SMS sender (twilio, http, sns, vonage, or an Android device)
+      summary: Configure an SMS sender (twilio, http, sns, vonage, plivo, telnyx, or an Android device)
       description: >-
         Requires the `sms:admin` scope. `twilio` needs
         credentials.account_sid, credentials.auth_token and from_number.
@@ -9353,7 +9353,7 @@ components:
 
     SMSSenderKind:
       type: string
-      enum: [twilio, http, android, sns, vonage, plivo]
+      enum: [twilio, http, android, sns, vonage, plivo, telnyx]
 
     SMSConfig:
       type: object
@@ -9368,7 +9368,7 @@ components:
           description: http kind only; bearer (default) sends credentials.api_key, basic sends username/password
         base_url:
           type: string
-          description: twilio, sns, vonage and plivo kinds only — API base URL override (twilio default https://api.twilio.com; sns default https://sns.{region}.amazonaws.com; vonage default https://rest.nexmo.com; plivo default https://api.plivo.com)
+          description: twilio, sns, vonage, plivo and telnyx kinds only — API base URL override (twilio default https://api.twilio.com; sns default https://sns.{region}.amazonaws.com; vonage default https://rest.nexmo.com; plivo default https://api.plivo.com; telnyx default https://api.telnyx.com)
         callback_secret:
           type: string
           description: vonage kind only — when set, the Vonage delivery-receipt callback must carry ?secret=<value> or it answers 401; when unset, the unguessable sender id in the callback path is the only credential (same optional-auth stance as other provider callbacks)
@@ -9392,7 +9392,7 @@ components:
       properties:
         account_sid: { type: string, description: "twilio only; plivo: the Plivo Auth ID" }
         auth_token: { type: string, description: "twilio only; plivo: the Plivo auth token" }
-        api_key: { type: string, description: "http bearer auth; vonage: the Vonage API key" }
+        api_key: { type: string, description: "http bearer auth; vonage: the Vonage API key; telnyx: the Telnyx API key" }
         api_secret: { type: string, description: vonage only — the Vonage API secret (Basic Auth with api_key) }
         username: { type: string, description: http basic auth }
         password: { type: string, description: http basic auth }
@@ -9645,10 +9645,10 @@ components:
       required: [id, kind, name, enabled, config, credentials_set, created_at, updated_at]
       properties:
         id: { type: string, examples: [pushsnd_01J] }
-        kind: { type: string, enum: [fcm, apns] }
+        kind: { type: string, enum: [fcm, apns, ntfy, gotify] }
         name: { type: string }
         enabled: { type: boolean }
-        config: { type: object, additionalProperties: true, description: "fcm: {project_id}; apns: {team_id, key_id, bundle_id, production}" }
+        config: { type: object, additionalProperties: true, description: "fcm: {project_id}; apns: {team_id, key_id, bundle_id, production}; ntfy: {server_url, topic?}; gotify: {server_url}" }
         credentials_set: { type: boolean, description: Whether any sealed credentials are stored; values are never returned }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -9666,16 +9666,19 @@ components:
         client_email: { type: string, description: "FCM: alias for service_account_email on write" }
         private_key: { type: string, description: "Write-only PEM private key (FCM RSA service-account key, or APNs EC .p8 key); sealed, never returned" }
         token_uri: { type: string, description: "FCM only: OAuth2 token endpoint override (default https://oauth2.googleapis.com/token)" }
+        token: { type: string, description: "ntfy: optional bearer access token; gotify: the Gotify application token (required). Write-only; stored encrypted, never returned" }
+        username: { type: string, description: "ntfy only: Basic auth username, sent together with password or neither. Write-only; stored encrypted, never returned" }
+        password: { type: string, description: "ntfy only: Basic auth password, sent together with username or neither. Write-only; stored encrypted, never returned" }
 
     CreatePushSenderRequest:
       type: object
       required: [name, kind]
       properties:
         name: { type: string, maxLength: 120 }
-        kind: { type: string, enum: [fcm, apns] }
+        kind: { type: string, enum: [fcm, apns, ntfy, gotify] }
         enabled: { type: boolean }
         credentials: { $ref: "#/components/schemas/PushSenderCredentials" }
-        config: { type: object, additionalProperties: true, description: "fcm: {project_id} (required); apns: {team_id, key_id, bundle_id, production?} (all but production required)" }
+        config: { type: object, additionalProperties: true, description: "fcm: {project_id} (required); apns: {team_id, key_id, bundle_id, production?} (all but production required); ntfy: {server_url (required), topic?}; gotify: {server_url (required)}" }
 
     UpdatePushSenderRequest:
       type: object
@@ -9690,7 +9693,7 @@ components:
       required: [id, kind, ok]
       properties:
         id: { type: string }
-        kind: { type: string, enum: [fcm, apns] }
+        kind: { type: string, enum: [fcm, apns, ntfy, gotify] }
         ok: { type: boolean }
 
     PushVapidPublicKey:

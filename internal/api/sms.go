@@ -104,8 +104,8 @@ func validSMSFromForKind(kind, raw string) (string, bool) {
 			return "", false
 		}
 		return trimmed, true
-	case "plivo":
-		// Plivo sends from a provisioned number; E.164 was handled above.
+	case "plivo", "telnyx":
+		// Plivo/Telnyx send from a provisioned number; E.164 was handled above.
 		return "", false
 	default: // http and any legacy kind: the generic short-string allowance
 		if !validSMSFrom(trimmed) {
@@ -128,6 +128,8 @@ func smsFromNumberError(kind string) string {
 		return "from_number must be an E.164 number; an Android device sends from its SIM number and cannot use an alphanumeric Sender ID."
 	case "plivo":
 		return "from_number must be an E.164 number; a Plivo sender sends from a provisioned Plivo number and cannot use an alphanumeric Sender ID."
+	case "telnyx":
+		return "from_number must be an E.164 number; a Telnyx sender sends from a provisioned Telnyx number and cannot use an alphanumeric Sender ID."
 	case "http":
 		return "from_number must be E.164 or a short sender-id string (up to 32 characters)."
 	default:
@@ -357,7 +359,7 @@ func validSNSConfig(cfg store.SMSConfig) bool {
 // validateSMSConfig checks the kind-shaped config the adapters will read.
 func validateSMSConfig(kind string, cfg store.SMSConfig, from *string) bool {
 	switch kind {
-	case "twilio", "vonage", "plivo":
+	case "twilio", "vonage", "plivo", "telnyx":
 		return from != nil && strings.TrimSpace(*from) != ""
 	case "http":
 		return strings.TrimSpace(cfg.Endpoint) != "" && from != nil && strings.TrimSpace(*from) != "" &&
@@ -378,8 +380,8 @@ func (h *handlers) createSMSSender(c *gin.Context) {
 	}
 	name := strings.TrimSpace(req.Name)
 	kind := strings.ToLower(strings.TrimSpace(req.Kind))
-	if name == "" || utf8.RuneCountInString(name) > 120 || (kind != "twilio" && kind != "http" && kind != "android" && kind != "sns" && kind != "vonage" && kind != "plivo") {
-		fail(c, http.StatusBadRequest, "invalid_request", "name and a kind of twilio, http, sns, vonage, plivo or android are required.")
+	if name == "" || utf8.RuneCountInString(name) > 120 || (kind != "twilio" && kind != "http" && kind != "android" && kind != "sns" && kind != "vonage" && kind != "plivo" && kind != "telnyx") {
+		fail(c, http.StatusBadRequest, "invalid_request", "name and a kind of twilio, http, sns, vonage, plivo, telnyx or android are required.")
 		return
 	}
 	var from *string
@@ -423,6 +425,11 @@ func (h *handlers) createSMSSender(c *gin.Context) {
 	case "plivo":
 		if strings.TrimSpace(creds.AccountSID) == "" || strings.TrimSpace(creds.AuthToken) == "" {
 			fail(c, http.StatusBadRequest, "invalid_request", "A plivo sender needs credentials.account_sid (the Plivo Auth ID), credentials.auth_token and from_number.")
+			return
+		}
+	case "telnyx":
+		if strings.TrimSpace(creds.APIKey) == "" {
+			fail(c, http.StatusBadRequest, "invalid_request", "A telnyx sender needs credentials.api_key and from_number.")
 			return
 		}
 	case "http":
@@ -482,6 +489,8 @@ func smsKindRequirement(kind string) string {
 		return "A vonage sender needs from_number."
 	case "plivo":
 		return "A plivo sender needs from_number."
+	case "telnyx":
+		return "A telnyx sender needs from_number."
 	case "sns":
 		return "An sns sender needs from_number and config.region; config.sms_type must be transactional or promotional and config.max_price, when set, a non-negative number."
 	case "http":

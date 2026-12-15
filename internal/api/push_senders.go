@@ -24,6 +24,9 @@ type pushCredentialsRequest struct {
 	ClientEmail         *string `json:"client_email"`
 	PrivateKey          *string `json:"private_key"`
 	TokenURI            *string `json:"token_uri"`
+	Token               *string `json:"token"`
+	Username            *string `json:"username"`
+	Password            *string `json:"password"`
 }
 
 type createPushSenderRequest struct {
@@ -103,6 +106,7 @@ func pushCredsFromRequest(r *pushCredentialsRequest) store.PushCredentials {
 	return store.PushCredentials{
 		ServiceAccountEmail: get(r.ServiceAccountEmail), ClientEmail: get(r.ClientEmail),
 		PrivateKey: get(r.PrivateKey), TokenURI: get(r.TokenURI),
+		Token: get(r.Token), Username: get(r.Username), Password: get(r.Password),
 	}
 }
 
@@ -121,6 +125,15 @@ func pushCredsMerge(current store.PushCredentials, r *pushCredentialsRequest) st
 	}
 	if r.TokenURI != nil {
 		current.TokenURI = *r.TokenURI
+	}
+	if r.Token != nil {
+		current.Token = *r.Token
+	}
+	if r.Username != nil {
+		current.Username = *r.Username
+	}
+	if r.Password != nil {
+		current.Password = *r.Password
 	}
 	return current
 }
@@ -146,8 +159,22 @@ func validatePushSender(kind string, cfg store.PushSenderConfig, creds store.Pus
 		if _, err := pushprovider.ParseAPNSKey(creds.PrivateKey); err != nil {
 			return "An apns push sender needs credentials.private_key as a PEM EC (.p8) key."
 		}
+	case "ntfy":
+		if strings.TrimSpace(cfg.ServerURL) == "" || strings.ContainsAny(cfg.ServerURL, " ") {
+			return "A ntfy push sender needs config.server_url."
+		}
+		if (strings.TrimSpace(creds.Username) == "") != (creds.Password == "") {
+			return "A ntfy push sender needs credentials.username and credentials.password sent together, or a credentials.token, or no auth."
+		}
+	case "gotify":
+		if strings.TrimSpace(cfg.ServerURL) == "" || strings.ContainsAny(cfg.ServerURL, " ") {
+			return "A gotify push sender needs config.server_url."
+		}
+		if strings.TrimSpace(creds.Token) == "" {
+			return "A gotify push sender needs credentials.token (the Gotify application token)."
+		}
 	default:
-		return "name and a kind of fcm or apns are required."
+		return "name and a kind of fcm, apns, ntfy or gotify are required."
 	}
 	return ""
 }
@@ -160,8 +187,8 @@ func (h *handlers) createPushSender(c *gin.Context) {
 	}
 	name := strings.TrimSpace(req.Name)
 	kind := strings.ToLower(strings.TrimSpace(req.Kind))
-	if name == "" || utf8.RuneCountInString(name) > 120 || (kind != "fcm" && kind != "apns") {
-		fail(c, http.StatusBadRequest, "invalid_request", "name and a kind of fcm or apns are required.")
+	if name == "" || utf8.RuneCountInString(name) > 120 || (kind != "fcm" && kind != "apns" && kind != "ntfy" && kind != "gotify") {
+		fail(c, http.StatusBadRequest, "invalid_request", "name and a kind of fcm, apns, ntfy or gotify are required.")
 		return
 	}
 	cfgRaw, ok := smsConfigRaw(req.Config)
@@ -328,6 +355,24 @@ func (h *handlers) pushProbe(ctx context.Context, snd store.PushSender, creds st
 			ProjectID: cfg.ProjectID, Email: creds.Email(),
 			PrivateKeyPEM: creds.PrivateKey, TokenURI: creds.TokenURI,
 		}, h.pushHTTPClient)
+		if err != nil {
+			return err
+		}
+		return s.TestConnection(ctx)
+	case "ntfy":
+		s, err := pushprovider.NewNtfySender(pushprovider.NtfyConfig{
+			ServerURL: cfg.ServerURL, Topic: cfg.Topic,
+			Token: creds.Token, Username: creds.Username, Password: creds.Password,
+			HTTPClient: h.pushHTTPClient,
+		})
+		if err != nil {
+			return err
+		}
+		return s.TestConnection(ctx)
+	case "gotify":
+		s, err := pushprovider.NewGotifySender(pushprovider.GotifyConfig{
+			ServerURL: cfg.ServerURL, Token: creds.Token, HTTPClient: h.pushHTTPClient,
+		})
 		if err != nil {
 			return err
 		}

@@ -176,6 +176,40 @@ func (s *Service) HandleSNS(ctx context.Context, client *http.Client, topicARN s
 // ProcessDSN applies recipient results in a delivery-status report only when
 // the inbound envelope proves the recipient-bound return path herald used.
 // Without that proof a DSN is ordinary stored inbound mail, never feedback.
+// ProcessARF applies an RFC 5965 feedback report found in raw mail
+// (typically the operator's bounce/feedback mailbox via an inbound
+// source): an abuse/fraud/virus report suppresses the original
+// recipient as a complaint; an opt-out suppresses them manually.
+// Other report types are recorded nowhere beyond the inbound row
+// itself. ARF carries no VERP proof, so — unlike DSN processing — no
+// email status is flipped; the suppression alone stops future sends
+// to the reporter. Non-ARF mail is a no-op.
+func (s *Service) ProcessARF(ctx context.Context, projectID string, raw []byte) error {
+	rep, ok := ParseARF(raw)
+	if !ok {
+		return nil
+	}
+	rcpt := strings.ToLower(strings.TrimSpace(rep.OriginalRcptTo))
+	if rcpt == "" {
+		return nil
+	}
+	var typ string
+	switch strings.ToLower(strings.TrimSpace(rep.FeedbackType)) {
+	case "abuse", "fraud", "virus":
+		typ = "complaint"
+	case "opt-out", "optout":
+		typ = "manual"
+	default:
+		return nil
+	}
+	reason := "ARF feedback report (" + rep.FeedbackType + ")"
+	_, err := s.store.CreateSuppression(ctx, projectID, typ, &rcpt, nil, reason, nil)
+	if err != nil && !errors.Is(err, store.ErrExists) {
+		return err
+	}
+	return nil
+}
+
 func (s *Service) ProcessDSN(ctx context.Context, projectID string, envelopeRecipients []string, raw []byte) error {
 	if s.bounceDomain == "" {
 		return nil

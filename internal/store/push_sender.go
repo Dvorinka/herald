@@ -20,7 +20,9 @@ var ErrPushSenderInUse = errors.New("push sender has active messages or subscrip
 // with the subscription's bound sender.
 var ErrPushSenderMismatch = errors.New("push sender does not match the subscription")
 
-func validPushSenderKind(kind string) bool { return kind == "fcm" || kind == "apns" }
+func validPushSenderKind(kind string) bool {
+	return kind == "fcm" || kind == "apns" || kind == "ntfy" || kind == "gotify"
+}
 
 // PushSender is one FCM/APNs sending identity in a project.
 // CredentialsEncrypted is sealed plaintext (see PushCredentials) and
@@ -46,6 +48,11 @@ type PushCredentials struct {
 	ClientEmail         string `json:"client_email,omitempty"`
 	PrivateKey          string `json:"private_key,omitempty"`
 	TokenURI            string `json:"token_uri,omitempty"`
+	// ntfy / gotify kinds: a bearer access token (ntfy, gotify app
+	// token) or a username/password Basic pair (ntfy only).
+	Token    string `json:"token,omitempty"`
+	Username string `json:"username,omitempty"`
+	Password string `json:"password,omitempty"`
 }
 
 // Email returns the FCM service-account email from either spelling.
@@ -77,6 +84,11 @@ type PushSenderConfig struct {
 	KeyID      string `json:"key_id,omitempty"`
 	BundleID   string `json:"bundle_id,omitempty"`
 	Production bool   `json:"production,omitempty"`
+	// ntfy / gotify kinds: the self-hosted (or hosted) server origin.
+	// ntfy also takes a default topic (the subscription endpoint is
+	// the topic when neither message nor config sets one).
+	ServerURL string `json:"server_url,omitempty"`
+	Topic     string `json:"topic,omitempty"`
 }
 
 func ParsePushSenderConfig(raw json.RawMessage) PushSenderConfig {

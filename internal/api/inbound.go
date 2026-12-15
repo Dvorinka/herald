@@ -427,6 +427,9 @@ func (h *handlers) processDSN(ctx context.Context, projectID string, recipients 
 	if err := svc.ProcessDSN(ctx, projectID, recipients, raw); err != nil {
 		h.log.WarnContext(ctx, "dsn feedback failed", "error", err)
 	}
+	if err := svc.ProcessARF(ctx, projectID, raw); err != nil {
+		h.log.WarnContext(ctx, "arf feedback failed", "error", err)
+	}
 }
 
 type bulkReprocessRequest struct {

@@ -85,7 +85,7 @@ func defaultClient(c *http.Client) *http.Client {
 }
 
 // New builds the adapter for a sender row from its decrypted credentials
-// and config. kind must be twilio, http, sns, vonage or plivo (android has no adapter).
+// and config. kind must be twilio, http, sns, vonage, plivo or telnyx (android has no adapter).
 // BaseURL/HTTPClient are injectable for httptest, mirroring the email
 // provider adapters; the http adapter's endpoint comes from config and
 // is operator-configured (like a provider host), so it uses a plain
@@ -115,6 +115,10 @@ func New(kind string, creds store.SMSCredentials, cfg store.SMSConfig, from stri
 		return NewVonage(VonageConfig{
 			APIKey: creds.APIKey, APISecret: creds.APISecret,
 			BaseURL: cfg.BaseURL, HTTPClient: client, From: from,
+		})
+	case "telnyx":
+		return NewTelnyx(TelnyxConfig{
+			APIKey: creds.APIKey, BaseURL: cfg.BaseURL, HTTPClient: client, From: from,
 		})
 	case "plivo":
 		// Plivo Auth ID rides the account_sid credential field (both are

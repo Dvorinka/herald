@@ -18,12 +18,15 @@ import { canWritePush, errorText, useProjectRole, usePushSenders } from "./push-
 function kindLabel(kind: string): string {
   if (kind === "fcm") return "Firebase (FCM)";
   if (kind === "apns") return "Apple (APNs)";
+  if (kind === "ntfy") return "ntfy";
+  if (kind === "gotify") return "Gotify";
   return kind;
 }
 
 function configSummary(snd: PushSender): string {
   const c = snd.config ?? {};
   if (snd.kind === "fcm") return typeof c.project_id === "string" ? c.project_id : "—";
+  if (snd.kind === "ntfy" || snd.kind === "gotify") return typeof c.server_url === "string" ? c.server_url : "—";
   const parts = [c.team_id, c.key_id, c.bundle_id].filter((v) => typeof v === "string" && v !== "");
   return parts.length ? parts.join(" · ") : "—";
 }
@@ -174,12 +177,17 @@ function CreatePushSenderDialog({ open, onOpenChange }: { open: boolean; onOpenC
   const [bundleId, setBundleId] = useState("");
   const [production, setProduction] = useState(false);
   const [privateKey, setPrivateKey] = useState("");
+  const [serverUrl, setServerUrl] = useState("");
+  const [topic, setTopic] = useState("");
+  const [token, setToken] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const reset = () => {
     setName(""); setProjectId(""); setServiceEmail(""); setTeamId(""); setKeyId(""); setBundleId("");
-    setProduction(false); setPrivateKey(""); setError(null);
+    setProduction(false); setPrivateKey(""); setServerUrl(""); setTopic(""); setToken(""); setUsername(""); setPassword(""); setError(null);
   };
   const close = (next: boolean) => { onOpenChange(next); if (!next) reset(); };
 
@@ -193,10 +201,17 @@ function CreatePushSenderDialog({ open, onOpenChange }: { open: boolean; onOpenC
         kind,
         config: kind === "fcm"
           ? { project_id: projectId.trim() }
-          : { team_id: teamId.trim(), key_id: keyId.trim(), bundle_id: bundleId.trim(), production },
+          : kind === "ntfy"
+            ? { server_url: serverUrl.trim(), ...(topic.trim() !== "" ? { topic: topic.trim() } : {}) }
+            : kind === "gotify"
+              ? { server_url: serverUrl.trim() }
+              : { team_id: teamId.trim(), key_id: keyId.trim(), bundle_id: bundleId.trim(), production },
         credentials: {
           service_account_email: kind === "fcm" ? serviceEmail : undefined,
-          private_key: privateKey,
+          private_key: kind === "fcm" || kind === "apns" ? privateKey : undefined,
+          token: kind === "ntfy" || kind === "gotify" ? (token || undefined) : undefined,
+          username: kind === "ntfy" ? (username || undefined) : undefined,
+          password: kind === "ntfy" ? (password || undefined) : undefined,
         },
       });
       void qc.invalidateQueries({ queryKey: ["push-senders", project] });
@@ -223,11 +238,13 @@ function CreatePushSenderDialog({ open, onOpenChange }: { open: boolean; onOpenC
               id="push-sender-kind"
               className="h-9 rounded-md border border-border bg-bg px-3 text-sm"
               value={kind}
-              onChange={(e) => { const v = e.target.value; if (v === "fcm" || v === "apns") setKind(v); }}
+              onChange={(e) => { const v = e.target.value; if (v === "fcm" || v === "apns" || v === "ntfy" || v === "gotify") setKind(v); }}
               data-testid="push-sender-kind"
             >
               <option value="fcm">{t("Firebase (FCM)")}</option>
               <option value="apns">{t("Apple (APNs)")}</option>
+              <option value="ntfy">{t("ntfy")}</option>
+              <option value="gotify">{t("Gotify")}</option>
             </select>
           </div>
           <div className="field">
@@ -244,6 +261,41 @@ function CreatePushSenderDialog({ open, onOpenChange }: { open: boolean; onOpenC
                 <Label htmlFor="push-fcm-email">{t("Service account email")}</Label>
                 <Input id="push-fcm-email" required value={serviceEmail} onChange={(e) => setServiceEmail(e.target.value)} placeholder="firebase-adminsdk@my-app.iam.gserviceaccount.com" data-testid="push-fcm-email" />
               </div>
+            </>
+          ) : kind === "ntfy" || kind === "gotify" ? (
+            <>
+              <div className="field">
+                <Label htmlFor="push-sender-server-url">{t("Server URL")}</Label>
+                <Input id="push-sender-server-url" required value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} placeholder={kind === "ntfy" ? "https://ntfy.sh" : "https://gotify.example.com"} data-testid="push-sender-server-url" />
+              </div>
+              {kind === "ntfy" && (
+                <>
+                  <div className="field">
+                    <Label htmlFor="push-sender-topic">{t("Topic (optional)")}</Label>
+                    <Input id="push-sender-topic" value={topic} onChange={(e) => setTopic(e.target.value)} placeholder={t("Subscription endpoint is the topic when blank")} data-testid="push-sender-topic" />
+                  </div>
+                  <div className="field">
+                    <Label htmlFor="push-sender-token">{t("Access token (optional)")}</Label>
+                    <Input id="push-sender-token" type="password" autoComplete="new-password" value={token} onChange={(e) => setToken(e.target.value)} data-testid="push-sender-token" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="field">
+                      <Label htmlFor="push-sender-username">{t("Username (optional)")}</Label>
+                      <Input id="push-sender-username" autoComplete="off" value={username} onChange={(e) => setUsername(e.target.value)} data-testid="push-sender-username" />
+                    </div>
+                    <div className="field">
+                      <Label htmlFor="push-sender-password">{t("Password (optional)")}</Label>
+                      <Input id="push-sender-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} data-testid="push-sender-password" />
+                    </div>
+                  </div>
+                </>
+              )}
+              {kind === "gotify" && (
+                <div className="field">
+                  <Label htmlFor="push-sender-token">{t("Application token")}</Label>
+                  <Input id="push-sender-token" type="password" required autoComplete="new-password" value={token} onChange={(e) => setToken(e.target.value)} data-testid="push-sender-token" />
+                </div>
+              )}
             </>
           ) : (
             <>
@@ -265,10 +317,12 @@ function CreatePushSenderDialog({ open, onOpenChange }: { open: boolean; onOpenC
               </label>
             </>
           )}
-          <div className="field">
-            <Label htmlFor="push-sender-private-key">{t("Private key (PEM)")}</Label>
-            <Textarea id="push-sender-private-key" required value={privateKey} onChange={(e) => setPrivateKey(e.target.value)} rows={5} className="font-mono text-xs" data-testid="push-sender-private-key" />
-          </div>
+          {(kind === "fcm" || kind === "apns") && (
+            <div className="field">
+              <Label htmlFor="push-sender-private-key">{t("Private key (PEM)")}</Label>
+              <Textarea id="push-sender-private-key" required value={privateKey} onChange={(e) => setPrivateKey(e.target.value)} rows={5} className="font-mono text-xs" data-testid="push-sender-private-key" />
+            </div>
+          )}
           {error && <p className="text-sm text-gules-text" role="alert" data-testid="create-push-sender-error">{error}</p>}
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={() => close(false)}>{t("Cancel")}</Button>
