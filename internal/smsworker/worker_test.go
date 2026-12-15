@@ -184,9 +184,11 @@ func TestSMSWorkerReclaimsExpiredProviderClaim(t *testing.T) {
 	_ = time.Now
 }
 
-// TestSMSWorkerDeliversBatchConcurrently: a 150ms provider must not
+// TestSMSWorkerDeliversBatchConcurrently: a 250ms provider must not
 // serialize a claimed batch - with 4 queued messages the provider
-// should see overlapping calls and all four end sent.
+// should see overlapping calls and all four end sent. The elapsed
+// bound (700ms vs 1000ms serial) leaves ~450ms of scheduling jitter
+// headroom: tighter bounds flake on loaded CI runners.
 func TestSMSWorkerDeliversBatchConcurrently(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.New(t)
@@ -201,7 +203,7 @@ func TestSMSWorkerDeliversBatchConcurrently(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(150 * time.Millisecond)
+		time.Sleep(250 * time.Millisecond)
 		inflight.Add(-1)
 		_, _ = w.Write([]byte(`{"sid":"SM1"}`))
 	}))
@@ -222,8 +224,8 @@ func TestSMSWorkerDeliversBatchConcurrently(t *testing.T) {
 	if _, err := w.ProcessOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if elapsed := time.Since(start); elapsed >= 450*time.Millisecond {
-		t.Fatalf("batch took %v; deliveries appear serialized (4x150ms)", elapsed)
+	if elapsed := time.Since(start); elapsed >= 700*time.Millisecond {
+		t.Fatalf("batch took %v; deliveries appear serialized (4x250ms)", elapsed)
 	}
 	if maxSeen.Load() < 3 {
 		t.Fatalf("max concurrent provider calls=%d want >=3 of 4", maxSeen.Load())
