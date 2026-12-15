@@ -24,6 +24,7 @@ export default function Bootstrap() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [adminKey, setAdminKey] = useState("");
+  const [bootstrapToken, setBootstrapToken] = useState("");
   const [error, setError] = useState<{ message: string; complete: boolean } | null>(null);
 
   // Signed in already, or the instance already has users: go where the gate says.
@@ -52,6 +53,7 @@ export default function Bootstrap() {
         email: email.trim(),
         password,
         ...(adminKey.trim() ? { adminKey: adminKey.trim() } : {}),
+        ...(bootstrapToken.trim() ? { bootstrapToken: bootstrapToken.trim() } : {}),
       });
       void navigate(safeNext(next), { replace: true });
     } catch (err) {
@@ -86,6 +88,13 @@ export default function Bootstrap() {
           <Input id="bootstrap-admin-key" type="password" value={adminKey} onChange={(e) => setAdminKey(e.target.value)} autoComplete="off" spellCheck={false} aria-describedby="bootstrap-admin-key-hint" placeholder="hk_…" data-testid="bootstrap-admin-key" />
           <p id="bootstrap-admin-key-hint" className="text-sm text-fg-muted">
             {t("Only when this instance already has a project (for example after ")}<code>herald init</code>{t("): paste that project's admin API key and you become its owner. On a fresh instance, leave this blank.")}
+          </p>
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor="bootstrap-token">{t("Bootstrap token (optional)")}</Label>
+          <Input id="bootstrap-token" type="password" value={bootstrapToken} onChange={(e) => setBootstrapToken(e.target.value)} autoComplete="off" spellCheck={false} aria-describedby="bootstrap-token-hint" data-testid="bootstrap-token" />
+          <p id="bootstrap-token-hint" className="text-sm text-fg-muted">
+            {t("Only when the operator configured a bootstrap token: paste it here. On an instance without one, leave this blank.")}
           </p>
         </div>
         {error && <p className="text-sm text-gules-text" role="alert" data-testid="bootstrap-error">{error.message}</p>}

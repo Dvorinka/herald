@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/mail"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	gosmtp "github.com/emersion/go-smtp"
 
 	"github.com/Dvorinka/herald/internal/inbound"
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -28,6 +30,7 @@ const (
 	defaultMaxRecipients       = 100
 	defaultMaxConnectionsPerIP = 32
 	acceptTimeout              = 30 * time.Second
+	defaultEnrichTimeout       = 5 * time.Second
 )
 
 type Options struct {
@@ -37,6 +40,30 @@ type Options struct {
 	MaxMessageBytes     int64
 	MaxRecipients       int
 	MaxConnectionsPerIP int
+
+	// VerifyAuth turns on live SPF/DKIM/DMARC evaluation in DATA. When it
+	// is false (the default) stored raw MIME stays byte-identical. When
+	// true, an Authentication-Results header is prepended to the stored
+	// copy and the results are logged.
+	VerifyAuth bool
+	// LookupTXT/LookupIP/LookupMX override the system resolver for auth
+	// evaluation (mainly tests). Nil means the dnscheck defaults.
+	LookupTXT func(context.Context, string) ([]string, error)
+	LookupIP  func(context.Context, string) ([]net.IP, error)
+	LookupMX  func(context.Context, string) ([]*net.MX, error)
+
+	// RspamdURL enables the optional rspamd /checkv2 hook. Empty disables
+	// it. Failures are fail-open: mail is never refused because rspamd is
+	// down, and a parsed verdict is attached as an X-Herald-Rspamd header.
+	RspamdURL      string
+	RspamdPassword string
+	RspamdTimeout  time.Duration // zero means 5s
+	// RspamdHTTPClient overrides the netguard-guarded default client.
+	RspamdHTTPClient *http.Client
+	// EnrichTimeout bounds the optional rspamd/auth enrichment context,
+	// kept separate from the storage acceptTimeout so a slow DNS or
+	// rspamd lookup never consumes the storage budget. Zero means 5s.
+	EnrichTimeout time.Duration
 }
 
 type backend struct {
@@ -45,6 +72,16 @@ type backend struct {
 	maxMessage int64
 	maxRcpts   int
 	maxPerIP   int
+	domain     string
+
+	verifyAuth bool
+	look       dnsLookup
+
+	rspamdURL      string
+	rspamdPassword string
+	rspamdTimeout  time.Duration
+	rspamdClient   *http.Client
+	enrichTimeout  time.Duration
 
 	mu    sync.Mutex
 	conns map[string]int
@@ -63,7 +100,26 @@ func New(st *store.Store, log *slog.Logger, opts Options) *gosmtp.Server {
 	if maxPerIP <= 0 {
 		maxPerIP = defaultMaxConnectionsPerIP
 	}
-	b := &backend{st: st, log: log, maxMessage: maxMessage, maxRcpts: maxRcpts, maxPerIP: maxPerIP, conns: map[string]int{}}
+	rspamdTimeout := opts.RspamdTimeout
+	if rspamdTimeout <= 0 {
+		rspamdTimeout = defaultRspamdTimeout
+	}
+	rspamdClient := opts.RspamdHTTPClient
+	if rspamdClient == nil && opts.RspamdURL != "" {
+		rspamdClient = netguard.NewDefault().HTTPClient(rspamdTimeout)
+	}
+	enrichTimeout := opts.EnrichTimeout
+	if enrichTimeout <= 0 {
+		enrichTimeout = defaultEnrichTimeout
+	}
+	b := &backend{
+		st: st, log: log, maxMessage: maxMessage, maxRcpts: maxRcpts, maxPerIP: maxPerIP,
+		domain: opts.Domain, conns: map[string]int{},
+		verifyAuth: opts.VerifyAuth,
+		look:       dnsLookup{txt: opts.LookupTXT, ip: opts.LookupIP, mx: opts.LookupMX},
+		rspamdURL:  opts.RspamdURL, rspamdPassword: opts.RspamdPassword,
+		rspamdTimeout: rspamdTimeout, rspamdClient: rspamdClient, enrichTimeout: enrichTimeout,
+	}
 	s := gosmtp.NewServer(b)
 	s.Domain = opts.Domain
 	s.TLSConfig = opts.TLSConfig
@@ -111,8 +167,10 @@ type recipient struct {
 type session struct {
 	b *backend
 
-	ipKey string
-	rcpts []recipient
+	ipKey    string
+	helo     string
+	mailFrom string
+	rcpts    []recipient
 
 	releaseOnce sync.Once
 }
@@ -134,7 +192,7 @@ func (b *backend) NewSession(c *gosmtp.Conn) (gosmtp.Session, error) {
 	}
 	b.conns[key]++
 	b.mu.Unlock()
-	return &session{b: b, ipKey: key}, nil
+	return &session{b: b, ipKey: key, helo: c.Hostname()}, nil
 }
 
 func parseMailbox(arg string) (string, error) {
@@ -154,6 +212,7 @@ func recipientDomain(address string) string {
 }
 
 func (s *session) Mail(from string, _ *gosmtp.MailOptions) error {
+	s.mailFrom = from
 	if from == "" {
 		s.rcpts = nil
 		return nil
@@ -219,12 +278,44 @@ func (s *session) Data(r io.Reader) error {
 		byProject[rcpt.projectID] = append(byProject[rcpt.projectID], rcpt.address)
 	}
 
+	// Optional enrichment, only when explicitly enabled: with both hooks
+	// off, raw reaches storage byte-identical (the long-standing tests).
+	// rspamd verdicts and auth results are computed on the original bytes,
+	// then prepended as headers on the stored copy. Enrichment runs on its
+	// own bounded context, cancelled as soon as it finishes, so a slow or
+	// stalled DNS/rspamd lookup never consumes the storage budget below
+	// (and enrichment stays fail-open: storage always proceeds).
+	stored := raw
+	if s.b.rspamdURL != "" || s.b.verifyAuth {
+		enrichTimeout := s.b.enrichTimeout
+		if enrichTimeout <= 0 {
+			enrichTimeout = defaultEnrichTimeout
+		}
+		enrichCtx, enrichCancel := context.WithTimeout(context.Background(), enrichTimeout)
+		if s.b.rspamdURL != "" {
+			var allRcpts []string
+			for _, r := range s.rcpts {
+				allRcpts = append(allRcpts, r.address)
+			}
+			verdict := s.b.rspamdCheck(enrichCtx, s.ipKey, raw, s.mailFrom, allRcpts)
+			stored = append([]byte("X-Herald-Rspamd: "+verdict.headerValue()+"\r\n"), stored...)
+		}
+		if s.b.verifyAuth {
+			res := verifyAuthLive(enrichCtx, s.b.look, s.ipKey, s.mailFrom, s.helo, raw)
+			s.b.log.Info("smtp auth results", "spf", res.SPF, "dkim", res.DKIM, "dmarc", res.DMARC,
+				"spf_domain", res.SPFDomain, "from_domain", res.FromDomain)
+			stored = append([]byte("Authentication-Results: "+res.header(s.b.domain)+"\r\n"), stored...)
+		}
+		enrichCancel()
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), acceptTimeout)
 	defer cancel()
+
 	var firstID string
 	for _, projectID := range order {
 		recipients := byProject[projectID]
-		m, _, err := inbound.Accept(ctx, s.b.st, projectID, "smtp", recipients, raw)
+		m, _, err := inbound.Accept(ctx, s.b.st, projectID, "smtp", recipients, stored)
 		if err != nil {
 			s.b.log.Error("mx accept inbound", "error", err)
 			return smtpError(451, [3]int{4, 3, 0}, "Temporary local problem; try again later.")
@@ -241,6 +332,7 @@ func (s *session) Data(r io.Reader) error {
 
 func (s *session) Reset() {
 	s.rcpts = nil
+	s.mailFrom = ""
 }
 
 func (s *session) Logout() error {

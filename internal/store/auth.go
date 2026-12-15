@@ -46,6 +46,12 @@ type Membership struct {
 	BrandName        *string
 	ProjectCreatedAt time.Time
 	JoinedAt         time.Time
+	// RateLimitKeyPerMinute / RateLimitProjectPerMinute are the project's
+	// stored bucket overrides (nil = no override), loaded from the same
+	// projects join so session auth resolves the effective limit with no
+	// extra query (mirrors APIKey).
+	RateLimitKeyPerMinute     *int
+	RateLimitProjectPerMinute *int
 }
 
 func scanUser(row pgx.Row) (User, error) {
@@ -589,7 +595,8 @@ func (s *Store) DisableTotp(ctx context.Context, userID string) error {
 func (s *Store) ProjectsForUser(ctx context.Context, userID string) ([]Membership, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT p.id, p.slug, p.name, m.role,
-		       (SELECT count(*) FROM domains d WHERE d.project_id = p.id), p.brand_color, p.brand_name, p.created_at, m.created_at
+		       (SELECT count(*) FROM domains d WHERE d.project_id = p.id), p.brand_color, p.brand_name, p.created_at, m.created_at,
+		       p.rate_limit_key_per_minute, p.rate_limit_project_per_minute
 		FROM project_memberships m
 		JOIN projects p ON p.id = m.project_id
 		WHERE m.user_id = $1
@@ -601,7 +608,7 @@ func (s *Store) ProjectsForUser(ctx context.Context, userID string) ([]Membershi
 	var out []Membership
 	for rows.Next() {
 		var m Membership
-		if err := rows.Scan(&m.ProjectID, &m.ProjectSlug, &m.ProjectName, &m.Role, &m.Domains, &m.BrandColor, &m.BrandName, &m.ProjectCreatedAt, &m.JoinedAt); err != nil {
+		if err := rows.Scan(&m.ProjectID, &m.ProjectSlug, &m.ProjectName, &m.Role, &m.Domains, &m.BrandColor, &m.BrandName, &m.ProjectCreatedAt, &m.JoinedAt, &m.RateLimitKeyPerMinute, &m.RateLimitProjectPerMinute); err != nil {
 			return nil, fmt.Errorf("scan membership: %w", err)
 		}
 		out = append(out, m)

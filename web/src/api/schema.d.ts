@@ -6585,7 +6585,10 @@ export interface operations {
     bootstrapAuth: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when HERALD_BOOTSTRAP_TOKEN is configured on the server; when configured, the supplied value must match it or the call answers 403 invalid_bootstrap_token. Leave blank when no bootstrap token is configured. */
+                "X-Herald-Bootstrap-Token"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -6613,7 +6616,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The supplied API key is not an admin key for an existing project */
+            /** @description The supplied API key is not an admin key for an existing project (`forbidden`), or the bootstrap token is missing or invalid when one is configured (`invalid_bootstrap_token`) */
             403: {
                 headers: {
                     [name: string]: unknown;

@@ -254,6 +254,79 @@ func TestBootstrapWithProjectsNeedsAdminKey(t *testing.T) {
 	}
 }
 
+func TestBootstrapTokenEnforced(t *testing.T) {
+	pool := testdb.New(t)
+	d := deps(pool)
+	r := New(d)
+	orig := bootstrapTokenEnv
+	bootstrapTokenEnv = func() string { return "test-bootstrap-token" }
+	t.Cleanup(func() { bootstrapTokenEnv = orig })
+
+	for _, header := range []map[string]string{nil, {"X-Herald-Bootstrap-Token": "wrong"}} {
+		if rec, _, eb := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, header); rec.Code != http.StatusForbidden || eb.Error.Code != "invalid_bootstrap_token" {
+			t.Fatalf("bootstrap with %v: %d %s, want 403 invalid_bootstrap_token", header, rec.Code, rec.Body)
+		}
+	}
+	has, err := d.Store.HasUsers(context.Background())
+	if err != nil || has {
+		t.Fatalf("rejected bootstrap created a user: has=%v err=%v", has, err)
+	}
+	if rec, _, _ := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, map[string]string{"X-Herald-Bootstrap-Token": "test-bootstrap-token"}); rec.Code != http.StatusCreated {
+		t.Fatalf("bootstrap with token: %d %s, want 201", rec.Code, rec.Body)
+	}
+}
+
+func TestLoginPreBindThrottleRejectsMalformedJSON(t *testing.T) {
+	pool := testdb.New(t)
+	d := deps(pool)
+	r := New(d)
+	ctx := context.Background()
+	// Exhaust the IP budget directly (httptest clients are 192.0.2.1) so
+	// the next attempt must be refused before JSON parsing.
+	for i := 0; i < loginIPLimit; i++ {
+		ok, _, err := d.Store.AllowAttempt(ctx, "ip:192.0.2.1", loginIPLimit, loginPeriod)
+		if err != nil || !ok {
+			t.Fatalf("seed attempt %d: ok=%v err=%v", i+1, ok, err)
+		}
+	}
+	rec, _, eb := doJSON(t, r, "POST", "/v1/auth/login", `{not json`, nil)
+	if rec.Code != http.StatusTooManyRequests || eb.Error.Code != "rate_limited" {
+		t.Fatalf("throttled malformed login: %d %s, want 429 rate_limited (pre-bind), not 400", rec.Code, rec.Body)
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Fatal("429 without Retry-After")
+	}
+}
+
+func TestCheckSecurityPosture(t *testing.T) {
+	contains := func(list []string, sub string) bool {
+		for _, s := range list {
+			if strings.Contains(s, sub) {
+				return true
+			}
+		}
+		return false
+	}
+	if w := CheckSecurityPosture("https://herald.example.com", false, []string{"10.0.0.1"}); !contains(w, "Secure cookies") {
+		t.Fatalf("https without secure cookies: %v", w)
+	}
+	if w := CheckSecurityPosture("https://herald.example.com", true, []string{"0.0.0.0/0"}); !contains(w, "trust-all") {
+		t.Fatalf("trust-all v4: %v", w)
+	}
+	if w := CheckSecurityPosture("https://herald.example.com", true, []string{"::/0"}); !contains(w, "trust-all") {
+		t.Fatalf("trust-all v6: %v", w)
+	}
+	if w := CheckSecurityPosture("https://herald.example.com", true, nil); !contains(w, "trusted proxies") {
+		t.Fatalf("https no proxies: %v", w)
+	}
+	if w := CheckSecurityPosture("https://herald.example.com", true, []string{"10.0.0.0/8"}); len(w) != 0 {
+		t.Fatalf("healthy posture warned: %v", w)
+	}
+	if w := CheckSecurityPosture("http://localhost:8080", false, nil); len(w) != 0 {
+		t.Fatalf("plain http local warned: %v", w)
+	}
+}
+
 func TestLoginThrottled(t *testing.T) {
 	r := New(deps(testdb.New(t)))
 	body := `{"email":"nobody@example.com","password":"correct horse battery"}`

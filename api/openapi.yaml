@@ -73,6 +73,12 @@ paths:
       security:
         - {}
         - apiKey: []
+      parameters:
+        - name: X-Herald-Bootstrap-Token
+          in: header
+          required: false
+          schema: { type: string }
+          description: Required when HERALD_BOOTSTRAP_TOKEN is configured on the server; when configured, the supplied value must match it or the call answers 403 invalid_bootstrap_token. Leave blank when no bootstrap token is configured.
       requestBody:
         required: true
         content:
@@ -90,7 +96,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "403":
-          description: The supplied API key is not an admin key for an existing project
+          description: The supplied API key is not an admin key for an existing project (`forbidden`), or the bootstrap token is missing or invalid when one is configured (`invalid_bootstrap_token`)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
