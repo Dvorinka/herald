@@ -282,11 +282,14 @@ export interface InboundSourceForm {
   password: string;
   apiKey: string;
   signingSecret: string;
+  accessToken: string;
+  mailboxId: string;
+  accountId: string;
 }
 
 export const emptyInboundSourceForm: InboundSourceForm = {
   name: "", type: "push", domainId: "", enabled: true,
-  host: "", port: "", username: "", password: "", apiKey: "", signingSecret: "",
+  host: "", port: "", username: "", password: "", apiKey: "", signingSecret: "", accessToken: "", mailboxId: "", accountId: "",
 };
 
 /** One-line routing summary: a push source's token prefix, or host:port for the configured transports. */
@@ -301,6 +304,11 @@ function inboundCreds(f: InboundSourceForm): Schemas["InboundSourceCredentials"]
   if (f.type === "provider") {
     if (f.apiKey !== "") creds.api_key = f.apiKey;
     if (f.signingSecret !== "") creds.signing_secret = f.signingSecret;
+  } else if (f.type === "jmap") {
+    if (f.accessToken !== "") creds.access_token = f.accessToken;
+    if (f.password !== "") creds.password = f.password;
+    if (f.mailboxId.trim() !== "") creds.mailbox_id = f.mailboxId.trim();
+    if (f.accountId.trim() !== "") creds.account_id = f.accountId.trim();
   } else if (f.password !== "") {
     creds.password = f.password;
   }
@@ -783,7 +791,7 @@ function InboundSourceDialog({
     }
   };
 
-  const canSubmit = !pending && form.name.trim() !== "" && (type !== "imap" || form.host.trim() !== "") && (form.port.trim() === "" || portOf(form.port) !== undefined);
+  const canSubmit = !pending && form.name.trim() !== "" && ((type !== "imap" && type !== "jmap") || form.host.trim() !== "") && (form.port.trim() === "" || portOf(form.port) !== undefined);
   const credHelp = editing ? t("Leave blank to keep the stored credentials. Filling any field replaces the stored set.") : undefined;
 
   return (
@@ -813,6 +821,7 @@ function InboundSourceDialog({
                   { value: "smtp", label: "SMTP" },
                   { value: "provider", label: t("Provider") },
                   { value: "imap", label: "IMAP" },
+                  { value: "jmap", label: "JMAP" },
                 ]}
               />
             </div>
@@ -839,18 +848,37 @@ function InboundSourceDialog({
             </p>
           ) : (
             <>
-              <Field id="inbound-source-host" label={type === "imap" ? t("Host") : t("Host (optional)")} help={type === "imap" ? t("An IMAP source polls this mailbox host.") : undefined}>
-                <Input id="inbound-source-host" required={type === "imap"} maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="imap.example.net" data-testid="inbound-source-host" />
+              <Field id="inbound-source-host" label={type === "imap" || type === "jmap" ? t("Host") : t("Host (optional)")} help={type === "imap" ? t("An IMAP source polls this mailbox host.") : type === "jmap" ? t("A JMAP source needs its server base URL over HTTPS.") : undefined}>
+                <Input id="inbound-source-host" required={type === "imap" || type === "jmap"} maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder={type === "jmap" ? "https://mail.example.com" : "imap.example.net"} data-testid="inbound-source-host" />
               </Field>
               <div className="grid grid-cols-2 gap-4">
-                <Field id="inbound-source-port" label={t("Port (optional)")}>
-                  <Input id="inbound-source-port" inputMode="numeric" value={form.port} onChange={(e) => set({ port: e.target.value })} data-testid="inbound-source-port" />
-                </Field>
+                {type !== "jmap" && (
+                  <Field id="inbound-source-port" label={t("Port (optional)")}>
+                    <Input id="inbound-source-port" inputMode="numeric" value={form.port} onChange={(e) => set({ port: e.target.value })} data-testid="inbound-source-port" />
+                  </Field>
+                )}
                 <Field id="inbound-source-username" label={t("Username (optional)")}>
                   <Input id="inbound-source-username" autoComplete="off" value={form.username} onChange={(e) => set({ username: e.target.value })} data-testid="inbound-source-username" />
                 </Field>
               </div>
-              {type === "provider" ? (
+              {type === "jmap" ? (
+                <>
+                  <Field id="inbound-source-access-token" label={t("Access token")} help={credHelp}>
+                    <Input id="inbound-source-access-token" type="password" autoComplete="new-password" value={form.accessToken} onChange={(e) => set({ accessToken: e.target.value })} data-testid="inbound-source-access-token" />
+                  </Field>
+                  <Field id="inbound-source-password" label={t("Password (Basic auth alternative)")} help={credHelp}>
+                    <Input id="inbound-source-password" type="password" autoComplete="new-password" value={form.password} onChange={(e) => set({ password: e.target.value })} data-testid="inbound-source-password" />
+                  </Field>
+                  <div className="grid grid-cols-2 gap-4">
+                    <Field id="inbound-source-mailbox-id" label={t("Mailbox ID (optional)")} help={t("Blank syncs the whole account.")}>
+                      <Input id="inbound-source-mailbox-id" maxLength={253} value={form.mailboxId} onChange={(e) => set({ mailboxId: e.target.value })} data-testid="inbound-source-mailbox-id" />
+                    </Field>
+                    <Field id="inbound-source-account-id" label={t("Account ID (optional)")}>
+                      <Input id="inbound-source-account-id" maxLength={253} value={form.accountId} onChange={(e) => set({ accountId: e.target.value })} data-testid="inbound-source-account-id" />
+                    </Field>
+                  </div>
+                </>
+              ) : type === "provider" ? (
                 <>
                   <Field id="inbound-source-api-key" label={t("API key")} help={credHelp}>
                     <Input id="inbound-source-api-key" type="password" autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="inbound-source-api-key" />

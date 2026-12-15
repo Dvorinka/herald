@@ -43,6 +43,7 @@ import (
 	"github.com/Dvorinka/herald/internal/broadcast"
 	"github.com/Dvorinka/herald/internal/domainhealth"
 	imapSource "github.com/Dvorinka/herald/internal/imap"
+	"github.com/Dvorinka/herald/internal/jmppoll"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/outbox"
 	mailprovider "github.com/Dvorinka/herald/internal/provider"
@@ -418,9 +419,9 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 // backgroundLoops is how many background goroutines start runs:
 // outbox drain, webhook dispatcher, retention sweeper, broadcast
 // fan-out, the threshold alert evaluator, the daily domain health
-// checker, the IMAP mailbox poller, the SMS worker and the push
-// worker. The instance health endpoint reports it.
-const backgroundLoops = 9
+// checker, the IMAP mailbox poller, the JMAP pull poller, the SMS
+// worker and the push worker. The instance health endpoint reports it.
+const backgroundLoops = 10
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
 	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithDirectHELO(b.directHELO), outbox.WithTracerProvider(b.tracerProvider), outbox.WithMetricsObserver(b.providerObserver)).Run(ctx)
@@ -441,6 +442,14 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 		poller.HTTPClient = b.guard.HTTPClient(30 * time.Second)
 	}
 	go poller.Run(ctx)
+	jmapPoller := jmppoll.New(b.store, b.secret, log)
+	jmapPoller.MaxMessageBytes = b.inboundMaxBytes
+	if b.guard != nil {
+		// JMAP session/API/download calls ride the same
+		// operator-configured guard as webhooks and alerts.
+		jmapPoller.HTTPClient = b.guard.HTTPClient(30 * time.Second)
+	}
+	go jmapPoller.Run(ctx)
 	go smsworker.New(b.store, b.secret, log).Run(ctx)
 	go pushworker.New(b.store, b.secret, b.vapid, log, pushworker.WithHTTPClient(b.pushClient)).Run(ctx)
 }
@@ -460,7 +469,7 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 		log.Warn("no instance outbound provider configured (HERALD_OUTBOUND_PROVIDER); domains must select a provider row")
 	}
 	b.start(ctx, log)
-	log.Info("worker running", "jobs", "outbox + webhook dispatcher + retention sweeper + broadcast fan-out + alerts + domain health + imap poller + sms worker + push worker", "http", "disabled")
+	log.Info("worker running", "jobs", "outbox + webhook dispatcher + retention sweeper + broadcast fan-out + alerts + domain health + imap poller + jmap poller + sms worker + push worker", "http", "disabled")
 	<-ctx.Done()
 	log.Info("worker shutting down")
 	return nil

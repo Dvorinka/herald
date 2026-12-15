@@ -24,6 +24,7 @@ const (
 	InboundSourceSendGrid = "sendgrid"
 	InboundSourceMailgun  = "mailgun"
 	InboundSourcePostmark = "postmark"
+	InboundSourceJMAP     = "jmap"
 )
 
 // InboundSource is one configured way mail enters a project. Non-secret
@@ -93,6 +94,14 @@ type InboundSourceCredentials struct {
 	// Mailgun Routes webhook signing (mailgun sources only): the hex
 	// HMAC-SHA256 of timestamp+token is checked against this key.
 	SigningKey string `json:"signing_key,omitempty"`
+	// JMAP pull sources only. AccessToken is a static bearer token for
+	// the JMAP server; empty with Username (row) + Password is HTTP
+	// Basic auth instead. MailboxID optionally scopes sync to one
+	// mailbox (empty = account-wide Email/changes); AccountID instead
+	// overrides the session's primary mail account id.
+	AccessToken string `json:"access_token,omitempty"`
+	MailboxID   string `json:"mailbox_id,omitempty"`
+	AccountID   string `json:"account_id,omitempty"`
 	// Postmark inbound webhook Basic Auth (postmark sources only):
 	// both set or both empty, mirroring a Postmark provider row's
 	// event-webhook pair.
@@ -117,7 +126,8 @@ func (c InboundSourceCredentials) empty() bool {
 		c.OAuthRefreshToken == "" && c.OAuthProvider == "" &&
 		c.APIKey == "" && c.SigningSecret == "" &&
 		c.AccessKeyID == "" && c.SecretAccessKey == "" && c.Region == "" &&
-		c.SigningKey == "" && c.WebhookUsername == "" && c.WebhookPassword == "" && c.WebhookPublicKey == ""
+		c.SigningKey == "" && c.WebhookUsername == "" && c.WebhookPassword == "" && c.WebhookPublicKey == "" &&
+		c.AccessToken == "" && c.MailboxID == "" && c.AccountID == ""
 }
 
 const inboundSourceColumns = `id, project_id, domain_id, name, type, enabled, host, port, username,

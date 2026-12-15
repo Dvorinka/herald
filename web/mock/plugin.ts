@@ -1004,12 +1004,12 @@ function parseInboundRoute(s: ProjectStore, v: unknown, existing: S["InboundRout
   return out;
 }
 
-type InboundSourceCreds = { password?: string; oauth_client_id?: string; oauth_client_secret?: string; oauth_refresh_token?: string; oauth_provider?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string; signing_key?: string; public_key?: string; webhook_username?: string; webhook_password?: string };
+type InboundSourceCreds = { password?: string; oauth_client_id?: string; oauth_client_secret?: string; oauth_refresh_token?: string; oauth_provider?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string; signing_key?: string; public_key?: string; webhook_username?: string; webhook_password?: string; access_token?: string; mailbox_id?: string; account_id?: string };
 
 function inboundSourceOut(s: ProjectStore, src: S["InboundSource"]): S["InboundSource"] {
   const c = s.inboundSourceCreds.get(src.id);
   const push = src.type === "push";
-  return { ...src, credentials_set: push ? false : Boolean(c?.password || c?.api_key || c?.signing_secret || c?.access_key_id || c?.secret_access_key || c?.region || c?.signing_key || c?.public_key || c?.webhook_username || c?.webhook_password) };
+  return { ...src, credentials_set: push ? false : Boolean(c?.password || c?.api_key || c?.signing_secret || c?.access_key_id || c?.secret_access_key || c?.region || c?.signing_key || c?.public_key || c?.webhook_username || c?.webhook_password || c?.access_token || c?.mailbox_id || c?.account_id) };
 }
 
 interface ParsedInboundSource {
@@ -1017,7 +1017,7 @@ interface ParsedInboundSource {
   host?: string | null; port?: number; username?: string | null; creds: InboundSourceCreds | null;
 }
 
-const SOURCE_TYPES: readonly string[] = ["push", "smtp", "provider", "imap", "ses", "mailgun", "postmark", "sendgrid"];
+const SOURCE_TYPES: readonly string[] = ["push", "smtp", "provider", "imap", "ses", "mailgun", "postmark", "sendgrid", "jmap"];
 
 /** Validates a create (existing undefined) or partial update the way the Go handler does. */
 function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSource"] | undefined): ParsedInboundSource {
@@ -1029,15 +1029,15 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
   const typeRaw = field(v, "type");
   if (typeRaw !== undefined && typeof typeRaw !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
   const type = typeof typeRaw === "string" ? typeRaw.trim().toLowerCase() : undefined;
-  if (type !== undefined && !SOURCE_TYPES.includes(type)) throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider, imap, ses, mailgun or postmark are required.");
+  if (type !== undefined && !SOURCE_TYPES.includes(type)) throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider, imap, ses, mailgun, postmark or jmap are required.");
   if (!partial && (name === undefined || name === "" || [...(name ?? "")].length > 120 || type === undefined)) {
-    throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider, imap, ses, mailgun or postmark are required.");
+    throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider, imap, ses, mailgun, postmark or jmap are required.");
   }
   if (partial && name !== undefined && (name === "" || [...name].length > 120)) {
     throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
   }
   const checkedType: S["InboundSourceType"] | undefined =
-    type === "push" || type === "smtp" || type === "provider" || type === "imap" || type === "ses" || type === "mailgun" || type === "postmark" || type === "sendgrid" ? type : undefined;
+    type === "push" || type === "smtp" || type === "provider" || type === "imap" || type === "ses" || type === "mailgun" || type === "postmark" || type === "sendgrid" || type === "jmap" ? type : undefined;
   const kind = existing?.type ?? checkedType;
   const out: ParsedInboundSource = { creds: null };
   if (name !== undefined) out.name = name;
@@ -1084,10 +1084,10 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
     if (kind === "push") throw new HttpError(400, "invalid_request", "A push source authenticates with its generated token; credentials do not apply.");
     if (!isObj(credsRaw)) throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
     const creds: InboundSourceCreds = {};
-    for (const k of ["password", "oauth_client_id", "oauth_client_secret", "oauth_refresh_token", "oauth_provider", "api_key", "signing_secret", "access_key_id", "secret_access_key", "region", "signing_key", "public_key", "webhook_username", "webhook_password"] as const) {
+    for (const k of ["password", "oauth_client_id", "oauth_client_secret", "oauth_refresh_token", "oauth_provider", "api_key", "signing_secret", "access_key_id", "secret_access_key", "region", "signing_key", "public_key", "webhook_username", "webhook_password", "access_token", "mailbox_id", "account_id"] as const) {
       const raw = field(credsRaw, k);
       if (raw === undefined) continue;
-      const cap = k === "oauth_refresh_token" ? 4096 : k === "public_key" ? 1024 : 512;
+      const cap = k === "oauth_refresh_token" || k === "access_token" ? 4096 : k === "public_key" ? 1024 : 512;
       if (typeof raw !== "string" || [...raw].length > cap) throw new HttpError(400, "invalid_request", "Each credential must be at most 512 characters.");
       creds[k] = k === "oauth_provider" ? raw.trim().toLowerCase() : raw;
     }
@@ -1112,6 +1112,29 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
       const merged = { ...stored, ...out.creds };
       if (!imapCredsValid(merged)) {
         throw new HttpError(400, "invalid_request", "An imap source needs a non-empty credentials.password, or oauth_client_id, oauth_client_secret and oauth_refresh_token (password/client fields at most 512 characters, refresh token at most 4096).");
+      }
+      out.creds = merged;
+    }
+  }
+  if (kind === "jmap") {
+    if (!mergedHost) {
+      throw new HttpError(400, "invalid_request", "A jmap source needs a host (the JMAP server base URL, e.g. https://mail.example.com).");
+    }
+    if (!/^https:\/\//i.test(mergedHost)) {
+      throw new HttpError(400, "invalid_request", "A jmap source host must be an https:// base URL; cleartext JMAP is refused.");
+    }
+    const mergedUsername = usernameRaw !== undefined ? out.username : (existing?.username ?? null);
+    const jmapCredsValid = (c: InboundSourceCreds | undefined) =>
+      !!c && (!!c.access_token || (!!c.password && !!mergedUsername)) && !/[ \t\r\n]/.test(c.mailbox_id ?? "") && !/[ \t\r\n]/.test(c.account_id ?? "");
+    if (!partial) {
+      if (!jmapCredsValid(out.creds ?? undefined)) {
+        throw new HttpError(400, "invalid_request", "A jmap source needs a non-empty credentials.access_token, or credentials.password together with a username (token at most 4096 characters, password at most 512).");
+      }
+    } else if (credsRaw !== undefined) {
+      const stored = existing ? (s.inboundSourceCreds.get(existing.id) ?? {}) : {};
+      const merged = { ...stored, ...out.creds };
+      if (!jmapCredsValid(merged)) {
+        throw new HttpError(400, "invalid_request", "A jmap source needs a non-empty credentials.access_token, or credentials.password together with a username (token at most 4096 characters, password at most 512).");
       }
       out.creds = merged;
     }

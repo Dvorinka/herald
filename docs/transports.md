@@ -276,6 +276,32 @@ Herald logs in to an existing mailbox and takes in what arrives there.
   off-loopback; the loopback-plaintext escape hatch exists only for
   tests and local development servers.
 
+### `jmap`: mailbox pull over JMAP (v1.2)
+
+A `jmap` source delta-syncs an existing JMAP mailbox (RFC 8620/8621)
+through the same store-before-cursor path as IMAP: the source cursor
+is the JMAP state token, and it advances only after every pulled
+message is committed, so a crash mid-batch re-fetches the same page.
+Bootstrap runs `Email/changes` (account-wide) or `Email/queryChanges`
+(mailbox-scoped when `credentials.mailbox_id` is set) from the saved
+state, falling back to an `Email/query` bootstrap on
+`cannotCalculateChanges`. Message bodies are downloaded as raw blobs
+and stored byte-identical through the shared inbound accept path;
+envelope recipients are derived from the message headers with the
+session username as the fallback hint, exactly as for IMAP.
+
+Configuration: `host` is the JMAP server base URL and must be
+`https://` (cleartext is refused). Sign-in is a sealed bearer
+`credentials.access_token`, or Basic auth with the `username` row
+field plus sealed `credentials.password`. Optional
+`credentials.mailbox_id` scopes sync to one mailbox;
+`credentials.account_id` overrides the session's primary mail
+account. Sources are claimed through the same Postgres lease as IMAP
+sources, so two replicas never pull the same mailbox at once; each
+pass syncs at most a bounded number of sources concurrently. There
+is no JMAP push (EventSource) watcher: like the IMAP poll interval,
+new mail lands within one poll interval.
+
 ## Outbound providers
 
 ### `ses` (v0.1)
