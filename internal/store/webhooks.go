@@ -252,6 +252,42 @@ func (s *Store) GetWebhookEndpoint(ctx context.Context, projectID, endpointID st
 	return ep, nil
 }
 
+// SetWebhookEndpointStatus flips an endpoint between enabled and
+// disabled (the Resend compat layer's PATCH status). Enabling also
+// clears the auto-disable failure state. Anything else is rejected
+// by the caller before it reaches the store.
+func (s *Store) SetWebhookEndpointStatus(ctx context.Context, projectID, endpointID, status string, actor EventActor) (WebhookEndpoint, error) {
+	if status != "enabled" && status != "disabled" {
+		return WebhookEndpoint{}, fmt.Errorf("webhook endpoint status %q is not enabled or disabled", status)
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return WebhookEndpoint{}, fmt.Errorf("begin set webhook endpoint status: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	ep, err := scanEndpoint(tx.QueryRow(ctx, `
+		UPDATE webhook_endpoints
+		SET status = $3,
+		    failing_since = CASE WHEN $3 = 'enabled' THEN NULL ELSE failing_since END
+		WHERE project_id = $1 AND id = $2
+		RETURNING `+endpointColumns, projectID, endpointID, status))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return WebhookEndpoint{}, ErrNotFound
+	}
+	if err != nil {
+		return WebhookEndpoint{}, fmt.Errorf("update webhook endpoint status: %w", err)
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "webhook_endpoint.updated", "webhook_endpoint", ep.ID, map[string]any{
+		"url": ep.URL, "events": ep.Events, "status": ep.Status,
+	}, actor); err != nil {
+		return WebhookEndpoint{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return WebhookEndpoint{}, fmt.Errorf("commit webhook endpoint status: %w", err)
+	}
+	return ep, nil
+}
+
 func (s *Store) DeleteWebhookEndpoint(ctx context.Context, projectID, endpointID string, actor EventActor) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
