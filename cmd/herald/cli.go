@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,9 +21,10 @@ import (
 // apiClient is the small HTTP client the operator commands (send, events)
 // share. The key comes from HERALD_API_KEY and is never printed.
 type apiClient struct {
-	base string
-	key  string
-	hc   *http.Client
+	base    string
+	key     string
+	project string
+	hc      *http.Client
 }
 
 func newAPIClient(getenv func(string) string) (apiClient, error) {
@@ -34,11 +36,14 @@ func newAPIClient(getenv func(string) string) (apiClient, error) {
 	if key == "" {
 		return apiClient{}, errors.New("HERALD_API_KEY is not set; create a key with `herald init` or the API keys screen")
 	}
-	return apiClient{base: base, key: key, hc: &http.Client{Timeout: 30 * time.Second}}, nil
+	return apiClient{base: base, key: key, project: getenv("HERALD_PROJECT"), hc: &http.Client{Timeout: 30 * time.Second}}, nil
 }
 
 func (c apiClient) do(req *http.Request) ([]byte, int, error) {
 	req.Header.Set("Authorization", "Bearer "+c.key)
+	if c.project != "" {
+		req.Header.Set("Herald-Project", c.project)
+	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("%s %s: %w (is herald serving at %s?)", req.Method, req.URL.Path, err, c.base)
@@ -132,6 +137,7 @@ func parseFlags(args []string) (map[string]string, error) {
 }
 
 func sendCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	args, jsonOut := stripJSONFlag(args)
 	f, err := parseFlags(args)
 	if err != nil {
 		return err
@@ -168,6 +174,9 @@ func sendCLI(ctx context.Context, args []string, getenv func(string) string, std
 	if err != nil {
 		return err
 	}
+	if f["project"] != "" {
+		c.project = f["project"]
+	}
 	if hc != nil {
 		c.hc = hc
 	}
@@ -185,6 +194,10 @@ func sendCLI(ctx context.Context, args []string, getenv func(string) string, std
 	}
 	if status != http.StatusAccepted && status != http.StatusOK {
 		return failBody(body)
+	}
+	if jsonOut {
+		fmt.Fprintln(stdout, strings.TrimSpace(string(body)))
+		return nil
 	}
 	var res struct {
 		ID     string `json:"id"`
@@ -664,5 +677,413 @@ func eventsTail(ctx context.Context, args []string, getenv func(string) string, 
 		if delay > 30*time.Second {
 			delay = 30 * time.Second
 		}
+	}
+}
+
+// --- Resource subcommands (v1.1): domains, providers, inbound,
+// suppressions, sms, push. All call the public /v1 API; --project (or
+// HERALD_PROJECT) selects the project and --json prints the raw JSON body.
+
+type cliGlobals struct {
+	project string
+	jsonOut bool
+}
+
+func stripJSONFlag(args []string) ([]string, bool) {
+	out := args[:0:0]
+	jsonOut := false
+	for _, a := range args {
+		switch {
+		case a == "--json":
+			jsonOut = true
+		case strings.HasPrefix(a, "--json="):
+			jsonOut = a[len("--json="):] != "false"
+		default:
+			out = append(out, a)
+		}
+	}
+	return out, jsonOut
+}
+
+func stripGlobalFlags(args []string) ([]string, cliGlobals, error) {
+	g := cliGlobals{}
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--json":
+			g.jsonOut = true
+		case strings.HasPrefix(a, "--json="):
+			g.jsonOut = a[len("--json="):] != "false"
+		case a == "--project":
+			if i+1 >= len(args) {
+				return nil, g, errors.New("--project needs a value")
+			}
+			i++
+			g.project = args[i]
+		case strings.HasPrefix(a, "--project="):
+			g.project = strings.TrimPrefix(a, "--project=")
+		default:
+			out = append(out, a)
+		}
+	}
+	return out, g, nil
+}
+
+func cliClient(getenv func(string) string, hc *http.Client, project string) (apiClient, error) {
+	c, err := newAPIClient(getenv)
+	if err != nil {
+		return c, err
+	}
+	if project != "" {
+		c.project = project
+	}
+	if hc != nil {
+		c.hc = hc
+	}
+	return c, nil
+}
+
+func apiCall(ctx context.Context, c apiClient, method, path string, q url.Values, payload any, extra map[string]string) ([]byte, int, error) {
+	var rdr io.Reader
+	if payload != nil {
+		raw, _ := json.Marshal(payload)
+		rdr = bytes.NewReader(raw)
+	}
+	u := c.base + path
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, rdr)
+	if err != nil {
+		return nil, 0, err
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range extra {
+		req.Header.Set(k, v)
+	}
+	return c.do(req)
+}
+
+func printCLIResult(stdout io.Writer, g cliGlobals, body []byte, fallback string) error {
+	text := strings.TrimSpace(string(body))
+	if text == "" {
+		text = fallback
+	}
+	if g.jsonOut && text == fallback && fallback != "" && !strings.HasPrefix(text, "{") {
+		text = "{}"
+	}
+	_, err := fmt.Fprintln(stdout, text)
+	return err
+}
+
+func callAndPrint(ctx context.Context, c apiClient, stdout io.Writer, g cliGlobals, method, path string, q url.Values, payload any, extra map[string]string, fallback string) error {
+	body, status, err := apiCall(ctx, c, method, path, q, payload, extra)
+	if err != nil {
+		return err
+	}
+	if status < 200 || status >= 300 {
+		return failBody(body)
+	}
+	return printCLIResult(stdout, g, body, fallback)
+}
+
+func flagQuery(f map[string]string, pairs ...[2]string) url.Values {
+	q := url.Values{}
+	for _, p := range pairs {
+		if v := f[p[0]]; v != "" {
+			q.Set(p[1], v)
+		}
+	}
+	return q
+}
+
+func domainsCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	args, g, err := stripGlobalFlags(args)
+	if err != nil {
+		return err
+	}
+	const use = "usage: herald domains list | create --name mail.example.com [--provider smtp] [--provider-id id] [--region r] | records <id> | verify <id> [--project slug] [--json]"
+	if len(args) == 0 {
+		return errors.New(use)
+	}
+	c, err := cliClient(getenv, hc, g.project)
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "list":
+		if len(args) != 1 {
+			return errors.New(use)
+		}
+		return callAndPrint(ctx, c, stdout, g, http.MethodGet, "/v1/domains", nil, nil, nil, `{"data":[]}`)
+	case "create":
+		f, err := parseFlags(args[1:])
+		if err != nil {
+			return err
+		}
+		if f["name"] == "" {
+			return errors.New("domains create needs --name\n" + use)
+		}
+		payload := map[string]any{"name": f["name"]}
+		if f["provider"] != "" {
+			payload["provider"] = f["provider"]
+		}
+		if f["provider-id"] != "" {
+			payload["provider_id"] = f["provider-id"]
+		}
+		if f["region"] != "" {
+			payload["region"] = f["region"]
+		}
+		return callAndPrint(ctx, c, stdout, g, http.MethodPost, "/v1/domains", nil, payload, nil, "")
+	case "records", "verify":
+		if len(args) != 2 || args[1] == "" || strings.HasPrefix(args[1], "--") {
+			return errors.New(use)
+		}
+		if args[0] == "records" {
+			return callAndPrint(ctx, c, stdout, g, http.MethodGet, "/v1/domains/"+url.PathEscape(args[1])+"/records", nil, nil, nil, "")
+		}
+		return callAndPrint(ctx, c, stdout, g, http.MethodPost, "/v1/domains/"+url.PathEscape(args[1])+"/verify", nil, nil, nil, "")
+	default:
+		return fmt.Errorf("unknown domains command %q\n%s", args[0], use)
+	}
+}
+
+func providersCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	args, g, err := stripGlobalFlags(args)
+	if err != nil {
+		return err
+	}
+	if len(args) != 1 || args[0] != "list" {
+		return errors.New("usage: herald providers list [--project slug] [--json]")
+	}
+	c, err := cliClient(getenv, hc, g.project)
+	if err != nil {
+		return err
+	}
+	return callAndPrint(ctx, c, stdout, g, http.MethodGet, "/v1/providers", nil, nil, nil, `{"data":[]}`)
+}
+
+func inboundCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	args, g, err := stripGlobalFlags(args)
+	if err != nil {
+		return err
+	}
+	const use = "usage: herald inbound list [--status s] [--q text] [--limit n] [--cursor c] | raw <id> | reprocess <id> [--project slug] [--json]"
+	if len(args) == 0 {
+		return errors.New(use)
+	}
+	c, err := cliClient(getenv, hc, g.project)
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "list":
+		f, err := parseFlags(args[1:])
+		if err != nil {
+			return err
+		}
+		q := flagQuery(f,
+			[2]string{"status", "status"}, [2]string{"q", "q"}, [2]string{"limit", "limit"},
+			[2]string{"cursor", "cursor"}, [2]string{"from", "from"}, [2]string{"domain", "domain"},
+			[2]string{"to", "to"}, [2]string{"subject", "subject"})
+		return callAndPrint(ctx, c, stdout, g, http.MethodGet, "/v1/inbound", q, nil, nil, `{"data":[]}`)
+	case "raw":
+		if len(args) != 2 || args[1] == "" || strings.HasPrefix(args[1], "--") {
+			return errors.New(use)
+		}
+		// Raw MIME can exceed apiCall's 1 MiB JSON cap; fetch directly and
+		// stream (or read whole for --json) without that limit.
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/v1/inbound/"+url.PathEscape(args[1])+"/raw", nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+c.key)
+		if c.project != "" {
+			req.Header.Set("Herald-Project", c.project)
+		}
+		resp, err := c.hc.Do(req)
+		if err != nil {
+			return fmt.Errorf("%s %s: %w (is herald serving at %s?)", req.Method, req.URL.Path, err, c.base)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			body, _ := io.ReadAll(resp.Body)
+			return failBody(body)
+		}
+		if g.jsonOut {
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return err
+			}
+			raw, _ := json.Marshal(map[string]any{"id": args[1], "raw_base64": base64.StdEncoding.EncodeToString(body)})
+			_, err = fmt.Fprintln(stdout, string(raw))
+			return err
+		}
+		_, err = io.Copy(stdout, resp.Body)
+		return err
+	case "reprocess":
+		if len(args) != 2 || args[1] == "" || strings.HasPrefix(args[1], "--") {
+			return errors.New(use)
+		}
+		return callAndPrint(ctx, c, stdout, g, http.MethodPost, "/v1/inbound/"+url.PathEscape(args[1])+"/reprocess", nil, nil, nil, "")
+	default:
+		return fmt.Errorf("unknown inbound command %q\n%s", args[0], use)
+	}
+}
+
+func suppressionsCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	args, g, err := stripGlobalFlags(args)
+	if err != nil {
+		return err
+	}
+	const use = "usage: herald suppressions list [--type manual|bounce|complaint|sms] [--q text] | add --reason R (--address A | --domain D) [--type T] [--notes N] | remove <id> [--project slug] [--json]"
+	if len(args) == 0 {
+		return errors.New(use)
+	}
+	c, err := cliClient(getenv, hc, g.project)
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "list":
+		f, err := parseFlags(args[1:])
+		if err != nil {
+			return err
+		}
+		q := flagQuery(f, [2]string{"type", "type"}, [2]string{"q", "q"}, [2]string{"limit", "limit"}, [2]string{"cursor", "cursor"})
+		return callAndPrint(ctx, c, stdout, g, http.MethodGet, "/v1/suppressions", q, nil, nil, `{"data":[]}`)
+	case "add":
+		f, err := parseFlags(args[1:])
+		if err != nil {
+			return err
+		}
+		if f["reason"] == "" {
+			return errors.New("suppressions add needs --reason\n" + use)
+		}
+		if f["address"] == "" && f["domain"] == "" {
+			return errors.New("suppressions add needs --address or --domain\n" + use)
+		}
+		payload := map[string]any{"reason": f["reason"]}
+		if f["type"] != "" {
+			payload["type"] = f["type"]
+		}
+		if f["address"] != "" {
+			payload["address"] = f["address"]
+		}
+		if f["domain"] != "" {
+			payload["domain"] = f["domain"]
+		}
+		if f["notes"] != "" {
+			payload["notes"] = f["notes"]
+		}
+		return callAndPrint(ctx, c, stdout, g, http.MethodPost, "/v1/suppressions", nil, payload, nil, "")
+	case "remove":
+		if len(args) != 2 || args[1] == "" || strings.HasPrefix(args[1], "--") {
+			return errors.New(use)
+		}
+		return callAndPrint(ctx, c, stdout, g, http.MethodDelete, "/v1/suppressions/"+url.PathEscape(args[1]), nil, nil, nil, "removed "+args[1])
+	default:
+		return fmt.Errorf("unknown suppressions command %q\n%s", args[0], use)
+	}
+}
+
+func smsCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	args, g, err := stripGlobalFlags(args)
+	if err != nil {
+		return err
+	}
+	const use = "usage: herald sms list [--status s] [--sender-id id] [--to number] | send --body B (--to number | --in-reply-to id) [--sender-id id] [--idempotency-key k] [--project slug] [--json]"
+	if len(args) == 0 {
+		return errors.New(use)
+	}
+	c, err := cliClient(getenv, hc, g.project)
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "list":
+		f, err := parseFlags(args[1:])
+		if err != nil {
+			return err
+		}
+		q := flagQuery(f, [2]string{"status", "status"}, [2]string{"sender-id", "sender_id"}, [2]string{"to", "to"}, [2]string{"limit", "limit"}, [2]string{"cursor", "cursor"})
+		return callAndPrint(ctx, c, stdout, g, http.MethodGet, "/v1/sms/messages", q, nil, nil, `{"data":[]}`)
+	case "send":
+		f, err := parseFlags(args[1:])
+		if err != nil {
+			return err
+		}
+		if f["body"] == "" {
+			return errors.New("sms send needs --body\n" + use)
+		}
+		if f["to"] == "" && f["in-reply-to"] == "" {
+			return errors.New("sms send needs --to or --in-reply-to\n" + use)
+		}
+		payload := map[string]any{"body": f["body"]}
+		if f["to"] != "" {
+			payload["to"] = f["to"]
+		}
+		if f["sender-id"] != "" {
+			payload["sender_id"] = f["sender-id"]
+		}
+		if f["in-reply-to"] != "" {
+			payload["in_reply_to"] = f["in-reply-to"]
+		}
+		var extra map[string]string
+		if f["idempotency-key"] != "" {
+			extra = map[string]string{"Idempotency-Key": f["idempotency-key"]}
+		}
+		return callAndPrint(ctx, c, stdout, g, http.MethodPost, "/v1/sms/messages", nil, payload, extra, "")
+	default:
+		return fmt.Errorf("unknown sms command %q\n%s", args[0], use)
+	}
+}
+
+func pushCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	args, g, err := stripGlobalFlags(args)
+	if err != nil {
+		return err
+	}
+	const use = "usage: herald push list [--status s] [--subscription-id id] [--sender-id id] | send --subscription-id ID --title T --body B [--url U] [--sender-id ID] [--idempotency-key k] [--project slug] [--json]"
+	if len(args) == 0 {
+		return errors.New(use)
+	}
+	c, err := cliClient(getenv, hc, g.project)
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "list":
+		f, err := parseFlags(args[1:])
+		if err != nil {
+			return err
+		}
+		q := flagQuery(f, [2]string{"status", "status"}, [2]string{"subscription-id", "subscription_id"}, [2]string{"sender-id", "sender_id"}, [2]string{"limit", "limit"}, [2]string{"cursor", "cursor"})
+		return callAndPrint(ctx, c, stdout, g, http.MethodGet, "/v1/push/messages", q, nil, nil, `{"data":[]}`)
+	case "send":
+		f, err := parseFlags(args[1:])
+		if err != nil {
+			return err
+		}
+		if f["subscription-id"] == "" || f["title"] == "" || f["body"] == "" {
+			return errors.New("push send needs --subscription-id, --title and --body\n" + use)
+		}
+		payload := map[string]any{"subscription_id": f["subscription-id"], "title": f["title"], "body": f["body"]}
+		if f["sender-id"] != "" {
+			payload["sender_id"] = f["sender-id"]
+		}
+		if f["url"] != "" {
+			payload["url"] = f["url"]
+		}
+		var extra map[string]string
+		if f["idempotency-key"] != "" {
+			extra = map[string]string{"Idempotency-Key": f["idempotency-key"]}
+		}
+		return callAndPrint(ctx, c, stdout, g, http.MethodPost, "/v1/push/messages", nil, payload, extra, "")
+	default:
+		return fmt.Errorf("unknown push command %q\n%s", args[0], use)
 	}
 }

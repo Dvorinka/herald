@@ -142,6 +142,9 @@ func TestLoadConfig(t *testing.T) {
 				if c.project != "" {
 					t.Errorf("project = %q, want empty", c.project)
 				}
+				if c.maxRawBytes != defaultMaxRawBytes {
+					t.Errorf("maxRawBytes = %d, want %d", c.maxRawBytes, defaultMaxRawBytes)
+				}
 			},
 		},
 		{
@@ -164,6 +167,25 @@ func TestLoadConfig(t *testing.T) {
 					t.Errorf("baseURL = %q", c.baseURL)
 				}
 			},
+		},
+		{
+			name: "HERALD_MCP_MAX_RAW_BYTES custom",
+			env:  map[string]string{"HERALD_API_KEY": "hk_live_x", "HERALD_MCP_MAX_RAW_BYTES": "52428800"},
+			check: func(t *testing.T, c config) {
+				if c.maxRawBytes != 52428800 {
+					t.Errorf("maxRawBytes = %d, want 52428800", c.maxRawBytes)
+				}
+			},
+		},
+		{
+			name:    "invalid HERALD_MCP_MAX_RAW_BYTES non-int",
+			env:     map[string]string{"HERALD_API_KEY": "hk_live_x", "HERALD_MCP_MAX_RAW_BYTES": "abc"},
+			wantErr: "HERALD_MCP_MAX_RAW_BYTES",
+		},
+		{
+			name:    "invalid HERALD_MCP_MAX_RAW_BYTES non-positive",
+			env:     map[string]string{"HERALD_API_KEY": "hk_live_x", "HERALD_MCP_MAX_RAW_BYTES": "0"},
+			wantErr: "HERALD_MCP_MAX_RAW_BYTES",
 		},
 		{
 			name:    "invalid base url",
@@ -308,6 +330,23 @@ func TestToolsList(t *testing.T) {
 	want := map[string]bool{
 		"list_emails": true, "get_email": true, "list_inbound": true, "get_inbound": true,
 		"list_events": true, "list_domains": true, "list_suppressions": true, "send_email": true,
+		"cancel_email": true, "resend_email": true, "get_inbound_raw": true, "reprocess_inbound": true,
+		"list_inbound_routes": true, "test_inbound_route": true, "create_domain": true,
+		"get_domain_records": true, "verify_domain": true, "get_domain_health_history": true,
+		"add_suppression": true, "remove_suppression": true, "list_webhooks": true,
+		"list_webhook_deliveries": true, "replay_webhook_delivery": true, "list_templates": true,
+		"preview_template": true, "list_contacts": true, "list_broadcasts": true,
+		"get_stats": true, "get_audit_log": true, "search": true, "list_sms": true,
+		"send_sms": true, "list_sms_inbound": true, "list_push_messages": true, "send_push": true,
+	}
+	wantReadOnly := map[string]bool{
+		"list_emails": true, "get_email": true, "list_inbound": true, "get_inbound": true,
+		"get_inbound_raw": true, "list_inbound_routes": true, "test_inbound_route": true,
+		"list_events": true, "list_domains": true, "get_domain_records": true,
+		"get_domain_health_history": true, "list_suppressions": true, "list_webhooks": true,
+		"list_webhook_deliveries": true, "list_templates": true, "preview_template": true,
+		"list_contacts": true, "list_broadcasts": true, "get_stats": true, "get_audit_log": true,
+		"search": true, "list_sms": true, "list_sms_inbound": true, "list_push_messages": true,
 	}
 	if len(res.Tools) != len(want) {
 		t.Fatalf("got %d tools, want %d", len(res.Tools), len(want))
@@ -324,7 +363,7 @@ func TestToolsList(t *testing.T) {
 		if tool.Description == "" {
 			t.Errorf("%s has no description", tool.Name)
 		}
-		wantRO := tool.Name != "send_email"
+		wantRO := wantReadOnly[tool.Name]
 		if tool.Annotations.ReadOnlyHint != wantRO {
 			t.Errorf("%s readOnlyHint = %v, want %v", tool.Name, tool.Annotations.ReadOnlyHint, wantRO)
 		}
@@ -341,7 +380,10 @@ func TestToolsList(t *testing.T) {
 	}{
 		{"get_email", []string{"id"}},
 		{"get_inbound", []string{"id"}},
-		{"send_email", []string{"from", "to", "subject"}},
+		{"send_email", []string{"from", "to"}}, // subject is required only without template_id
+		{"search", []string{"q"}},
+		{"send_push", []string{"subscription_id", "title", "body"}},
+		{"add_suppression", []string{"reason"}},
 	} {
 		got := res.Tools[byName[tc.tool]].InputSchema.Required
 		for _, r := range tc.want {
@@ -599,6 +641,17 @@ func TestToolsCallArgumentErrors(t *testing.T) {
 		{"limit wrong type", `{"name":"list_emails","arguments":{"limit":"ten"}}`},
 		{"send without body", `{"name":"send_email","arguments":{"from":"a@b.co","to":["c@d.co"],"subject":"Hi"}}`},
 		{"send without recipient", `{"name":"send_email","arguments":{"from":"a@b.co","to":[],"subject":"Hi","text":"x"}}`},
+		{"send template with html", `{"name":"send_email","arguments":{"from":"a@b.co","to":["c@d.co"],"template_id":"t_1","html":"<p>x</p>"}}`},
+		{"send variables without template", `{"name":"send_email","arguments":{"from":"a@b.co","to":["c@d.co"],"subject":"Hi","text":"x","variables":{"n":"v"}}}`},
+		{"search without q", `{"name":"search","arguments":{}}`},
+		{"send_sms without body", `{"name":"send_sms","arguments":{"to":"+1000"}}`},
+		{"send_sms without recipient", `{"name":"send_sms","arguments":{"body":"hi"}}`},
+		{"send_push missing title", `{"name":"send_push","arguments":{"subscription_id":"ps_1","body":"b"}}`},
+		{"add_suppression without reason", `{"name":"add_suppression","arguments":{"address":"a@b.co"}}`},
+		{"add_suppression without target", `{"name":"add_suppression","arguments":{"reason":"r"}}`},
+		{"create_domain without name", `{"name":"create_domain","arguments":{}}`},
+		{"test route without recipients", `{"name":"test_inbound_route","arguments":{}}`},
+		{"cancel without id", `{"name":"cancel_email","arguments":{}}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -614,5 +667,157 @@ func TestToolsCallArgumentErrors(t *testing.T) {
 				t.Errorf("invalid call still reached herald: %+v", fake.requests)
 			}
 		})
+	}
+}
+
+func TestToolsCallExpanded(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     string
+		method   string
+		path     string
+		queryHas []string
+		bodyHas  []string
+	}{
+		{"cancel_email", `{"id":"em_1"}`, "POST", "/v1/emails/em_1/cancel", nil, nil},
+		{"resend_email", `{"id":"em_1"}`, "POST", "/v1/emails/em_1/resend", nil, nil},
+		{"reprocess_inbound", `{"id":"in_1"}`, "POST", "/v1/inbound/in_1/reprocess", nil, nil},
+		{"list_inbound_routes", `{}`, "GET", "/v1/inbound-routes", nil, nil},
+		{"test_inbound_route", `{"recipients":["a@b.co"],"subject":"hi"}`, "POST", "/v1/inbound-routes/test", nil, []string{`"recipients"`, `"subject"`}},
+		{"create_domain", `{"name":"mail.acme.test","provider":"smtp"}`, "POST", "/v1/domains", nil, []string{`"name":"mail.acme.test"`, `"provider":"smtp"`}},
+		{"get_domain_records", `{"id":"d_1"}`, "GET", "/v1/domains/d_1/records", nil, nil},
+		{"verify_domain", `{"id":"d_1"}`, "POST", "/v1/domains/d_1/verify", nil, nil},
+		{"get_domain_health_history", `{"id":"d_1","limit":5}`, "GET", "/v1/domains/d_1/health-history", []string{"limit=5"}, nil},
+		{"add_suppression", `{"type":"sms","address":"+1000","reason":"opted out"}`, "POST", "/v1/suppressions", nil, []string{`"type":"sms"`, `"reason":"opted out"`}},
+		{"remove_suppression", `{"id":"s_1"}`, "DELETE", "/v1/suppressions/s_1", nil, nil},
+		{"list_webhooks", `{}`, "GET", "/v1/webhook-endpoints", nil, nil},
+		{"list_webhook_deliveries", `{"id":"we_1","limit":3}`, "GET", "/v1/webhook-endpoints/we_1/deliveries", []string{"limit=3"}, nil},
+		{"replay_webhook_delivery", `{"id":"wd_1"}`, "POST", "/v1/webhook-deliveries/wd_1/replay", nil, nil},
+		{"list_templates", `{}`, "GET", "/v1/templates", nil, nil},
+		{"preview_template", `{"id":"t_1","variables":{"name":"Ada"},"version":2}`, "POST", "/v1/templates/t_1/preview", nil, []string{`"version":2`}},
+		{"list_contacts", `{"q":"ada","limit":9}`, "GET", "/v1/contacts", []string{"q=ada", "limit=9"}, nil},
+		{"list_broadcasts", `{}`, "GET", "/v1/broadcasts", nil, nil},
+		{"get_stats", `{"range":"7d","domain":"acme.test","group_by":"tag"}`, "GET", "/v1/stats", []string{"range=7d", "domain=acme.test", "group_by=tag"}, nil},
+		{"get_audit_log", `{"type":"apikey.created","limit":4}`, "GET", "/v1/audit-log", []string{"type=apikey.created", "limit=4"}, nil},
+		{"search", `{"q":"acme"}`, "GET", "/v1/search", []string{"q=acme"}, nil},
+		{"list_sms", `{"status":"sent","limit":2}`, "GET", "/v1/sms/messages", []string{"status=sent", "limit=2"}, nil},
+		{"send_sms", `{"to":"+1000","body":"hi","idempotency_key":"sms-k"}`, "POST", "/v1/sms/messages", nil, []string{`"body":"hi"`}},
+		{"list_sms_inbound", `{"from_number":"+1000"}`, "GET", "/v1/sms/inbound", []string{"from_number=%2B1000"}, nil},
+		{"list_push_messages", `{"status":"sent"}`, "GET", "/v1/push/messages", []string{"status=sent"}, nil},
+		{"send_push", `{"subscription_id":"ps_1","title":"t","body":"b","url":"/inbox"}`, "POST", "/v1/push/messages", nil, []string{`"subscription_id":"ps_1"`}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fake, srv := newFakeHerald(200, `{"id":"x_1","status":"ok","data":[]}`)
+			defer srv.Close()
+			input := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + tc.name + `","arguments":` + tc.args + `}}` + "\n"
+			out := runSession(t, testConfig(srv.URL), input)
+			lines := parseLines(t, out)
+			if len(lines) != 1 {
+				t.Fatalf("got %d responses: %q", len(lines), out)
+			}
+			tr := mustToolResult(t, lines[0])
+			if tr.IsError {
+				t.Fatalf("isError: %+v", tr.Content)
+			}
+			if len(fake.requests) != 1 {
+				t.Fatalf("fake saw %d requests", len(fake.requests))
+			}
+			r := fake.requests[0]
+			if r.Method != tc.method || r.Path != tc.path {
+				t.Errorf("request = %s %s, want %s %s", r.Method, r.Path, tc.method, tc.path)
+			}
+			for _, kv := range tc.queryHas {
+				if !strings.Contains(r.Query, kv) {
+					t.Errorf("query %q missing %q", r.Query, kv)
+				}
+			}
+			for _, kv := range tc.bodyHas {
+				if !strings.Contains(r.Body, kv) {
+					t.Errorf("body %q missing %q", r.Body, kv)
+				}
+			}
+			if r.Authorization != "Bearer hk_live_testkey" {
+				t.Errorf("Authorization = %q", r.Authorization)
+			}
+		})
+	}
+}
+
+func TestSendEmailTemplateAndExtras(t *testing.T) {
+	fake, srv := newFakeHerald(202, `{"id":"em_9","status":"queued"}`)
+	defer srv.Close()
+	input := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"send_email","arguments":{"from":"a@b.co","to":["c@d.co"],"template_id":"t_1","template_version":3,"variables":{"name":"Ada"},"cc":["x@y.co"],"reply_to":"r@x.co","scheduled_at":"2027-01-01T00:00:00Z","tags":{"kind":"welcome"},"topic_id":"topic_1","idempotency_key":"fixed-k"}}}` + "\n"
+	out := runSession(t, testConfig(srv.URL), input)
+	tr := mustToolResult(t, parseLines(t, out)[0])
+	if tr.IsError {
+		t.Fatalf("isError: %+v", tr.Content)
+	}
+	if len(fake.requests) != 1 {
+		t.Fatalf("fake saw %d requests", len(fake.requests))
+	}
+	r := fake.requests[0]
+	if r.IdempotencyKey != "fixed-k" {
+		t.Errorf("Idempotency-Key = %q, want fixed-k", r.IdempotencyKey)
+	}
+	for _, kv := range []string{`"template_id":"t_1"`, `"template_version":3`, `"cc"`, `"reply_to":"r@x.co"`, `"scheduled_at":"2027-01-01T00:00:00Z"`, `"topic_id":"topic_1"`} {
+		if !strings.Contains(r.Body, kv) {
+			t.Errorf("body %q missing %q", r.Body, kv)
+		}
+	}
+	if strings.Contains(r.Body, `"html"`) || strings.Contains(r.Body, `"text"`) {
+		t.Errorf("template send must omit html/text: %q", r.Body)
+	}
+}
+
+func TestOversizedResponseIsToolError(t *testing.T) {
+	big := strings.Repeat("x", maxResponseBytes+1024)
+	_, srv := newFakeHerald(200, big)
+	defer srv.Close()
+	input := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_emails","arguments":{}}}` + "\n"
+	out := runSession(t, testConfig(srv.URL), input)
+	tr := mustToolResult(t, parseLines(t, out)[0])
+	if !tr.IsError {
+		t.Fatalf("isError=false, want explicit error for oversized body: %+v", tr)
+	}
+	text := ""
+	if len(tr.Content) > 0 {
+		text = tr.Content[0].Text
+	}
+	if !strings.Contains(text, "exceeds") {
+		t.Fatalf("tool error text = %q, want exceeds", text)
+	}
+	// Raw downloads allow up to maxRawBytes (40 MiB default) so >10 MiB messages succeed.
+	input2 := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_inbound_raw","arguments":{"id":"in_1"}}}` + "\n"
+	out2 := runSession(t, testConfig(srv.URL), input2)
+	tr2 := mustToolResult(t, parseLines(t, out2)[0])
+	if tr2.IsError || len(tr2.Content) == 0 || len(tr2.Content[0].Text) != len(big) {
+		t.Fatalf("raw >10 MiB under default maxRawBytes failed: isError=%v len=%d", tr2.IsError, len(tr2.Content[0].Text))
+	}
+	// Overflow above configured maxRawBytes must still fail explicitly.
+	cfgSmall := testConfig(srv.URL)
+	cfgSmall.maxRawBytes = 1024
+	_, srvSmall := newFakeHerald(200, strings.Repeat("y", 2048))
+	defer srvSmall.Close()
+	cfgSmall.baseURL = srvSmall.URL
+	out3 := runSession(t, cfgSmall, input2)
+	tr3 := mustToolResult(t, parseLines(t, out3)[0])
+	if !tr3.IsError || len(tr3.Content) == 0 || !strings.Contains(tr3.Content[0].Text, "exceeds 1024 bytes") {
+		t.Fatalf("raw overflow want error with 'exceeds 1024 bytes', got %+v", tr3)
+	}
+}
+
+func TestGetInboundRaw(t *testing.T) {
+	_, srv := newFakeHerald(200, "From: a@b.co\r\nSubject: hi\r\n\r\nhello\r\n")
+	defer srv.Close()
+	input := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_inbound_raw","arguments":{"id":"in_1"}}}` + "\n"
+	out := runSession(t, testConfig(srv.URL), input)
+	tr := mustToolResult(t, parseLines(t, out)[0])
+	if tr.IsError || !strings.Contains(tr.Content[0].Text, "Subject: hi") {
+		t.Fatalf("raw result = %+v", tr)
+	}
+	var structured map[string]any
+	if err := json.Unmarshal(tr.StructuredContent, &structured); err != nil || structured["encoding"] != "utf-8" {
+		t.Fatalf("structuredContent = %s err=%v", tr.StructuredContent, err)
 	}
 }
