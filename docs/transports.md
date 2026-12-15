@@ -131,15 +131,20 @@ directly with nothing in between.
   is accepted; explicit address routing is v0.4. A message over the limit gets
   `552 5.3.4` (advertised with `SIZE`).
 - **TLS:** offers STARTTLS with a certificate from files
-  (`HERALD_SMTP_MX_TLS_CERT_FILE` / `HERALD_SMTP_MX_TLS_KEY_FILE`). There is
-  no ACME issuance for the MX listener today; ACME moves to v1.1. TLS is
+  (`HERALD_SMTP_MX_TLS_CERT_FILE` / `HERALD_SMTP_MX_TLS_KEY_FILE`) or
+  ACME (`HERALD_SMTP_MX_ACME=true` with a real `HERALD_SMTP_MX_DOMAIN`;
+  TLS-ALPN issuance on the MX port itself, certificates cached under
+  `HERALD_SMTP_MX_ACME_CACHE_DIR` or the user cache dir). TLS is
   opportunistic by default, as for any MX. Hosting an MTA-STS policy and
   ingesting TLS-RPT reports shipped in v0.5.
 - **Authentication results:** herald parses the `Authentication-Results`
   header a sending server stamped (SPF/DKIM/DMARC/ARC pass/fail as
-  metadata). It does not run a live SPF/DKIM/DMARC/ARC check itself; that
-  live check moves to v1.1. Parsed results never cause a rejection by
-  themselves; routing rules (v0.4) can act on them.
+  metadata). With `HERALD_SMTP_MX_VERIFY_AUTH=true` it also runs live
+  SPF/DKIM/DMARC evaluation and prepends its own `Authentication-Results`
+  to the stored copy; with `HERALD_SMTP_MX_RSPAMD_URL` set, a rspamd
+  `/checkv2` verdict attaches as `X-Herald-Rspamd` (fail-open). Results
+  never cause a rejection by themselves; routing rules (v0.4) can act
+  on them.
 - **Abuse limits:** connection caps per IP, the RFC 5321 command timeouts,
   and a limit on recipients per message. Herald does not scan for spam or
   viruses itself. An optional rspamd hook, called over its HTTP API, is

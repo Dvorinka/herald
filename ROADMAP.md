@@ -548,7 +548,7 @@ remaining v1.0 gaps (section 7.4) and hardens transports and operations.
 
 - [ ] SMTP AUTH LOGIN/CRAM-MD5/XOAUTH2 (Microsoft 365 and Google Workspace) plus submission AUTH LOGIN (provider-side shipped #337; submission listener remains PLAIN-only)
 - [ ] SendGrid Basic Auth hardening for the event webhook, and a Generic Inbound Webhook Mapper source (SendGrid inbound Basic Auth shipped #337; generic mapper pending)
-- [ ] IMAP folder/move/delete actions, live MX authentication checks (SPF/DKIM/DMARC/ARC), and an optional rspamd hook; ACME for the MX listener (live MX auth + rspamd shipped #340; IMAP folder/move/delete and ACME pending)
+- [x] IMAP folder/move/delete actions, live MX authentication checks (SPF/DKIM/DMARC/ARC), and an optional rspamd hook; ACME for the MX listener (live MX auth + rspamd #340, wired in the binary with ACME #357)
 - [x] herald-mcp v1.1 (35 scoped tools over the public API, #334)
 - [x] Full-coverage Go and TypeScript SDKs, a clean-room Python SDK, and a webhook signature verifier helper (all three SDKs verify Standard Webhooks signatures, #334)
 - [x] Expanded `herald` CLI (the operations the dashboard can do, from a terminal) (#334)
