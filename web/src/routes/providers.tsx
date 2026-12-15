@@ -280,6 +280,9 @@ export interface InboundSourceForm {
   port: string;
   username: string;
   password: string;
+  folder: string;
+  moveToFolder: string;
+  deleteAfter: boolean;
   apiKey: string;
   signingSecret: string;
   accessToken: string;
@@ -289,7 +292,7 @@ export interface InboundSourceForm {
 
 export const emptyInboundSourceForm: InboundSourceForm = {
   name: "", type: "push", domainId: "", enabled: true,
-  host: "", port: "", username: "", password: "", apiKey: "", signingSecret: "", accessToken: "", mailboxId: "", accountId: "",
+  host: "", port: "", username: "", password: "", folder: "", moveToFolder: "", deleteAfter: false, apiKey: "", signingSecret: "", accessToken: "", mailboxId: "", accountId: "",
 };
 
 /** One-line routing summary: a push source's token prefix, or host:port for the configured transports. */
@@ -306,6 +309,11 @@ function inboundCreds(f: InboundSourceForm): Schemas["InboundSourceCredentials"]
     if (f.signingSecret !== "") creds.signing_secret = f.signingSecret;
   } else if (f.type === "graph" || f.type === "gmail") {
     if (f.accessToken !== "") creds.access_token = f.accessToken;
+  } else if (f.type === "imap") {
+    if (f.password !== "") creds.password = f.password;
+    if (f.folder.trim() !== "") creds.folder = f.folder.trim();
+    if (f.moveToFolder.trim() !== "") creds.move_to_folder = f.moveToFolder.trim();
+    if (f.deleteAfter) creds.delete_after = true;
   } else if (f.type === "jmap") {
     if (f.accessToken !== "") creds.access_token = f.accessToken;
     if (f.password !== "") creds.password = f.password;
@@ -865,6 +873,22 @@ function InboundSourceDialog({
                   <Input id="inbound-source-username" autoComplete="off" value={form.username} onChange={(e) => set({ username: e.target.value })} data-testid="inbound-source-username" />
                 </Field>
               </div>
+              {type === "imap" && (
+                <>
+                  <div className="grid grid-cols-2 gap-4">
+                    <Field id="inbound-source-folder" label={t("Folder (optional)")} help={t("Blank polls the INBOX.")}>
+                      <Input id="inbound-source-folder" maxLength={512} value={form.folder} onChange={(e) => set({ folder: e.target.value })} placeholder="INBOX" data-testid="inbound-source-folder" />
+                    </Field>
+                    <Field id="inbound-source-move-to" label={t("Move stored mail to (optional)")}>
+                      <Input id="inbound-source-move-to" maxLength={512} value={form.moveToFolder} onChange={(e) => set({ moveToFolder: e.target.value })} placeholder="Archive" data-testid="inbound-source-move-to" />
+                    </Field>
+                  </div>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" className="size-4 accent-current" checked={form.deleteAfter} onChange={(e) => set({ deleteAfter: e.target.checked })} data-testid="inbound-source-delete-after" />
+                    {t("Delete messages after storing them")}
+                  </label>
+                </>
+              )}
               {type === "jmap" || type === "graph" || type === "gmail" ? (
                 <>
                   <Field id="inbound-source-access-token" label={t("Access token")} help={credHelp}>

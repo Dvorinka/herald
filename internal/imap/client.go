@@ -43,6 +43,9 @@ type Config struct {
 	Port     int // 993 when zero
 	Username string
 	Password string
+	// Folder is the mailbox selected after sign-in; empty selects
+	// INBOX.
+	Folder string
 	// AccessToken, when set, signs in with AUTHENTICATE XOAUTH2
 	// (SASL) instead of LOGIN and Password is ignored. The caller
 	// exchanges the stored refresh token for it (see ExchangeRefreshToken).
@@ -67,6 +70,8 @@ type Session interface {
 	UnseenUIDs(ctx context.Context) ([]uint32, error)
 	Fetch(ctx context.Context, uid uint32) ([]byte, error)
 	MarkSeen(ctx context.Context, uid uint32) error
+	Move(ctx context.Context, uid uint32, folder string) error
+	Delete(ctx context.Context, uid uint32) error
 	UIDValidity() uint32
 	// SupportsIDLE reports whether the server advertised IDLE.
 	SupportsIDLE() bool
@@ -239,9 +244,24 @@ func (c *Client) handshake(ctx context.Context) error {
 		}
 	}
 	c.fetchCapabilities(ctx)
-	lines, err := c.doCollect(ctx, "SELECT INBOX")
+	folder := c.cfg.Folder
+	if folder == "" {
+		folder = "INBOX"
+	}
+	// Plain-token folder names go unquoted (the common INBOX case
+	// stays byte-identical to the historical SELECT INBOX); anything
+	// needing quoting uses a quoted string.
+	selectArg := folder
+	if strings.ContainsAny(folder, " 	\r\n\x00\"\\") || folder == "" {
+		q, err := quoteIMAP(folder)
+		if err != nil {
+			return fmt.Errorf("imap select folder: %w", err)
+		}
+		selectArg = q
+	}
+	lines, err := c.doCollect(ctx, "SELECT "+selectArg)
 	if err != nil {
-		return fmt.Errorf("imap select inbox: %w", err)
+		return fmt.Errorf("imap select folder: %w", err)
 	}
 	for _, l := range lines {
 		if m := uidValidityRE.FindStringSubmatch(l); m != nil {
@@ -604,6 +624,33 @@ func (c *Client) Fetch(ctx context.Context, uid uint32) ([]byte, error) {
 // raw bytes are committed in herald.
 func (c *Client) MarkSeen(ctx context.Context, uid uint32) error {
 	_, err := c.doCollect(ctx, fmt.Sprintf("UID STORE %d +FLAGS (\\Seen)", uid))
+	return err
+}
+
+// Move files uid into folder via UID MOVE, falling back to
+// COPY + STORE \Deleted + EXPUNGE when the server refuses MOVE
+// (RFC 6851 is not universal). A fallback failure mid-sequence
+// leaves a copy behind; the poller's dedupe makes the retry safe.
+func (c *Client) Move(ctx context.Context, uid uint32, folder string) error {
+	quoted, err := quoteIMAP(folder)
+	if err != nil {
+		return err
+	}
+	if _, err := c.do(ctx, fmt.Sprintf("UID MOVE %d %s", uid, quoted)); err == nil {
+		return nil
+	}
+	if _, err := c.do(ctx, fmt.Sprintf("UID COPY %d %s", uid, quoted)); err != nil {
+		return err
+	}
+	return c.Delete(ctx, uid)
+}
+
+// Delete flags uid \Deleted and expunges the mailbox.
+func (c *Client) Delete(ctx context.Context, uid uint32) error {
+	if _, err := c.do(ctx, fmt.Sprintf("UID STORE %d +FLAGS (\\Deleted)", uid)); err != nil {
+		return err
+	}
+	_, err := c.do(ctx, "EXPUNGE")
 	return err
 }
 

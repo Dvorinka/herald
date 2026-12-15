@@ -8382,6 +8382,9 @@ components:
         oauth_client_secret: { type: string, maxLength: 512, description: OAuth2 client secret for an `imap` XOAUTH2 source }
         oauth_refresh_token: { type: string, maxLength: 4096, description: OAuth2 refresh token for an `imap` XOAUTH2 source; herald exchanges it for an access token at sign-in and persists a rotated refresh token when the provider returns one }
         oauth_provider: { type: string, enum: [google, microsoft], description: OAuth2 token endpoint for an `imap` XOAUTH2 source (`google` or `microsoft`); inferred from the host (Gmail/Google or Outlook/Microsoft 365) when omitted }
+        folder: { type: string, maxLength: 512, description: "imap only. Mailbox to poll; omitted or empty selects INBOX" }
+        move_to_folder: { type: string, maxLength: 512, description: "imap only. After a message is stored it is moved here instead of being flagged as read; must differ from folder. Takes effect only when delete_after is false" }
+        delete_after: { type: boolean, description: "imap only. When true, a stored message is deleted (flagged and expunged) instead of flagged as read or moved" }
         api_key: { type: string, maxLength: 512 }
         signing_secret: { type: string, maxLength: 512 }
         access_key_id: { type: string, maxLength: 512, description: AWS access key id a `ses` source reads its receipt bucket with }

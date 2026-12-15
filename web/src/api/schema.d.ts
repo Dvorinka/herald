@@ -4924,6 +4924,12 @@ export interface components {
              * @enum {string}
              */
             oauth_provider?: "google" | "microsoft";
+            /** @description imap only. Mailbox to poll; omitted or empty selects INBOX */
+            folder?: string;
+            /** @description imap only. After a message is stored it is moved here instead of being flagged as read; must differ from folder. Takes effect only when delete_after is false */
+            move_to_folder?: string;
+            /** @description imap only. When true, a stored message is deleted (flagged and expunged) instead of flagged as read or moved */
+            delete_after?: boolean;
             api_key?: string;
             signing_secret?: string;
             /** @description AWS access key id a `ses` source reads its receipt bucket with */

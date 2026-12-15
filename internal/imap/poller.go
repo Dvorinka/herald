@@ -478,7 +478,7 @@ func (p *Poller) watchSource(ctx context.Context, src store.InboundSource) {
 		if sessCtx.Err() != nil || lost.Load() {
 			return
 		}
-		session, username, opened := p.openSource(sessCtx, src, &Stats{}, &lease)
+		session, username, pol, opened := p.openSource(sessCtx, src, &Stats{}, &lease)
 		if !opened {
 			if lost.Load() || sessCtx.Err() != nil || ctx.Err() != nil {
 				return
@@ -495,7 +495,7 @@ func (p *Poller) watchSource(ctx context.Context, src store.InboundSource) {
 		var stats Stats
 		idleErr := error(nil)
 		for sessCtx.Err() == nil {
-			p.ingest(sessCtx, src, session, username, &stats)
+			p.ingest(sessCtx, src, session, username, pol, &stats)
 			if sessCtx.Err() != nil {
 				break
 			}
@@ -600,21 +600,40 @@ func (p *Poller) pollSource(ctx context.Context, src store.InboundSource) Stats 
 	defer p.releaseLease(ctx, src.ID, lease)
 	sessCtx, stopRenewal, lost := p.startRenewal(ctx, src.ID, lease)
 	defer stopRenewal()
-	session, username, opened := p.openSource(sessCtx, src, &stats, &lease)
+	session, username, pol, opened := p.openSource(sessCtx, src, &stats, &lease)
 	if !opened {
 		return stats
 	}
 	defer session.Close()
-	p.ingest(sessCtx, src, session, username, &stats)
+	p.ingest(sessCtx, src, session, username, pol, &stats)
 	_ = lost
 	return stats
+}
+
+// ackPolicy is the post-store acknowledgement for a source: delete
+// after store wins over move-to-folder, which wins over flagging
+// \Seen. Every variant runs only after the message commits.
+type ackPolicy struct {
+	moveTo      string
+	deleteAfter bool
+}
+
+func (pol ackPolicy) acknowledge(ctx context.Context, session Session, uid uint32) error {
+	switch {
+	case pol.deleteAfter:
+		return session.Delete(ctx, uid)
+	case pol.moveTo != "":
+		return session.Move(ctx, uid, pol.moveTo)
+	default:
+		return session.MarkSeen(ctx, uid)
+	}
 }
 
 // openSource resolves one source's sign-in and dials it. With an OAuth2
 // refresh token stored it exchanges the token first (XOAUTH2) and
 // persists a rotated refresh token best-effort; without one it signs
 // in with the stored mailbox password. A skip is logged and counted.
-func (p *Poller) openSource(ctx context.Context, src store.InboundSource, stats *Stats, lease *sourceLease) (Session, string, bool) {
+func (p *Poller) openSource(ctx context.Context, src store.InboundSource, stats *Stats, lease *sourceLease) (Session, string, ackPolicy, bool) {
 	log := p.log()
 	skip := func(msg string, err error) {
 		stats.Skipped++
@@ -629,24 +648,24 @@ func (p *Poller) openSource(ctx context.Context, src store.InboundSource, stats 
 	username := deref(src.Username)
 	if host == "" || username == "" {
 		skip("host and username are required", nil)
-		return nil, "", false
+		return nil, "", ackPolicy{}, false
 	}
 	plain, err := secret.Open(p.Secret, src.CredentialsEncrypted)
 	if err != nil {
 		skip("stored credentials cannot be decrypted with this instance key", err)
-		return nil, "", false
+		return nil, "", ackPolicy{}, false
 	}
 	creds, err := store.UnmarshalInboundSourceCredentials(plain)
 	if err != nil {
 		skip("stored credentials are unreadable", err)
-		return nil, "", false
+		return nil, "", ackPolicy{}, false
 	}
 	port := 993
 	if src.Port != nil {
 		port = *src.Port
 	}
 	cfg := Config{
-		Host: host, Port: port, Username: username,
+		Host: host, Port: port, Username: username, Folder: creds.Folder,
 		TLSConfig: p.TLSConfig, AllowLoopbackPlaintext: p.AllowLoopbackPlaintext,
 		MaxMessageBytes: p.MaxMessageBytes,
 		Guard:           p.Guard, DisableGuard: p.DisableGuard,
@@ -655,16 +674,16 @@ func (p *Poller) openSource(ctx context.Context, src store.InboundSource, stats 
 		provider := ResolveOAuthProvider(creds.OAuthProvider, host)
 		if provider == "" {
 			skip("an OAuth2 refresh token is stored but the provider cannot be determined (set oauth_provider to google or microsoft)", nil)
-			return nil, "", false
+			return nil, "", ackPolicy{}, false
 		}
 		if creds.OAuthClientID == "" || creds.OAuthClientSecret == "" {
 			skip("an OAuth2 refresh token is stored without the client id and secret", nil)
-			return nil, "", false
+			return nil, "", ackPolicy{}, false
 		}
 		result, err := p.exchange(ctx, provider, creds)
 		if err != nil {
 			skip("OAuth2 token exchange failed; messages stay unseen", err)
-			return nil, "", false
+			return nil, "", ackPolicy{}, false
 		}
 		cfg.AccessToken = result.AccessToken
 		if result.RefreshToken != "" && result.RefreshToken != creds.OAuthRefreshToken {
@@ -674,16 +693,16 @@ func (p *Poller) openSource(ctx context.Context, src store.InboundSource, stats 
 	} else {
 		if creds.Password == "" {
 			skip("no mailbox password or OAuth2 refresh token is stored", nil)
-			return nil, "", false
+			return nil, "", ackPolicy{}, false
 		}
 		cfg.Password = creds.Password
 	}
 	session, err := p.dial(ctx, cfg)
 	if err != nil {
 		skip("sign-in failed", err)
-		return nil, "", false
+		return nil, "", ackPolicy{}, false
 	}
-	return session, username, true
+	return session, username, ackPolicy{moveTo: creds.MoveToFolder, deleteAfter: creds.DeleteAfter}, true
 }
 
 // persistRotatedRefresh seals the rotated credentials back onto the
@@ -726,7 +745,7 @@ func (p *Poller) persistRotatedRefresh(ctx context.Context, src store.InboundSou
 // ingest runs one unseen-search/fetch/store/flag pass on an open
 // session. The watcher calls it repeatedly on the same connection;
 // PollOnce calls it once per dial.
-func (p *Poller) ingest(ctx context.Context, src store.InboundSource, session Session, username string, stats *Stats) {
+func (p *Poller) ingest(ctx context.Context, src store.InboundSource, session Session, username string, pol ackPolicy, stats *Stats) {
 	log := p.log()
 	uids, err := session.UnseenUIDs(ctx)
 	if err != nil {
@@ -776,8 +795,8 @@ func (p *Poller) ingest(ctx context.Context, src store.InboundSource, session Se
 			stats.Failed++
 			continue
 		}
-		if err := session.MarkSeen(ctx, uid); err != nil {
-			log.ErrorContext(ctx, "imap source: message stored but flagging failed; next poll dedupes and flags",
+		if err := pol.acknowledge(ctx, session, uid); err != nil {
+			log.ErrorContext(ctx, "imap source: message stored but acknowledgement failed; next poll dedupes and retries",
 				"source", src.ID, "uid", uid, "error", err)
 			stats.Failed++
 			break

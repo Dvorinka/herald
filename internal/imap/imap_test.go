@@ -425,6 +425,8 @@ type fakeSession struct {
 	msgs        map[uint32][]byte
 	unseen      []uint32
 	flagged     []uint32
+	moved       map[uint32]string
+	deleted     []uint32
 	failMark    bool
 	uidValidity uint32
 }
@@ -444,6 +446,17 @@ func (f *fakeSession) MarkSeen(_ context.Context, uid uint32) error {
 		return fmt.Errorf("store refused")
 	}
 	f.flagged = append(f.flagged, uid)
+	return nil
+}
+func (f *fakeSession) Move(_ context.Context, uid uint32, folder string) error {
+	if f.moved == nil {
+		f.moved = map[uint32]string{}
+	}
+	f.moved[uid] = folder
+	return nil
+}
+func (f *fakeSession) Delete(_ context.Context, uid uint32) error {
+	f.deleted = append(f.deleted, uid)
 	return nil
 }
 func (f *fakeSession) UIDValidity() uint32 { return f.uidValidity }
@@ -1148,5 +1161,73 @@ func TestWatcherStepsDownAfterLeaseTakeoverDuringReconnectBackoff(t *testing.T) 
 	}
 	if got := dials.Load(); got != 1 {
 		t.Fatalf("dials = %d, want exactly 1", got)
+	}
+}
+
+func TestPollAckMoveAndDelete(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(c *store.InboundSourceCredentials)
+		assert func(t *testing.T, sess *fakeSession)
+	}{
+		{
+			name:   "move",
+			mutate: func(c *store.InboundSourceCredentials) { c.MoveToFolder = "Archive" },
+			assert: func(t *testing.T, sess *fakeSession) {
+				if sess.moved[41] != "Archive" {
+					t.Fatalf("moved = %v, want uid 41 -> Archive", sess.moved)
+				}
+				if len(sess.flagged) != 0 || len(sess.deleted) != 0 {
+					t.Fatalf("flagged=%v deleted=%v, want neither on move", sess.flagged, sess.deleted)
+				}
+			},
+		},
+		{
+			name:   "delete",
+			mutate: func(c *store.InboundSourceCredentials) { c.DeleteAfter = true },
+			assert: func(t *testing.T, sess *fakeSession) {
+				if len(sess.deleted) != 1 || sess.deleted[0] != 41 {
+					t.Fatalf("deleted = %v, want [41]", sess.deleted)
+				}
+				if len(sess.flagged) != 0 || len(sess.moved) != 0 {
+					t.Fatalf("flagged=%v moved=%v, want neither on delete", sess.flagged, sess.moved)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := testdb.New(t)
+			st := store.New(pool)
+			key := testKey()
+			raw := rawMessage("ack-"+tc.name, "ack@example.com", "To: rcpt@example.com")
+			sess := &fakeSession{msgs: map[uint32][]byte{41: raw}, unseen: []uint32{41}, uidValidity: 9}
+			projectID, src := setupSource(t, st, key, "imap.example.com", 993, "support@example.com", "pw")
+			creds := store.InboundSourceCredentials{Password: "pw"}
+			tc.mutate(&creds)
+			plain, err := creds.Marshal()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sealed, err := secret.Seal(key, plain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpdateInboundSourceCredentials(context.Background(), src.ID, sealed); err != nil {
+				t.Fatal(err)
+			}
+			p := New(st, key, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			p.DialFunc = func(context.Context, Config) (Session, error) { return sess, nil }
+			stats, err := p.PollOnce(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stats.Ingested != 1 || stats.Failed != 0 {
+				t.Fatalf("stats = %+v, want 1 ingested 0 failed", stats)
+			}
+			if msgs := countInbound(t, st, projectID); len(msgs) != 1 {
+				t.Fatalf("stored %d, want 1 (ack only after commit)", len(msgs))
+			}
+			tc.assert(t, sess)
+		})
 	}
 }

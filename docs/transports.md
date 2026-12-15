@@ -280,6 +280,14 @@ Herald logs in to an existing mailbox and takes in what arrives there.
   skips the source and leaves its mail unseen. Plaintext is never used
   off-loopback; the loopback-plaintext escape hatch exists only for
   tests and local development servers.
+- **Folder policy (shipped):** `credentials.folder` selects the
+  mailbox to poll (default INBOX). After a message commits, the
+  source acknowledgement is, in order: delete it when
+  `credentials.delete_after` is set, move it to
+  `credentials.move_to_folder` when set (UID MOVE with a
+  COPY+flag+expunge fallback), else flag it `\Seen`. Every variant
+  keeps store-before-acknowledge: a failed acknowledgement leaves
+  the message for the next poll, where dedupe finds the stored row.
 
 ### `jmap`: mailbox pull over JMAP (v1.2)
 
