@@ -60,14 +60,10 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest
-      # The GHCR package is private and currently denies the workflow
-      # token write access (permission_denied: read_package), while
-      # Ployz production pulls the public Docker Hub mirror. Dual-push
-      # when Docker Hub secrets are configured; the GHCR push alone
-      # keeps its historic behaviour when they are absent... except
-      # the build-push below is gated on the same condition so a
-      # half-configured repo cannot push a GHCR-only image under the
-      # Docker Hub tags it cannot write.
+      # Ployz production pulls the public Docker Hub mirror; the GHCR
+      # package is private and currently denies the workflow token
+      # write access (permission_denied: read_package). Dual-push
+      # when Docker Hub secrets are configured (see the PR/docs).
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         if: ${{ secrets.DOCKERHUB_TOKEN != '' }}
         with:
