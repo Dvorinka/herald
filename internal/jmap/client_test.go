@@ -67,7 +67,7 @@ func fakeJMAP(t *testing.T, changesErr bool) *httptest.Server {
 
 func TestJMAPBootstrapQueryChangesDownload(t *testing.T) {
 	srv := fakeJMAP(t, false)
-	c, err := New(Config{BaseURL: srv.URL, AccessToken: "test-token", HTTPClient: srv.Client()})
+	c, err := New(Config{BaseURL: srv.URL, AccessToken: "test-token", HTTPClient: srv.Client(), AllowInsecureHTTP: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestJMAPBootstrapQueryChangesDownload(t *testing.T) {
 
 func TestJMAPCannotCalculateChanges(t *testing.T) {
 	srv := fakeJMAP(t, true)
-	c, err := New(Config{BaseURL: srv.URL, AccessToken: "test-token", HTTPClient: srv.Client()})
+	c, err := New(Config{BaseURL: srv.URL, AccessToken: "test-token", HTTPClient: srv.Client(), AllowInsecureHTTP: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestJMAPCannotCalculateChanges(t *testing.T) {
 
 func TestJMAPAuthRejected(t *testing.T) {
 	srv := fakeJMAP(t, false)
-	c, err := New(Config{BaseURL: srv.URL, AccessToken: "wrong", HTTPClient: srv.Client()})
+	c, err := New(Config{BaseURL: srv.URL, AccessToken: "wrong", HTTPClient: srv.Client(), AllowInsecureHTTP: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestJMAPQueryWireAndNullMessageID(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	c, err := New(Config{BaseURL: srv.URL, AccessToken: "test-token", HTTPClient: srv.Client()})
+	c, err := New(Config{BaseURL: srv.URL, AccessToken: "test-token", HTTPClient: srv.Client(), AllowInsecureHTTP: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,6 +220,9 @@ func TestJMAPQueryWireAndNullMessageID(t *testing.T) {
 	}
 	if _, bad := filter["mailboxId"]; bad {
 		t.Fatalf("filter must not use mailboxId: %v", filter)
+	}
+	if capturedParams["position"] != float64(0) || capturedParams["limit"] != float64(10) || capturedParams["calculateTotal"] != true {
+		t.Fatalf("query paging params=%v want position=0 limit=10 calculateTotal=true", capturedParams)
 	}
 	metas, state, err := c.GetMetaWithState(ctx, "acc1", []string{"em1"})
 	if err != nil || len(metas) != 1 || metas[0].MessageID != nil || state != "sNull" {
@@ -248,7 +251,7 @@ func TestJMAPDisallowedOriginDiscovery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			evilHits.Store(0)
 			srv := jmapSessionServer(t, tc.api, tc.dl, nil)
-			c, err := New(Config{BaseURL: srv.URL, AccessToken: "test-token", HTTPClient: srv.Client()})
+			c, err := New(Config{BaseURL: srv.URL, AccessToken: "test-token", HTTPClient: srv.Client(), AllowInsecureHTTP: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -273,7 +276,7 @@ func TestJMAPAllowedOriginsPermitsSecondary(t *testing.T) {
 	}))
 	defer evil.Close()
 	srv := jmapSessionServer(t, evil.URL+"/jmap", "/download/{accountId}/{blobId}", nil)
-	c, err := New(Config{BaseURL: srv.URL, AccessToken: "test-token", HTTPClient: srv.Client(), AllowedOrigins: []string{evil.URL}})
+	c, err := New(Config{BaseURL: srv.URL, AccessToken: "test-token", HTTPClient: srv.Client(), AllowedOrigins: []string{evil.URL}, AllowInsecureHTTP: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +312,7 @@ func TestJMAPCrossOriginRedirectBlocked(t *testing.T) {
 	}))
 	defer good.Close()
 	caller := good.Client()
-	c, err := New(Config{BaseURL: good.URL, AccessToken: "test-token", HTTPClient: caller})
+	c, err := New(Config{BaseURL: good.URL, AccessToken: "test-token", HTTPClient: caller, AllowInsecureHTTP: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +337,7 @@ func TestJMAPDefaultClientBlocksLoopback(t *testing.T) {
 		_, _ = io.WriteString(w, `{"username":"u","apiUrl":"/jmap","state":"s0"}`)
 	}))
 	defer srv.Close()
-	c, err := New(Config{BaseURL: srv.URL, AccessToken: "test-token"}) // no HTTPClient: netguard default
+	c, err := New(Config{BaseURL: srv.URL, AccessToken: "test-token", AllowInsecureHTTP: true}) // no HTTPClient: netguard default
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,5 +349,45 @@ func TestJMAPDefaultClientBlocksLoopback(t *testing.T) {
 	}
 	if hits.Load() != 0 {
 		t.Fatalf("loopback server hit %d times under netguard default", hits.Load())
+	}
+}
+
+func TestJMAPRejectsCleartextHTTPByDefault(t *testing.T) {
+	if _, err := New(Config{BaseURL: "http://example.com", AccessToken: "t"}); err == nil {
+		t.Fatal("default config accepted cleartext http BaseURL")
+	}
+	if _, err := New(Config{SessionURL: "http://example.com/jmap", AccessToken: "t"}); err == nil {
+		t.Fatal("default config accepted cleartext http SessionURL")
+	}
+	if _, err := New(Config{BaseURL: "https://example.com", AccessToken: "t", AllowedOrigins: []string{"http://example.com"}}); err == nil {
+		t.Fatal("default config accepted cleartext http AllowedOrigins")
+	}
+	if _, err := New(Config{BaseURL: "http://example.com", AccessToken: "t", AllowInsecureHTTP: true}); err != nil {
+		t.Fatalf("AllowInsecureHTTP opt-in rejected: %v", err)
+	}
+	if _, err := New(Config{BaseURL: "https://example.com", AccessToken: "t"}); err != nil {
+		t.Fatalf("https rejected: %v", err)
+	}
+}
+
+func TestJMAPDownloadDefaultLimitOverflowErrors(t *testing.T) {
+	if defaultMaxDownloadBytes != 64<<20 {
+		t.Fatalf("defaultMaxDownloadBytes=%d want 64MiB", defaultMaxDownloadBytes)
+	}
+	srv := fakeJMAP(t, false)
+	c, err := New(Config{BaseURL: srv.URL, AccessToken: "test-token", HTTPClient: srv.Client(), AllowInsecureHTTP: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Shrink the default in-package so the test need not allocate 64 MiB:
+	// DownloadRaw with maxBytes<=0 must still probe limit+1 and error
+	// on overflow rather than silently truncating at the limit.
+	c.defaultMaxDownloadBytesOverride = 4
+	data, err := c.DownloadRaw(context.Background(), "acc1", "blob1", 0)
+	if err == nil || !strings.Contains(err.Error(), "maxBytes") {
+		t.Fatalf("default-limit overflow not enforced: data=%d bytes err=%v", len(data), err)
+	}
+	if data != nil {
+		t.Fatalf("overflow returned truncated data (%d bytes), want nil", len(data))
 	}
 }

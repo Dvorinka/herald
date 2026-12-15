@@ -914,6 +914,56 @@ func TestParseMTASSPolicyRequiresVersionKey(t *testing.T) {
 	}
 }
 
+func TestDirectMTASTSMaxAgeZeroEnforceAppliesImmediatelyAndRefetches(t *testing.T) {
+	// max_age: 0 must parse (seen, not >0), apply to the current
+	// delivery (enforce rejects the no-STARTTLS host), and never be
+	// cached: the next send re-fetches policy and TXT.
+	if p := parseMTASSPolicy("version: STSv1\r\nmode: enforce\r\nmx: *.example.com\r\nmax_age: 0\r\n"); p == nil || p.maxAge != 0 || p.mode != "enforce" {
+		t.Fatalf("max_age: 0 enforce policy should parse, got %+v", p)
+	}
+	srv := startDirectFake(t, directFakeOptions{}) // no STARTTLS offered
+	var hits, txtN int32
+	pol := mtastsServer(t, "version: STSv1\r\nmode: enforce\r\nmx: *.example.com\r\nmax_age: 0\r\n", &hits)
+	res := mtastsResolver{
+		fakeMXResolver: fakeMXResolver{mx: map[string][]*net.MX{"example.com": {{Pref: 10, Host: "mx1.example.com."}}}},
+		txt:            map[string][]string{"_mta-sts.example.com": {"v=STSv1; id=20260101"}}, txtN: &txtN,
+	}
+	d, _ := mtastsClient(t, map[string]string{"mx1.example.com": srv.addr}, res, pol, nil)
+	for i := 0; i < 2; i++ {
+		if _, err := d.Send(context.Background(), directMessage()); err == nil || !IsTransient(err) || !strings.Contains(err.Error(), "MTA-STS enforce requires STARTTLS") {
+			t.Fatalf("send %d: max_age: 0 enforce must apply immediately, got %v", i, err)
+		}
+	}
+	if got := atomic.LoadInt32(&hits); got != 2 {
+		t.Fatalf("policy fetched %d times, want 2 (max_age: 0 never cached)", got)
+	}
+	if got := atomic.LoadInt32(&txtN); got != 2 {
+		t.Fatalf("TXT looked up %d times, want 2 (max_age: 0 never cached)", got)
+	}
+}
+
+func TestDirectMTASTSModeNoneNoMXDoesNotEnforce(t *testing.T) {
+	// mode: none with no mx: lines must parse, and delivery stays
+	// opportunistic (plaintext to a host no pattern names).
+	if p := parseMTASSPolicy("version: STSv1\r\nmode: none\r\nmax_age: 86400\r\n"); p == nil || p.mode != "none" || len(p.mx) != 0 {
+		t.Fatalf("mode: none without mx should parse, got %+v", p)
+	}
+	// enforce/testing still require at least one mx pattern.
+	if p := parseMTASSPolicy("version: STSv1\r\nmode: enforce\r\nmax_age: 86400\r\n"); p != nil {
+		t.Fatalf("enforce without mx must be rejected, got %+v", p)
+	}
+	srv := startDirectFake(t, directFakeOptions{}) // no STARTTLS offered
+	pol := mtastsServer(t, "version: STSv1\r\nmode: none\r\nmax_age: 86400\r\n", nil)
+	res := mtastsResolver{
+		fakeMXResolver: fakeMXResolver{mx: map[string][]*net.MX{"example.com": {{Pref: 10, Host: "mx1.example.com."}}}},
+		txt:            map[string][]string{"_mta-sts.example.com": {"v=STSv1; id=20260101"}},
+	}
+	d, _ := mtastsClient(t, map[string]string{"mx1.example.com": srv.addr}, res, pol, nil)
+	if _, err := d.Send(context.Background(), directMessage()); err != nil {
+		t.Fatalf("mode: none must not enforce TLS/MX checks: %v", err)
+	}
+}
+
 func TestMXMatchesPolicyStrictSingleLabelWildcard(t *testing.T) {
 	p := &mtastsPolicy{mode: "enforce", mx: []string{"*.example.com"}}
 	if !mxMatchesPolicy("mail.example.com", p) {

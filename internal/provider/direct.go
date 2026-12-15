@@ -108,7 +108,7 @@ type mtastsEntry struct {
 
 // mtastsPolicy is a parsed RFC 8461 policy file.
 type mtastsPolicy struct {
-	mode   string // enforce | testing
+	mode   string // enforce | testing | none
 	mx     []string
 	maxAge time.Duration
 }
@@ -755,6 +755,17 @@ func (d *Direct) mtastsPolicyFor(ctx context.Context, domain string) *mtastsPoli
 	}
 	d.mtastsMu.Unlock()
 	policy := d.fetchMTASSPolicy(ctx, domain)
+	if policy != nil && policy.maxAge == 0 {
+		// Apply to this delivery, but never cache: drop any stale
+		// entry so the next send re-fetches instead of honouring a
+		// positive-duration cache entry.
+		d.mtastsMu.Lock()
+		if d.mtastsCache != nil {
+			delete(d.mtastsCache, domain)
+		}
+		d.mtastsMu.Unlock()
+		return policy
+	}
 	ttl := time.Hour // negative-cache TTL when nothing is published
 	if policy != nil {
 		ttl = policy.maxAge
@@ -852,6 +863,7 @@ func parseSemicolonKV(s string) map[string]string {
 func parseMTASSPolicy(body string) *mtastsPolicy {
 	p := &mtastsPolicy{}
 	seenVersion := false
+	seenMaxAge := false
 	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -879,10 +891,16 @@ func parseMTASSPolicy(body string) *mtastsPolicy {
 			if err != nil || n < 0 {
 				return nil
 			}
+			seenMaxAge = true
 			p.maxAge = time.Duration(n) * time.Second
 		}
 	}
-	if !seenVersion || (p.mode != "enforce" && p.mode != "testing") || len(p.mx) == 0 || p.maxAge <= 0 {
+	if !seenVersion || (p.mode != "enforce" && p.mode != "testing" && p.mode != "none") || !seenMaxAge {
+		return nil
+	}
+	// mode: none may legitimately publish no mx patterns; enforce and
+	// testing must name at least one (RFC 8461 §3.2).
+	if p.mode != "none" && len(p.mx) == 0 {
 		return nil
 	}
 	return p

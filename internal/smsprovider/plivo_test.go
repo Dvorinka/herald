@@ -110,9 +110,10 @@ func TestVerifyPlivoV2Signature(t *testing.T) {
 func TestVerifyPlivoV3Signature(t *testing.T) {
 	token, nonce := "auth-token", "nonce-42"
 
-	// GET with unsorted query params: sorted a=0&a=1&b=2.
+	// GET with unsorted query params: keys sorted, only the first
+	// value per key signed (a=1, the first a seen), so a=1&b=2.
 	getURL := "https://app.example.com/hooks/plivo?b=2&a=1&a=0"
-	getBase := "https://app.example.com/hooks/plivo?a=0&a=1&b=2"
+	getBase := "https://app.example.com/hooks/plivo?a=1&b=2"
 	getSig := plivoSig(token, getBase+"."+nonce)
 	if !VerifyPlivoV3Signature(token, "GET", getURL, nonce, nil, getSig) {
 		t.Fatal("valid V3 GET signature rejected")
@@ -131,8 +132,8 @@ func TestVerifyPlivoV3Signature(t *testing.T) {
 	if !VerifyPlivoV3Signature(token, "POST", postURL, nonce, postParams, postSig) {
 		t.Fatalf("valid V3 POST signature rejected (base %s)", postBase)
 	}
-	// POST without query.
-	postBase2 := "https://app.example.com/hooks/plivo.axb1b2"
+	// POST without query: the sorted POST params hang off a "?", not ".".
+	postBase2 := "https://app.example.com/hooks/plivo?axb1b2"
 	postSig2 := plivoSig(token, postBase2+"."+nonce)
 	if !VerifyPlivoV3Signature(token, "POST", plainURL, nonce, postParams, postSig2) {
 		t.Fatal("valid V3 POST (no query) signature rejected")
@@ -153,7 +154,7 @@ func TestVerifyPlivoV3Signature(t *testing.T) {
 	if VerifyPlivoV3Signature(token, "POST", postURL, nonce, tampered, postSig) {
 		t.Fatal("V3 tampered POST param accepted")
 	}
-	if VerifyPlivoV3Signature(token, "GET", getURL+"x=1", nonce, nil, getSig) {
+	if VerifyPlivoV3Signature(token, "GET", "https://app.example.com/hooks/plivo?b=3&a=1&a=0", nonce, nil, getSig) {
 		t.Fatal("V3 tampered query accepted")
 	}
 	if VerifyPlivoV3Signature("wrong", "GET", getURL, nonce, nil, getSig) {
@@ -170,5 +171,40 @@ func TestVerifyPlivoV3Signature(t *testing.T) {
 	}
 	if VerifyPlivoV3Signature(token, "GET", "://bad", nonce, nil, getSig) {
 		t.Fatal("V3 invalid URL accepted")
+	}
+}
+
+func TestVerifyPlivoV3SignaturePostSeparatorsAndRepeatedKeys(t *testing.T) {
+	token, nonce := "auth-token", "nonce-42"
+	plainURL := "https://app.example.com/hooks/plivo"
+	postParams := url.Values{"b": {"2"}, "a": {"x"}}
+
+	// No-query POST with form params: base is URL + "?" + sortedPost
+	// (sortedPost is the k+v concatenation "ax" + "b2").
+	noQuerySig := plivoSig(token, plainURL+"?axb2"+"."+nonce)
+	if !VerifyPlivoV3Signature(token, "POST", plainURL, nonce, postParams, noQuerySig) {
+		t.Fatal("V3 no-query POST with ? separator rejected")
+	}
+	oldStyleSig := plivoSig(token, plainURL+".axb2"+"."+nonce)
+	if VerifyPlivoV3Signature(token, "POST", plainURL, nonce, postParams, oldStyleSig) {
+		t.Fatal("V3 no-query POST with old . separator accepted")
+	}
+
+	// Query + POST: base is URL + "?" + sortedQuery + "." + sortedPost.
+	queryURL := "https://app.example.com/hooks/plivo?z=9&y=1"
+	queryPostSig := plivoSig(token, "https://app.example.com/hooks/plivo?y=1&z=9.axb2"+"."+nonce)
+	if !VerifyPlivoV3Signature(token, "POST", queryURL, nonce, postParams, queryPostSig) {
+		t.Fatal("V3 query+POST signature rejected")
+	}
+
+	// Repeated query keys: only the first value per key is signed.
+	repeatedURL := "https://app.example.com/hooks/plivo?a=first&a=second&b=1"
+	repeatedSig := plivoSig(token, "https://app.example.com/hooks/plivo?a=first&b=1"+"."+nonce)
+	if !VerifyPlivoV3Signature(token, "GET", repeatedURL, nonce, nil, repeatedSig) {
+		t.Fatal("V3 repeated-key GET (first value only) rejected")
+	}
+	allValuesSig := plivoSig(token, "https://app.example.com/hooks/plivo?a=first&a=second&b=1"+"."+nonce)
+	if VerifyPlivoV3Signature(token, "GET", repeatedURL, nonce, nil, allValuesSig) {
+		t.Fatal("V3 repeated-key GET signing every value accepted")
 	}
 }

@@ -158,11 +158,13 @@ func sortedQueryString(values url.Values) string {
 	sort.Strings(keys)
 	var parts []string
 	for _, k := range keys {
-		vals := append([]string{}, values[k]...)
-		sort.Strings(vals)
-		for _, v := range vals {
-			parts = append(parts, k+"="+v)
+		vals := values[k]
+		if len(vals) == 0 {
+			continue
 		}
+		// Plivo's signature_v3 signs only vals[0] per key, not every
+		// duplicate value.
+		parts = append(parts, k+"="+vals[0])
 	}
 	return strings.Join(parts, "&")
 }
@@ -210,11 +212,14 @@ func VerifyPlivoV3Signature(authToken, method, fullURL, nonce string, postParams
 		}
 	case "POST":
 		base = baseURL
-		if sortedQuery != "" {
+		sortedPost := sortedPostString(postParams)
+		switch {
+		case sortedQuery == "" && sortedPost != "":
+			base += "?" + sortedPost
+		case sortedQuery != "" && sortedPost != "":
+			base += "?" + sortedQuery + "." + sortedPost
+		case sortedQuery != "":
 			base += "?" + sortedQuery
-		}
-		if sortedPost := sortedPostString(postParams); sortedPost != "" {
-			base += "." + sortedPost
 		}
 	default:
 		return false

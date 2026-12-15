@@ -33,7 +33,17 @@ type Config struct {
 	// session URLs may point at. Empty means strict same-origin with
 	// the configured SessionURL/BaseURL.
 	AllowedOrigins []string
+	// AllowInsecureHTTP opts in to cleartext http:// endpoints. It is
+	// false by default: New (and every later URL validation) rejects
+	// http:// URLs for BaseURL, SessionURL and AllowedOrigins unless
+	// this is set (intended for local/LAN test servers only).
+	AllowInsecureHTTP bool
 }
+
+// defaultMaxDownloadBytes bounds DownloadRaw when the caller passes
+// maxBytes <= 0. Blobs larger than the limit are an error, never a
+// silent truncation.
+const defaultMaxDownloadBytes int64 = 64 << 20
 
 // Session is the discovered JMAP session object (subset).
 type Session struct {
@@ -93,11 +103,19 @@ type Client struct {
 	session       *Session
 	allowed       []originKey
 	primaryScheme string
+	// defaultMaxDownloadBytesOverride, when > 0, replaces
+	// defaultMaxDownloadBytes for DownloadRaw calls with
+	// maxBytes <= 0. Tests set it to prove overflow handling
+	// without allocating the full 64 MiB default.
+	defaultMaxDownloadBytesOverride int64
 }
 
 func (c *Client) validateURL(u *url.URL) error {
 	if u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		return fmt.Errorf("jmap URL %q must be http or https with a host", uString(u))
+	}
+	if !c.cfg.AllowInsecureHTTP && strings.EqualFold(u.Scheme, "http") {
+		return fmt.Errorf("jmap URL %s uses cleartext http; set AllowInsecureHTTP to opt in", u.String())
 	}
 	if c.primaryScheme == "https" && u.Scheme == "http" {
 		return fmt.Errorf("jmap URL %s downgrades https to http", u.String())
@@ -144,6 +162,24 @@ func (c *Client) checkRedirect(req *http.Request, via []*http.Request) error {
 func New(cfg Config) (*Client, error) {
 	if cfg.BaseURL == "" && cfg.SessionURL == "" {
 		return nil, fmt.Errorf("jmap needs a base URL or session URL")
+	}
+	if !cfg.AllowInsecureHTTP {
+		for _, field := range []struct{ name, raw string }{
+			{"BaseURL", cfg.BaseURL},
+			{"SessionURL", cfg.SessionURL},
+		} {
+			if strings.TrimSpace(field.raw) == "" {
+				continue
+			}
+			if u, err := url.Parse(field.raw); err == nil && strings.EqualFold(u.Scheme, "http") {
+				return nil, fmt.Errorf("jmap %s %q uses cleartext http; set AllowInsecureHTTP to opt in", field.name, field.raw)
+			}
+		}
+		for _, raw := range cfg.AllowedOrigins {
+			if u, err := url.Parse(strings.TrimSpace(raw)); err == nil && strings.EqualFold(u.Scheme, "http") {
+				return nil, fmt.Errorf("jmap AllowedOrigins %q uses cleartext http; set AllowInsecureHTTP to opt in", raw)
+			}
+		}
 	}
 	c := &Client{cfg: cfg}
 	primaryRaw := cfg.SessionURL
@@ -424,32 +460,94 @@ func (c *Client) Changes(ctx context.Context, accountID, sinceState string, maxC
 	return out, nil
 }
 
-// QueryRecent bootstraps via Email/query (newest first in mailboxID,
-// or all mail when mailboxID is empty) and returns the email ids.
-func (c *Client) QueryRecent(ctx context.Context, accountID, mailboxID string, limit int) ([]string, string, error) {
+// QueryResult is one Email/query page (RFC 8621 §4.2).
+type QueryResult struct {
+	IDs        []string `json:"ids"`
+	QueryState string   `json:"queryState"`
+	Position   int      `json:"position"`
+	Total      int      `json:"total"`
+}
+
+// QueryPage fetches one Email/query page at position (newest first,
+// optionally restricted to mailboxID), requesting the total so
+// callers can page through every result.
+func (c *Client) QueryPage(ctx context.Context, accountID, mailboxID string, position, limit int) (QueryResult, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	params := map[string]any{
-		"accountId": accountID,
-		"sort":      []map[string]any{{"property": "receivedAt", "isAscending": false}},
-		"limit":     limit,
+		"accountId":      accountID,
+		"sort":           []map[string]any{{"property": "receivedAt", "isAscending": false}},
+		"limit":          limit,
+		"position":       position,
+		"calculateTotal": true,
 	}
 	if mailboxID != "" {
 		params["filter"] = map[string]any{"inMailbox": mailboxID}
 	}
 	raw, err := c.doCall(ctx, "Email/query", params)
 	if err != nil {
-		return nil, "", err
+		return QueryResult{}, err
 	}
-	var out struct {
-		IDs        []string `json:"ids"`
-		QueryState string   `json:"queryState"`
-	}
+	var out QueryResult
 	if err := json.Unmarshal(raw, &out); err != nil {
+		return QueryResult{}, err
+	}
+	return out, nil
+}
+
+// QueryRecent bootstraps via Email/query (newest first in mailboxID,
+// or all mail when mailboxID is empty) and returns the email ids.
+func (c *Client) QueryRecent(ctx context.Context, accountID, mailboxID string, limit int) ([]string, string, error) {
+	res, err := c.QueryPage(ctx, accountID, mailboxID, 0, limit)
+	if err != nil {
 		return nil, "", err
 	}
-	return out.IDs, out.QueryState, nil
+	return res.IDs, res.QueryState, nil
+}
+
+// QueryChange is one added entry in an Email/queryChanges response.
+type QueryChange struct {
+	ID    string `json:"id"`
+	Index int    `json:"index"`
+}
+
+// QueryChangesResult is one Email/queryChanges response (RFC 8621 §4.3).
+type QueryChangesResult struct {
+	AccountID      string        `json:"accountId"`
+	OldQueryState  string        `json:"oldQueryState"`
+	NewQueryState  string        `json:"newQueryState"`
+	Added          []QueryChange `json:"added"`
+	Removed        []string      `json:"removed"`
+	Total          int           `json:"total"`
+	HasMoreChanges bool          `json:"hasMoreChanges"`
+}
+
+// QueryChanges fetches the mailbox-scoped delta since sinceQueryState
+// via Email/queryChanges. A cannotCalculateChanges error is returned
+// as a *CallError so callers can fall back to a full mailbox bootstrap.
+func (c *Client) QueryChanges(ctx context.Context, accountID, mailboxID, sinceQueryState string, maxChanges int) (QueryChangesResult, error) {
+	if maxChanges <= 0 {
+		maxChanges = 100
+	}
+	params := map[string]any{
+		"accountId":       accountID,
+		"sort":            []map[string]any{{"property": "receivedAt", "isAscending": false}},
+		"sinceQueryState": sinceQueryState,
+		"maxChanges":      maxChanges,
+	}
+	if mailboxID != "" {
+		params["filter"] = map[string]any{"inMailbox": mailboxID}
+	}
+	raw, err := c.doCall(ctx, "Email/queryChanges", params)
+	if err != nil {
+		return QueryChangesResult{}, err
+	}
+	var out QueryChangesResult
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return QueryChangesResult{}, err
+	}
+	return out, nil
 }
 
 // EmailMeta is the Email/get subset the puller needs.
@@ -533,15 +631,19 @@ func (c *Client) DownloadRaw(ctx context.Context, accountID, blobID string, maxB
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return nil, fmt.Errorf("jmap download HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
-	if maxBytes > 0 {
-		data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
-		if err != nil {
-			return nil, err
+	limit := maxBytes
+	if limit <= 0 {
+		limit = defaultMaxDownloadBytes
+		if c.defaultMaxDownloadBytesOverride > 0 {
+			limit = c.defaultMaxDownloadBytesOverride
 		}
-		if int64(len(data)) > maxBytes {
-			return nil, fmt.Errorf("jmap download exceeds maxBytes %d", maxBytes)
-		}
-		return data, nil
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("jmap download exceeds maxBytes %d", limit)
+	}
+	return data, nil
 }

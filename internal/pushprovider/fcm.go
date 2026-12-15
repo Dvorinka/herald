@@ -223,6 +223,29 @@ type FCMMessage struct {
 	MutableContent bool
 }
 
+// webPushTopic normalises a collapse topic for the Web Push Topic
+// header (RFC 8030 §5.4: at most 32 base64url characters). Topics
+// already valid and within the limit pass through unchanged; anything
+// else is replaced by the 32-char base64url encoding of the first 24
+// bytes of its SHA-256.
+func webPushTopic(topic string) string {
+	if len(topic) <= 32 {
+		valid := true
+		for i := 0; i < len(topic); i++ {
+			b := topic[i]
+			if !(b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-' || b == '_') {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return topic
+		}
+	}
+	sum := sha256.Sum256([]byte(topic))
+	return base64.RawURLEncoding.EncodeToString(sum[:24])
+}
+
 // FCMMessageFrom builds an FCMMessage from the generic Message.
 func FCMMessageFrom(m Message) FCMMessage {
 	return FCMMessage{
@@ -314,7 +337,7 @@ func (s *FCMSender) sendOnce(ctx context.Context, msg FCMMessage, _ bool) (strin
 	if msg.Topic != "" || msg.Icon != "" {
 		webpush := map[string]any{}
 		if msg.Topic != "" {
-			webpush["headers"] = map[string]any{"Topic": msg.Topic}
+			webpush["headers"] = map[string]any{"Topic": webPushTopic(msg.Topic)}
 		}
 		if msg.Icon != "" {
 			webpush["notification"] = map[string]any{"icon": msg.Icon}

@@ -78,17 +78,50 @@ func rewriteEnvelopeMIME(msg Message) ([]byte, error) {
 		out.WriteString("From: " + msg.From + "\r\n")
 	}
 	if len(msg.To) > 0 {
-		out.WriteString("To: " + strings.Join(msg.To, ", ") + "\r\n")
+		writeFoldedAddressHeader(&out, "To", msg.To)
 	}
 	if len(msg.CC) > 0 {
-		out.WriteString("Cc: " + strings.Join(msg.CC, ", ") + "\r\n")
+		writeFoldedAddressHeader(&out, "Cc", msg.CC)
 	}
 	if len(msg.BCC) > 0 {
-		out.WriteString("Bcc: " + strings.Join(msg.BCC, ", ") + "\r\n")
+		writeFoldedAddressHeader(&out, "Bcc", msg.BCC)
 	}
 	out.WriteString("\r\n")
 	out.Write(body)
 	return out.Bytes(), nil
+}
+
+// writeFoldedAddressHeader writes "Name: a, b, ...\r\n", folding
+// between addresses (",\r\n ") so no header line exceeds 78 chars
+// (RFC 5322 §2.1.1). A single address longer than the limit cannot be
+// folded inside the addr-spec and is written as-is.
+func writeFoldedAddressHeader(out *bytes.Buffer, name string, addrs []string) {
+	const maxLine = 78
+	out.WriteString(name + ": ")
+	lineLen := len(name) + 2
+	for i, addr := range addrs {
+		if i == 0 {
+			out.WriteString(addr)
+			lineLen += len(addr)
+			continue
+		}
+		// Appending ", addr" costs 2+len(addr). When more addresses
+		// follow, reserve one char for the trailing comma a later
+		// fold would add, so folded lines stay <= 78 including it.
+		limit := maxLine
+		if i < len(addrs)-1 {
+			limit--
+		}
+		if lineLen+2+len(addr) > limit {
+			out.WriteString(",\r\n ")
+			lineLen = 1 + len(addr)
+			out.WriteString(addr)
+			continue
+		}
+		out.WriteString(", " + addr)
+		lineLen += 2 + len(addr)
+	}
+	out.WriteString("\r\n")
 }
 
 func splitHeaderBody(raw []byte) (headerBlock, body []byte, ok bool) {

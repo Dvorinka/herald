@@ -1,6 +1,8 @@
 package provider
 
 import (
+	"fmt"
+	"net/mail"
 	"strings"
 	"testing"
 )
@@ -52,6 +54,42 @@ func TestRewriteEnvelopeMIMEStripsAndRewrites(t *testing.T) {
 	}
 	if !strings.HasSuffix(s, "body text\r\n") {
 		t.Fatalf("body not verbatim at end: %q", s)
+	}
+}
+
+func TestRewriteEnvelopeMIMEFoldsLongRecipientHeader(t *testing.T) {
+	msg := envelopeTestMessage()
+	var want []string
+	for i := 0; i < 50; i++ {
+		want = append(want, fmt.Sprintf("recipient-%02d@example.com", i))
+	}
+	msg.To = want
+	msg.CC = nil
+	msg.BCC = nil
+	out, err := rewriteEnvelopeMIME(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(out), "\r\n") {
+		if len(line) > 78 {
+			t.Fatalf("header line exceeds 78 chars (%d): %q\nfull=%q", len(line), line, out)
+		}
+	}
+	parsed, err := mail.ReadMessage(strings.NewReader(string(out)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	addrs, err := parsed.Header.AddressList("To")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(addrs) != len(want) {
+		t.Fatalf("parsed %d recipients, want %d: %v", len(addrs), len(want), addrs)
+	}
+	for i, a := range addrs {
+		if a.Address != want[i] {
+			t.Fatalf("recipient %d = %q, want %q verbatim", i, a.Address, want[i])
+		}
 	}
 }
 

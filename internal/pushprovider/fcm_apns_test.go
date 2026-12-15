@@ -388,3 +388,69 @@ func TestWebPushSendMessageHints(t *testing.T) {
 		t.Fatalf("defaults TTL=%q Urgency=%q Topic=%q", hdrs.Get("TTL"), hdrs.Get("Urgency"), hdrs.Get("Topic"))
 	}
 }
+
+func TestWebPushTopicNormalization(t *testing.T) {
+	// Valid short base64url topics pass through unchanged.
+	for _, topic := range []string{"news", "News-2026_x", strings.Repeat("a", 32)} {
+		if got := webPushTopic(topic); got != topic {
+			t.Fatalf("webPushTopic(%q)=%q want unchanged", topic, got)
+		}
+	}
+	// Overlong or non-base64url topics become the exact 32-char
+	// base64url token from sha256(topic)[:24].
+	for _, topic := range []string{strings.Repeat("a", 33), "news/today:2026!", "has space and symbols+"} {
+		sum := sha256.Sum256([]byte(topic))
+		want := base64.RawURLEncoding.EncodeToString(sum[:24])
+		got := webPushTopic(topic)
+		if got != want || len(got) != 32 {
+			t.Fatalf("webPushTopic(%q)=%q want %q (32 chars)", topic, got, want)
+		}
+	}
+}
+
+func TestFCMWebPushTopicNormalizedOnlyWebpushHeader(t *testing.T) {
+	privPEM, _ := rsaPEM(t)
+	var lastPayload map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			_, _ = w.Write([]byte(`{"access_token":"ya29.x","expires_in":3600}`))
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &lastPayload)
+		_, _ = w.Write([]byte(`{"name":"projects/p/messages/m1"}`))
+	}))
+	defer srv.Close()
+	s, err := NewFCMSender(FCMConfig{ProjectID: "p", Email: "svc@p.iam.gserviceaccount.com", PrivateKeyPEM: privPEM, TokenURI: srv.URL + "/token", SendURL: srv.URL + "/send"}, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	longTopic := "news/today:2026!with-symbols-and-more-than-thirty-two-chars"
+	if _, err := s.Send(context.Background(), FCMMessage{Token: "tok", Title: "T", Body: "B", Topic: longTopic}); err != nil {
+		t.Fatal(err)
+	}
+	msg, _ := lastPayload["message"].(map[string]any)
+	// Raw topic still drives Android/APNs collapse hints.
+	android, _ := msg["android"].(map[string]any)
+	if android["collapse_key"] != longTopic {
+		t.Fatalf("android collapse_key=%v want raw topic", android["collapse_key"])
+	}
+	apns, _ := msg["apns"].(map[string]any)
+	apnsHeaders, _ := apns["headers"].(map[string]any)
+	if apnsHeaders["apns-collapse-id"] != longTopic {
+		t.Fatalf("apns-collapse-id=%v want raw topic", apnsHeaders["apns-collapse-id"])
+	}
+	// Only the Web Push Topic header is normalised.
+	webpush, _ := msg["webpush"].(map[string]any)
+	webpushHeaders, _ := webpush["headers"].(map[string]any)
+	gotTopic, _ := webpushHeaders["Topic"].(string)
+	if len(gotTopic) != 32 || gotTopic == longTopic {
+		t.Fatalf("webpush Topic=%q want normalised 32-char token", gotTopic)
+	}
+	sum := sha256.Sum256([]byte(longTopic))
+	if want := base64.RawURLEncoding.EncodeToString(sum[:24]); gotTopic != want {
+		t.Fatalf("webpush Topic=%q want %q", gotTopic, want)
+	}
+	// A short valid topic is left alone end-to-end (covered with
+	// "news" in TestFCMRichHints).
+}

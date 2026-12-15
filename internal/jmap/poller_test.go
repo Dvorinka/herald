@@ -20,6 +20,8 @@ type pollerFakeOpts struct {
 	changesBySince map[string]pollerChange
 	queryIDs       []string
 	getState       string
+	// order, when set, records the JMAP method names in call order.
+	order *[]string
 }
 
 type pollerChange struct {
@@ -50,6 +52,9 @@ func pollerFake(t *testing.T, opts pollerFakeOpts) *httptest.Server {
 		_ = json.Unmarshal(req.MethodCalls[0], &call)
 		var method string
 		_ = json.Unmarshal(call[0], &method)
+		if opts.order != nil {
+			*opts.order = append(*opts.order, method)
+		}
 		var params map[string]any
 		_ = json.Unmarshal(call[1], &params)
 		respond := func(resp any) {
@@ -62,7 +67,39 @@ func pollerFake(t *testing.T, opts pollerFakeOpts) *httptest.Server {
 			if ids == nil {
 				ids = []string{"em1"}
 			}
-			respond(map[string]any{"accountId": "acc1", "queryState": "q1", "ids": ids})
+			position := 0
+			if v, ok := params["position"].(float64); ok {
+				position = int(v)
+			}
+			limit := len(ids)
+			if v, ok := params["limit"].(float64); ok && int(v) > 0 {
+				limit = int(v)
+			}
+			page := []string{}
+			if position < len(ids) {
+				end := position + limit
+				if end > len(ids) {
+					end = len(ids)
+				}
+				page = ids[position:end]
+			}
+			respond(map[string]any{"accountId": "acc1", "queryState": "q1", "position": position, "total": len(ids), "ids": page})
+		case "Email/queryChanges":
+			if opts.cannotCalculate {
+				_, _ = io.WriteString(w, `{"methodResponses":[["error",{"type":"cannotCalculateChanges","description":"stubborn"},"0"]]}`)
+				return
+			}
+			since, _ := params["sinceQueryState"].(string)
+			ch, ok := opts.changesBySince[since]
+			if !ok {
+				respond(map[string]any{"accountId": "acc1", "oldQueryState": since, "newQueryState": since, "added": []any{}, "removed": []string{}, "total": 0, "hasMoreChanges": false})
+				return
+			}
+			added := make([]map[string]any, 0, len(ch.created))
+			for i, id := range ch.created {
+				added = append(added, map[string]any{"id": id, "index": i})
+			}
+			respond(map[string]any{"accountId": "acc1", "oldQueryState": since, "newQueryState": ch.newState, "added": added, "removed": []string{}, "total": len(ch.created), "hasMoreChanges": ch.hasMore})
 		case "Email/changes":
 			if opts.cannotCalculate {
 				_, _ = io.WriteString(w, `{"methodResponses":[["error",{"type":"cannotCalculateChanges","description":"stubborn"},"0"]]}`)
@@ -118,7 +155,7 @@ func pollerFake(t *testing.T, opts pollerFakeOpts) *httptest.Server {
 
 func pollerClient(t *testing.T, srv *httptest.Server) *Client {
 	t.Helper()
-	c, err := New(Config{BaseURL: srv.URL, AccessToken: "test-token", HTTPClient: srv.Client()})
+	c, err := New(Config{BaseURL: srv.URL, AccessToken: "test-token", HTTPClient: srv.Client(), AllowInsecureHTTP: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,8 +240,9 @@ func TestPollerBootstrapOnCannotCalculateChanges(t *testing.T) {
 	var stored []string
 	var saved []string
 	p := &Poller{
-		Client:   pollerClient(t, srv),
-		MaxBytes: 1 << 20,
+		Client:    pollerClient(t, srv),
+		MaxBytes:  1 << 20,
+		BatchSize: 1, // recovery must page through BOTH ids, not just page 1
 		StoreMessage: func(_ context.Context, meta EmailMeta, raw []byte) error {
 			stored = append(stored, meta.ID)
 			return nil
@@ -218,10 +256,13 @@ func TestPollerBootstrapOnCannotCalculateChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next != "boot-state" || n != 2 {
-		t.Fatalf("next=%q ingested=%d want boot-state/2", next, n)
+	// Mailbox-scoped bootstrap saves page 0's queryState ("q1"), not
+	// the Email/get state, so queryChanges deltas start from the
+	// query snapshot.
+	if next != "q1" || n != 2 {
+		t.Fatalf("next=%q ingested=%d want q1/2", next, n)
 	}
-	if len(stored) != 2 || len(saved) != 1 || saved[0] != "boot-state" {
+	if len(stored) != 2 || len(saved) != 1 || saved[0] != "q1" {
 		t.Fatalf("stored=%v saved=%v", stored, saved)
 	}
 }
@@ -236,10 +277,10 @@ func TestPollerBootstrapEmptyCursor(t *testing.T) {
 		SaveCursor:   func(_ context.Context, state string) error { saved = append(saved, state); return nil },
 	}
 	next, n, err := p.SyncOnce(context.Background(), "acc1", "inbox", "")
-	if err != nil || next != "fresh-state" || n != 1 {
-		t.Fatalf("next=%q n=%d err=%v", next, n, err)
+	if err != nil || next != "q1" || n != 1 {
+		t.Fatalf("next=%q n=%d err=%v want q1/1 (mailbox queryState)", next, n, err)
 	}
-	if len(saved) != 1 || saved[0] != "fresh-state" {
+	if len(saved) != 1 || saved[0] != "q1" {
 		t.Fatalf("saved=%v", saved)
 	}
 }
@@ -277,5 +318,96 @@ func TestPollerHasMoreChangesMultiPage(t *testing.T) {
 	}
 	if len(saved) == 0 || saved[len(saved)-1] != "s3" {
 		t.Fatalf("saved=%v want last s3", saved)
+	}
+}
+
+func TestPollerRequiresStoreMessage(t *testing.T) {
+	srv := pollerFake(t, pollerFakeOpts{
+		changesBySince: map[string]pollerChange{"s1": {created: []string{"em1"}, newState: "s2"}},
+	})
+	saveCalls := 0
+	p := &Poller{
+		Client:     pollerClient(t, srv),
+		MaxBytes:   1 << 20,
+		SaveCursor: func(_ context.Context, state string) error { saveCalls++; return nil },
+	}
+	for _, tc := range []struct{ mailbox, cursor string }{{"inbox", "s1"}, {"inbox", ""}, {"", "s1"}} {
+		next, n, err := p.SyncOnce(context.Background(), "acc1", tc.mailbox, tc.cursor)
+		if err == nil {
+			t.Fatalf("SyncOnce(mailbox=%q cursor=%q) without StoreMessage accepted", tc.mailbox, tc.cursor)
+		}
+		if next != tc.cursor || n != 0 {
+			t.Fatalf("next=%q n=%d want untouched cursor %q/0", next, n, tc.cursor)
+		}
+	}
+	if saveCalls != 0 {
+		t.Fatalf("SaveCursor called %d times without StoreMessage, want 0", saveCalls)
+	}
+}
+
+func TestPollerAccountWideBootstrapCapturesStateBeforeQuery(t *testing.T) {
+	var order []string
+	srv := pollerFake(t, pollerFakeOpts{queryIDs: []string{"em1", "em2"}, getState: "pre-state", order: &order})
+	var stored, saved []string
+	p := &Poller{
+		Client:    pollerClient(t, srv),
+		MaxBytes:  1 << 20,
+		BatchSize: 1,
+		StoreMessage: func(_ context.Context, meta EmailMeta, raw []byte) error {
+			stored = append(stored, meta.ID)
+			return nil
+		},
+		SaveCursor: func(_ context.Context, state string) error { saved = append(saved, state); return nil },
+	}
+	next, n, err := p.SyncOnce(context.Background(), "acc1", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next != "pre-state" || n != 2 {
+		t.Fatalf("next=%q n=%d want pre-state/2 (state captured before query)", next, n)
+	}
+	if len(stored) != 2 || len(saved) != 1 || saved[0] != "pre-state" {
+		t.Fatalf("stored=%v saved=%v", stored, saved)
+	}
+	// The very first JMAP call must be Email/get (state capture),
+	// before any Email/query page.
+	if len(order) == 0 || order[0] != "Email/get" {
+		t.Fatalf("call order=%v want Email/get first", order)
+	}
+	queryIdx := -1
+	for i, m := range order {
+		if m == "Email/query" {
+			queryIdx = i
+			break
+		}
+	}
+	if queryIdx <= 0 {
+		t.Fatalf("call order=%v want Email/query after state capture", order)
+	}
+}
+
+func TestPollerBootstrapPagingFailureNeverAdvancesCursor(t *testing.T) {
+	srv := pollerFake(t, pollerFakeOpts{queryIDs: []string{"em1", "em2"}, getState: "pre-state"})
+	calls := 0
+	saveCalls := 0
+	p := &Poller{
+		Client:    pollerClient(t, srv),
+		MaxBytes:  1 << 20,
+		BatchSize: 1,
+		StoreMessage: func(_ context.Context, meta EmailMeta, raw []byte) error {
+			calls++
+			if calls == 2 {
+				return errors.New("disk full on page 2")
+			}
+			return nil
+		},
+		SaveCursor: func(_ context.Context, state string) error { saveCalls++; return nil },
+	}
+	next, _, err := p.SyncOnce(context.Background(), "acc1", "inbox", "")
+	if err == nil {
+		t.Fatal("want store error on second page")
+	}
+	if saveCalls != 0 || next != "" {
+		t.Fatalf("cursor advanced on mid-bootstrap failure: next=%q saves=%d", next, saveCalls)
 	}
 }
