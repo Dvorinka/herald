@@ -149,6 +149,49 @@ docker compose -f docker-compose.yml -f docker-compose.ha.yml up -d --build
 curl localhost:8080/readyz localhost:8081/readyz   # both replicas ready
 ```
 
+## Ployz (our production deployment)
+
+The instance behind `herald-app.tdvorak.dev` runs on Ployz (project
+`herald`, environment `production`) on the `waw-ovh-vps` server:
+
+- `herald` service: `docker.io/tdv0rak/herald@sha256:<digest>` (see the
+  image note below), 1 GiB memory limit, `preDeployCommand`
+  `/herald migrate up`, healthcheck `GET /readyz` (120 s), route
+  `herald-app.tdvorak.dev:443 -> 8080`. Env (names only):
+  `HERALD_DATABASE_URL` (from the postgres service), `HERALD_SECRET_KEY`
+  (sealed), `HERALD_PUBLIC_URL=https://herald-app.tdvorak.dev`,
+  `HERALD_SECURE_COOKIES=true`, `HERALD_TRUSTED_PROXIES=10.210.0.0/16`,
+  `HERALD_ADDR=:8080` (the binary also defaults to :8080).
+- `postgres` service: `postgres-ssl:18` template image, 0.5 GiB limit,
+  data on the managed `postgres-data` volume (5 GiB) at
+  `/var/lib/postgresql/data`.
+
+The first deploy of a service that mounts a managed volume needs a
+one-time human passkey approval in Ployz (the volume-data gate); later
+image-only deploys of `herald` do not re-ask.
+
+**Image visibility gotcha:** release images land on GHCR, and the
+`herald` GHCR package is currently **private**, so Ployz cannot pull
+`ghcr.io/dvorinka/herald:...` anonymously (deployments fail with
+`pull image failed: unauthorized`). Production therefore pulls the
+public Docker Hub mirror. To cut a production image after a release:
+
+```bash
+docker pull --platform linux/amd64 ghcr.io/dvorinka/herald:<tag>
+docker tag  ghcr.io/dvorinka/herald:<tag> docker.io/tdv0rak/herald:<tag>
+docker push docker.io/tdv0rak/herald:<tag>
+DIGEST=$(docker buildx imagetools inspect docker.io/tdv0rak/herald:<tag> | awk '/^Digest:/{print $2}')
+ployz set 'herald.image=docker.io/tdv0rak/herald@'$DIGEST --project herald
+ployz deploy --project herald herald
+curl https://herald-app.tdvorak.dev/readyz   # {"status":"ready"}
+```
+
+Making the GHCR package public (GitHub → Packages → `herald` →
+Package settings → Change visibility) removes the mirror step; until
+then this README-local mirror is the production path. Note
+`herald.tdvorak.dev` is a different thing: the static project site on
+Runway, not this API deployment.
+
 ## Fly.io
 
 [`fly.toml`](../fly.toml) at the repo root defines the app: the root
