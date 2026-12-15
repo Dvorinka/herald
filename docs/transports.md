@@ -1119,8 +1119,9 @@ Grafana and Keycloak. Herald accepts SMTP AUTH on 587 (STARTTLS) and 465
   plus `HERALD_SUBMISSION_TLS_CERT_FILE` and `HERALD_SUBMISSION_TLS_KEY_FILE`
   for the certificate both listeners use. `HERALD_SUBMISSION_DOMAIN` sets the
   greeting name. With neither address set, no submission listener starts.
-  AUTH is PLAIN only, and go-smtp refuses it before TLS, so credentials never
-  cross the wire in cleartext.
+  AUTH is PLAIN or LOGIN (username ignored; the `hk_` key is the
+  password in both), and go-smtp refuses it before TLS, so credentials
+  never cross the wire in cleartext.
 - **Acknowledges with** `250` after commit, and the reply carries the email
   id (`250 2.0.0 queued as em_…`). Within 24 hours the same `Message-ID` from
   the same project returns the same email, like an idempotency key; the same

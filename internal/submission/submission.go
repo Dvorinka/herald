@@ -129,33 +129,81 @@ func (b *backend) NewSession(*gosmtp.Conn) (gosmtp.Session, error) {
 	return &session{b: b}, nil
 }
 
-// AuthMechanisms offers PLAIN only: credentials never cross the wire
-// before STARTTLS (or implicit TLS), so PLAIN is safe here.
-func (s *session) AuthMechanisms() []string { return []string{sasl.Plain} }
+// AuthMechanisms offers PLAIN and LOGIN: credentials never cross the
+// wire before STARTTLS (or implicit TLS), so both are safe here.
+// LOGIN exists for clients that only implement it (much legacy
+// software); the username is ignored exactly as in PLAIN — the
+// password is the hk_ key.
+func (s *session) AuthMechanisms() []string { return []string{sasl.Plain, sasl.Login} }
 
 func (s *session) Auth(mech string) (sasl.Server, error) {
-	return sasl.NewPlainServer(func(_, _, password string) error {
+	authenticate := func(password string) error {
 		if !apikey.Plausible(password) {
-			return errors.New("invalid credentials")
+			return gosmtp.ErrAuthFailed
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		key, err := s.b.st.Authenticate(ctx, apikey.Hash(password))
 		if err != nil {
-			return errors.New("invalid credentials")
+			if errors.Is(err, store.ErrNotFound) {
+				return gosmtp.ErrAuthFailed
+			}
+			return err
 		}
 		// Send-only, strictly: a key that can do more is refused, so a
 		// leaked app config cannot read mail (docs/transports.md). The
 		// granular emails:send alone is the same privilege as send alone.
 		if !apikey.SendOnly(key.Scopes) {
-			return errors.New("invalid credentials")
+			return gosmtp.ErrAuthFailed
 		}
 		s.projectID = key.ProjectID
 		s.apiKeyID = key.ID
 		s.mode = key.Mode
 		s.keyHash = apikey.Hash(password)
 		return nil
-	}), nil
+	}
+	switch mech {
+	case sasl.Plain:
+		return sasl.NewPlainServer(func(_, _, password string) error {
+			return authenticate(password)
+		}), nil
+	case sasl.Login:
+		return &loginServer{authenticate: authenticate}, nil
+	default:
+		return nil, fmt.Errorf("unsupported auth mechanism %q", mech)
+	}
+}
+
+// loginServer is the server half of the LOGIN SASL mechanism
+// (draft-murchison-sasl-login): the client sends its username (as
+// the initial response or after a "Username:" prompt), then answers
+// the "Password:" prompt. go-sasl ships only the client side, hence
+// this small state machine. The username is accepted and ignored.
+type loginServer struct {
+	authenticate func(password string) error
+	stage        int
+	username     string
+}
+
+func (s *loginServer) Next(response []byte) (challenge []byte, done bool, err error) {
+	switch s.stage {
+	case 0:
+		// Initial response carries the username when the client
+		// sends one up front; otherwise prompt for it.
+		if len(response) > 0 {
+			s.username = string(response)
+			s.stage = 2
+			return []byte("Password:"), false, nil
+		}
+		s.stage = 1
+		return []byte("Username:"), false, nil
+	case 1:
+		s.username = string(response)
+		s.stage = 2
+		return []byte("Password:"), false, nil
+	default:
+		return nil, true, s.authenticate(string(response))
+	}
 }
 
 func parseMailbox(arg string) (string, error) {
