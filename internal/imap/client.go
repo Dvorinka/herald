@@ -24,6 +24,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Dvorinka/herald/internal/netguard"
 )
 
 const (
@@ -50,6 +52,12 @@ type Config struct {
 	AllowLoopbackPlaintext bool
 	MaxMessageBytes        int64 // 0: 40 MiB
 	Timeout                time.Duration
+	// Guard, when set, validates the resolved IP before dialing (and
+	// pins TLS to Host). Nil (production default via Dial) uses a
+	// default guard for non-plaintext dials. DisableGuard is the
+	// test seam for in-process loopback servers.
+	Guard        *netguard.Guard
+	DisableGuard bool
 }
 
 // Session is one signed-in mailbox connection. The poller depends on
@@ -161,6 +169,28 @@ func Dial(ctx context.Context, cfg Config) (*Client, error) {
 	var err error
 	if cfg.usePlaintext() {
 		conn, err = d.DialContext(ctx, "tcp", addr)
+	} else if !cfg.DisableGuard {
+		guard := cfg.Guard
+		if guard == nil {
+			guard = netguard.NewDefault()
+		}
+		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: cfg.Host}
+		if cfg.TLSConfig != nil {
+			tlsCfg = cfg.TLSConfig.Clone()
+			if tlsCfg.ServerName == "" {
+				tlsCfg.ServerName = cfg.Host
+			}
+			if tlsCfg.MinVersion == 0 {
+				tlsCfg.MinVersion = tls.VersionTLS12
+			}
+		}
+		// Bound the whole guarded dial (TCP + TLS handshake) by the
+		// configured timeout: a peer that accepts TCP but stalls the
+		// handshake must fail at the deadline, not hang forever on a
+		// context.Background() caller.
+		dialCtx, cancel := context.WithDeadline(ctx, deadline)
+		defer cancel()
+		conn, err = guard.DialTLSContext(dialCtx, "tcp", addr, tlsCfg)
 	} else {
 		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: cfg.Host}
 		if cfg.TLSConfig != nil {

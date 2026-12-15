@@ -1,6 +1,8 @@
 package provider
 
 import (
+	"bytes"
+	"encoding/base64"
 	"strings"
 	"testing"
 
@@ -61,5 +63,70 @@ func TestListUnsubscribePassthrough(t *testing.T) {
 	e.Headers["List-Unsubscribe"] = "https://example.com/unsubscribe"
 	if _, err := BuildMIME(e, []string{"customer@example.com"}, nil); err == nil {
 		t.Error("BuildMIME accepted malformed List-Unsubscribe")
+	}
+}
+
+// legacyB64Lines is the pre-streaming wrapping, kept in the test to prove
+// the streaming writer is byte-identical.
+func legacyB64Lines(s string) string {
+	var b strings.Builder
+	for len(s) > 76 {
+		b.WriteString(s[:76])
+		b.WriteString("\r\n")
+		s = s[76:]
+	}
+	b.WriteString(s)
+	b.WriteString("\r\n")
+	return b.String()
+}
+
+func TestWriteBase64ByteIdenticalWrapping(t *testing.T) {
+	for _, n := range []int{0, 1, 2, 3, 56, 57, 58, 59, 114, 115, 1000} {
+		data := make([]byte, n)
+		for i := range data {
+			data[i] = byte(i * 31 % 251)
+		}
+		var buf bytes.Buffer
+		writeBase64(&buf, data)
+		want := legacyB64Lines(base64.StdEncoding.EncodeToString(data))
+		if buf.String() != want {
+			t.Fatalf("n=%d streaming=%q, want legacy %q", n, buf.String(), want)
+		}
+		for _, line := range strings.Split(strings.TrimSuffix(buf.String(), "\r\n"), "\r\n") {
+			if len(line) > 76 {
+				t.Fatalf("n=%d line length %d > 76", n, len(line))
+			}
+		}
+	}
+}
+
+func TestBuildMIMEStreamingBodyAndAttachmentRoundTrip(t *testing.T) {
+	text := strings.Repeat("streaming body line with some bytes ", 40)
+	att := make([]byte, 500)
+	for i := range att {
+		att[i] = byte(i % 256)
+	}
+	e := store.Email{
+		ID: "em_stream", Sender: "sender@example.com", Subject: "Stream",
+		Text:        &text,
+		Attachments: []store.Attachment{{Filename: "blob.bin", ContentType: "application/octet-stream", Content: att}},
+	}
+	raw, err := BuildMIME(e, []string{"customer@example.com"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(raw)
+	// Body section: exact legacy wrapping present.
+	if want := legacyB64Lines(base64.StdEncoding.EncodeToString([]byte(text))); !strings.Contains(out, want) {
+		t.Fatal("streamed body section differs from legacy wrapping")
+	}
+	// Attachment section: exact legacy wrapping present and decodes back.
+	if want := legacyB64Lines(base64.StdEncoding.EncodeToString(att)); !strings.Contains(out, want) {
+		t.Fatal("streamed attachment section differs from legacy wrapping")
+	}
+	joined := strings.ReplaceAll(strings.TrimSuffix(legacyB64Lines(base64.StdEncoding.EncodeToString(att)), "\r\n"), "\r\n", "")
+	decoded, err := base64.StdEncoding.DecodeString(joined)
+	if err != nil || string(decoded) != string(att) {
+		t.Fatalf("attachment round trip err=%v equal=%v", err, string(decoded) == string(att))
 	}
 }

@@ -36,29 +36,35 @@ type APIKey struct {
 // Revoked and unknown keys are both ErrNotFound.
 func (s *Store) Authenticate(ctx context.Context, hash []byte) (APIKey, error) {
 	var k APIKey
+	var dbNow time.Time
 	err := s.db.QueryRow(ctx, `
 		SELECT k.id, k.project_id, p.slug, k.name, k.prefix, k.mode, k.scopes, k.created_at, k.last_used_at, k.revoked_at,
-			p.rate_limit_key_per_minute, p.rate_limit_project_per_minute
+			p.rate_limit_key_per_minute, p.rate_limit_project_per_minute, now()
 		FROM api_keys k JOIN projects p ON p.id = k.project_id
 		WHERE k.hash = $1 AND k.revoked_at IS NULL`, hash,
 	).Scan(&k.ID, &k.ProjectID, &k.ProjectSlug, &k.Name, &k.Prefix, &k.Mode, &k.Scopes, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt,
-		&k.RateLimitKeyPerMinute, &k.RateLimitProjectPerMinute)
+		&k.RateLimitKeyPerMinute, &k.RateLimitProjectPerMinute, &dbNow)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return APIKey{}, ErrNotFound
 	}
 	if err != nil {
 		return APIKey{}, fmt.Errorf("authenticate: %w", err)
 	}
-	// Minute precision is plenty, and the staleness test belongs in the
-	// UPDATE: concurrent requests with a stale last_used_at would otherwise
-	// all pass a Go-side check and stampede writes. Marking is best-effort —
-	// a failed write must not 503 an otherwise-valid key.
-	tag, err := s.db.Exec(ctx, `
-		UPDATE api_keys SET last_used_at = now()
-		WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')`, k.ID)
-	if err == nil && tag.RowsAffected() == 1 {
-		now := time.Now()
-		k.LastUsedAt = &now
+	// Minute precision is plenty. Judge staleness against Postgres time
+	// (dbNow rode along on the SELECT above, so host clock skew cannot
+	// widen or narrow the window) and skip the UPDATE entirely on the
+	// common fresh path — it was a write round trip on every request.
+	// The UPDATE keeps its own staleness predicate, so a key that goes
+	// stale between the SELECT and the UPDATE is still only stamped
+	// once. Marking is best-effort — a failed write must not 503 an
+	// otherwise-valid key.
+	if k.LastUsedAt == nil || dbNow.Sub(*k.LastUsedAt) >= time.Minute {
+		tag, err := s.db.Exec(ctx, `
+			UPDATE api_keys SET last_used_at = now()
+			WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')`, k.ID)
+		if err == nil && tag.RowsAffected() == 1 {
+			k.LastUsedAt = &dbNow
+		}
 	}
 	return k, nil
 }

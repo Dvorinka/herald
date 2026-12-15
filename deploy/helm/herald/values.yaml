@@ -1,0 +1,112 @@
+# Default values for the Herald chart. Secrets (database URL, instance
+# secret key) are provided through an existing Secret or inline values —
+# prefer existingSecret / external secret management in production.
+
+image:
+  repository: herald
+  pullPolicy: IfNotPresent
+  # Overrides the image tag (defaults to the chart appVersion).
+  tag: ""
+
+imagePullSecrets: []
+
+# Replicas for the API deployment. The worker runs below as a single
+# replica by default: background loops (outbox, webhooks, alerts) are
+# lease-based, so scale deliberately.
+apiReplicaCount: 1
+workerReplicaCount: 1
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65534
+  fsGroup: 65534
+
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ["ALL"]
+  readOnlyRootFilesystem: true
+
+service:
+  type: ClusterIP
+  port: 8080
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: herald.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+resources:
+  limits:
+    cpu: 500m
+    memory: 512Mi
+  requests:
+    cpu: 100m
+    memory: 256Mi
+
+# Existing Secret holding HERALD_DATABASE_URL and HERALD_SECRET_KEY.
+# When empty, the values below are rendered into a chart-managed Secret.
+existingSecret: ""
+
+# Inline secrets (rendered into the chart Secret; leave empty when
+# existingSecret is set). HERALD_SECRET_KEY is a base64 32-byte key.
+databaseURL: ""
+secretKey: ""
+
+# Plain (non-secret) HERALD_* configuration, rendered as env vars.
+# Example:
+# config:
+#   HERALD_LOG_LEVEL: info
+#   HERALD_PUBLIC_URL: https://herald.example.com
+#   HERALD_SECURE_COOKIES: "true"
+#   HERALD_TRUSTED_PROXIES: 10.0.0.0/8
+#   HERALD_OUTBOUND_PROVIDER: smtp
+#   HERALD_SMTP_HOST: smtp.example.com
+#   HERALD_SMTP_PORT: "587"
+#   HERALD_SMTP_USERNAME: mailer
+#   HERALD_SMTP_SECURITY: starttls
+config: {}
+
+# Extra env vars (value or valueFrom), appended after config.
+env: []
+
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 80
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# Prometheus Operator ServiceMonitor for the API /metrics endpoint.
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  scrapeTimeout: 10s
+  labels: {}
+  relabelings: []
+
+# Run the goose migration hook Job on install/upgrade.
+migrate:
+  enabled: true
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

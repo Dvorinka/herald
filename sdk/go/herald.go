@@ -18,11 +18,29 @@ import (
 type Client struct {
 	BaseURL    string
 	APIKey     string
+	Project    string // optional Herald-Project slug; empty = the key's project
 	HTTPClient *http.Client
+}
+
+// Option configures a Client built by NewWithOptions.
+type Option func(*Client)
+
+// WithProject selects the project slug sent as Herald-Project on every
+// request (server-side, the key must have access to that project).
+func WithProject(slug string) Option {
+	return func(c *Client) { c.Project = slug }
 }
 
 func New(baseURL, apiKey string) *Client {
 	return &Client{BaseURL: strings.TrimRight(baseURL, "/"), APIKey: apiKey, HTTPClient: http.DefaultClient}
+}
+
+func NewWithOptions(baseURL, apiKey string, opts ...Option) *Client {
+	c := New(baseURL, apiKey)
+	for _, o := range opts {
+		o(c)
+	}
+	return c
 }
 
 // Error is the spec's error shape: {"error":{"code","message","request_id"}}.
@@ -38,22 +56,27 @@ func (e *Error) Error() string {
 }
 
 type SendEmailRequest struct {
-	From        string            `json:"from"`
-	To          []string          `json:"to"`
-	Subject     string            `json:"subject"`
-	HTML        string            `json:"html,omitempty"`
-	Text        string            `json:"text,omitempty"`
-	ReplyTo     string            `json:"reply_to,omitempty"`
-	Headers     map[string]string `json:"headers,omitempty"`
-	Tags        map[string]string `json:"tags,omitempty"`
-	CC          []string          `json:"cc,omitempty"`
-	BCC         []string          `json:"bcc,omitempty"`
-	ScheduledAt *time.Time        `json:"scheduled_at,omitempty"`
+	From            string            `json:"from"`
+	To              []string          `json:"to"`
+	Subject         string            `json:"subject,omitempty"`
+	HTML            string            `json:"html,omitempty"`
+	Text            string            `json:"text,omitempty"`
+	ReplyTo         string            `json:"reply_to,omitempty"`
+	Headers         map[string]string `json:"headers,omitempty"`
+	Tags            map[string]string `json:"tags,omitempty"`
+	CC              []string          `json:"cc,omitempty"`
+	BCC             []string          `json:"bcc,omitempty"`
+	ScheduledAt     *time.Time        `json:"scheduled_at,omitempty"`
+	TopicID         string            `json:"topic_id,omitempty"`
+	TemplateID      string            `json:"template_id,omitempty"`
+	TemplateVersion *int              `json:"template_version,omitempty"`
+	Variables       map[string]any    `json:"variables,omitempty"`
 }
 
 type SendEmailResponse struct {
 	ID     string `json:"id"`
 	Status string `json:"status"`
+	Mode   string `json:"mode,omitempty"`
 }
 
 type Email struct {
@@ -78,6 +101,9 @@ func (c *Client) do(ctx context.Context, method, path string, body any, extra ma
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	if c.Project != "" {
+		req.Header.Set("Herald-Project", c.Project)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -100,10 +126,28 @@ func (c *Client) do(ctx context.Context, method, path string, body any, extra ma
 		}
 		_ = json.Unmarshal(data, &wrap)
 		wrap.Error.Status = resp.StatusCode
+		if wrap.Error.Code == "" {
+			wrap.Error.Code = "unknown"
+			wrap.Error.Message = strings.TrimSpace(string(data))
+		}
 		return &wrap.Error
 	}
 	if out != nil {
 		return json.Unmarshal(data, out)
+	}
+	return nil
+}
+
+func query(params url.Values) string {
+	if len(params) > 0 {
+		return "?" + params.Encode()
+	}
+	return ""
+}
+
+func idemExtra(key string) map[string]string {
+	if key != "" {
+		return map[string]string{"Idempotency-Key": key}
 	}
 	return nil
 }
@@ -113,11 +157,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, extra ma
 // same key and payload returns the original email instead of duplicating.
 func (c *Client) SendEmail(ctx context.Context, req SendEmailRequest, idempotencyKey string) (SendEmailResponse, error) {
 	var out SendEmailResponse
-	extra := map[string]string{}
-	if idempotencyKey != "" {
-		extra["Idempotency-Key"] = idempotencyKey
-	}
-	err := c.do(ctx, http.MethodPost, "/v1/emails", req, extra, &out)
+	err := c.do(ctx, http.MethodPost, "/v1/emails", req, idemExtra(idempotencyKey), &out)
 	return out, err
 }
 
@@ -128,36 +168,59 @@ func (c *Client) GetEmail(ctx context.Context, id string) (Email, error) {
 }
 
 type ListEmailsResponse struct {
-	Data []Email `json:"data"`
+	Data       []Email `json:"data"`
+	NextCursor *string `json:"next_cursor"`
 }
 
 func (c *Client) ListEmails(ctx context.Context, params url.Values) (ListEmailsResponse, error) {
 	var out ListEmailsResponse
-	p := ""
-	if len(params) > 0 {
-		p = "?" + params.Encode()
-	}
-	err := c.do(ctx, http.MethodGet, "/v1/emails"+p, nil, nil, &out)
+	err := c.do(ctx, http.MethodGet, "/v1/emails"+query(params), nil, nil, &out)
+	return out, err
+}
+
+// BatchEmailItem is one entry of POST /v1/emails/batch: a send plus its
+// per-item idempotency key.
+type BatchEmailItem struct {
+	SendEmailRequest
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+}
+
+// BatchSend queues many emails (POST /v1/emails/batch).
+func (c *Client) BatchSend(ctx context.Context, emails []BatchEmailItem) (BatchSendResponse, error) {
+	var out BatchSendResponse
+	err := c.do(ctx, http.MethodPost, "/v1/emails/batch", map[string]any{"emails": emails}, nil, &out)
+	return out, err
+}
+
+// CancelEmail cancels a scheduled email (POST /v1/emails/{id}/cancel).
+func (c *Client) CancelEmail(ctx context.Context, id string) (SendEmailResponse, error) {
+	var out SendEmailResponse
+	err := c.do(ctx, http.MethodPost, "/v1/emails/"+url.PathEscape(id)+"/cancel", nil, nil, &out)
+	return out, err
+}
+
+// ResendEmail re-queues a copy of an email (POST /v1/emails/{id}/resend).
+func (c *Client) ResendEmail(ctx context.Context, id string) (SendEmailResponse, error) {
+	var out SendEmailResponse
+	err := c.do(ctx, http.MethodPost, "/v1/emails/"+url.PathEscape(id)+"/resend", nil, nil, &out)
 	return out, err
 }
 
 type Event struct {
 	ID        string    `json:"id"`
 	Type      string    `json:"type"`
+	SubjectID string    `json:"subject_id"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
 type ListEventsResponse struct {
-	Data []Event `json:"data"`
+	Data       []Event `json:"data"`
+	NextCursor *string `json:"next_cursor"`
 }
 
 func (c *Client) ListEvents(ctx context.Context, params url.Values) (ListEventsResponse, error) {
 	var out ListEventsResponse
-	p := ""
-	if len(params) > 0 {
-		p = "?" + params.Encode()
-	}
-	err := c.do(ctx, http.MethodGet, "/v1/events"+p, nil, nil, &out)
+	err := c.do(ctx, http.MethodGet, "/v1/events"+query(params), nil, nil, &out)
 	return out, err
 }
 

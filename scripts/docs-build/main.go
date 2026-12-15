@@ -51,6 +51,8 @@ var manifest = []pageDef{
 	{"docs/packaging.md", "packaging.html", "Guides"},
 	{"docs/migrating-from-resend.md", "migrating-from-resend.html", "Guides"},
 	{"docs/broadcast-load-proof.md", "broadcast-load-proof.html", "Guides"},
+	{"docs/threat-model.md", "threat-model.html", "Guides"},
+	{"docs/load-testing.md", "load-testing.html", "Guides"},
 	{"docs/design/system.md", "design-system.html", "Guides"},
 	{"docs/design/ui.md", "design-ui.html", "Guides"},
 	{"docs/site/recipes/send-via-api.md", "recipes/send-via-api.html", "Recipes"},

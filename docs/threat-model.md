@@ -24,7 +24,7 @@ operator's infrastructure; there is no phone-home telemetry
 | Component | Where | Trust note |
 |---|---|---|
 | HTTP API + embedded dashboard | `internal/api/router.go`, `web/`, `web/webui.go` | The only ingress for tenants; dashboard calls the same public `/v1` API as any client |
-| Background workers (7 loops) | `cmd/herald/main.go` (`background.start`): outbox, webhook dispatcher, retention sweeper, broadcast fan-out, alert evaluator, domain health checker, IMAP poller | Same binary by default; `herald worker` + `serve --no-worker` splits them. Claims use `FOR UPDATE SKIP LOCKED` |
+| Background workers (9 loops) | `cmd/herald/main.go` (`background.start`): outbox, webhook dispatcher, retention sweeper, broadcast fan-out, alert evaluator, domain health checker, IMAP poller, SMS worker, Push worker | Same binary by default; `herald worker` + `serve --no-worker` splits them. Claims use `FOR UPDATE SKIP LOCKED` |
 | PostgreSQL | `internal/store/` | Holds *all* state: messages, queues, sessions, rate buckets, idempotency keys, audit events. Single point of failure in the reference shape (§4) |
 | Blob storage | `internal/blobstore/` (S3-compatible) or Postgres `bytea` | Raw inbound MIME and attachment bytes; Postgres keeps pointer + SHA-256 |
 | Outbound provider adapters | `internal/provider/` (ses, sesv2, smtp, direct, and HTTP APIs: postmark, mailgun, sendgrid, brevo, scaleway, cloudflare, resend, mailjet, sparkpost) | Credentials sealed at rest, write-only via API |
@@ -32,6 +32,8 @@ operator's infrastructure; there is no phone-home telemetry
 | Webhook dispatcher | `internal/webhook/dispatcher.go` | Signed POSTs to tenant endpoints, through the SSRF guard |
 | Outbound fetch guard | `internal/netguard/guard.go` | Every herald-initiated HTTP fetch that touches an operator/tenant-supplied URL: webhooks, attachment URLs, SNS certificate fetch, IMAP OAuth token exchange, alert endpoints |
 | MCP server | `cmd/herald-mcp/` | Stdio tool surface over the REST API; carries a tenant API key, adds no HTTP surface (see [mcp.md](mcp.md)) |
+| SMS channel | `internal/api/sms*.go`, SMS worker loop, Android gateway (`smsd_...` device tokens) | Device tokens are per-sender enrollment secrets, hashed like inbound source tokens; carrier/provider callbacks authenticate by sender path plus provider signature (Twilio/Vonage) where configured |
+| Push channel | `internal/api/push*.go`, Push worker loop, `internal/pushprovider/` (WebPush/VAPID, FCM, APNs) | VAPID private keys are env-only and never stored; FCM/APNs sender credentials are sealed at rest; subscription endpoints are tenant-supplied URLs fetched through the netguard client |
 
 ### Trust boundaries
 

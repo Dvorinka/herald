@@ -88,6 +88,13 @@ type SendOutcome struct {
 	// that attempts generation so a stale worker cannot reset a
 	// newer replica's reclaim.
 	RequeueForDirect bool
+	// ExpectedAttempts fences the terminal transition on the claim
+	// generation: 0 keeps the plain status='sending' guard, >0 also
+	// requires attempts = ExpectedAttempts (the value ClaimEmails stamped
+	// on this worker's claim). A stale worker whose lease was reclaimed
+	// and re-claimed (attempts advanced) then writes zero state changes,
+	// zero events and zero bounce suppressions instead of overwriting
+	// the newer claim's outcome.
 	ExpectedAttempts int
 }
 
@@ -122,6 +129,9 @@ func (s *Store) CommitSendOutcomes(ctx context.Context, outcomes []SendOutcome) 
 		return err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	// Phase 1: terminal transitions (and recipient suppressions) per
+	// outcome. A fenced-out outcome contributes nothing further.
+	applied := make([]appliedOutcome, 0, len(outcomes))
 	for _, oc := range outcomes {
 		if oc.RequeueForDirect {
 			if oc.ExpectedAttempts > 0 {
@@ -142,8 +152,83 @@ func (s *Store) CommitSendOutcomes(ctx context.Context, outcomes []SendOutcome) 
 		if !oc.HasTerminal {
 			continue
 		}
-		if err := commitOutcomeTx(ctx, tx, oc); err != nil {
+		ap, err := applyOutcomeTx(ctx, tx, oc)
+		if err != nil {
 			return err
+		}
+		if ap != nil {
+			applied = append(applied, *ap)
+		}
+	}
+	// Phase 2: every applied outcome's events (suppressed-recipient,
+	// pending, then terminal, per outcome, in batch order) in one batch
+	// insert with one endpoint read per project.
+	items := make([]batchEventItem, 0, len(applied))
+	for i := range applied {
+		ap := &applied[i]
+		for _, sr := range ap.affected {
+			items = append(items, batchEventItem{
+				ProjectID: ap.projectID, Type: "email.suppressed", SubjectType: "email", SubjectID: ap.oc.EmailID,
+				Data: map[string]any{
+					"detail":    sr.Address + " is on the suppression list and was dropped before provider handoff",
+					"recipient": sr.Address,
+					"reason":    sr.Reason,
+				},
+			})
+			ap.eventCount++
+		}
+		for _, ev := range ap.oc.Events {
+			items = append(items, batchEventItem{
+				ProjectID: ap.projectID, Type: ev.Type, SubjectType: "email", SubjectID: ap.oc.EmailID, Data: ev.Data,
+			})
+			ap.eventCount++
+		}
+		items = append(items, batchEventItem{
+			ProjectID: ap.projectID, Type: "email." + ap.oc.Status, SubjectType: "email", SubjectID: ap.oc.EmailID,
+			Data: map[string]any{"detail": ap.oc.Detail, "response": ap.oc.Response, "provider": ap.oc.Provider},
+		})
+		ap.eventCount++
+		ap.terminalIndex = len(items) - 1
+	}
+	inserted, err := insertEventsBatchTx(ctx, tx, items)
+	if err != nil {
+		return err
+	}
+	// Phase 3: last_event_at stamps, sent-recipient flips and the
+	// best-effort mirrors, per applied outcome.
+	for _, ap := range applied {
+		term := inserted[ap.terminalIndex]
+		if _, err := tx.Exec(ctx, `UPDATE emails SET last_event_at = $2 WHERE id = $1`, ap.oc.EmailID, term.CreatedAt); err != nil {
+			return err
+		}
+		if ap.oc.Status == "sent" {
+			if _, err := tx.Exec(ctx, `UPDATE email_recipients SET status = 'sent' WHERE email_id = $1 AND status = 'queued'`, ap.oc.EmailID); err != nil {
+				return err
+			}
+		}
+		for _, h := range ap.oc.Health {
+			bestEffort(ctx, tx, func() error {
+				var herr error
+				if h.Success {
+					_, herr = tx.Exec(ctx, `
+						UPDATE providers SET consecutive_failures = 0, cooldown_until = NULL, last_success_at = now()
+						WHERE project_id = $1 AND id = $2`, h.ProjectID, h.ProviderID)
+				} else {
+					_, herr = tx.Exec(ctx, `
+						UPDATE providers SET consecutive_failures = $3, cooldown_until = $4, last_failure_at = now()
+						WHERE project_id = $1 AND id = $2`, h.ProjectID, h.ProviderID, h.ConsecutiveFailures, h.CooldownUntil)
+				}
+				return herr
+			})
+		}
+		for _, sup := range ap.oc.Suppressions {
+			bestEffort(ctx, tx, func() error {
+				_, err := tx.Exec(ctx, `
+					INSERT INTO suppressions (id, project_id, type, address, domain, reason, notes)
+					VALUES ($1, $2, $3, $4, $5, $6, $7)
+					ON CONFLICT DO NOTHING`, id.New("sup"), sup.ProjectID, sup.Type, sup.Address, sup.Domain, sup.Reason, sup.Notes)
+				return err
+			})
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -158,36 +243,61 @@ func (s *Store) CommitSendOutcomes(ctx context.Context, outcomes []SendOutcome) 
 	return nil
 }
 
-func commitOutcomeTx(ctx context.Context, tx pgx.Tx, oc SendOutcome) error {
-	// Terminal transition first, under the sending guard: no rows means
-	// this outcome is already resolved elsewhere, so none of its events
-	// or side writes may land again.
+// appliedOutcome is one outcome whose terminal transition landed in
+// phase 1, carrying the recipient suppressions whose events phase 2
+// inserts ahead of its pending and terminal events.
+type appliedOutcome struct {
+	oc            SendOutcome
+	projectID     string
+	affected      []SuppressedRecipientWrite
+	eventCount    int
+	terminalIndex int
+}
+
+// applyOutcomeTx runs the terminal transition under the sending guard
+// (plus the attempts fence when ExpectedAttempts > 0) and the recipient
+// suppressions. Nil with nil error means the outcome was fenced out:
+// already resolved elsewhere, or a stale claim generation.
+func applyOutcomeTx(ctx context.Context, tx pgx.Tx, oc SendOutcome) (*appliedOutcome, error) {
 	var projectID string
 	var upErr error
+	// fence builds "AND attempts = $N" for the trailing attempts argument.
+	fence := func(n int) string {
+		if oc.ExpectedAttempts <= 0 {
+			return ""
+		}
+		return fmt.Sprintf(" AND attempts = $%d", n)
+	}
+	fenceArgs := func(args ...any) []any {
+		if oc.ExpectedAttempts > 0 {
+			return append(args, oc.ExpectedAttempts)
+		}
+		return args
+	}
 	switch {
 	case oc.NextAttempt != nil:
 		upErr = tx.QueryRow(ctx, `
 			UPDATE emails SET status = $2, last_error = $3, next_attempt_at = $4, updated_at = now()
-			WHERE id = $1 AND status = 'sending' RETURNING project_id`, oc.EmailID, oc.Status, oc.Response, *oc.NextAttempt,
+			WHERE id = $1 AND status = 'sending'`+fence(5)+` RETURNING project_id`, fenceArgs(oc.EmailID, oc.Status, oc.Response, *oc.NextAttempt)...,
 		).Scan(&projectID)
 	case oc.Status == "sent":
 		upErr = tx.QueryRow(ctx, `
 			UPDATE emails SET status = $2, provider = $3, provider_message_id = $4, sent_at = now(), updated_at = now(), last_error = NULL
-			WHERE id = $1 AND status = 'sending' RETURNING project_id`, oc.EmailID, oc.Status, oc.Provider, oc.ProviderMessageID,
+			WHERE id = $1 AND status = 'sending'`+fence(5)+` RETURNING project_id`, fenceArgs(oc.EmailID, oc.Status, oc.Provider, oc.ProviderMessageID)...,
 		).Scan(&projectID)
 	default:
 		upErr = tx.QueryRow(ctx, `
 			UPDATE emails SET status = $2, last_error = $3, updated_at = now()
-			WHERE id = $1 AND status = 'sending' RETURNING project_id`, oc.EmailID, oc.Status, oc.Response,
+			WHERE id = $1 AND status = 'sending'`+fence(4)+` RETURNING project_id`, fenceArgs(oc.EmailID, oc.Status, oc.Response)...,
 		).Scan(&projectID)
 	}
 	if errors.Is(upErr, pgx.ErrNoRows) {
-		return nil
+		return nil, nil
 	}
 	if upErr != nil {
-		return fmt.Errorf("transition email: %w", upErr)
+		return nil, fmt.Errorf("transition email: %w", upErr)
 	}
-	// Recipient suppressions next, so a sent flip below cannot resurrect
+	// Recipient suppressions next, so a sent flip in phase 3 cannot resurrect
 	// them (it only moves still-queued recipients).
 	affected := make([]SuppressedRecipientWrite, 0, len(oc.SuppressedRecipients))
 	for _, sr := range oc.SuppressedRecipients {
@@ -195,69 +305,13 @@ func commitOutcomeTx(ctx context.Context, tx pgx.Tx, oc SendOutcome) error {
 			UPDATE email_recipients SET status = 'suppressed'
 			WHERE email_id = $1 AND lower(address) = lower($2) AND status = 'queued'`, oc.EmailID, sr.Address)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if tag.RowsAffected() > 0 {
 			affected = append(affected, sr)
 		}
 	}
-	for _, sr := range affected {
-		if _, err := insertEventTx(ctx, tx, projectID, "email.suppressed", "email", oc.EmailID, map[string]any{
-			"detail":    sr.Address + " is on the suppression list and was dropped before provider handoff",
-			"recipient": sr.Address,
-			"reason":    sr.Reason,
-		}); err != nil {
-			return err
-		}
-	}
-	for _, ev := range oc.Events {
-		if _, err := insertEventTx(ctx, tx, projectID, ev.Type, "email", oc.EmailID, ev.Data); err != nil {
-			return err
-		}
-	}
-	term, err := insertEventTx(ctx, tx, projectID, "email."+oc.Status, "email", oc.EmailID, map[string]any{
-		"detail": oc.Detail, "response": oc.Response, "provider": oc.Provider,
-	})
-	if err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE emails SET last_event_at = $2 WHERE id = $1`, oc.EmailID, term.CreatedAt); err != nil {
-		return err
-	}
-	if oc.Status == "sent" {
-		if _, err := tx.Exec(ctx, `UPDATE email_recipients SET status = 'sent' WHERE email_id = $1 AND status = 'queued'`, oc.EmailID); err != nil {
-			return err
-		}
-	}
-	// Health mirrors and bounce suppressions are best-effort, exactly as
-	// when the worker wrote them one by one and only logged failures:
-	// a savepoint keeps a failed mirror from aborting the batch (and
-	// with it the terminal outcome it rode along with).
-	for _, h := range oc.Health {
-		bestEffort(ctx, tx, func() error {
-			var herr error
-			if h.Success {
-				_, herr = tx.Exec(ctx, `
-					UPDATE providers SET consecutive_failures = 0, cooldown_until = NULL, last_success_at = now()
-					WHERE project_id = $1 AND id = $2`, h.ProjectID, h.ProviderID)
-			} else {
-				_, herr = tx.Exec(ctx, `
-					UPDATE providers SET consecutive_failures = $3, cooldown_until = $4, last_failure_at = now()
-					WHERE project_id = $1 AND id = $2`, h.ProjectID, h.ProviderID, h.ConsecutiveFailures, h.CooldownUntil)
-			}
-			return herr
-		})
-	}
-	for _, sup := range oc.Suppressions {
-		bestEffort(ctx, tx, func() error {
-			_, err := tx.Exec(ctx, `
-				INSERT INTO suppressions (id, project_id, type, address, domain, reason, notes)
-				VALUES ($1, $2, $3, $4, $5, $6, $7)
-				ON CONFLICT DO NOTHING`, id.New("sup"), sup.ProjectID, sup.Type, sup.Address, sup.Domain, sup.Reason, sup.Notes)
-			return err
-		})
-	}
-	return nil
+	return &appliedOutcome{oc: oc, projectID: projectID, affected: affected}, nil
 }
 
 // bestEffort runs one mirror write under a savepoint and drops its

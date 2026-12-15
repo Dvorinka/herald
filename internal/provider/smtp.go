@@ -2,14 +2,18 @@ package provider
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/md5"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/textproto"
+	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -21,8 +25,26 @@ type SMTPConfig struct {
 	Security string // starttls | tls | none
 	HELO     string
 
+	// AuthMethod optionally pins the SASL mechanism: "", "auto", "plain",
+	// "login", "cram-md5" or "xoauth2" (case-insensitive). "" is the
+	// historical behavior: PLAIN, or the advertised LOGIN/CRAM-MD5 when
+	// the server does not offer PLAIN — except that a configured
+	// OAuthTokenSource with advertised XOAUTH2 takes preference.
+	AuthMethod string
+	// OAuthTokenSource mints XOAUTH2 access tokens (see
+	// internal/oauth2token). Required for AuthMethod "xoauth2".
+	OAuthTokenSource func(context.Context) (string, error)
+	// IdleTimeout discards pooled connections idle longer than this
+	// instead of sending on a possibly dead socket. Zero defaults to
+	// 60s in NewSMTP.
+	IdleTimeout time.Duration
+
 	rootCAs *x509.CertPool
 }
+
+// defaultSMTPIdleTimeout bounds pooled-connection reuse when
+// SMTPConfig.IdleTimeout is unset.
+const defaultSMTPIdleTimeout = 60 * time.Second
 
 // smtpPoolSize bounds idle pooled connections per SMTP provider. The
 // outbox delivers concurrently (pool of 8), so a handful of warm
@@ -30,12 +52,28 @@ type SMTPConfig struct {
 const smtpPoolSize = 8
 
 type SMTP struct {
-	name string
-	cfg  SMTPConfig
+	name   string
+	cfg    SMTPConfig
+	idle   chan *smtpConn
+	closed atomic.Bool
+}
 
-	mu     sync.Mutex
-	closed bool
-	idle   []*smtpConn
+// Close drains and closes every idle pooled connection. Idempotent;
+// connections released after Close are closed by release instead of
+// pooling, so a send racing eviction of this adapter completes on a
+// fresh dial and its socket is retired on release.
+func (s *SMTP) Close() error {
+	if !s.closed.CompareAndSwap(false, true) || s.idle == nil {
+		return nil
+	}
+	for {
+		select {
+		case c := <-s.idle:
+			c.close()
+		default:
+			return nil
+		}
+	}
 }
 
 func NewSMTP(name string, cfg SMTPConfig) (*SMTP, error) {
@@ -54,7 +92,19 @@ func NewSMTP(name string, cfg SMTPConfig) (*SMTP, error) {
 	if cfg.HELO == "" {
 		cfg.HELO = "localhost"
 	}
-	return &SMTP{name: name, cfg: cfg}, nil
+	cfg.AuthMethod = strings.ToLower(strings.TrimSpace(cfg.AuthMethod))
+	switch cfg.AuthMethod {
+	case "", "auto", "plain", "login", "cram-md5", "xoauth2":
+	default:
+		return nil, fmt.Errorf("smtp auth method %q must be auto, plain, login, cram-md5 or xoauth2", cfg.AuthMethod)
+	}
+	if cfg.IdleTimeout == 0 {
+		cfg.IdleTimeout = defaultSMTPIdleTimeout
+	}
+	if cfg.IdleTimeout < 0 {
+		return nil, fmt.Errorf("smtp idle timeout must not be negative")
+	}
+	return &SMTP{name: name, cfg: cfg, idle: make(chan *smtpConn, smtpPoolSize)}, nil
 }
 
 func (s *SMTP) Name() string { return s.name }
@@ -73,12 +123,19 @@ func (s *SMTP) Send(ctx context.Context, msg Message) (string, error) {
 		c.close()
 		return "", err
 	}
-	if err := c.mail(msg.From); err != nil {
-		return fail(err)
-	}
-	for _, rcpt := range append(append(append([]string{}, msg.To...), msg.CC...), msg.BCC...) {
-		if err := c.rcpt(rcpt); err != nil {
+	recipients := append(append(append([]string{}, msg.To...), msg.CC...), msg.BCC...)
+	if c.pipelining {
+		if err := c.mailAndRcptsPipelined(msg.From, recipients); err != nil {
 			return fail(err)
+		}
+	} else {
+		if err := c.mail(msg.From); err != nil {
+			return fail(err)
+		}
+		for _, rcpt := range recipients {
+			if err := c.rcpt(rcpt); err != nil {
+				return fail(err)
+			}
 		}
 	}
 	id, err := c.data(msg.Raw)
@@ -95,46 +152,37 @@ func (s *SMTP) Send(ctx context.Context, msg Message) (string, error) {
 // it — the send is classified transient and retried on a new
 // connection, exactly as a dial failure is today.
 func (s *SMTP) acquire(ctx context.Context) (*smtpConn, error) {
-	s.mu.Lock()
-	if !s.closed && len(s.idle) > 0 {
-		c := s.idle[len(s.idle)-1]
-		s.idle = s.idle[:len(s.idle)-1]
-		s.mu.Unlock()
-		_ = c.conn.SetDeadline(time.Now().Add(30 * time.Second))
-		return c, nil
+	for s.idle != nil {
+		select {
+		case c := <-s.idle:
+			if s.cfg.IdleTimeout > 0 && !c.lastUsed.IsZero() && time.Since(c.lastUsed) > s.cfg.IdleTimeout {
+				// Stale pooled socket: discard instead of sending on a
+				// connection the server may already have dropped. The
+				// short deadline keeps the QUIT write from hanging.
+				_ = c.conn.SetDeadline(time.Now().Add(200 * time.Millisecond))
+				c.close()
+				continue
+			}
+			_ = c.conn.SetDeadline(time.Now().Add(30 * time.Second))
+			return c, nil
+		default:
+			return s.connect(ctx)
+		}
 	}
-	s.mu.Unlock()
 	return s.connect(ctx)
 }
 
 func (s *SMTP) release(c *smtpConn) {
-	s.mu.Lock()
-	if s.closed || len(s.idle) >= smtpPoolSize {
-		s.mu.Unlock()
+	c.lastUsed = time.Now()
+	if s.idle == nil || s.closed.Load() {
 		c.close()
 		return
 	}
-	s.idle = append(s.idle, c)
-	s.mu.Unlock()
-}
-
-// Close marks the provider closed and closes every idle pooled
-// connection immediately, outside the lock. Connections still in
-// flight are closed by release when their send finishes (release
-// sees closed). Close is idempotent, and a later acquire still
-// dials a fresh connection (whose release will close it), so a
-// send racing an eviction of this adapter completes normally
-// instead of failing on a pooled socket that vanished.
-func (s *SMTP) Close() error {
-	s.mu.Lock()
-	s.closed = true
-	draining := s.idle
-	s.idle = nil
-	s.mu.Unlock()
-	for _, c := range draining {
+	select {
+	case s.idle <- c:
+	default:
 		c.close()
 	}
-	return nil
 }
 
 // TestConnection runs the same connect path Send uses (dial, greeting,
@@ -153,6 +201,10 @@ type smtpConn struct {
 	conn net.Conn
 	tp   *textproto.Conn
 	cfg  SMTPConfig
+	// authMechs and pipelining are parsed from the most recent EHLO reply.
+	authMechs  map[string]bool
+	pipelining bool
+	lastUsed   time.Time
 }
 
 func (s *SMTP) connect(ctx context.Context) (*smtpConn, error) {
@@ -174,7 +226,7 @@ func (s *SMTP) connect(ctx context.Context) (*smtpConn, error) {
 		c.close()
 		return nil, err
 	}
-	if err := c.cmdExpect(250, "EHLO "+s.cfg.HELO); err != nil {
+	if err := c.ehlo(); err != nil {
 		c.close()
 		return nil, err
 	}
@@ -187,18 +239,16 @@ func (s *SMTP) connect(ctx context.Context) (*smtpConn, error) {
 			c.close()
 			return nil, err
 		}
-		if err := c.cmdExpect(250, "EHLO "+s.cfg.HELO); err != nil {
+		if err := c.ehlo(); err != nil {
 			c.close()
 			return nil, err
 		}
 	}
-	if s.cfg.Username != "" {
-		auth := base64.StdEncoding.EncodeToString([]byte("\x00" + s.cfg.Username + "\x00" + s.cfg.Password))
-		if err := c.cmdExpect(235, "AUTH PLAIN "+auth); err != nil {
-			c.close()
-			return nil, err
-		}
+	if err := c.authenticate(ctx); err != nil {
+		c.close()
+		return nil, err
 	}
+	c.lastUsed = time.Now()
 	return c, nil
 }
 
@@ -234,6 +284,189 @@ func (c *smtpConn) cmdExpect(want int, command string) error {
 		return Transient(fmt.Errorf("smtp write: %w", err))
 	}
 	return c.expect(want)
+}
+
+// ehlo sends EHLO and records the advertised extensions (AUTH mechanisms
+// and PIPELINING) for authenticate and the pipelined envelope path.
+func (c *smtpConn) ehlo() error {
+	if err := c.tp.PrintfLine("EHLO %s", c.cfg.HELO); err != nil {
+		return Transient(fmt.Errorf("smtp write: %w", err))
+	}
+	c.authMechs = map[string]bool{}
+	c.pipelining = false
+	for {
+		code, sep, text, err := c.readReplyLine()
+		if err != nil {
+			return err
+		}
+		fields := strings.Fields(strings.ToUpper(text))
+		if len(fields) > 0 {
+			switch fields[0] {
+			case "AUTH":
+				for _, mech := range fields[1:] {
+					c.authMechs[mech] = true
+				}
+			case "PIPELINING":
+				c.pipelining = true
+			}
+		}
+		if sep != '-' {
+			if code != 250 {
+				return classifySMTP(code, text)
+			}
+			return nil
+		}
+	}
+}
+
+// readReplyLine reads one (possibly continuation) reply line and returns
+// its code, separator ('-' for more lines, ' ' at the end) and text.
+func (c *smtpConn) readReplyLine() (int, byte, string, error) {
+	line, err := c.tp.ReadLine()
+	if err != nil {
+		return 0, 0, "", Transient(fmt.Errorf("smtp read: %w", err))
+	}
+	if len(line) < 3 {
+		return 0, 0, "", Transient(fmt.Errorf("smtp malformed reply %q", line))
+	}
+	code, convErr := strconv.Atoi(line[:3])
+	if convErr != nil {
+		return 0, 0, "", Transient(fmt.Errorf("smtp malformed reply %q", line))
+	}
+	sep, text := byte(' '), ""
+	if len(line) > 3 {
+		sep = line[3]
+		text = line[4:]
+		if sep != '-' && sep != ' ' {
+			// A bare "250text" line: treat the rest as the message.
+			text = line[3:]
+			sep = ' '
+		}
+	}
+	return code, sep, text, nil
+}
+
+// readReply reads one full SMTP reply, joining continuation lines.
+func (c *smtpConn) readReply() (int, string, error) {
+	var texts []string
+	for {
+		code, sep, text, err := c.readReplyLine()
+		if err != nil {
+			return 0, "", err
+		}
+		texts = append(texts, text)
+		if sep != '-' {
+			return code, strings.Join(texts, " "), nil
+		}
+	}
+}
+
+// authenticate runs the SASL mechanism selected by SMTPConfig.AuthMethod
+// (see its docs). With no credentials configured it is a no-op. The
+// historical fallback — attempt PLAIN when the server advertises nothing
+// — keeps servers that answer EHLO without an AUTH line working.
+func (c *smtpConn) authenticate(ctx context.Context) error {
+	method := c.cfg.AuthMethod
+	if c.cfg.Username == "" && c.cfg.OAuthTokenSource == nil {
+		return nil
+	}
+	if method == "" || method == "auto" {
+		switch {
+		case c.cfg.OAuthTokenSource != nil && c.authMechs["XOAUTH2"]:
+			method = "xoauth2"
+		case c.authMechs["PLAIN"]:
+			method = "plain"
+		case c.authMechs["LOGIN"]:
+			method = "login"
+		case c.authMechs["CRAM-MD5"]:
+			method = "cram-md5"
+		default:
+			method = "plain"
+		}
+	}
+	switch method {
+	case "plain":
+		auth := base64.StdEncoding.EncodeToString([]byte("\x00" + c.cfg.Username + "\x00" + c.cfg.Password))
+		return c.cmdExpect(235, "AUTH PLAIN "+auth)
+	case "login":
+		if err := c.cmdExpect(334, "AUTH LOGIN"); err != nil {
+			return err
+		}
+		if err := c.cmdExpect(334, base64.StdEncoding.EncodeToString([]byte(c.cfg.Username))); err != nil {
+			return err
+		}
+		return c.cmdExpect(235, base64.StdEncoding.EncodeToString([]byte(c.cfg.Password)))
+	case "cram-md5":
+		if err := c.tp.PrintfLine("AUTH CRAM-MD5"); err != nil {
+			return Transient(fmt.Errorf("smtp write: %w", err))
+		}
+		code, challenge, err := c.readReply()
+		if err != nil {
+			return err
+		}
+		if code != 334 {
+			return classifySMTP(code, challenge)
+		}
+		rawChallenge, err := base64.StdEncoding.DecodeString(strings.TrimSpace(challenge))
+		if err != nil {
+			return Transient(fmt.Errorf("smtp cram-md5 challenge: %w", err))
+		}
+		mac := hmac.New(md5.New, []byte(c.cfg.Password))
+		_, _ = mac.Write(rawChallenge)
+		response := c.cfg.Username + " " + hex.EncodeToString(mac.Sum(nil))
+		return c.cmdExpect(235, base64.StdEncoding.EncodeToString([]byte(response)))
+	case "xoauth2":
+		if c.cfg.OAuthTokenSource == nil {
+			return Permanent(fmt.Errorf("smtp xoauth2 auth requires an OAuth token source"))
+		}
+		token, err := c.cfg.OAuthTokenSource(ctx)
+		if err != nil {
+			return Transient(fmt.Errorf("smtp xoauth2 token: %w", err))
+		}
+		payload := base64.StdEncoding.EncodeToString([]byte("user=" + c.cfg.Username + "\x01auth=Bearer " + token + "\x01\x01"))
+		return c.cmdExpect(235, "AUTH XOAUTH2 "+payload)
+	default:
+		return Permanent(fmt.Errorf("smtp auth method %q is not supported", method))
+	}
+}
+
+// mailAndRcptsPipelined (RFC 2920) writes MAIL FROM and every RCPT TO
+// before reading any reply, then reads the replies in strict order so
+// the per-recipient permanent/transient classification matches the
+// sequential path exactly.
+func (c *smtpConn) mailAndRcptsPipelined(from string, rcpts []string) error {
+	if from == "" {
+		return Permanent(fmt.Errorf("empty envelope sender"))
+	}
+	if err := c.tp.PrintfLine("MAIL FROM:<%s>", from); err != nil {
+		return Transient(fmt.Errorf("smtp write: %w", err))
+	}
+	for _, rcpt := range rcpts {
+		if err := c.tp.PrintfLine("RCPT TO:<%s>", rcpt); err != nil {
+			return Transient(fmt.Errorf("smtp write: %w", err))
+		}
+	}
+	code, msg, err := c.readReply()
+	if err != nil {
+		return err
+	}
+	if code != 250 {
+		return classifySMTP(code, msg)
+	}
+	for _, rcpt := range rcpts {
+		code, msg, err := c.readReply()
+		if err != nil {
+			return err
+		}
+		if code != 250 {
+			rerr := classifySMTP(code, msg)
+			if IsPermanent(rerr) {
+				return withRecipient(rerr, rcpt)
+			}
+			return rerr
+		}
+	}
+	return nil
 }
 
 func (c *smtpConn) mail(from string) error {

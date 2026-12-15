@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/oidc"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/testdb"
@@ -150,7 +151,15 @@ func oidcDeps(t *testing.T, f *fakeIssuer) (Deps, http.Handler) {
 // the flow cookies herald planted, wired into the fake issuer.
 func startOIDCLogin(t *testing.T, r http.Handler, f *fakeIssuer, path string) (*url.URL, []*http.Cookie) {
 	t.Helper()
+	return startOIDCLoginWithCookies(t, r, f, path, nil)
+}
+
+func startOIDCLoginWithCookies(t *testing.T, r http.Handler, f *fakeIssuer, path string, extra []*http.Cookie) (*url.URL, []*http.Cookie) {
+	t.Helper()
 	req := httptest.NewRequest("GET", path, nil)
+	for _, c := range extra {
+		req.AddCookie(c)
+	}
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusFound {
@@ -306,9 +315,38 @@ func TestOIDCCallbackLinksExistingUser(t *testing.T) {
 		t.Fatalf("bootstrap: %d %s", boot.Code, boot.Body)
 	}
 	bootID := me["user"].(map[string]any)["id"]
+	bootIDStr, _ := bootID.(string)
+	sessionCookies := []*http.Cookie{
+		{Name: "herald_session", Value: sessionCookie(t, boot)},
+		{Name: "herald_csrf", Value: csrfCookie(t, boot)},
+	}
 
+	// Unauthenticated OIDC with an existing email is REFUSED: email alone
+	// never links (a reassigned email must not take over the account).
 	u, cookies := startOIDCLogin(t, r, f, "/v1/auth/oidc/login")
 	rec := doOIDCCallback(t, r, cookies, u.Query().Get("state"))
+	assertOIDCRefused(t, rec)
+	if _, err := d.Store.UserByOIDCIdentity(context.Background(), f.srv.URL, "subject-1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unauthenticated callback bound subject: err=%v want ErrNotFound", err)
+	}
+	// ?link=1 without a session is 401 unauthorized.
+	if rec, eb := do(t, r, "GET", "/v1/auth/oidc/login?link=1", nil); rec.Code != http.StatusUnauthorized || eb.Error.Code != "unauthorized" {
+		t.Fatalf("unauthenticated link login: %d %q, want 401 unauthorized", rec.Code, eb.Error.Code)
+	}
+
+	// Authenticated ?link=1 binds the subject and signs in as that user.
+	u, cookies = startOIDCLoginWithCookies(t, r, f, "/v1/auth/oidc/login?link=1", sessionCookies)
+	foundLink := ""
+	for _, c := range cookies {
+		if c.Name == oidcLinkCookie {
+			foundLink = c.Value
+		}
+	}
+	if foundLink != bootIDStr {
+		t.Fatalf("link cookie %q, want signed-in user %v", foundLink, bootID)
+	}
+	allCookies := append(append([]*http.Cookie{}, cookies...), sessionCookies...)
+	rec = doOIDCCallback(t, r, allCookies, u.Query().Get("state"))
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
 		t.Fatalf("callback link: %d Location %q", rec.Code, rec.Header().Get("Location"))
 	}
@@ -319,8 +357,33 @@ func TestOIDCCallbackLinksExistingUser(t *testing.T) {
 	}
 	// Still exactly one account for that email: linking, not duplicating.
 	u2, err := d.Store.UserByEmail(context.Background(), "sam@example.com")
-	if err != nil || u2.ID != bootID {
+	if err != nil || u2.ID != bootIDStr {
 		t.Fatalf("linked store user: %+v err %v", u2, err)
+	}
+
+	// Once bound, a second subject presenting the same (reassigned)
+	// email is REFUSED — unauthenticated, and also via an authenticated
+	// link attempt (one subject per user+issuer).
+	f.overrides = map[string]any{"sub": "subject-2", "email": "sam@example.com", "name": "Sam Ortiz"}
+	u, cookies = startOIDCLogin(t, r, f, "/v1/auth/oidc/login")
+	rec = doOIDCCallback(t, r, cookies, u.Query().Get("state"))
+	assertOIDCRefused(t, rec)
+	u, cookies = startOIDCLoginWithCookies(t, r, f, "/v1/auth/oidc/login?link=1", sessionCookies)
+	allCookies = append(append([]*http.Cookie{}, cookies...), sessionCookies...)
+	rec = doOIDCCallback(t, r, allCookies, u.Query().Get("state"))
+	assertOIDCRefused(t, rec)
+
+	// The originally bound subject still signs in as the bootstrap user.
+	f.overrides = map[string]any{"sub": "subject-1", "email": "sam@example.com", "name": "Sam Ortiz"}
+	u, cookies = startOIDCLogin(t, r, f, "/v1/auth/oidc/login")
+	rec = doOIDCCallback(t, r, cookies, u.Query().Get("state"))
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
+		t.Fatalf("bound subject relogin: %d Location %q", rec.Code, rec.Header().Get("Location"))
+	}
+	sess, csrf = sessionCookie(t, rec), csrfCookie(t, rec)
+	meRec, me2, _ = doSession(t, r, "GET", "/v1/me", sess, csrf, nil)
+	if meRec.Code != http.StatusOK || me2["user"].(map[string]any)["id"] != bootID {
+		t.Fatalf("bound subject me: %d %s (want bootstrap user %v)", meRec.Code, meRec.Body, bootID)
 	}
 }
 
@@ -396,5 +459,153 @@ func TestOIDCCallbackRejectsBadNext(t *testing.T) {
 	rec := doOIDCCallback(t, r, cookies, u.Query().Get("state"))
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
 		t.Fatalf("off-origin next: %d Location %q, want /", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestOIDCSubjectBindingSurvivesEmailReassignment(t *testing.T) {
+	f := newFakeIssuer(t)
+	f.overrides = map[string]any{"email": "first@example.com", "name": "First"}
+	pool := testdb.New(t)
+	d := deps(pool)
+	d.OIDC = oidc.Config{Issuer: f.srv.URL, ClientID: testOIDCClientID, ClientSecret: testOIDCSecret, RedirectURI: "http://herald.test/v1/auth/oidc/callback"}
+	r := New(d)
+
+	login := func() *httptest.ResponseRecorder {
+		u, cookies := startOIDCLogin(t, r, f, "/v1/auth/oidc/login")
+		return doOIDCCallback(t, r, cookies, u.Query().Get("state"))
+	}
+	rec := login()
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
+		t.Fatalf("first login: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	first, err := d.Store.UserByEmail(context.Background(), "first@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The IdP reassigns first@example.com to a brand-new person —
+	// represented here by an existing local account with that email
+	// changing hands is impossible, so instead: subject-1 now presents
+	// an email belonging to an existing second account. The bound
+	// subject must still land on the FIRST account.
+	second, err := d.Store.CreateOIDCUser(context.Background(), "Second", "second@example.com", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.overrides = map[string]any{"email": "second@example.com", "name": "Second"}
+	rec = login()
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
+		t.Fatalf("second login: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	sess, csrf := sessionCookie(t, rec), csrfCookie(t, rec)
+	meRec, me, _ := doSession(t, r, "GET", "/v1/me", sess, csrf, nil)
+	if meRec.Code != http.StatusOK {
+		t.Fatalf("me: %d %s", meRec.Code, meRec.Body)
+	}
+	user, _ := me["user"].(map[string]any)
+	if user["id"] != first.ID {
+		t.Fatalf("bound subject landed on %v, want first account %s (second %s)", user["id"], first.ID, second.ID)
+	}
+	// Durable audit record for the sign-ins.
+	var n int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_records WHERE action = 'oidc.login' AND actor_id = $1`, first.ID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("oidc.login audit records for first user: %d want 2", n)
+	}
+}
+
+func TestOIDCGroupRoleSyncAndAuditDetails(t *testing.T) {
+	f := newFakeIssuer(t)
+	f.overrides = map[string]any{
+		"email": "sam@example.com", "name": "Sam Ortiz",
+		"groups": []any{"eng", 42, "ops"},
+	}
+	pool := testdb.New(t)
+	d := deps(pool)
+	d.OIDC = oidc.Config{
+		Issuer: f.srv.URL, ClientID: testOIDCClientID, ClientSecret: testOIDCSecret,
+		RedirectURI:  "http://herald.test/v1/auth/oidc/callback",
+		GroupRoleMap: map[string]string{"eng": "developer", "ops": "viewer"},
+	}
+	proj, _, _, err := d.Store.CreateProject(context.Background(), "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+	ctx := context.Background()
+	bootUser, err := d.Store.CreateOIDCUser(ctx, "Sam Ortiz", "sam@example.com", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bootID := bootUser.ID
+	if err := d.Store.AddMembership(ctx, proj.ID, bootID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Store.BindOIDCIdentity(ctx, bootID, f.srv.URL, "subject-1", "sam@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if role, err := d.Store.MembershipRole(ctx, proj.ID, bootID); err != nil || role != "owner" {
+		t.Fatalf("pre-login role: %q err=%v", role, err)
+	}
+
+	login := func() *httptest.ResponseRecorder {
+		u, cookies := startOIDCLogin(t, r, f, "/v1/auth/oidc/login")
+		return doOIDCCallback(t, r, cookies, u.Query().Get("state"))
+	}
+	rec := login()
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
+		t.Fatalf("callback: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	// Sole owner is NOT demoted by group sync (ErrLastOwner is a skipped
+	// sync, not a failed login); the highest matched group would have
+	// been developer.
+	if role, err := d.Store.MembershipRole(ctx, proj.ID, bootID); err != nil || role != "owner" {
+		t.Fatalf("sole owner role after sync: %q err=%v want owner preserved", role, err)
+	}
+	var details []byte
+	if err := pool.QueryRow(ctx, `SELECT details FROM audit_records WHERE action = 'oidc.login' AND actor_id = $1 ORDER BY seq ASC LIMIT 1`, bootID).Scan(&details); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(details), `"developer"`) {
+		t.Fatalf("audit details %s want mapped role", details)
+	}
+
+	// With a second owner the same sync lands: developer (highest of
+	// developer > viewer).
+	second, err := d.Store.CreateOIDCUser(ctx, "Second", "second@example.com", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Store.AddMembership(ctx, proj.ID, second.ID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	rec = login()
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
+		t.Fatalf("second callback: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if role, err := d.Store.MembershipRole(ctx, proj.ID, bootID); err != nil || role != "developer" {
+		t.Fatalf("synced role with second owner: %q err=%v want developer", role, err)
+	}
+
+	// A membership removed after the sync listing is NOT resurrected:
+	// SyncMembershipRole is update-only (ErrNotFound), and a further
+	// login (which lists no memberships for the user) also recreates
+	// nothing.
+	if err := d.Store.RemoveMember(ctx, proj.ID, bootID, "sam@example.com", store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Store.SyncMembershipRole(ctx, proj.ID, bootID, "developer"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("sync removed membership: err=%v want ErrNotFound", err)
+	}
+	if _, err := d.Store.MembershipRole(ctx, proj.ID, bootID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("removed membership resurrected: err=%v want ErrNotFound", err)
+	}
+	rec = login()
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
+		t.Fatalf("post-removal callback: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if _, err := d.Store.MembershipRole(ctx, proj.ID, bootID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("membership resurrected by login sync: err=%v want ErrNotFound", err)
 	}
 }

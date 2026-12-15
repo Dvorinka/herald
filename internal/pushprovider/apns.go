@@ -140,12 +140,31 @@ func (s *APNSSender) TestConnection(_ context.Context) error {
 }
 
 // APNSMessage is one alert notification for one device token.
+// The hint fields mirror Message; zero values preserve prior behaviour.
 type APNSMessage struct {
 	Token     string
 	Title     string
 	Body      string
 	URL       string
 	MessageID string
+
+	TTLSeconds     int
+	Urgency        string
+	Topic          string
+	Icon           string
+	Badge          string
+	Data           map[string]string
+	Silent         bool
+	MutableContent bool
+}
+
+// APNSMessageFrom builds an APNSMessage from the generic Message.
+func APNSMessageFrom(m Message) APNSMessage {
+	return APNSMessage{
+		Token: m.Token, Title: m.Title, Body: m.Body, URL: m.URL, MessageID: m.MessageID,
+		TTLSeconds: m.TTLSeconds, Urgency: m.Urgency, Topic: m.Topic, Icon: m.Icon,
+		Badge: m.Badge, Data: m.Data, Silent: m.Silent, MutableContent: m.MutableContent,
+	}
 }
 
 // Send delivers one message; the returned id is the apns-id response
@@ -173,9 +192,21 @@ func (s *APNSSender) sendOnce(ctx context.Context, msg APNSMessage, forceJWT boo
 		"alert": map[string]string{"title": msg.Title, "body": msg.Body},
 		"sound": "default",
 	}
+	if b, ok := badgeInt(msg.Badge); ok {
+		aps["badge"] = b
+	}
+	if msg.MutableContent {
+		aps["mutable-content"] = 1
+	}
+	if msg.Silent {
+		aps["content-available"] = 1
+	}
 	payload := map[string]any{"aps": aps, "herald_message_id": msg.MessageID}
 	if msg.URL != "" {
 		payload["url"] = msg.URL
+	}
+	for k, v := range msg.Data {
+		payload[k] = v
 	}
 	raw, _ := json.Marshal(payload)
 	endpoint := s.cfg.baseURL() + "/3/device/" + msg.Token
@@ -187,7 +218,17 @@ func (s *APNSSender) sendOnce(ctx context.Context, msg APNSMessage, forceJWT boo
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("apns-topic", s.cfg.BundleID)
 	req.Header.Set("apns-push-type", "alert")
-	req.Header.Set("apns-priority", "10")
+	priority := "10"
+	if msg.Urgency == "low" || msg.Urgency == "very-low" {
+		priority = "5"
+	}
+	req.Header.Set("apns-priority", priority)
+	if msg.TTLSeconds > 0 {
+		req.Header.Set("apns-expiration", fmt.Sprintf("%d", s.now().Add(gotime.Duration(msg.TTLSeconds)*gotime.Second).Unix()))
+	}
+	if msg.Topic != "" {
+		req.Header.Set("apns-collapse-id", msg.Topic)
+	}
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
 		return "", &TransientError{Err: fmt.Errorf("apns send: %w", err)}

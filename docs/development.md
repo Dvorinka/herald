@@ -1,8 +1,8 @@
 # Development setup
 
-> **Status note:** herald is at v1.0 (tagged releases through `v1.0.2` on
-> `main`, plus SMS from #309). New work follows [PROMPT.md](../PROMPT.md)
-> and [ROADMAP.md](../ROADMAP.md).
+> **Status note:** herald is at v1.0.7 (tagged releases through `v1.0.0` plus the
+> v1.0.x line on `main`, with SMS, Push and the HTML block editor shipped).
+> New work follows [PROMPT.md](../PROMPT.md) and [ROADMAP.md](../ROADMAP.md); v1.1 is next.
 
 ## Prerequisites
 
@@ -68,6 +68,7 @@ For the operator path from empty machine to verified domain and first sent email
 ```
 api/openapi.yaml    the contract; the dashboard client and the route check read it
 cmd/herald/         the binary: serve, migrate, init; env config
+cmd/herald-mcp/     the MCP server (stdio tools over the public API)
 internal/api/       Gin: router, middleware (errors, request ids, auth), one file per feature
 internal/store/     pgx queries, one file per entity
 internal/apikey/    hk_ keys: generate, hash, scopes
@@ -80,6 +81,11 @@ scripts/broadcast-load/ 50k broadcast load proof (`just broadcast-load`; see [br
 web/                the dashboard; web/site/ is the landing page
 web/webui.go        embeds web/dist in the binary, served at / by internal/api
 web/mock/           dev /v1 mock (inside web/)
+sdk/go/             Go client library (independently versioned module)
+sdk/ts/             TypeScript SDK (@herald/sdk)
+android/sms-agent/  Android SMS gateway app (device-token enrollment)
+scripts/docs-build/ docs-site generator (just docs-build)
+scripts/loadtest/   load-test harness (just loadtest; see docs/load-testing.md)
 assets/             logo, hero and other brand images
 docs/               this file, architecture, api, design
 docs/web/screens/   README and landing page screenshots
@@ -133,40 +139,6 @@ though herald's own listener is plain HTTP. On an upgraded instance that already
 projects, bootstrap requires one of their admin API keys and makes the first
 user that project's owner; `GET /v1/me` answers `401 bootstrap_required`
 while the instance has no users.
-
-**Operator CLI.** `herald config check` validates the env config (database
-URL, secret key, provider settings) and lists every problem without needing
-a database connection — run it before `herald serve` after editing `.env`.
-Against a running server, with `HERALD_API_URL` (default
-`http://localhost:8080`) and `HERALD_API_KEY` set:
-
-```bash
-herald send --from a@b.co --to c@d.co --subject Hi --text "hello" [--html <p>hello</p>] [--cc x@y.z] [--reply-to r@x.z] [--idempotency-key k]
-herald events tail [--subject <email-or-inbound-id>] [--once] [--interval 2s]
-```
-
-`send` prints `<id> <status>`; `events tail` follows `GET /v1/events`
-oldest-first, de-duplicated across polls, until Ctrl-C (or one page with
-`--once`).
-
-**Operator CLI.** `herald config check` validates the env config (database
-URL, secret key, provider settings) and lists every problem without needing
-a database connection — run it before `herald serve` after editing `.env`.
-Against a running server, with `HERALD_API_URL` (default
-`http://localhost:8080`) and `HERALD_API_KEY` set:
-
-```bash
-herald send --from a@b.co --to c@d.co --subject Hi --text "hello" [--html <p>hello</p>] [--cc x@y.z] [--reply-to r@x.z] [--idempotency-key k]
-herald events tail [--subject <email-or-inbound-id>] [--once] [--interval 2s]
-herald keys list
-herald keys create --name ci --scopes send,read   # prints the key once; store it now
-herald keys revoke <id>
-herald replay <webhook-delivery-id>
-```
-
-`send` prints `<id> <status>`; `events tail` follows `GET /v1/events`
-oldest-first, de-duplicated across polls, until Ctrl-C (or one page with
-`--once`).
 
 **Operator CLI.** `herald config check` validates the env config (database
 URL, secret key, provider settings) and lists every problem without needing
@@ -238,10 +210,7 @@ It exists only in `vite dev` and in `vite preview` with `HERALD_MOCK=1`; the
 production bundle never contains it. Web-only switches live in the same
 `.env`: `HERALD_API_URL`, `HERALD_MOCK` and `SITE_BASE` (see `.env.example`).
 It mirrors credential lifecycle too: API keys can be created, shown once,
-listed and revoked in memory. It exists only in `vite dev` and in `vite preview`
-with `HERALD_MOCK=1`; the production bundle never contains it. Web-only
-switches live in the same `.env`: `HERALD_API_URL`, `HERALD_MOCK` and
-`SITE_BASE` (see `.env.example`).
+listed and revoked in memory.
 
 **Tests.** `pnpm test` runs vitest on the pure logic (formatting, MIME part
 numbering, zone files, journeys, the dither field). `pnpm e2e` builds, serves

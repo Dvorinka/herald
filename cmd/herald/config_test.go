@@ -180,6 +180,29 @@ func TestLoadConfigOtelTraces(t *testing.T) {
 	}
 }
 
+func TestSecretKeysConfig(t *testing.T) {
+	env := func(kv map[string]string) func(string) string { return func(k string) string { return kv[k] } }
+	const url = "postgres://herald@localhost/herald"
+	b64 := "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+	c, err := loadConfig(env(map[string]string{
+		"HERALD_DATABASE_URL": url, "HERALD_SECRET_KEY": b64,
+		"HERALD_SECRET_KEYS": "k2=" + b64 + ",k1=" + b64,
+	}))
+	if err != nil {
+		t.Fatalf("valid keyring rejected: %v", err)
+	}
+	if c.secretKeys == "" {
+		t.Fatal("secretKeys not captured")
+	}
+	for _, bad := range []string{"k2", "k2=!!not-base64!!", "=abc", "k2=" + b64 + ",k2=" + b64} {
+		if _, err := loadConfig(env(map[string]string{
+			"HERALD_DATABASE_URL": url, "HERALD_SECRET_KEYS": bad,
+		})); err == nil {
+			t.Fatalf("bad HERALD_SECRET_KEYS %q accepted", bad)
+		}
+	}
+}
+
 func TestOutboundProviderConfig(t *testing.T) {
 	// No instance provider is allowed: domains then select provider rows.
 	if p, err := outboundProvider(config{}); err != nil || p != nil {

@@ -2,10 +2,18 @@ package herald
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestSendEmailSendsIdempotencyKeyAndAuth(t *testing.T) {
@@ -53,5 +61,243 @@ func TestErrorShape(t *testing.T) {
 	e, ok := err.(*Error)
 	if !ok || e.Code != "not_found" || e.Status != 404 || e.RequestID != "req_1" {
 		t.Fatalf("err = %#v", err)
+	}
+}
+
+type recorded struct {
+	method, path, query, project, idem, body string
+}
+
+func TestResourceMethods(t *testing.T) {
+	var recs []recorded
+	mux := http.NewServeMux()
+	handle := func(method, pattern, resp string) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			b := make([]byte, 0)
+			buf := make([]byte, 4096)
+			// record body best-effort
+			for {
+				n, err := r.Body.Read(buf)
+				b = append(b, buf[:n]...)
+				if err != nil {
+					break
+				}
+			}
+			recs = append(recs, recorded{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Get("Herald-Project"), r.Header.Get("Idempotency-Key"), string(b)})
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(resp))
+		})
+	}
+	_ = handle
+	// Single catch-all: assert on recorded method+path afterwards.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b []byte
+		buf := make([]byte, 4096)
+		for {
+			n, err := r.Body.Read(buf)
+			b = append(b, buf[:n]...)
+			if err != nil {
+				break
+			}
+		}
+		recs = append(recs, recorded{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Get("Herald-Project"), r.Header.Get("Idempotency-Key"), string(b)})
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/v1/inbound/in_1/raw":
+			_, _ = w.Write([]byte("From: a@b.co\r\n\r\nhello"))
+		case r.URL.Path == "/v1/search":
+			_, _ = w.Write([]byte(`{"emails":[],"inbound":[],"suppressions":[],"domains":[]}`))
+		case r.Method == http.MethodGet && (r.URL.Path == "/v1/emails" || r.URL.Path == "/v1/contacts" || r.URL.Path == "/v1/sms/messages"):
+			_, _ = w.Write([]byte(`{"data":[],"next_cursor":"cur_x"}`))
+		default:
+			_, _ = w.Write([]byte(`{"id":"x_1","status":"ok","data":[],"next_cursor":null}`))
+		}
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+	c := NewWithOptions(srv.URL, "hk_test_x", WithProject("acme"))
+	calls := []struct {
+		method, path string
+		fn           func() error
+	}{
+		{"POST", "/v1/emails/em_1/cancel", func() error { _, e := c.CancelEmail(ctx, "em_1"); return e }},
+		{"POST", "/v1/emails/em_1/resend", func() error { _, e := c.ResendEmail(ctx, "em_1"); return e }},
+		{"POST", "/v1/emails/batch", func() error {
+			_, e := c.BatchSend(ctx, []BatchEmailItem{{SendEmailRequest: SendEmailRequest{From: "a@b.co", To: []string{"c@d.co"}, Text: "x"}, IdempotencyKey: "batch-k1"}})
+			return e
+		}},
+		{"GET", "/v1/inbound", func() error { _, e := c.ListInbound(ctx, url.Values{"limit": {"5"}}); return e }},
+		{"GET", "/v1/inbound/in_1", func() error { _, e := c.GetInbound(ctx, "in_1"); return e }},
+		{"POST", "/v1/inbound/in_1/reprocess", func() error { _, e := c.ReprocessInbound(ctx, "in_1"); return e }},
+		{"GET", "/v1/domains", func() error { _, e := c.ListDomains(ctx); return e }},
+		{"POST", "/v1/domains", func() error { _, e := c.CreateDomain(ctx, CreateDomainRequest{Name: "mail.acme.test"}); return e }},
+		{"GET", "/v1/domains/d_1/records", func() error { _, e := c.GetDomainRecords(ctx, "d_1"); return e }},
+		{"POST", "/v1/domains/d_1/verify", func() error { _, e := c.VerifyDomain(ctx, "d_1"); return e }},
+		{"GET", "/v1/domains/d_1/health-history", func() error { _, e := c.GetDomainHealthHistory(ctx, "d_1", nil); return e }},
+		{"GET", "/v1/suppressions", func() error { _, e := c.ListSuppressions(ctx, nil); return e }},
+		{"POST", "/v1/suppressions", func() error {
+			_, e := c.CreateSuppression(ctx, CreateSuppressionRequest{Reason: "manual block"})
+			return e
+		}},
+		{"DELETE", "/v1/suppressions/s_1", func() error { return c.DeleteSuppression(ctx, "s_1") }},
+		{"GET", "/v1/webhook-endpoints", func() error { _, e := c.ListWebhooks(ctx); return e }},
+		{"POST", "/v1/webhook-endpoints", func() error {
+			_, e := c.CreateWebhook(ctx, CreateWebhookEndpointRequest{URL: "https://x.test/h", Events: []string{"email.sent"}})
+			return e
+		}},
+		{"DELETE", "/v1/webhook-endpoints/we_1", func() error { return c.DeleteWebhook(ctx, "we_1") }},
+		{"GET", "/v1/webhook-endpoints/we_1/deliveries", func() error { _, e := c.ListWebhookDeliveries(ctx, "we_1", nil); return e }},
+		{"POST", "/v1/webhook-deliveries/wd_1/replay", func() error { _, e := c.ReplayWebhookDelivery(ctx, "wd_1"); return e }},
+		{"GET", "/v1/templates", func() error { _, e := c.ListTemplates(ctx); return e }},
+		{"POST", "/v1/templates", func() error {
+			_, e := c.CreateTemplate(ctx, CreateTemplateRequest{Name: "hi", Subject: "Hi"})
+			return e
+		}},
+		{"POST", "/v1/templates/t_1/preview", func() error { _, e := c.PreviewTemplate(ctx, "t_1", PreviewTemplateRequest{}); return e }},
+		{"GET", "/v1/contacts", func() error { _, e := c.ListContacts(ctx, nil); return e }},
+		{"POST", "/v1/contacts", func() error { _, e := c.CreateContact(ctx, CreateContactRequest{EmailAddress: "a@b.co"}); return e }},
+		{"DELETE", "/v1/contacts/c_1", func() error { return c.DeleteContact(ctx, "c_1") }},
+		{"GET", "/v1/broadcasts", func() error { _, e := c.ListBroadcasts(ctx); return e }},
+		{"GET", "/v1/broadcasts/b_1", func() error { _, e := c.GetBroadcast(ctx, "b_1"); return e }},
+		{"GET", "/v1/stats", func() error { _, e := c.GetStats(ctx, url.Values{"range": {"24h"}}); return e }},
+		{"GET", "/v1/search", func() error { _, e := c.Search(ctx, "acme"); return e }},
+		{"GET", "/v1/audit-log", func() error { _, e := c.GetAuditLog(ctx, nil); return e }},
+		{"GET", "/v1/providers", func() error { _, e := c.ListProviders(ctx); return e }},
+		{"POST", "/v1/sms/messages", func() error { _, e := c.SendSMS(ctx, SendSMSRequest{To: "+1000", Body: "hi"}, "sms-k1"); return e }},
+		{"GET", "/v1/sms/messages", func() error { _, e := c.ListSMS(ctx, nil); return e }},
+		{"GET", "/v1/sms/inbound", func() error { _, e := c.ListSMSInbound(ctx, nil); return e }},
+		{"POST", "/v1/push/messages", func() error {
+			_, e := c.SendPush(ctx, SendPushRequest{SubscriptionID: "ps_1", Title: "t", Body: "b"}, "")
+			return e
+		}},
+		{"GET", "/v1/push/messages", func() error { _, e := c.ListPush(ctx, nil); return e }},
+	}
+	for _, tc := range calls {
+		before := len(recs)
+		if err := tc.fn(); err != nil {
+			t.Fatalf("%s %s: %v", tc.method, tc.path, err)
+		}
+		if len(recs) != before+1 {
+			t.Fatalf("%s %s: recorded %d requests, want 1", tc.method, tc.path, len(recs)-before)
+		}
+		r := recs[before]
+		if r.method != tc.method || r.path != tc.path {
+			t.Errorf("request = %s %s, want %s %s", r.method, r.path, tc.method, tc.path)
+		}
+		if r.project != "acme" {
+			t.Errorf("%s %s: Herald-Project = %q, want acme", tc.method, tc.path, r.project)
+		}
+	}
+	// Raw inbound bytes + cursor pagination.
+	raw, err := c.GetInboundRaw(ctx, "in_1")
+	if err != nil || string(raw) != "From: a@b.co\r\n\r\nhello" {
+		t.Fatalf("raw = %q err=%v", raw, err)
+	}
+	list, err := c.ListEmails(ctx, url.Values{"cursor": {"cur_0"}})
+	if err != nil || list.NextCursor == nil || *list.NextCursor != "cur_x" {
+		t.Fatalf("list cursor = %+v err=%v", list, err)
+	}
+	// SMS idempotency header was recorded on the SendSMS call.
+	found := false
+	for _, r := range recs {
+		if r.path == "/v1/sms/messages" && r.method == "POST" && r.idem == "sms-k1" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("SendSMS Idempotency-Key header not sent: %+v", recs)
+	}
+	// Batch per-item idempotency_key serialized in the body.
+	foundBatch := false
+	for _, r := range recs {
+		if r.path == "/v1/emails/batch" && r.method == "POST" && strings.Contains(r.body, `"idempotency_key":"batch-k1"`) {
+			foundBatch = true
+		}
+	}
+	if !foundBatch {
+		t.Errorf("BatchSend per-item idempotency_key not serialized: %+v", recs)
+	}
+}
+
+type failingBody struct{}
+
+func (failingBody) Read([]byte) (int, error) { return 0, fmt.Errorf("body read failed") }
+func (failingBody) Close() error             { return nil }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestGetInboundRawReturnsReadError(t *testing.T) {
+	c := New("http://herald.test", "hk_test_x")
+	c.HTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: failingBody{}, Header: make(http.Header)}, nil
+	})}
+	if _, err := c.GetInboundRaw(context.Background(), "in_1"); err == nil {
+		t.Fatal("want error from failing body, got nil")
+	}
+}
+
+func TestDomainRecordsAndWebhookSecretDecode(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/records"), strings.HasSuffix(r.URL.Path, "/verify"):
+			_, _ = w.Write([]byte(`{"domain":{"id":"d_1","name":"mail.acme.test","status":"verified"},"records":[],"instructions":[]}`))
+		case r.URL.Path == "/v1/webhook-endpoints" && r.Method == http.MethodPost:
+			_, _ = w.Write([]byte(`{"id":"we_1","url":"https://x.test/h","events":["email.sent"],"status":"enabled","secret":"whsec_created"}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "hk_test_x")
+	ctx := context.Background()
+	recs, err := c.GetDomainRecords(ctx, "d_1")
+	if err != nil || recs.Domain.ID != "d_1" || recs.Domain.Name != "mail.acme.test" {
+		t.Fatalf("records = %+v err=%v", recs, err)
+	}
+	ver, err := c.VerifyDomain(ctx, "d_1")
+	if err != nil || ver.Domain.Status != "verified" {
+		t.Fatalf("verify = %+v err=%v", ver, err)
+	}
+	wh, err := c.CreateWebhook(ctx, CreateWebhookEndpointRequest{URL: "https://x.test/h", Events: []string{"email.sent"}})
+	if err != nil || wh.Secret != "whsec_created" || wh.ID != "we_1" {
+		t.Fatalf("webhook = %+v err=%v", wh, err)
+	}
+}
+
+func signForTest(secret, id, ts string, body []byte) string {
+	key, _ := base64.StdEncoding.DecodeString(secret[len("whsec_"):])
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(fmt.Sprintf("%s.%s.", id, ts)))
+	mac.Write(body)
+	return "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func TestVerifyWebhookSignature(t *testing.T) {
+	secret := "whsec_" + base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
+	other := "whsec_" + base64.StdEncoding.EncodeToString([]byte("abcdefghijklmnopqrstuvwxyzabcdef"))
+	id := "msg_1"
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	body := []byte(`{"type":"email.sent"}`)
+	good := signForTest(secret, id, ts, body)
+	rotated := signForTest(other, id, ts, body) + " " + good
+	if err := VerifyWebhookSignature(secret, id, ts, body, good, 5*time.Minute); err != nil {
+		t.Errorf("valid: %v", err)
+	}
+	if err := VerifyWebhookSignature(secret, id, ts, body, rotated, 5*time.Minute); err != nil {
+		t.Errorf("rotated multi-sig: %v", err)
+	}
+	if err := VerifyWebhookSignature(secret, id, ts, []byte(`{"type":"tampered"}`), good, 5*time.Minute); err == nil {
+		t.Error("tampered body accepted")
+	}
+	if err := VerifyWebhookSignature(other, id, ts, body, good, 5*time.Minute); err == nil {
+		t.Error("wrong secret accepted")
+	}
+	old := strconv.FormatInt(time.Now().Add(-time.Hour).Unix(), 10)
+	oldSig := signForTest(secret, id, old, body)
+	if err := VerifyWebhookSignature(secret, id, old, body, oldSig, 5*time.Minute); err == nil {
+		t.Error("expired timestamp accepted")
 	}
 }

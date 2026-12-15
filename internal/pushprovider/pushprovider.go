@@ -54,6 +54,49 @@ type Subscription struct {
 	Auth     []byte // decoded auth secret (16 bytes typical)
 }
 
+// Message is one notification with optional delivery hints. All fields
+// beyond Title/Body are additive: the zero value preserves the exact
+// historical behaviour of every sender (WebPush TTL 86400/Urgency
+// high, FCM HIGH/3600s, APNs priority 10, no extra payload keys).
+type Message struct {
+	Title     string
+	Body      string
+	URL       string
+	MessageID string
+	Token     string // FCM registration token / APNs device token
+
+	TTLSeconds     int               // 0 = sender default
+	Urgency        string            // very-low | low | normal | high; "" = default
+	Topic          string            // WebPush Topic / APNs collapse-id / ntfy topic
+	Icon           string            // WebPush/FCM icon URL
+	Badge          string            // badge count (APNs) / badge URL (WebPush)
+	Data           map[string]string // custom data keys
+	Silent         bool              // content-available (APNs) / silent payload flag
+	MutableContent bool              // APNs mutable-content
+}
+
+func validUrgency(u string) bool {
+	switch u {
+	case "very-low", "low", "normal", "high":
+		return true
+	}
+	return false
+}
+
+func badgeInt(s string) (int, bool) {
+	n := 0
+	if s == "" {
+		return 0, false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n, true
+}
+
 // Outcome classification the worker needs.
 type GoneError struct{ Status int }
 
@@ -307,7 +350,46 @@ func NewWebPushSender(cfg Config, client *http.Client) (*WebPushSender, error) {
 	return &WebPushSender{cfg: cfg, priv: priv, publicB64: pubStr, httpClient: client, now: gotime.Now}, nil
 }
 
+// SendMessage delivers a structured Message over WebPush: TTL/Urgency/
+// Topic go out as HTTP headers and Icon/Badge/Data/Silent ride in the
+// encrypted JSON payload. Zero-value hints keep the historic defaults.
+func (s *WebPushSender) SendMessage(ctx context.Context, sub Subscription, m Message) (string, error) {
+	payload := map[string]any{"title": m.Title, "body": m.Body}
+	if m.URL != "" {
+		payload["url"] = m.URL
+	}
+	if m.Icon != "" {
+		payload["icon"] = m.Icon
+	}
+	if m.Badge != "" {
+		payload["badge"] = m.Badge
+	}
+	if len(m.Data) > 0 {
+		payload["data"] = m.Data
+	}
+	if m.Silent {
+		payload["silent"] = true
+	}
+	if m.MutableContent {
+		payload["mutable-content"] = true
+	}
+	raw, _ := json.Marshal(payload)
+	ttl := "86400"
+	if m.TTLSeconds > 0 {
+		ttl = fmt.Sprintf("%d", m.TTLSeconds)
+	}
+	urgency := "high"
+	if validUrgency(m.Urgency) {
+		urgency = m.Urgency
+	}
+	return s.send(ctx, sub, raw, ttl, urgency, m.Topic)
+}
+
 func (s *WebPushSender) Send(ctx context.Context, sub Subscription, payload []byte) (string, error) {
+	return s.send(ctx, sub, payload, "86400", "high", "")
+}
+
+func (s *WebPushSender) send(ctx context.Context, sub Subscription, payload []byte, ttl, urgency, topic string) (string, error) {
 	u, err := url.Parse(sub.Endpoint)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
 		return "", &PermanentError{Err: fmt.Errorf("push endpoint is not a valid URL")}
@@ -328,8 +410,11 @@ func (s *WebPushSender) Send(ctx context.Context, sub Subscription, payload []by
 	}
 	req.Header.Set("Content-Encoding", "aes128gcm")
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("TTL", "86400")
-	req.Header.Set("Urgency", "high")
+	req.Header.Set("TTL", ttl)
+	req.Header.Set("Urgency", urgency)
+	if topic != "" {
+		req.Header.Set("Topic", topic)
+	}
 	req.Header.Set("Authorization", "vapid t="+token+", k="+s.publicB64)
 	resp, err := s.httpClient.Do(req)
 	if err != nil {

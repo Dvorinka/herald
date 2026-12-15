@@ -309,7 +309,80 @@ func (h *handlers) registerContactRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/contacts", need(apikey.ContactsWrite), h.createContact)
 	v1.POST("/contacts/import", need(apikey.ContactsWrite), h.importContacts)
 	v1.GET("/contacts/:id", need(apikey.ContactsRead), h.getContact)
+	v1.GET("/contacts/:id/export", need(apikey.ContactsRead), need(apikey.EmailsRead), h.exportContact)
+	v1.POST("/contacts/:id/erase", need(apikey.ContactsWrite), h.eraseContact)
 	v1.GET("/contacts/:id/timeline", need(apikey.ContactsRead), h.getContactTimeline)
 	v1.PATCH("/contacts/:id", need(apikey.ContactsWrite), h.updateContact)
 	v1.DELETE("/contacts/:id", need(apikey.ContactsWrite), h.deleteContact)
+}
+
+// exportContact returns the GDPR data export for one contact.
+func (h *handlers) exportContact(c *gin.Context) {
+	exp, err := h.store.ExportContactData(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no contact with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not export the contact. Try again shortly.")
+		return
+	}
+	ct := exp.Contact
+	props := ct.Properties
+	if len(props) == 0 {
+		props = json.RawMessage("{}")
+	}
+	subs := []gin.H{}
+	for _, sub := range exp.Subscriptions {
+		subs = append(subs, gin.H{"topic_id": sub.TopicID, "topic_name": sub.TopicName, "status": sub.Status, "updated_at": sub.UpdatedAt})
+	}
+	events := []gin.H{}
+	for _, ev := range exp.Events {
+		events = append(events, gin.H{"id": ev.ID, "type": ev.Type, "data": ev.Data, "created_at": ev.CreatedAt})
+	}
+	emails := []gin.H{}
+	for _, em := range exp.Emails {
+		emails = append(emails, gin.H{"email_id": em.EmailID, "subject": em.Subject, "status": em.Status,
+			"created_at": em.CreatedAt, "sent_at": nullableTime(em.SentAt), "recipient": em.Recipient, "kind": em.Kind})
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"contact":          contactJSON(ct),
+		"properties":       json.RawMessage(props),
+		"subscriptions":    subs,
+		"list_memberships": exp.ListMemberships,
+		"events":           events,
+		"emails":           emails,
+	})
+}
+
+type eraseContactRequest struct {
+	PreserveSuppression *bool `json:"preserve_suppression"`
+}
+
+// eraseContact runs the idempotent GDPR erasure. preserve_suppression
+// defaults to true: an opt-out (unsubscribe/bounce/complaint) keeps an
+// exact-address suppression after the contact row is gone.
+func (h *handlers) eraseContact(c *gin.Context) {
+	preserve := true
+	var req eraseContactRequest
+	if c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid erasure JSON.")
+			return
+		}
+		if req.PreserveSuppression != nil {
+			preserve = *req.PreserveSuppression
+		}
+	}
+	res, err := h.store.EraseContact(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), preserve, actorOf(c))
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not erase the contact. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"erased":                res.Erased,
+		"contact_id":            res.ContactID,
+		"suppression_preserved": res.SuppressionPreserved,
+		"events_redacted":       res.EventsRedacted,
+	})
 }

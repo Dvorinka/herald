@@ -46,6 +46,12 @@ type Membership struct {
 	BrandName        *string
 	ProjectCreatedAt time.Time
 	JoinedAt         time.Time
+	// RateLimitKeyPerMinute / RateLimitProjectPerMinute are the project's
+	// stored bucket overrides (nil = no override), loaded from the same
+	// projects join so session auth resolves the effective limit with no
+	// extra query (mirrors APIKey).
+	RateLimitKeyPerMinute     *int
+	RateLimitProjectPerMinute *int
 }
 
 func scanUser(row pgx.Row) (User, error) {
@@ -128,8 +134,9 @@ func (s *Store) BootstrapUser(ctx context.Context, name, email, passwordHash, ow
 // passwordHash is an unusable random hash minted by the API layer (the
 // column is NOT NULL): the account signs in through the issuer, not a
 // local password, until an operator-set password replaces it. ErrExists
-// means the verified email already has an account; the caller re-reads it
-// and links the sign-in there instead of duplicating the user.
+// means the verified email already has an account; the caller must fail
+// closed (unauthenticated email linking is forbidden — see BindOIDCIdentity
+// callers) instead of duplicating or silently re-routing the user.
 func (s *Store) CreateOIDCUser(ctx context.Context, name, email, passwordHash string) (User, error) {
 	u := User{ID: id.New("usr"), Name: strings.TrimSpace(name), Email: strings.ToLower(strings.TrimSpace(email)), PasswordHash: passwordHash}
 	err := s.db.QueryRow(ctx, `
@@ -144,6 +151,130 @@ func (s *Store) CreateOIDCUser(ctx context.Context, name, email, passwordHash st
 		return User{}, fmt.Errorf("create oidc user: %w", err)
 	}
 	return u, nil
+}
+
+// OIDCIdentity is one bound (issuer, subject) pair for a user. The pair —
+// never the email — is the durable sign-in identity: an IdP may reassign
+// an email address to a different person, but a subject stays with the
+// account it was first bound to.
+type OIDCIdentity struct {
+	ID          string
+	UserID      string
+	Issuer      string
+	Subject     string
+	Email       *string
+	CreatedAt   time.Time
+	LastLoginAt time.Time
+}
+
+const oidcIdentityColumns = `id, user_id, issuer, subject, email, created_at, last_login_at`
+
+func scanOIDCIdentity(row pgx.Row) (OIDCIdentity, error) {
+	var o OIDCIdentity
+	err := row.Scan(&o.ID, &o.UserID, &o.Issuer, &o.Subject, &o.Email, &o.CreatedAt, &o.LastLoginAt)
+	return o, err
+}
+
+// UserByOIDCIdentity resolves a bound (issuer, subject) pair to its user.
+// ErrNotFound means the pair was never bound; the caller may bind it only
+// through an explicit authenticated link flow, never by email alone.
+func (s *Store) UserByOIDCIdentity(ctx context.Context, issuer, subject string) (User, error) {
+	u, err := scanUser(s.db.QueryRow(ctx, `
+		SELECT u.id, u.name, u.email, u.password_hash, u.created_at FROM users u
+		JOIN user_oidc_identities oi ON oi.user_id = u.id
+		WHERE oi.issuer = $1 AND oi.subject = $2`, strings.TrimRight(strings.TrimSpace(issuer), "/"), subject))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("user by oidc identity: %w", err)
+	}
+	return u, nil
+}
+
+// OIDCIdentityFor returns the binding row for a pair, if any.
+func (s *Store) OIDCIdentityFor(ctx context.Context, issuer, subject string) (OIDCIdentity, error) {
+	o, err := scanOIDCIdentity(s.db.QueryRow(ctx, `SELECT `+oidcIdentityColumns+` FROM user_oidc_identities WHERE issuer = $1 AND subject = $2`, strings.TrimRight(strings.TrimSpace(issuer), "/"), subject))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return OIDCIdentity{}, ErrNotFound
+	}
+	if err != nil {
+		return OIDCIdentity{}, fmt.Errorf("oidc identity: %w", err)
+	}
+	return o, err
+}
+
+// BindOIDCIdentity upserts the (issuer, subject) binding for a user,
+// refreshing last_login_at (and the last-seen email) on repeat sign-ins.
+// A pair already bound to a DIFFERENT user is ErrExists: rebinding never
+// silently re-routes a subject to another account.
+func (s *Store) BindOIDCIdentity(ctx context.Context, userID, issuer, subject, email string) (OIDCIdentity, error) {
+	issuer = strings.TrimRight(strings.TrimSpace(issuer), "/")
+	var emailArg any
+	if e := strings.ToLower(strings.TrimSpace(email)); e != "" {
+		emailArg = e
+	}
+	o, err := scanOIDCIdentity(s.db.QueryRow(ctx, `
+		INSERT INTO user_oidc_identities (id, user_id, issuer, subject, email)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (issuer, subject) DO UPDATE
+			SET last_login_at = now(),
+			    email = COALESCE(EXCLUDED.email, user_oidc_identities.email)
+			WHERE user_oidc_identities.user_id = EXCLUDED.user_id
+		RETURNING `+oidcIdentityColumns, id.New("oid"), userID, issuer, subject, emailArg))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return OIDCIdentity{}, ErrExists
+	}
+	if isUniqueViolation(err) {
+		return OIDCIdentity{}, ErrExists
+	}
+	if err != nil {
+		return OIDCIdentity{}, fmt.Errorf("bind oidc identity: %w", err)
+	}
+	return o, nil
+}
+
+// SyncMembershipRole updates a user's role in one project (the opt-in
+// OIDC group-to-role sync writes through here). Update-only: it never
+// re-inserts a membership, so a concurrently revoked membership is not
+// resurrected (ErrNotFound). ErrLastOwner when the sync would demote the
+// project's sole owner.
+func (s *Store) SyncMembershipRole(ctx context.Context, projectID, userID, role string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin sync membership role: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockMembers(ctx, tx, projectID); err != nil {
+		return err
+	}
+	var current string
+	err = tx.QueryRow(ctx, `SELECT role FROM project_memberships WHERE project_id = $1 AND user_id = $2`, projectID, userID).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read member role: %w", err)
+	}
+	if current == role {
+		return nil
+	}
+	if current == "owner" && role != "owner" {
+		owners, err := countOwnersTx(ctx, tx, projectID)
+		if err != nil {
+			return err
+		}
+		if owners <= 1 {
+			return ErrLastOwner
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE project_memberships SET role = $3 WHERE project_id = $1 AND user_id = $2`, projectID, userID, role); err != nil {
+		return fmt.Errorf("sync membership role: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit sync membership role: %w", err)
+	}
+	return nil
 }
 
 // UserByEmail finds the account for login. Unknown emails are ErrNotFound;
@@ -464,7 +595,8 @@ func (s *Store) DisableTotp(ctx context.Context, userID string) error {
 func (s *Store) ProjectsForUser(ctx context.Context, userID string) ([]Membership, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT p.id, p.slug, p.name, m.role,
-		       (SELECT count(*) FROM domains d WHERE d.project_id = p.id), p.brand_color, p.brand_name, p.created_at, m.created_at
+		       (SELECT count(*) FROM domains d WHERE d.project_id = p.id), p.brand_color, p.brand_name, p.created_at, m.created_at,
+		       p.rate_limit_key_per_minute, p.rate_limit_project_per_minute
 		FROM project_memberships m
 		JOIN projects p ON p.id = m.project_id
 		WHERE m.user_id = $1
@@ -476,7 +608,7 @@ func (s *Store) ProjectsForUser(ctx context.Context, userID string) ([]Membershi
 	var out []Membership
 	for rows.Next() {
 		var m Membership
-		if err := rows.Scan(&m.ProjectID, &m.ProjectSlug, &m.ProjectName, &m.Role, &m.Domains, &m.BrandColor, &m.BrandName, &m.ProjectCreatedAt, &m.JoinedAt); err != nil {
+		if err := rows.Scan(&m.ProjectID, &m.ProjectSlug, &m.ProjectName, &m.Role, &m.Domains, &m.BrandColor, &m.BrandName, &m.ProjectCreatedAt, &m.JoinedAt, &m.RateLimitKeyPerMinute, &m.RateLimitProjectPerMinute); err != nil {
 			return nil, fmt.Errorf("scan membership: %w", err)
 		}
 		out = append(out, m)

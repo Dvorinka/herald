@@ -10,7 +10,7 @@ secrets plumbing differ. All of them share these steps:
 3. Run migrations once before serving: `herald migrate up`
    (the Compose stack below does this automatically).
 4. Create the first project and API key: `herald init <slug>`.
-5. Set the instance-default outbound delivery via `HERALD_OUTBOUND_PROVIDER=ses|smtp` and the
+5. Set the instance-default outbound delivery via `HERALD_OUTBOUND_PROVIDER=ses|smtp|direct` and the
    provider credentials from `.env.example` - or add provider rows over
    `POST /v1/providers` (encrypted, per-project) after first login.
 6. Put TLS in front (`/healthz` and `/readyz` are the probe endpoints). When
@@ -194,7 +194,7 @@ service's shell in the dashboard.
 
 ## Bare VM with systemd
 
-Build on the VM (Go 1.22+), copy a released binary to `/usr/local/bin/herald`,
+Build on the VM (Go 1.27+, matching `go.mod`), copy a released binary to `/usr/local/bin/herald`,
 or run the install script above with `PREFIX=/usr/local` (via `sudo env` if needed),
 create a locked-down user and env file, install the unit shipped in this
 repo, and let Postgres be local or managed:

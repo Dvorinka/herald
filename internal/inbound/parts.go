@@ -183,6 +183,76 @@ func PartBody(raw []byte, path string) (Part, bool) {
 	return Part{}, false
 }
 
+// isReportCandidate reports whether one MIME leaf could carry a DMARC or
+// TLS-RPT report: by content type, or by an attachment filename ending in
+// a report extension. (.zip is included so a zipped report is at least
+// opened by the caller's parsers, which will reject it — the gate must
+// never skip it unseen.)
+func isReportCandidate(mediaType, filename string) bool {
+	switch mediaType {
+	case "application/gzip", "application/zip", "application/tlsrpt+gzip",
+		"application/tlsrpt+json", "application/xml", "text/xml":
+		return true
+	}
+	if filename == "" {
+		return false
+	}
+	name := strings.ToLower(filename)
+	for _, suffix := range []string{".xml", ".gz", ".zip", ".json"} {
+		if strings.HasSuffix(name, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// ReportAttachmentBodies walks the MIME tree once, streaming headers only:
+// ordinary mail (plain text/HTML, multipart alternatives with no report
+// part) is discarded leaf by leaf without buffering or decoding bodies,
+// and reports eligible=false. When a leaf could carry a DMARC/TLS-RPT
+// report (see isReportCandidate, or any named attachment on a message
+// whose subject names dmarc/tlsrpt), its transfer-decoded bytes are
+// collected for the caller to feed to both report parsers.
+func ReportAttachmentBodies(raw []byte) (bodies [][]byte, eligible bool) {
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return nil, false
+	}
+	subject := strings.ToLower(msg.Header.Get("Subject"))
+	hint := strings.Contains(subject, "dmarc") || strings.Contains(subject, "tlsrpt") || strings.Contains(subject, "tls-rpt")
+	var walk func(header textproto.MIMEHeader, body io.Reader, depth int)
+	walk = func(header textproto.MIMEHeader, body io.Reader, depth int) {
+		mediaType, params, _ := contentTypeOf(header)
+		filename := filenameOf(header, params)
+		if strings.HasPrefix(mediaType, "multipart/") {
+			boundary := params["boundary"]
+			if boundary == "" || depth >= maxPartDepth {
+				_, _ = io.Copy(io.Discard, body)
+				return
+			}
+			mr := multipart.NewReader(body, boundary)
+			for {
+				p, err := mr.NextPart()
+				if err != nil {
+					break
+				}
+				walk(p.Header, p, depth+1)
+			}
+			return
+		}
+		if isReportCandidate(mediaType, filename) || (hint && filename != "") {
+			eligible = true
+			data, _ := io.ReadAll(body)
+			decoded, _ := decodeBody(header, data)
+			bodies = append(bodies, decoded)
+			return
+		}
+		_, _ = io.Copy(io.Discard, body)
+	}
+	walk(textproto.MIMEHeader(msg.Header), msg.Body, 0)
+	return bodies, eligible
+}
+
 func walkPart(header textproto.MIMEHeader, body []byte, path string, depth int, collect string, out *[]Part) {
 	mediaType, params, ctErr := contentTypeOf(header)
 	part := Part{Path: path, ContentType: mediaType, SizeBytes: len(body), Depth: depth}

@@ -81,6 +81,12 @@ const usage = `usage:
   herald keys list|create --name N --scopes S|revoke ID   manage API keys
   herald replay <delivery-id>       re-queue a webhook delivery
   herald webhooks replay <endpoint-id> [--status failed] [--after RFC3339] [--before RFC3339] [--dry-run]   replay matching deliveries in bulk
+  herald domains list|create --name N|records <id>|verify <id>   manage domains
+  herald providers list   list mail providers
+  herald inbound list|raw <id>|reprocess <id>   inspect inbound mail
+  herald suppressions list|add --reason R (--address A|--domain D)|remove <id>   manage suppressions
+  herald sms list|send --body B (--to N|--in-reply-to ID)   manage SMS messages
+  herald push list|send --subscription-id ID --title T --body B   manage push messages
   herald backup verify [--json] [--sample N]   read-only backup/restore checks (docs/backup.md)
   herald doctor direct [--json] [--domain D] [--helo H] [--ip IP]   preflight checks for direct delivery (docs/transports.md)
   herald version                  print the binary version`
@@ -120,6 +126,18 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return replayCLI(ctx, args[1:], getenv, stdout, nil)
 	case "webhooks":
 		return webhooksCLI(ctx, args[1:], getenv, stdout, nil)
+	case "domains":
+		return domainsCLI(ctx, args[1:], getenv, stdout, nil)
+	case "providers":
+		return providersCLI(ctx, args[1:], getenv, stdout, nil)
+	case "inbound":
+		return inboundCLI(ctx, args[1:], getenv, stdout, nil)
+	case "suppressions":
+		return suppressionsCLI(ctx, args[1:], getenv, stdout, nil)
+	case "sms":
+		return smsCLI(ctx, args[1:], getenv, stdout, nil)
+	case "push":
+		return pushCLI(ctx, args[1:], getenv, stdout, nil)
 	case "doctor":
 		return doctorCLI(ctx, args[1:], getenv, stdout)
 	}

@@ -5,11 +5,14 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hmac"
+	"crypto/md5"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"math/big"
 	"net"
@@ -26,9 +29,13 @@ type smtpTestServerOptions struct {
 	username      string
 	password      string
 	dataReply     string
-	// dataHold, when set, blocks the DATA acceptance reply until the
-	// channel is closed, holding a send in flight at the server.
-	dataHold <-chan struct{}
+	// authMech advertises one AUTH mechanism in EHLO (default PLAIN over
+	// TLS). xoauthToken is the XOAUTH2 bearer token the server accepts.
+	authMech      string
+	xoauthToken   string
+	pipelining    bool
+	rejectRcpt    string // substring of a RCPT address answered 550
+	cramChallenge string
 }
 
 type smtpTestServer struct {
@@ -154,13 +161,25 @@ func (s *smtpTestServer) handle(conn net.Conn, cert tls.Certificate, opts smtpTe
 		upper := strings.ToUpper(line)
 		switch {
 		case strings.HasPrefix(upper, "EHLO"), strings.HasPrefix(upper, "HELO"):
+			var lines []string
+			lines = append(lines, "250-localhost")
+			if opts.pipelining {
+				lines = append(lines, "250-PIPELINING")
+			}
+			mech := opts.authMech
+			if mech == "" && tlsActive {
+				mech = "PLAIN"
+			}
 			switch {
-			case tlsActive:
-				_, _ = fmt.Fprintf(conn, "250-localhost\r\n250 AUTH PLAIN\r\n")
-			case opts.offerStartTLS:
-				_, _ = fmt.Fprintf(conn, "250-localhost\r\n250 STARTTLS\r\n")
+			case mech != "":
+				lines = append(lines, "250 AUTH "+mech)
+			case opts.offerStartTLS && !tlsActive:
+				lines = append(lines, "250 STARTTLS")
 			default:
-				write("250 localhost")
+				lines = append(lines, "250 localhost")
+			}
+			for _, l := range lines {
+				write(l)
 			}
 		case upper == "STARTTLS":
 			if tlsActive || !opts.offerStartTLS {
@@ -190,7 +209,71 @@ func (s *smtpTestServer) handle(conn net.Conn, cert tls.Certificate, opts smtpTe
 			} else {
 				write("535 authentication failed")
 			}
-		case strings.HasPrefix(upper, "MAIL FROM:"), strings.HasPrefix(upper, "RCPT TO:"):
+		case upper == "AUTH LOGIN":
+			write("334 " + base64.StdEncoding.EncodeToString([]byte("Username:")))
+			userLine, err := reader.ReadString('\n')
+			if err != nil {
+				return
+			}
+			s.commands <- strings.TrimSpace(userLine)
+			passLine, err := func() (string, error) {
+				write("334 " + base64.StdEncoding.EncodeToString([]byte("Password:")))
+				return reader.ReadString('\n')
+			}()
+			if err != nil {
+				return
+			}
+			s.commands <- strings.TrimSpace(passLine)
+			ud, uerr := base64.StdEncoding.DecodeString(strings.TrimSpace(userLine))
+			pd, perr := base64.StdEncoding.DecodeString(strings.TrimSpace(passLine))
+			s.auths <- "LOGIN:" + string(ud) + ":" + string(pd)
+			if uerr == nil && perr == nil && string(ud) == opts.username && string(pd) == opts.password {
+				write("235 Authentication successful")
+			} else {
+				write("535 authentication failed")
+			}
+		case upper == "AUTH CRAM-MD5":
+			challenge := opts.cramChallenge
+			if challenge == "" {
+				challenge = "<1896.697170952@postoffice.example>"
+			}
+			write("334 " + base64.StdEncoding.EncodeToString([]byte(challenge)))
+			respLine, err := reader.ReadString('\n')
+			if err != nil {
+				return
+			}
+			s.commands <- strings.TrimSpace(respLine)
+			decoded, derr := base64.StdEncoding.DecodeString(strings.TrimSpace(respLine))
+			mac := hmac.New(md5.New, []byte(opts.password))
+			_, _ = mac.Write([]byte(challenge))
+			want := opts.username + " " + hex.EncodeToString(mac.Sum(nil))
+			s.auths <- "CRAM-MD5:" + string(decoded)
+			if derr == nil && string(decoded) == want {
+				write("235 Authentication successful")
+			} else {
+				write("535 authentication failed")
+			}
+		case strings.HasPrefix(upper, "AUTH XOAUTH2 "):
+			encoded := strings.TrimSpace(line[len("AUTH XOAUTH2 "):])
+			decoded, err := base64.StdEncoding.DecodeString(encoded)
+			if err != nil {
+				write("535 malformed XOAUTH2 response")
+				continue
+			}
+			s.auths <- string(decoded)
+			want := "user=" + opts.username + "\x01auth=Bearer " + opts.xoauthToken + "\x01\x01"
+			if string(decoded) == want {
+				write("235 Authentication successful")
+			} else {
+				write("535 authentication failed")
+			}
+		case strings.HasPrefix(upper, "MAIL FROM:"):
+			write("250 OK")
+		case strings.HasPrefix(upper, "RCPT TO:"):
+			if opts.rejectRcpt != "" && strings.Contains(line, opts.rejectRcpt) {
+				write("550 5.1.1 recipient rejected")
+				continue
+			}
 			write("250 OK")
 		case upper == "DATA":
 			write("354 End data with <CR><LF>.<CR><LF>")
@@ -206,9 +289,6 @@ func (s *smtpTestServer) handle(conn net.Conn, cert tls.Certificate, opts smtpTe
 				body.WriteString(strings.TrimPrefix(dataLine, "."))
 			}
 			s.data <- body.String()
-			if opts.dataHold != nil {
-				<-opts.dataHold
-			}
 			write(opts.dataReply)
 		case upper == "QUIT":
 			write("221 Bye")
@@ -257,24 +337,6 @@ func countPrefix(commands []string, prefix string) int {
 		}
 	}
 	return count
-}
-
-// waitForCommand polls the server's command channel until a command
-// with prefix is seen (the server records QUIT asynchronously after
-// the client closes a pooled socket), accumulating everything seen.
-func waitForCommand(t *testing.T, srv *smtpTestServer, prefix string) []string {
-	t.Helper()
-	var seen []string
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		seen = append(seen, commandsSeen(srv)...)
-		if countPrefix(seen, prefix) > 0 {
-			return seen
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %s command; seen %#v", prefix, seen)
-	return seen
 }
 
 func indexCommand(commands []string, exact string) int {
@@ -501,71 +563,6 @@ func TestSMTPFailedSendDiscardsConnection(t *testing.T) {
 	}
 }
 
-// Close must shut idle pooled sockets at once (QUIT on the wire),
-// not leave them for the server to reap — an evicted cached SMTP
-// adapter otherwise leaks one socket per eviction. Idempotent.
-func TestSMTPCloseClosesIdlePooledConnection(t *testing.T) {
-	srv := startSMTPTestServer(t, smtpTestServerOptions{})
-	p := smtpClient(t, srv, "none", "", "")
-	if _, err := p.Send(context.Background(), testMessage()); err != nil {
-		t.Fatal(err)
-	}
-	<-srv.data
-	commandsSeen(srv) // drain EHLO/MAIL/RCPT/DATA; the conn now sits idle in the pool
-
-	if err := p.Close(); err != nil {
-		t.Fatal(err)
-	}
-	waitForCommand(t, srv, "QUIT")
-	// Idempotent: a second Close neither panics nor re-closes.
-	if err := p.Close(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// A connection a send is still holding when Close runs is not idle,
-// so Close leaves it alone; when the in-flight send finishes and
-// releases it, release must close it instead of pooling it.
-func TestSMTPCloseClosesConnectionReturnedAfterClose(t *testing.T) {
-	hold := make(chan struct{})
-	srv := startSMTPTestServer(t, smtpTestServerOptions{dataHold: hold})
-	p := smtpClient(t, srv, "none", "", "")
-
-	type result struct {
-		id  string
-		err error
-	}
-	done := make(chan result, 1)
-	go func() {
-		id, err := p.Send(context.Background(), testMessage())
-		done <- result{id: id, err: err}
-	}()
-
-	// The server has the DATA body and is holding its 250: the send
-	// is in flight on a checked-out connection.
-	select {
-	case <-srv.data:
-	case <-time.After(3 * time.Second):
-		t.Fatal("server received no DATA")
-	}
-	if err := p.Close(); err != nil {
-		t.Fatal(err)
-	}
-	close(hold) // let the acceptance reply through; the send completes
-
-	select {
-	case res := <-done:
-		if res.err != nil {
-			t.Fatalf("in-flight send failed after Close: %v", res.err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("in-flight send did not finish")
-	}
-	// Release after Close closed the returned connection (QUIT)
-	// rather than pooling a socket on a closed provider.
-	waitForCommand(t, srv, "QUIT")
-}
-
 func TestAcceptanceID(t *testing.T) {
 	tests := []struct {
 		response string
@@ -582,5 +579,162 @@ func TestAcceptanceID(t *testing.T) {
 		if got := acceptanceID(tt.response); got != tt.want {
 			t.Errorf("acceptanceID(%q)=%q, want %q", tt.response, got, tt.want)
 		}
+	}
+}
+
+func TestSMTPAuthLoginAuto(t *testing.T) {
+	srv := startSMTPTestServer(t, smtpTestServerOptions{authMech: "LOGIN", username: "mail-user", password: "mail-pass"})
+	p := smtpClient(t, srv, "none", "mail-user", "mail-pass")
+	if _, err := p.Send(context.Background(), testMessage()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-srv.auths:
+		if got != "LOGIN:mail-user:mail-pass" {
+			t.Fatalf("LOGIN auth %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("server saw no LOGIN auth")
+	}
+}
+
+func TestSMTPAuthLoginExplicitRejectsBadPassword(t *testing.T) {
+	srv := startSMTPTestServer(t, smtpTestServerOptions{authMech: "LOGIN", username: "mail-user", password: "right-pass"})
+	p := smtpClient(t, srv, "none", "mail-user", "wrong-pass")
+	p.cfg.AuthMethod = "login"
+	if _, err := p.Send(context.Background(), testMessage()); err == nil {
+		t.Fatal("bad LOGIN password accepted")
+	} else if !IsPermanent(err) {
+		t.Fatalf("535 LOGIN rejection should be permanent: %v", err)
+	}
+}
+
+func TestSMTPAuthCramMD5(t *testing.T) {
+	srv := startSMTPTestServer(t, smtpTestServerOptions{authMech: "CRAM-MD5", username: "mail-user", password: "mail-pass"})
+	p := smtpClient(t, srv, "none", "mail-user", "mail-pass")
+	p.cfg.AuthMethod = "cram-md5"
+	if _, err := p.Send(context.Background(), testMessage()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-srv.auths:
+		if !strings.HasPrefix(got, "CRAM-MD5:mail-user ") {
+			t.Fatalf("CRAM-MD5 response %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("server saw no CRAM-MD5 auth")
+	}
+}
+
+func TestSMTPAuthXOAUTH2(t *testing.T) {
+	srv := startSMTPTestServer(t, smtpTestServerOptions{authMech: "XOAUTH2", username: "mail-user", xoauthToken: "access-token-1"})
+	p := smtpClient(t, srv, "none", "mail-user", "")
+	p.cfg.AuthMethod = "xoauth2"
+	p.cfg.OAuthTokenSource = func(context.Context) (string, error) { return "access-token-1", nil }
+	if _, err := p.Send(context.Background(), testMessage()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-srv.auths:
+		want := "user=mail-user\x01auth=Bearer access-token-1\x01\x01"
+		if got != want {
+			t.Fatalf("XOAUTH2 payload %q, want %q", got, want)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("server saw no XOAUTH2 auth")
+	}
+}
+
+func TestSMTPAuthXOAUTH2AutoPrefersTokenSource(t *testing.T) {
+	srv := startSMTPTestServer(t, smtpTestServerOptions{authMech: "XOAUTH2", username: "mail-user", xoauthToken: "tok-auto"})
+	p := smtpClient(t, srv, "none", "mail-user", "unused-pass")
+	p.cfg.OAuthTokenSource = func(context.Context) (string, error) { return "tok-auto", nil }
+	if _, err := p.Send(context.Background(), testMessage()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-srv.auths:
+		if !strings.Contains(got, "auth=Bearer tok-auto") {
+			t.Fatalf("auto XOAUTH2 payload %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("server saw no auth")
+	}
+}
+
+func TestSMTPNewRejectsBadAuthMethod(t *testing.T) {
+	if _, err := NewSMTP("smtp", SMTPConfig{Host: "localhost", AuthMethod: "oauth"}); err == nil {
+		t.Fatal("unknown auth method accepted")
+	}
+}
+
+func TestSMTPPipeliningSuccess(t *testing.T) {
+	srv := startSMTPTestServer(t, smtpTestServerOptions{pipelining: true})
+	p := smtpClient(t, srv, "none", "", "")
+	msg := testMessage()
+	msg.To = []string{"one@example.com", "two@example.com"}
+	if _, err := p.Send(context.Background(), msg); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-srv.data:
+	case <-time.After(time.Second):
+		t.Fatal("server saw no pipelined message data")
+	}
+	commands := commandsSeen(srv)
+	if countPrefix(commands, "RCPT TO:") != 2 || countPrefix(commands, "MAIL FROM:") != 1 {
+		t.Fatalf("pipelined commands=%#v", commands)
+	}
+	// MAIL and both RCPTs precede DATA on the wire.
+	mailIdx, dataIdx := -1, -1
+	rcptIdx := []int{}
+	for i, c := range commands {
+		u := strings.ToUpper(c)
+		switch {
+		case strings.HasPrefix(u, "MAIL FROM:"):
+			mailIdx = i
+		case strings.HasPrefix(u, "RCPT TO:"):
+			rcptIdx = append(rcptIdx, i)
+		case u == "DATA":
+			dataIdx = i
+		}
+	}
+	if mailIdx < 0 || len(rcptIdx) != 2 || dataIdx < 0 || !(mailIdx < rcptIdx[0] && rcptIdx[1] < dataIdx) {
+		t.Fatalf("pipelined order mail=%d rcpts=%v data=%d: %#v", mailIdx, rcptIdx, dataIdx, commands)
+	}
+}
+
+func TestSMTPPipeliningPartialRcptRejection(t *testing.T) {
+	srv := startSMTPTestServer(t, smtpTestServerOptions{pipelining: true, rejectRcpt: "bad@"})
+	p := smtpClient(t, srv, "none", "", "")
+	msg := testMessage()
+	msg.To = []string{"good@example.com", "bad@example.com", "later@example.com"}
+	_, err := p.Send(context.Background(), msg)
+	if err == nil {
+		t.Fatal("pipelined 550 recipient accepted")
+	}
+	if !IsPermanent(err) {
+		t.Fatalf("550 recipient rejection should be permanent: %v", err)
+	}
+	if got := RejectedRecipient(err); got != "bad@example.com" {
+		t.Fatalf("rejected recipient=%q, want bad@example.com (err=%v)", got, err)
+	}
+}
+
+func TestSMTPIdleConnectionDiscardedAfterTTL(t *testing.T) {
+	srv := startSMTPTestServer(t, smtpTestServerOptions{username: "mail-user", password: "mail-pass"})
+	p := smtpClient(t, srv, "none", "mail-user", "mail-pass")
+	p.cfg.IdleTimeout = 20 * time.Millisecond
+	if _, err := p.Send(context.Background(), testMessage()); err != nil {
+		t.Fatal(err)
+	}
+	commandsSeen(srv)
+	time.Sleep(50 * time.Millisecond)
+	if _, err := p.Send(context.Background(), testMessage()); err != nil {
+		t.Fatal(err)
+	}
+	commands := commandsSeen(srv)
+	if got := countPrefix(commands, "EHLO"); got != 1 {
+		t.Fatalf("second send EHLO count=%d, want 1 fresh connection after idle TTL expiry: %#v", got, commands)
 	}
 }

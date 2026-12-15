@@ -171,6 +171,14 @@ const emailColumns = `id, message_id, project_id, status, sender, subject, html,
 	provider, provider_message_id, attempts, next_attempt_at, scheduled_at, last_error,
 	created_at, updated_at, sent_at, last_event_at, template_id, template_version, variables, api_key_id, mode, topic_id`
 
+// emailListColumns is emailColumns without the html/text bodies: no list
+// surface (the /v1 list, the Resend list, search) returns them, so paging a
+// page of summaries must not pull every body blob off the wire. The NULLs
+// keep scanEmail's shape, so listed rows simply carry no bodies.
+const emailListColumns = `id, message_id, project_id, status, sender, subject, NULL::text, NULL::text, reply_to, headers, tags,
+	provider, provider_message_id, attempts, next_attempt_at, scheduled_at, last_error,
+	created_at, updated_at, sent_at, last_event_at, template_id, template_version, variables, api_key_id, mode, topic_id`
+
 func (s *Store) emailRecipients(ctx context.Context, emailID string) ([]Recipient, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT kind, address, status FROM email_recipients
@@ -191,20 +199,53 @@ func (s *Store) emailRecipients(ctx context.Context, emailID string) ([]Recipien
 	return out, rows.Err()
 }
 
-func insertRecipientsTx(ctx context.Context, tx pgx.Tx, emailID string, kind string, addresses []string) error {
-	if len(addresses) == 0 {
-		return nil
+// DomainSendingByName is the lightweight sender-domain gate read: only the
+// stored name and the sending flag, never the domain row's key material
+// (DomainByName pulls the encrypted DKIM private key on every send). found
+// is false for an unregistered domain.
+func (s *Store) DomainSendingByName(ctx context.Context, projectID, name string) (storedName string, sending, found bool, err error) {
+	err = s.db.QueryRow(ctx, `
+		SELECT name, sending FROM domains
+		WHERE project_id = $1 AND lower(name) = lower($2)`, projectID, name,
+	).Scan(&storedName, &sending)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, false, nil
 	}
-	// One statement per kind instead of one per recipient: a send may carry
-	// up to 50 addresses per kind, and every extra round trip inside the
-	// accept transaction is latency the §7.4 budget feels. Rows, keys and
-	// constraints are identical; recipient reads order by kind/address.
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO email_recipients (email_id, kind, address)
-		SELECT $1, $2, unnest($3::text[])`, emailID, kind, addresses); err != nil {
-		return fmt.Errorf("insert recipient: %w", err)
+	if err != nil {
+		return "", false, false, fmt.Errorf("read sender domain: %w", err)
 	}
-	return nil
+	return storedName, sending, true, nil
+}
+
+// FindInboundBySHA is the exact-duplicate preflight for inbound ingest: it
+// lets Accept skip the shifted-copy dedupe fingerprint on a byte-identical
+// retry. StoreInboundRawRouted re-checks exactly inside its own flow, so a
+// copy that lands between this probe and the store still dedupes there.
+func (s *Store) FindInboundBySHA(ctx context.Context, projectID string, sha []byte) (InboundMessage, bool, error) {
+	m, err := s.inboundExact(ctx, projectID, sha)
+	if errors.Is(err, ErrNotFound) {
+		return InboundMessage{}, false, nil
+	}
+	if err != nil {
+		return InboundMessage{}, false, err
+	}
+	return m, true, nil
+}
+
+// recipientGroups flattens a send's to/cc/bcc lists into parallel kind and
+// address arrays (fixed to, cc, bcc order) for the one-statement bulk
+// recipient insert in createEmailTx.
+func recipientGroups(to, cc, bcc []string) (kinds, addresses []string) {
+	for _, group := range []struct {
+		kind      string
+		addresses []string
+	}{{"to", to}, {"cc", cc}, {"bcc", bcc}} {
+		for _, a := range group.addresses {
+			kinds = append(kinds, group.kind)
+			addresses = append(addresses, a)
+		}
+	}
+	return kinds, addresses
 }
 
 func (s *Store) emailByIDTx(ctx context.Context, tx pgx.Tx, projectID, emailID string) (Email, error) {
@@ -219,7 +260,11 @@ func (s *Store) emailByIDTx(ctx context.Context, tx pgx.Tx, projectID, emailID s
 }
 
 func (s *Store) idempotentEmailTx(ctx context.Context, tx pgx.Tx, projectID, key string, bodyHash []byte) (Email, bool, error) {
-	if _, err := tx.Exec(ctx, `DELETE FROM idempotency_keys WHERE project_id = $1 AND expires_at <= now()`, projectID); err != nil {
+	// Single-key expiry only: an expired row for this key is deleted so
+	// the key is re-usable below, while the retention sweep (through the
+	// expires_at index) clears the rest. The old project-wide DELETE made
+	// every keyed send pay for other keys' garbage.
+	if _, err := tx.Exec(ctx, `DELETE FROM idempotency_keys WHERE project_id = $1 AND key = $2 AND expires_at <= now()`, projectID, key); err != nil {
 		return Email{}, false, fmt.Errorf("sweep idempotency keys: %w", err)
 	}
 	var priorID string
@@ -350,13 +395,9 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 	if err != nil {
 		return Email{}, false, fmt.Errorf("insert email: %w", err)
 	}
-	for kind, addresses := range map[string][]string{"to": in.To, "cc": in.CC, "bcc": in.BCC} {
-		if err := insertRecipientsTx(ctx, tx, e.ID, kind, addresses); err != nil {
-			return Email{}, false, err
-		}
-		for _, address := range addresses {
-			e.Recipients = append(e.Recipients, Recipient{Kind: kind, Address: address, Status: "queued"})
-		}
+	kinds, addresses := recipientGroups(in.To, in.CC, in.BCC)
+	for i, address := range addresses {
+		e.Recipients = append(e.Recipients, Recipient{Kind: kinds[i], Address: address, Status: "queued"})
 	}
 
 	// Object-storage mode puts attachment bytes before their rows commit; a
@@ -370,6 +411,8 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 			}
 		}
 	}()
+	// ponytail: blob puts stay sequential (independent object stores have
+	// their own concurrency story); only the DB writes below are pipelined.
 	if s.blobs != nil {
 		for i, a := range in.Attachments {
 			key := attachmentBlobKey(in.ProjectID, e.ID, i)
@@ -379,16 +422,44 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 			putKeys = append(putKeys, key)
 		}
 	}
-	for i, a := range in.Attachments {
-		var contentParam, keyParam any = a.Content, nil
-		if s.blobs != nil {
-			contentParam, keyParam = nil, putKeys[i]
+	// Recipients (all kinds, one bulk statement) and attachment rows are
+	// independent writes known up front, so they go out as one pgx.Batch
+	// instead of a round trip each. The events below stay sequential:
+	// each one fans out to webhook deliveries inside insertEventActorTx,
+	// and that ordering/payload must not change.
+	if len(addresses) > 0 || len(in.Attachments) > 0 {
+		batch := &pgx.Batch{}
+		if len(addresses) > 0 {
+			batch.Queue(`
+				INSERT INTO email_recipients (email_id, kind, address)
+				SELECT $1, t.kind, t.address FROM unnest($2::text[], $3::text[]) AS t(kind, address)`,
+				e.ID, kinds, addresses)
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO email_attachments (email_id, position, filename, content_type, size_bytes, content, content_key) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-			e.ID, i, a.Filename, a.ContentType, len(a.Content), contentParam, keyParam); err != nil {
-			return Email{}, false, fmt.Errorf("insert attachment: %w", err)
+		for i, a := range in.Attachments {
+			var contentParam, keyParam any = a.Content, nil
+			if s.blobs != nil {
+				contentParam, keyParam = nil, putKeys[i]
+			}
+			batch.Queue(`INSERT INTO email_attachments (email_id, position, filename, content_type, size_bytes, content, content_key) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+				e.ID, i, a.Filename, a.ContentType, len(a.Content), contentParam, keyParam)
+			e.Attachments = append(e.Attachments, Attachment{Filename: a.Filename, ContentType: a.ContentType, SizeBytes: int64(len(a.Content)), Content: a.Content})
 		}
-		e.Attachments = append(e.Attachments, Attachment{Filename: a.Filename, ContentType: a.ContentType, SizeBytes: int64(len(a.Content)), Content: a.Content})
+		br := tx.SendBatch(ctx, batch)
+		if len(addresses) > 0 {
+			if _, err := br.Exec(); err != nil {
+				_ = br.Close()
+				return Email{}, false, fmt.Errorf("insert recipient: %w", err)
+			}
+		}
+		for range in.Attachments {
+			if _, err := br.Exec(); err != nil {
+				_ = br.Close()
+				return Email{}, false, fmt.Errorf("insert attachment: %w", err)
+			}
+		}
+		if err := br.Close(); err != nil {
+			return Email{}, false, fmt.Errorf("insert email attachments: %w", err)
+		}
 	}
 
 	eventType := "email.queued"
@@ -1019,8 +1090,20 @@ func (s *Store) CountEmailsByStatus(ctx context.Context, projectID string, filte
 	}
 	unionQ := filter.Q != "" && s.emailQUnion(ctx, projectID, emailMode(filter.Mode), filter.Q)
 	where, args := emailListWhere(projectID, filter, false, unionQ)
-	rows, err := s.db.Query(ctx, fmt.Sprintf(
-		`SELECT status, LEAST(COUNT(*), %d) FROM emails WHERE %s GROUP BY status`, StatusCountCap, where), args...)
+	// One capped probe per status, the cap inside each branch, instead of
+	// a GROUP BY that counts every matching row just to clamp it: a
+	// status whose filtered set runs past the cap stops at the cap
+	// (StatusCountCap means "that many or more", exactly as the old
+	// LEAST(COUNT(*), cap) reported), and zero-count statuses stay
+	// omitted, matching GROUP BY.
+	branches := make([]string, 0, len(emailStatuses))
+	for _, status := range emailStatuses {
+		args = append(args, status)
+		branches = append(branches, fmt.Sprintf(
+			"SELECT $%d::text AS status, count(*) AS count FROM (SELECT 1 FROM emails WHERE %s AND status = $%d LIMIT %d) capped",
+			len(args), where, len(args), StatusCountCap))
+	}
+	rows, err := s.db.Query(ctx, strings.Join(branches, "\nUNION ALL "), args...)
 	if err != nil {
 		return nil, fmt.Errorf("count emails by status: %w", err)
 	}
@@ -1028,11 +1111,13 @@ func (s *Store) CountEmailsByStatus(ctx context.Context, projectID string, filte
 	out := map[string]int{}
 	for rows.Next() {
 		var status string
-		var count int
+		var count int64
 		if err := rows.Scan(&status, &count); err != nil {
 			return nil, fmt.Errorf("scan email status count: %w", err)
 		}
-		out[status] = count
+		if count > 0 {
+			out[status] = int(count)
+		}
 	}
 	return out, rows.Err()
 }
@@ -1105,7 +1190,7 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 		order = "id ASC"
 	}
 	args = append(args, limit+1)
-	rows, err := s.db.Query(ctx, `SELECT `+emailColumns+` FROM emails WHERE `+where+`
+	rows, err := s.db.Query(ctx, `SELECT `+emailListColumns+` FROM emails WHERE `+where+`
 		ORDER BY `+order+` LIMIT $`+fmt.Sprint(len(args)), args...)
 	if err != nil {
 		return nil, "", fmt.Errorf("list emails: %w", err)
@@ -1137,13 +1222,46 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 		next = out[limit-1].ID
 		out = out[:limit]
 	}
-	for i := range out {
-		out[i].Recipients, err = s.emailRecipients(ctx, out[i].ID)
-		if err != nil {
+	if len(out) > 0 {
+		if err := s.attachRecipientsBulk(ctx, out); err != nil {
 			return nil, "", err
 		}
 	}
 	return out, next, nil
+}
+
+// attachRecipientsBulk fills every row's Recipients with one query instead
+// of one per email on the page. Ordering matches emailRecipients exactly
+// (kind to/cc/bcc, then address); email_recipients has no id column, so
+// the per-email order is reproduced by the same CASE.
+func (s *Store) attachRecipientsBulk(ctx context.Context, out []Email) error {
+	ids := make([]string, len(out))
+	index := make(map[string]int, len(out))
+	for i := range out {
+		ids[i] = out[i].ID
+		index[out[i].ID] = i
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT email_id, kind, address, status FROM email_recipients
+		WHERE email_id = ANY($1)
+		ORDER BY email_id, CASE kind WHEN 'to' THEN 0 WHEN 'cc' THEN 1 ELSE 2 END, address`, ids)
+	if err != nil {
+		return fmt.Errorf("email recipients: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var emailID string
+		var r Recipient
+		if err := rows.Scan(&emailID, &r.Kind, &r.Address, &r.Status); err != nil {
+			return fmt.Errorf("scan recipient: %w", err)
+		}
+		i, ok := index[emailID]
+		if !ok {
+			continue
+		}
+		out[i].Recipients = append(out[i].Recipients, r)
+	}
+	return rows.Err()
 }
 
 // DirectPerDestinationConcurrency caps how many direct-delivery emails may

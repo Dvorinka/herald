@@ -127,7 +127,7 @@ test("the switchboard follows the route you pick and never moves on its own", as
   await expect(page.getByRole("radio", { name: /^Port 25/ })).toBeChecked();
   await expect(board.locator(".sw-events")).toContainText('{"source": "smtp"}');
   await expect(board.locator(".sw-events")).toContainText('{"provider": "direct"}');
-  await expect(board.locator(".sw-say")).toContainText("This pair arrives in v0.5.");
+  await expect(board.locator(".sw-say")).toContainText("Shipped in v0.5.");
 });
 
 test("the never list finishes struck through", async ({ page }) => {
