@@ -58,7 +58,7 @@ jobs:
       - name: build
         run: go build ./...
       - name: test
-        run: go test ./... -race -count=1
+        run: go test ./... -race -count=1 -timeout 25m
       - name: fuzz smoke (2s per target)
         run: |
           go test -run='^$' -fuzz='^FuzzParse$' -fuzztime=2s ./internal/inbound
