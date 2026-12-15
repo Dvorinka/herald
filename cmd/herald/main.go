@@ -149,7 +149,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.logLevel}))
 
-	pool, err := pgxpool.New(ctx, cfg.databaseURL)
+	pool, err := newPool(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("database: %w", err)
 	}
@@ -188,6 +188,27 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
 	}
+}
+
+// newPool opens the serve/worker pool, applying the optional
+// HERALD_DB_MAX_CONNS / HERALD_DB_MIN_CONNS sizing (0 keeps the
+// pgxpool defaults). Small hosts can cap the pool well below the
+// pgx default instead of competing with Postgres' own defaults.
+func newPool(ctx context.Context, cfg config) (*pgxpool.Pool, error) {
+	if cfg.dbMaxConns == 0 && cfg.dbMinConns == 0 {
+		return pgxpool.New(ctx, cfg.databaseURL)
+	}
+	pcfg, err := pgxpool.ParseConfig(cfg.databaseURL)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.dbMaxConns > 0 {
+		pcfg.MaxConns = cfg.dbMaxConns
+	}
+	if cfg.dbMinConns > 0 {
+		pcfg.MinConns = cfg.dbMinConns
+	}
+	return pgxpool.NewWithConfig(ctx, pcfg)
 }
 
 func outboundProvider(cfg config) (mailprovider.Provider, error) {

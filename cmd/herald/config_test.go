@@ -39,6 +39,16 @@ func TestLoadConfig(t *testing.T) {
 			t.Fatalf("bad HERALD_TRUSTED_PROXIES %q accepted", raw)
 		}
 	}
+	c, err = loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_DB_MAX_CONNS": "8", "HERALD_DB_MIN_CONNS": "2"}))
+	if err != nil || c.dbMaxConns != 8 || c.dbMinConns != 2 {
+		t.Fatalf("db pool sizing: %+v, %v", c, err)
+	}
+	if _, err := loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_DB_MAX_CONNS": "-1"})); err == nil {
+		t.Fatal("negative HERALD_DB_MAX_CONNS accepted")
+	}
+	if _, err := loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_DB_MAX_CONNS": "4", "HERALD_DB_MIN_CONNS": "9"})); err == nil {
+		t.Fatal("HERALD_DB_MIN_CONNS > HERALD_DB_MAX_CONNS accepted")
+	}
 	if _, err := loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_RATE_LIMIT_KEY_PER_MINUTE": "-1"})); err == nil {
 		t.Fatal("negative HERALD_RATE_LIMIT_KEY_PER_MINUTE accepted")
 	}
