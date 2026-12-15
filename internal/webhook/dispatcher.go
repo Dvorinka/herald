@@ -27,6 +27,11 @@ import (
 	"github.com/Dvorinka/herald/internal/store"
 )
 
+// overdueSweepInterval is how often ProcessOnce re-checks for endpoints
+// whose failure window elapsed with no delivery left to retry. The sweep
+// is a transaction, so it must not run on every poll pass.
+const overdueSweepInterval = 30 * time.Second
+
 type Dispatcher struct {
 	store       *store.Store
 	log         *slog.Logger
@@ -36,6 +41,12 @@ type Dispatcher struct {
 	interval    time.Duration
 	tracer      trace.Tracer
 	concurrency int
+	// overdueInterval overrides overdueSweepInterval when > 0; tests set
+	// it (or move lastOverdueSweep) to drive the cadence without waiting.
+	overdueInterval  time.Duration
+	lastOverdueSweep time.Time
+	overdueMu        sync.Mutex
+	now              func() time.Time
 }
 
 // defaultConcurrency bounds the batch one Dispatcher claims per pass and
@@ -75,7 +86,7 @@ func NewDispatcher(st *store.Store, log *slog.Logger, key secret.Key, guard *net
 	if guard == nil {
 		guard = netguard.NewDefault()
 	}
-	d := &Dispatcher{store: st, log: log, secretKey: key, client: guard.HTTPClient(10 * time.Second), guard: guard, interval: time.Second, tracer: trace.NewNoopTracerProvider().Tracer("herald/webhook"), concurrency: defaultConcurrency}
+	d := &Dispatcher{store: st, log: log, secretKey: key, client: guard.HTTPClient(10 * time.Second), guard: guard, interval: time.Second, tracer: trace.NewNoopTracerProvider().Tracer("herald/webhook"), concurrency: defaultConcurrency, now: time.Now}
 	for _, opt := range opts {
 		opt(d)
 	}
@@ -86,21 +97,52 @@ func (d *Dispatcher) Run(ctx context.Context) {
 	d.runLoop(ctx)
 }
 
+// nextBackoff grows the idle poll delay after an empty pass, capped at
+// 4x the base interval; any pass that processed work resets it to the
+// base interval immediately.
+func nextBackoff(current, interval time.Duration, processed bool) time.Duration {
+	if processed || interval <= 0 {
+		return interval
+	}
+	next := current * 2
+	if next < interval {
+		next = interval * 2
+	}
+	if cap := 4 * interval; next > cap {
+		next = cap
+	}
+	return next
+}
+
 func (d *Dispatcher) runLoop(ctx context.Context) {
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	delay := d.interval
 	for {
+		worked := false
 		for {
 			processed, err := d.ProcessOnce(ctx)
 			if err != nil {
 				d.log.ErrorContext(ctx, "webhook pass", "error", err)
 			}
+			if processed {
+				worked = true
+			}
 			if !processed || ctx.Err() != nil {
 				break
 			}
 		}
+		if worked {
+			delay = d.interval
+		}
+		timer.Reset(delay)
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(d.interval):
+		case <-timer.C:
+		}
+		if !worked {
+			delay = nextBackoff(delay, d.interval, false)
 		}
 	}
 }
@@ -125,8 +167,28 @@ func signature(secret string, id string, timestamp int64, body []byte) (string, 
 	return "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil)), nil
 }
 
+func (d *Dispatcher) sweepOverdueIfDue(ctx context.Context) error {
+	nowFn := d.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	d.overdueMu.Lock()
+	interval := d.overdueInterval
+	if interval <= 0 {
+		interval = overdueSweepInterval
+	}
+	now := nowFn()
+	if !d.lastOverdueSweep.IsZero() && now.Sub(d.lastOverdueSweep) < interval {
+		d.overdueMu.Unlock()
+		return nil
+	}
+	d.lastOverdueSweep = now
+	d.overdueMu.Unlock()
+	return d.store.DisableOverdueWebhookEndpoints(ctx)
+}
+
 func (d *Dispatcher) ProcessOnce(ctx context.Context) (bool, error) {
-	if err := d.store.DisableOverdueWebhookEndpoints(ctx); err != nil {
+	if err := d.sweepOverdueIfDue(ctx); err != nil {
 		return false, err
 	}
 	n := d.concurrency

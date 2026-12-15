@@ -200,6 +200,224 @@ func insertEventRoutedTx(ctx context.Context, tx pgx.Tx, projectID, typ, subject
 	return e, nil
 }
 
+// batchEventItem is one row insertEventsBatchTx writes. Field set mirrors
+// insertEventRoutedTx: OnlyEndpoint narrows fan-out to one endpoint and
+// SuppressFanout queues no deliveries (the event row still lands).
+type batchEventItem struct {
+	ProjectID      string
+	Type           string
+	SubjectType    string
+	SubjectID      string
+	Data           map[string]any
+	Actor          EventActor
+	OnlyEndpoint   string
+	SuppressFanout bool
+}
+
+// insertEventsBatchTx inserts many events in one transaction with the
+// endpoint fan-out queried once per affected project (and each distinct
+// actor name resolved once), instead of once per event as
+// insertEventRoutedTx does. Event rows go through one pgx batch and
+// webhook deliveries through one UNNEST insert, so an 8-email outcome
+// batch drops from dozens of round trips to a handful. Ordering is the
+// caller's: returned events and their deliveries follow items order.
+// Webhook bodies are byte-identical to the single-event path for the
+// same inputs: same map shape marshalled the same way, same actor-name
+// resolution, same endpoint matching (eventMatches, the webhook.test
+// subject rule, onlyEndpoint/suppressFanout).
+func insertEventsBatchTx(ctx context.Context, tx pgx.Tx, items []batchEventItem) ([]Event, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	events := make([]Event, len(items))
+	raws := make([]string, len(items))
+	batch := &pgx.Batch{}
+	for i, it := range items {
+		data := it.Data
+		if data == nil {
+			data = map[string]any{}
+		}
+		e := Event{ID: id.New("ev"), ProjectID: it.ProjectID, Type: it.Type, SubjectType: it.SubjectType, SubjectID: it.SubjectID, Data: data}
+		if it.Actor.APIKeyID != "" {
+			e.ActorAPIKeyID = &it.Actor.APIKeyID
+		}
+		if it.Actor.UserID != "" {
+			e.ActorUserID = &it.Actor.UserID
+		}
+		if it.Actor.IP != "" {
+			e.ActorIP = &it.Actor.IP
+		}
+		raw, err := json.Marshal(data)
+		if err != nil {
+			return nil, fmt.Errorf("event data: %w", err)
+		}
+		events[i] = e
+		raws[i] = string(raw)
+		batch.Queue(`
+			INSERT INTO events (id, project_id, type, subject_type, subject_id, data, actor_api_key_id, actor_user_id, actor_ip)
+			VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''))
+			RETURNING created_at`, e.ID, it.ProjectID, it.Type, it.SubjectType, it.SubjectID, string(raw), it.Actor.APIKeyID, it.Actor.UserID, it.Actor.IP)
+	}
+	results := tx.SendBatch(ctx, batch)
+	for i := range events {
+		if err := results.QueryRow().Scan(&events[i].CreatedAt); err != nil {
+			_ = results.Close()
+			return nil, fmt.Errorf("insert event: %w", err)
+		}
+	}
+	if err := results.Close(); err != nil {
+		return nil, fmt.Errorf("insert event batch: %w", err)
+	}
+
+	type endpoint struct {
+		id      string
+		filters []string
+	}
+	// One endpoint read per affected project that fans out at all.
+	projects := map[string]bool{}
+	for _, it := range items {
+		if !it.SuppressFanout {
+			projects[it.ProjectID] = true
+		}
+	}
+	endpointsByProject := make(map[string][]endpoint, len(projects))
+	for projectID := range projects {
+		rows, err := tx.Query(ctx, `
+			SELECT id, events FROM webhook_endpoints
+			WHERE project_id = $1 AND status <> 'disabled'`, projectID)
+		if err != nil {
+			return nil, fmt.Errorf("event webhooks: %w", err)
+		}
+		var eps []endpoint
+		for rows.Next() {
+			var ep endpoint
+			if err := rows.Scan(&ep.id, &ep.filters); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("scan webhook endpoint: %w", err)
+			}
+			eps = append(eps, ep)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+		endpointsByProject[projectID] = eps
+	}
+
+	// Actor names resolve once per distinct actor id, and only when some
+	// endpoint will actually receive a delivery for that actor's events.
+	keyNames := map[string]*string{}
+	userNames := map[string]*string{}
+	resolveKey := func(actorID string) (*string, error) {
+		if actorID == "" {
+			return nil, nil
+		}
+		if name, ok := keyNames[actorID]; ok {
+			return name, nil
+		}
+		var name string
+		err := tx.QueryRow(ctx, `SELECT name FROM api_keys WHERE id = $1`, actorID).Scan(&name)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("actor api key name: %w", err)
+		}
+		var out *string
+		if err == nil {
+			out = &name
+		}
+		keyNames[actorID] = out
+		return out, nil
+	}
+	resolveUser := func(actorID string) (*string, error) {
+		if actorID == "" {
+			return nil, nil
+		}
+		if name, ok := userNames[actorID]; ok {
+			return name, nil
+		}
+		var name string
+		err := tx.QueryRow(ctx, `SELECT name FROM users WHERE id = $1`, actorID).Scan(&name)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("actor user name: %w", err)
+		}
+		var out *string
+		if err == nil {
+			out = &name
+		}
+		userNames[actorID] = out
+		return out, nil
+	}
+
+	var dIDs, dProjects, dEndpoints, dEvents, dTypes, dBodies []string
+	for i, it := range items {
+		if it.SuppressFanout {
+			continue
+		}
+		eps := endpointsByProject[it.ProjectID]
+		if len(eps) == 0 {
+			continue
+		}
+		e := events[i]
+		actorKeyName, err := resolveKey(it.Actor.APIKeyID)
+		if err != nil {
+			return nil, err
+		}
+		actorUserName, err := resolveUser(it.Actor.UserID)
+		if err != nil {
+			return nil, err
+		}
+		data := it.Data
+		if data == nil {
+			data = map[string]any{}
+		}
+		for _, ep := range eps {
+			if it.OnlyEndpoint != "" && ep.id != it.OnlyEndpoint {
+				continue
+			}
+			if it.Type == "webhook.test" {
+				if ep.id != it.SubjectID {
+					continue
+				}
+			} else if it.OnlyEndpoint == "" && !eventMatches(ep.filters, it.Type) {
+				continue
+			}
+			body, err := json.Marshal(map[string]any{
+				"type":        it.Type,
+				"occurred_at": e.CreatedAt.UTC().Format(time.RFC3339Nano),
+				"data": map[string]any{
+					"event_id":           e.ID,
+					"subject_type":       it.SubjectType,
+					"subject_id":         it.SubjectID,
+					"actor_api_key_id":   e.ActorAPIKeyID,
+					"actor_api_key_name": actorKeyName,
+					"actor_user_id":      e.ActorUserID,
+					"actor_user_name":    actorUserName,
+					"actor_ip":           e.ActorIP,
+					"fields":             data,
+				},
+			})
+			if err != nil {
+				return nil, fmt.Errorf("webhook body: %w", err)
+			}
+			dIDs = append(dIDs, id.New("wd"))
+			dProjects = append(dProjects, it.ProjectID)
+			dEndpoints = append(dEndpoints, ep.id)
+			dEvents = append(dEvents, e.ID)
+			dTypes = append(dTypes, it.Type)
+			dBodies = append(dBodies, string(body))
+		}
+	}
+	if len(dIDs) > 0 {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO webhook_deliveries (id, project_id, endpoint_id, event_id, event_type, request_body)
+			SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[])`,
+			dIDs, dProjects, dEndpoints, dEvents, dTypes, dBodies); err != nil {
+			return nil, fmt.Errorf("queue webhook deliveries: %w", err)
+		}
+	}
+	return events, nil
+}
+
 // EnsureEventPartitions creates the monthly events partitions for the
 // current and next month (UTC) if missing, so inserts land in a dated
 // partition rather than events_default. Partition names and bounds are

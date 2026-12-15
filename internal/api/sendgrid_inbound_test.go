@@ -407,3 +407,50 @@ func TestSendGridInboundSourceCredentialsAndToken(t *testing.T) {
 		t.Fatalf("disabled sendgrid source: %d, want 404", rec.Code)
 	}
 }
+
+func seedSendGridBasicAuth(t *testing.T, d Deps, sourceID, user, pass string) {
+	t.Helper()
+	plain, err := store.InboundSourceCredentials{WebhookUsername: user, WebhookPassword: pass}.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := secret.Seal(d.SecretKey, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.DB.Exec(context.Background(), `UPDATE inbound_sources SET credentials_encrypted = $1 WHERE id = $2`, sealed, sourceID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSendGridInboundBasicAuth(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	src := createSendGridInboundSource(t, r, key, nil)
+	seedSendGridBasicAuth(t, d, src.ID, "herald", "sg-pass")
+
+	body, ct := sgMultipart(t, [][2]string{{"to", "inbound@example.com"}, {"email", sgRawMail}}, nil)
+	basic := func(user, pass string) map[string]string {
+		return map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+pass))}
+	}
+	if rec := postSendGridInbound(t, r, *src.Token, body, ct, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no basic auth: %d, want 401 (%s)", rec.Code, rec.Body)
+	}
+	if rec := postSendGridInbound(t, r, *src.Token, body, ct, basic("herald", "wrong")); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong basic auth: %d, want 401 (%s)", rec.Code, rec.Body)
+	}
+	if rec := postSendGridInbound(t, r, *src.Token, body, ct, basic("other", "sg-pass")); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong user: %d, want 401 (%s)", rec.Code, rec.Body)
+	}
+	if n := inboundCount(t, r, key); n != 0 {
+		t.Fatalf("stored %d messages after basic-auth failures, want 0", n)
+	}
+	rec := postSendGridInbound(t, r, *src.Token, body, ct, basic("herald", "sg-pass"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("correct basic auth: %d, want 200 (%s)", rec.Code, rec.Body)
+	}
+	if n := inboundCount(t, r, key); n != 1 {
+		t.Fatalf("stored %d messages after correct basic auth, want 1", n)
+	}
+}
