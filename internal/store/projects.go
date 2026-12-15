@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -168,17 +169,42 @@ func (s *Store) ProjectDefaultProviderID(ctx context.Context, projectID string) 
 }
 
 // DeleteProject cascades to everything the project owns, including its
-// event log: no project.deleted audit row can outlive the project it
-// belongs to (events.project_id cascades), so the deletion's only record
-// is the request access log. It refuses to delete the instance's last
-// project, so `herald init` remains the only way to start from zero.
+// event log (events.project_id cascades). Before the cascade, one durable
+// project.deleted record is appended to the hash-chained audit trail —
+// audit_records has no cascading FK, so that record (and the chain it
+// hangs from) survives the project it describes. It refuses to delete
+// nothing itself: `herald init` remains the only way to start from zero
+// (callers guard the last project, as before).
 func (s *Store) DeleteProject(ctx context.Context, slug string) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM projects WHERE slug = $1`, slug)
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
+		return fmt.Errorf("begin delete project: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var p Project
+	var orgID *string
+	if err := tx.QueryRow(ctx, `SELECT `+projectColumns+`, organization_id FROM projects WHERE slug = $1 FOR UPDATE`, slug).
+		Scan(&p.ID, &p.Slug, &p.Name, &p.DefaultProviderID, &p.BrandColor, &p.BrandName, &p.CreatedAt, &orgID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("read project for deletion: %w", err)
+	}
+	if _, err := AppendAuditRecordTx(ctx, tx, AuditRecordInput{
+		OrganizationID: orgID,
+		ProjectID:      &p.ID,
+		Action:         "project.deleted",
+		ResourceType:   "project",
+		ResourceID:     p.ID,
+		Details:        json.RawMessage(`{"slug":"` + p.Slug + `"}`),
+	}); err != nil {
+		return fmt.Errorf("audit project deletion: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM projects WHERE slug = $1`, slug); err != nil {
 		return fmt.Errorf("delete project: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit delete project: %w", err)
 	}
 	return nil
 }

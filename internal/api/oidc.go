@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -35,6 +36,7 @@ const (
 	oidcNonceCookie    = "herald_oidc_nonce"
 	oidcVerifierCookie = "herald_oidc_verifier"
 	oidcNextCookie     = "herald_oidc_next"
+	oidcLinkCookie     = "herald_oidc_link_user"
 	oidcCookieTTL      = 10 * time.Minute
 	oidcFailedDest     = "/login?error=oidc_failed"
 )
@@ -93,7 +95,7 @@ func (h *handlers) setOIDCCookie(c *gin.Context, name, value string) {
 }
 
 func (h *handlers) clearOIDCCookies(c *gin.Context) {
-	for _, name := range []string{oidcStateCookie, oidcNonceCookie, oidcVerifierCookie, oidcNextCookie} {
+	for _, name := range []string{oidcStateCookie, oidcNonceCookie, oidcVerifierCookie, oidcNextCookie, oidcLinkCookie} {
 		http.SetCookie(c.Writer, &http.Cookie{
 			Name:     name,
 			Value:    "",
@@ -128,6 +130,16 @@ func (h *handlers) oidcLogin(c *gin.Context) {
 		fail(c, http.StatusNotFound, "not_found", "SSO is not configured on this instance.")
 		return
 	}
+	link := c.Query("link") == "1" || c.Query("link") == "true"
+	var linkUserID string
+	if link {
+		_, linkUser, err := sessionFromCookie(c, h.store)
+		if err != nil {
+			fail(c, http.StatusUnauthorized, "unauthorized", "Sign in to continue.")
+			return
+		}
+		linkUserID = linkUser.ID
+	}
 	d, err := h.oidcClient.Discovery(c.Request.Context())
 	if err != nil {
 		h.log.WarnContext(c.Request.Context(), "oidc discovery", "error", err, "request_id", c.GetString(ctxRequestID))
@@ -155,12 +167,19 @@ func (h *handlers) oidcLogin(c *gin.Context) {
 	h.setOIDCCookie(c, oidcNonceCookie, nonce)
 	h.setOIDCCookie(c, oidcVerifierCookie, verifier)
 	h.setOIDCCookie(c, oidcNextCookie, safeNextPath(c.Query("next")))
+	if link {
+		h.setOIDCCookie(c, oidcLinkCookie, linkUserID)
+	}
 
+	scope := "openid profile email"
+	if len(h.oidcCfg.GroupRoleMap) > 0 {
+		scope += " groups"
+	}
 	q := url.Values{
 		"client_id":             {h.oidcCfg.ClientID},
 		"redirect_uri":          {h.oidcRedirectURI(c)},
 		"response_type":         {"code"},
-		"scope":                 {"openid profile email"},
+		"scope":                 {scope},
 		"state":                 {state},
 		"nonce":                 {nonce},
 		"code_challenge":        {pkceChallenge(verifier)},
@@ -199,6 +218,7 @@ func (h *handlers) oidcCallback(c *gin.Context) {
 	nonceCookie, errNonce := c.Cookie(oidcNonceCookie)
 	verifier, errVerifier := c.Cookie(oidcVerifierCookie)
 	nextCookie, _ := c.Cookie(oidcNextCookie)
+	linkUserCookie, _ := c.Cookie(oidcLinkCookie)
 	if code == "" || state == "" || errState != nil || errNonce != nil || errVerifier != nil ||
 		stateCookie == "" || nonceCookie == "" || verifier == "" {
 		h.oidcFail(c, "missing_code_or_flow_cookies")
@@ -228,30 +248,99 @@ func (h *handlers) oidcCallback(c *gin.Context) {
 		return
 	}
 	name := oidcDisplayName(claims, email)
+	issuer := h.oidcCfg.IssuerURL()
 
-	u, err := h.store.UserByEmail(ctx, email)
+	// (issuer, subject) is the identity. A bound subject resolves to its
+	// account FIRST and is never re-routed by email: if the IdP reassigns
+	// this person's old address to someone else, the old owner's sign-in
+	// still lands on the old owner's account. An unbound subject is NEVER
+	// linked by email alone (a reassigned email would take over the
+	// account): it binds only through the explicit authenticated link
+	// flow (?link=1), or creates a fresh account — failing closed when
+	// the email already belongs to an unlinked account.
+	u, err := h.store.UserByOIDCIdentity(ctx, issuer, claims.Subject)
 	switch {
+	case err == nil:
+		// Bound: u is the account this subject was first bound to.
 	case errors.Is(err, store.ErrNotFound):
-		u, err = h.createOIDCUser(c, name, email)
-		if err != nil {
-			h.oidcFail(c, "user_create")
-			return
+		if linkUserCookie != "" {
+			_, sessUser, serr := sessionFromCookie(c, h.store)
+			if serr != nil || sessUser.ID != linkUserCookie {
+				h.oidcFail(c, "link_session_mismatch")
+				return
+			}
+			u = sessUser
+		} else {
+			u, err = h.createOIDCUser(c, name, email)
+			if errors.Is(err, store.ErrExists) {
+				h.oidcFail(c, "email_exists_unlinked")
+				return
+			}
+			if err != nil {
+				h.log.ErrorContext(ctx, "oidc user create", "error", err, "request_id", c.GetString(ctxRequestID))
+				h.oidcFail(c, "user_create")
+				return
+			}
 		}
-	case err != nil:
-		h.log.ErrorContext(ctx, "oidc user lookup", "error", err, "request_id", c.GetString(ctxRequestID))
+	default:
+		h.log.ErrorContext(ctx, "oidc identity lookup", "error", err, "request_id", c.GetString(ctxRequestID))
 		h.oidcFail(c, "user_lookup")
 		return
 	}
 
-	// From here the sign-in is hers: audit one structured line (the
-	// events/audit catalog is project-scoped — project_id is NOT NULL —
-	// and a sign-in has no project yet, so there is no event row to
-	// write; see the PR notes). User id and peer IP only, never the
-	// email, tokens, or claims.
+	// Persist (or refresh) the binding on every sign-in, so a
+	// verified-email link made today stays a subject binding tomorrow.
+	if _, err := h.store.BindOIDCIdentity(ctx, u.ID, issuer, claims.Subject, email); err != nil {
+		if errors.Is(err, store.ErrExists) {
+			h.oidcFail(c, "identity_bound_elsewhere")
+			return
+		}
+		h.log.ErrorContext(ctx, "oidc identity bind", "error", err, "request_id", c.GetString(ctxRequestID))
+		h.oidcFail(c, "user_lookup")
+		return
+	}
+
+	// Opt-in group-to-role sync: only when the operator configured a
+	// mapping, and only across projects the user already belongs to.
+	// The highest matched role wins; no mapping (or no matching group)
+	// leaves memberships untouched.
+	matchedRole := ""
+	if role, ok := h.oidcCfg.RoleForGroups(claims.Groups); ok {
+		matchedRole = role
+		if memberships, err := h.store.ProjectsForUser(ctx, u.ID); err != nil {
+			h.log.WarnContext(ctx, "oidc group role sync", "error", err, "request_id", c.GetString(ctxRequestID))
+		} else {
+			for _, m := range memberships {
+				if err := h.store.SyncMembershipRole(ctx, m.ProjectID, u.ID, role); err != nil {
+					if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrLastOwner) {
+						h.log.InfoContext(ctx, "oidc group role sync skipped", "error", err, "project_id", m.ProjectID, "request_id", c.GetString(ctxRequestID))
+					} else {
+						h.log.WarnContext(ctx, "oidc group role sync", "error", err, "project_id", m.ProjectID, "request_id", c.GetString(ctxRequestID))
+					}
+				}
+			}
+		}
+	}
+
 	if _, _, err := h.openSession(c, u.ID); err != nil {
 		h.log.ErrorContext(ctx, "oidc session", "error", err, "request_id", c.GetString(ctxRequestID))
 		h.oidcFail(c, "session_create")
 		return
+	}
+	// Durable chain audit for the sign-in (instance-scoped: no project
+	// yet). Details carry the issuer and the mapped role only — never
+	// the email, subject, or tokens. A failure here is logged, not
+	// allowed to break a sign-in already completed.
+	details := map[string]any{"issuer": issuer}
+	if matchedRole != "" {
+		details["role"] = matchedRole
+	}
+	detailsJSON, _ := json.Marshal(details)
+	if _, err := h.store.AppendAuditRecord(ctx, store.AuditRecordInput{
+		ActorType: "user", ActorID: u.ID, ActorName: u.Name, ActorIP: peerIP(c),
+		Action: "oidc.login", ResourceType: "user", ResourceID: u.ID, Details: detailsJSON,
+	}); err != nil {
+		h.log.WarnContext(ctx, "oidc audit record", "error", err, "request_id", c.GetString(ctxRequestID))
 	}
 	h.log.InfoContext(ctx, "oidc sign-in", "user_id", u.ID, "peer_ip", peerIP(c), "request_id", c.GetString(ctxRequestID))
 	h.clearOIDCCookies(c)
@@ -260,9 +349,9 @@ func (h *handlers) oidcCallback(c *gin.Context) {
 
 // createOIDCUser mints an account whose password no one knows: a random
 // secret hashed with the ordinary Argon2id path, so password sign-in can
-// never match it and the row satisfies password_hash NOT NULL. A unique
-// race (the email signed up between lookup and insert) re-reads the
-// winner and links there.
+// never match it and the row satisfies password_hash NOT NULL. ErrExists
+// (the email already has an account) is returned to the caller, which
+// fails closed: unauthenticated OIDC never links by email.
 func (h *handlers) createOIDCUser(c *gin.Context, name, email string) (store.User, error) {
 	secret, err := randomOIDCValue()
 	if err != nil {
@@ -273,11 +362,7 @@ func (h *handlers) createOIDCUser(c *gin.Context, name, email string) (store.Use
 	if err != nil {
 		return store.User{}, err
 	}
-	u, err := h.store.CreateOIDCUser(c.Request.Context(), name, email, hash)
-	if errors.Is(err, store.ErrExists) {
-		return h.store.UserByEmail(c.Request.Context(), email)
-	}
-	return u, err
+	return h.store.CreateOIDCUser(c.Request.Context(), name, email, hash)
 }
 
 func oidcDisplayName(claims oidc.Claims, email string) string {

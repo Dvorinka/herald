@@ -48,6 +48,89 @@ type Config struct {
 	ClientSecret string // HERALD_OIDC_CLIENT_SECRET
 	RedirectURI  string // derived: {public URL}/v1/auth/oidc/callback
 	HTTPClient   *http.Client
+	// GroupRoleMap optionally maps IdP group names to herald project
+	// roles (owner|admin|developer|viewer). Empty (the default) disables
+	// group-to-role sync entirely: sign-in never touches memberships.
+	GroupRoleMap map[string]string
+}
+
+// validRoles is the closed project-role set a group may map to.
+var validRoles = map[string]bool{"owner": true, "admin": true, "developer": true, "viewer": true}
+
+// roleRank orders roles for the highest-match rule.
+var roleRank = map[string]int{"viewer": 1, "developer": 2, "admin": 3, "owner": 4}
+
+// ParseGroupRoleMap parses an operator-supplied group-to-role mapping:
+// either a JSON object ({"eng":"developer"}) or comma-separated
+// group=role pairs ("eng=developer,ops=admin"). Roles must be one of
+// owner|admin|developer|viewer; empty input yields an empty (disabled)
+// map. This is stdlib-only so cmd/herald can validate env config early.
+func ParseGroupRoleMap(raw string) (map[string]string, error) {
+	raw = strings.TrimSpace(raw)
+	out := map[string]string{}
+	if raw == "" {
+		return out, nil
+	}
+	add := func(group, role string) error {
+		group = strings.TrimSpace(group)
+		role = strings.TrimSpace(role)
+		if group == "" {
+			return errors.New("group role map: empty group name")
+		}
+		if !validRoles[role] {
+			return fmt.Errorf("group role map: role %q for group %q is not one of owner, admin, developer, viewer", role, group)
+		}
+		out[group] = role
+		return nil
+	}
+	if strings.HasPrefix(raw, "{") {
+		var m map[string]string
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+			return nil, fmt.Errorf("group role map: %w", err)
+		}
+		for g, r := range m {
+			if err := add(g, r); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
+	}
+	for _, pair := range strings.Split(raw, ",") {
+		if strings.TrimSpace(pair) == "" {
+			continue
+		}
+		g, r, ok := strings.Cut(pair, "=")
+		if !ok {
+			return nil, fmt.Errorf("group role map: entry %q is not group=role", strings.TrimSpace(pair))
+		}
+		if err := add(g, r); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// RoleForGroups returns the highest role the operator mapping assigns to
+// any of the claim's groups (owner > admin > developer > viewer), and
+// whether any group matched. With no mapping configured it never matches.
+func (c Config) RoleForGroups(groups []string) (string, bool) {
+	best, ok := HighestRole(c.GroupRoleMap, groups)
+	return best, ok
+}
+
+// HighestRole resolves groups against a group-to-role map.
+func HighestRole(m map[string]string, groups []string) (string, bool) {
+	best := ""
+	for _, g := range groups {
+		role, mapped := m[strings.TrimSpace(g)]
+		if !mapped {
+			continue
+		}
+		if best == "" || roleRank[role] > roleRank[best] {
+			best = role
+		}
+	}
+	return best, best != ""
 }
 
 // Enabled reports whether all three operator values are present. A partial
@@ -91,10 +174,15 @@ type discoveryJSON struct {
 // "true" some issuers emit; a missing claim is unverified, and unverified
 // email never links or creates an account.
 type Claims struct {
+	Issuer        string
 	Subject       string
 	Email         string
 	EmailVerified bool
 	Name          string
+	// Groups is the verified `groups` claim: string entries only,
+	// trimmed, de-duplicated in first-seen order; non-string entries
+	// are ignored.
+	Groups []string
 }
 
 // Client fetches and caches discovery + JWKS for one Config. It is safe
@@ -367,6 +455,7 @@ func (cl *Client) VerifyIDToken(ctx context.Context, idToken, expectedNonce stri
 		Name          string          `json:"name"`
 		GivenName     string          `json:"given_name"`
 		FamilyName    string          `json:"family_name"`
+		Groups        json.RawMessage `json:"groups"`
 	}
 	if err := json.Unmarshal(payloadRaw, &raw); err != nil {
 		return Claims{}, fmt.Errorf("id_token claims: %w", err)
@@ -394,12 +483,47 @@ func (cl *Client) VerifyIDToken(ctx context.Context, idToken, expectedNonce stri
 		return Claims{}, errors.New("id_token has no subject")
 	}
 	claims := Claims{
+		Issuer:        raw.Issuer,
 		Subject:       raw.Subject,
 		Email:         raw.Email,
 		EmailVerified: emailVerified(raw.EmailVerified),
 		Name:          displayName(raw.Name, raw.GivenName, raw.FamilyName),
+		Groups:        parseGroupsClaim(raw.Groups),
 	}
 	return claims, nil
+}
+
+// parseGroupsClaim reads the `groups` claim tolerantly: an array keeps
+// only its string entries (trimmed, non-empty, de-duplicated), a bare
+// string is one group, and anything else is no groups.
+func parseGroupsClaim(raw json.RawMessage) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var single string
+	if err := json.Unmarshal(raw, &single); err == nil {
+		if g := strings.TrimSpace(single); g != "" {
+			return []string{g}
+		}
+		return nil
+	}
+	var list []any
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, item := range list {
+		s, ok := item.(string)
+		if !ok {
+			continue
+		}
+		if g := strings.TrimSpace(s); g != "" && !seen[g] {
+			seen[g] = true
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 func (cl *Client) signingKey(ctx context.Context, kid string) (*rsa.PublicKey, error) {
