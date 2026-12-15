@@ -2127,6 +2127,60 @@ paths:
               schema: { $ref: "#/components/schemas/AcceptInboundResponse" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/inbound/webhook/{token}:
+    post:
+      tags: [inbound sources]
+      operationId: webhookInboundDelivery
+      summary: Generic JSON webhook delivery for one webhook mapper source
+      description: >-
+        The endpoint a generic webhook pusher posts to for one `webhook`
+        inbound source: the token in the path must be that source's
+        (`ins_...`, shown once at creation or rotation). The JSON object
+        body is mapped to a raw message plus envelope recipients by the
+        source's mapper config (`credentials.mapper_json`): either a
+        `raw` passthrough field carrying the full RFC822 message, or
+        `from`/`to` (plus optional `cc`, `subject`, `text`, `html`,
+        `message_id` and passthrough `headers`) field paths. The mapped
+        message commits through the one inbound accept path (source
+        `webhook`) before the `202`; mapping problems answer `400`,
+        store failures `503` so the pusher retries, and unknown tokens
+        `404`.
+      x-herald-since: v1.2
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+          description: The webhook source's token (`ins_...`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: The pusher's JSON payload, mapped per the source config.
+      responses:
+        "202":
+          description: Stored (or a duplicate of a stored message)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: accepted }
+                  id: { type: string }
+                  duplicate: { type: boolean }
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
   /v1/inbound/ses/{token}:
     post:
       tags: [inbound sources]
@@ -8214,7 +8268,7 @@ components:
 
     InboundSourceType:
       type: string
-      enum: [push, smtp, provider, imap, ses, mailgun, postmark, sendgrid, jmap, graph, gmail]
+      enum: [push, smtp, provider, imap, ses, mailgun, postmark, sendgrid, jmap, graph, gmail, webhook]
 
     InboundSourceCredentials:
       type: object
@@ -8234,6 +8288,7 @@ components:
         public_key: { type: string, maxLength: 1024, description: SendGrid only. Optional ECDSA P-256 public key (base64 DER or PEM) verifying the Inbound Parse signature (`X-Twilio-Email-Event-Webhook-Signature`/`-Timestamp` over timestamp+body); when stored herald requires a valid signature, otherwise the source token alone authenticates. Write-only; stored encrypted, never returned }
         webhook_username: { type: string, maxLength: 512, description: HTTP Basic Auth username for a `postmark` source inbound webhook; send together with `webhook_password`, or neither }
         webhook_password: { type: string, maxLength: 512, description: HTTP Basic Auth password for a `postmark` source inbound webhook; send together with `webhook_username`, or neither }
+        mapper_json: { type: string, maxLength: 8192, description: "webhook only. JSON field-mapping object: path strings (dotted, numeric segments index arrays) for raw, from, to, cc, subject, text, html, message_id, plus headers (header name to path). Either raw (a full RFC822 string) or from+to is required. Write-only; stored encrypted, never returned" }
         access_token: { type: string, maxLength: 4096, description: Bearer access token for a `jmap` source; alternative to username plus password }
         mailbox_id: { type: string, maxLength: 253, description: JMAP source only. Optional mailbox id scoping sync to one mailbox; omitted syncs the whole account with Email/changes }
         account_id: { type: string, maxLength: 253, description: JMAP source only. Optional account id override; omitted uses the session primary mail account }

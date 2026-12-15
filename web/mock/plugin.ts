@@ -1020,7 +1020,7 @@ function parseInboundRoute(s: ProjectStore, v: unknown, existing: S["InboundRout
   return out;
 }
 
-type InboundSourceCreds = { password?: string; oauth_client_id?: string; oauth_client_secret?: string; oauth_refresh_token?: string; oauth_provider?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string; signing_key?: string; public_key?: string; webhook_username?: string; webhook_password?: string; access_token?: string; mailbox_id?: string; account_id?: string };
+type InboundSourceCreds = { password?: string; oauth_client_id?: string; oauth_client_secret?: string; oauth_refresh_token?: string; oauth_provider?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string; signing_key?: string; public_key?: string; webhook_username?: string; webhook_password?: string; access_token?: string; mailbox_id?: string; account_id?: string; mapper_json?: string };
 
 function inboundSourceOut(s: ProjectStore, src: S["InboundSource"]): S["InboundSource"] {
   const c = s.inboundSourceCreds.get(src.id);
@@ -1033,7 +1033,7 @@ interface ParsedInboundSource {
   host?: string | null; port?: number; username?: string | null; creds: InboundSourceCreds | null;
 }
 
-const SOURCE_TYPES: readonly string[] = ["push", "smtp", "provider", "imap", "ses", "mailgun", "postmark", "sendgrid", "jmap", "graph", "gmail"];
+const SOURCE_TYPES: readonly string[] = ["push", "smtp", "provider", "imap", "ses", "mailgun", "postmark", "sendgrid", "jmap", "graph", "gmail", "webhook"];
 
 /** Validates a create (existing undefined) or partial update the way the Go handler does. */
 function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSource"] | undefined): ParsedInboundSource {
@@ -1045,9 +1045,9 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
   const typeRaw = field(v, "type");
   if (typeRaw !== undefined && typeof typeRaw !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
   const type = typeof typeRaw === "string" ? typeRaw.trim().toLowerCase() : undefined;
-  if (type !== undefined && !SOURCE_TYPES.includes(type)) throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider, imap, ses, mailgun, postmark, sendgrid, jmap, graph or gmail are required.");
+  if (type !== undefined && !SOURCE_TYPES.includes(type)) throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider, imap, ses, mailgun, postmark, sendgrid, jmap, graph, gmail or webhook are required.");
   if (!partial && (name === undefined || name === "" || [...(name ?? "")].length > 120 || type === undefined)) {
-    throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider, imap, ses, mailgun, postmark, sendgrid, jmap, graph or gmail are required.");
+    throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider, imap, ses, mailgun, postmark, sendgrid, jmap, graph, gmail or webhook are required.");
   }
   if (partial && name !== undefined && (name === "" || [...name].length > 120)) {
     throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
@@ -1100,10 +1100,10 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
     if (kind === "push") throw new HttpError(400, "invalid_request", "A push source authenticates with its generated token; credentials do not apply.");
     if (!isObj(credsRaw)) throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
     const creds: InboundSourceCreds = {};
-    for (const k of ["password", "oauth_client_id", "oauth_client_secret", "oauth_refresh_token", "oauth_provider", "api_key", "signing_secret", "access_key_id", "secret_access_key", "region", "signing_key", "public_key", "webhook_username", "webhook_password", "access_token", "mailbox_id", "account_id"] as const) {
+    for (const k of ["password", "oauth_client_id", "oauth_client_secret", "oauth_refresh_token", "oauth_provider", "api_key", "signing_secret", "access_key_id", "secret_access_key", "region", "signing_key", "public_key", "webhook_username", "webhook_password", "access_token", "mailbox_id", "account_id", "mapper_json"] as const) {
       const raw = field(credsRaw, k);
       if (raw === undefined) continue;
-      const cap = k === "oauth_refresh_token" || k === "access_token" ? 4096 : k === "public_key" ? 1024 : 512;
+      const cap = k === "oauth_refresh_token" || k === "access_token" ? 4096 : k === "mapper_json" ? 8192 : k === "public_key" ? 1024 : 512;
       if (typeof raw !== "string" || [...raw].length > cap) throw new HttpError(400, "invalid_request", "Each credential must be at most 512 characters.");
       creds[k] = k === "oauth_provider" ? raw.trim().toLowerCase() : raw;
     }
@@ -1187,6 +1187,29 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
       const merged = { ...stored, ...out.creds };
       if (!gmailValid(merged)) {
         throw new HttpError(400, "invalid_request", "A gmail source needs a non-empty credentials.access_token (at most 4096 characters).");
+      }
+      out.creds = merged;
+    }
+  }
+  if (kind === "webhook") {
+    const mapperValid = (c: InboundSourceCreds | undefined) => {
+      if (!c?.mapper_json) return false;
+      try {
+        const m = JSON.parse(c.mapper_json) as Record<string, unknown>;
+        return typeof m === "object" && m !== null && !Array.isArray(m) && (typeof m.raw === "string" ? m.raw !== "" : typeof m.from === "string" && typeof m.to === "string");
+      } catch {
+        return false;
+      }
+    };
+    if (!partial) {
+      if (!mapperValid(out.creds ?? undefined)) {
+        throw new HttpError(400, "invalid_request", "A webhook source needs a valid credentials.mapper_json mapping (raw, or from+to paths).");
+      }
+    } else if (credsRaw !== undefined) {
+      const stored = existing ? (s.inboundSourceCreds.get(existing.id) ?? {}) : {};
+      const merged = { ...stored, ...out.creds };
+      if (!mapperValid(merged)) {
+        throw new HttpError(400, "invalid_request", "A webhook source needs a valid credentials.mapper_json mapping (raw, or from+to paths).");
       }
       out.creds = merged;
     }
@@ -3447,7 +3470,7 @@ const routes: Route[] = [
     if (s.inboundSources.some((x) => x.name === parsed.name)) throw new HttpError(409, "inbound_source_exists", "An inbound source with that name already exists in this project.");
     const now = iso(Date.now());
     const isPush = parsed.type === "push";
-    const tokenBearing = isPush || parsed.type === "ses" || parsed.type === "mailgun" || parsed.type === "postmark" || parsed.type === "sendgrid";
+    const tokenBearing = isPush || parsed.type === "ses" || parsed.type === "mailgun" || parsed.type === "postmark" || parsed.type === "sendgrid" || parsed.type === "webhook";
     const { token, prefix } = tokenBearing ? newSourceToken() : { token: null, prefix: null };
     const src: S["InboundSource"] = {
       id: newId("src_"),

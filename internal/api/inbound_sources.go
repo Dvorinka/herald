@@ -23,6 +23,7 @@ type inboundSourceCredentialsRequest struct {
 	OAuthClientSecret *string `json:"oauth_client_secret"`
 	OAuthRefreshToken *string `json:"oauth_refresh_token"`
 	OAuthProvider     *string `json:"oauth_provider"`
+	MapperJSON        *string `json:"mapper_json"`
 	APIKey            *string `json:"api_key"`
 	SigningSecret     *string `json:"signing_secret"`
 	// SES receipt-bucket access (ses sources only).
@@ -91,7 +92,7 @@ func srcSecret(s *string, maxRunes int) (*string, bool) {
 
 func validInboundSourceType(t string) bool {
 	switch t {
-	case store.InboundSourcePush, store.InboundSourceSMTP, store.InboundSourceProvider, store.InboundSourceIMAP, store.InboundSourceSES, store.InboundSourceMailgun, store.InboundSourcePostmark, store.InboundSourceSendGrid, store.InboundSourceJMAP, store.InboundSourceGraph, store.InboundSourceGmail:
+	case store.InboundSourcePush, store.InboundSourceSMTP, store.InboundSourceProvider, store.InboundSourceIMAP, store.InboundSourceSES, store.InboundSourceMailgun, store.InboundSourcePostmark, store.InboundSourceSendGrid, store.InboundSourceJMAP, store.InboundSourceGraph, store.InboundSourceGmail, store.InboundSourceWebhook:
 		return true
 	}
 	return false
@@ -103,7 +104,7 @@ func validInboundSourceType(t string) bool {
 // Inbound Parse endpoint).
 func tokenBearing(t string) bool {
 	switch t {
-	case store.InboundSourcePush, store.InboundSourceSES, store.InboundSourceMailgun, store.InboundSourcePostmark, store.InboundSourceSendGrid:
+	case store.InboundSourcePush, store.InboundSourceSES, store.InboundSourceMailgun, store.InboundSourcePostmark, store.InboundSourceSendGrid, store.InboundSourceWebhook:
 		return true
 	}
 	return false
@@ -125,10 +126,11 @@ func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCred
 	webhookUser, okWebhookUser := srcSecret(r.WebhookUsername, 512)
 	webhookPass, okWebhookPass := srcSecret(r.WebhookPassword, 512)
 	publicKey, okPublicKey := srcSecret(r.PublicKey, 1024)
+	mapperJSON, okMapperJSON := srcSecret(r.MapperJSON, 8192)
 	accessToken, okAccessToken := srcSecret(r.AccessToken, 4096)
 	mailboxID, okMailboxID := srcSecret(r.MailboxID, 253)
 	accountID, okAccountID := srcSecret(r.AccountID, 253)
-	if !okPassword || !okOAuthID || !okOAuthSecret || !okOAuthRefresh || !okOAuthProvider || !okAPIKey || !okSigning || !okAccess || !okSecret || !okRegion || !okSigningKey || !okWebhookUser || !okWebhookPass || !okPublicKey || !okAccessToken || !okMailboxID || !okAccountID {
+	if !okPassword || !okOAuthID || !okOAuthSecret || !okOAuthRefresh || !okOAuthProvider || !okAPIKey || !okSigning || !okAccess || !okSecret || !okRegion || !okSigningKey || !okWebhookUser || !okWebhookPass || !okPublicKey || !okMapperJSON || !okAccessToken || !okMailboxID || !okAccountID {
 		return store.InboundSourceCredentials{}, false
 	}
 	creds := store.InboundSourceCredentials{}
@@ -173,6 +175,9 @@ func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCred
 	}
 	if publicKey != nil {
 		creds.WebhookPublicKey = *publicKey
+	}
+	if mapperJSON != nil {
+		creds.MapperJSON = *mapperJSON
 	}
 	if accessToken != nil {
 		creds.AccessToken = *accessToken
@@ -362,6 +367,29 @@ func validGraphCredentials(c store.InboundSourceCredentials) bool {
 	return strings.TrimSpace(c.AccessToken) != ""
 }
 
+// webhookCredentials merges a webhook credential update onto the
+// stored blob: only the mapper config is read.
+func (r *inboundSourceCredentialsRequest) webhookCredentials(current store.InboundSourceCredentials) (store.InboundSourceCredentials, bool) {
+	sent, ok := r.credentials()
+	if !ok {
+		return store.InboundSourceCredentials{}, false
+	}
+	if r.MapperJSON != nil {
+		current.MapperJSON = sent.MapperJSON
+	}
+	return current, true
+}
+
+// validWebhookCredentials reports whether the merged mapper config
+// parses and maps at least a raw message or a from+to pair.
+func validWebhookCredentials(c store.InboundSourceCredentials) bool {
+	if c.MapperJSON == "" {
+		return false
+	}
+	_, err := parseWebhookMapper(c.MapperJSON)
+	return err == nil
+}
+
 // gmailCredentials is graphCredentials under the gmail name: both
 // pull sources read only the sealed bearer access token.
 func (r *inboundSourceCredentialsRequest) gmailCredentials(current store.InboundSourceCredentials) (store.InboundSourceCredentials, bool) {
@@ -428,7 +456,7 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 	host, okHost := srcField(req.Host, 253)
 	username, okUsername := srcField(req.Username, 512)
 	if !okName || name == nil || *name == "" || !validInboundSourceType(typ) {
-		invalid("name and a type of push, smtp, provider, imap, ses, mailgun, postmark, sendgrid, jmap, graph or gmail are required.")
+		invalid("name and a type of push, smtp, provider, imap, ses, mailgun, postmark, sendgrid, jmap, graph, gmail or webhook are required.")
 		return
 	}
 	if !okHost || !okUsername {
@@ -498,6 +526,22 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 		creds, ok := req.Credentials.imapCredentials(store.InboundSourceCredentials{})
 		if !ok || !validIMAPCredentials(creds) {
 			invalid("An imap source needs a non-empty credentials.password, or oauth_client_id, oauth_client_secret and oauth_refresh_token (password/client fields at most 512 characters, refresh token at most 4096).")
+			return
+		}
+		sealed, err := h.sealInboundCredentials(creds)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Source credentials cannot be encrypted with this configuration.")
+			return
+		}
+		src.CredentialsEncrypted = sealed
+	} else if typ == store.InboundSourceWebhook {
+		if req.Credentials == nil {
+			invalid("A webhook source needs credentials.mapper_json with a field mapping (raw, or from+to).")
+			return
+		}
+		creds, ok := req.Credentials.webhookCredentials(store.InboundSourceCredentials{})
+		if !ok || !validWebhookCredentials(creds) {
+			invalid("A webhook source needs a valid credentials.mapper_json mapping (raw, or from+to paths).")
 			return
 		}
 		sealed, err := h.sealInboundCredentials(creds)
@@ -808,7 +852,12 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 			}
 			var creds store.InboundSourceCredentials
 			var ok bool
-			if src.Type == store.InboundSourceGmail {
+			if src.Type == store.InboundSourceWebhook {
+				creds, ok = req.Credentials.webhookCredentials(h.storedCredentials(src))
+				if !ok || !validWebhookCredentials(creds) {
+					return invalid("A webhook source needs a valid credentials.mapper_json mapping (raw, or from+to paths).")
+				}
+			} else if src.Type == store.InboundSourceGmail {
 				creds, ok = req.Credentials.gmailCredentials(h.storedCredentials(src))
 				if !ok || !validGraphCredentials(creds) {
 					return invalid("A gmail source needs a non-empty credentials.access_token (at most 4096 characters).")
@@ -989,4 +1038,5 @@ func (h *handlers) registerInboundSourceRoutes(v1 *gin.RouterGroup, r gin.IRoute
 	v1.DELETE("/inbound-sources/:id", need(apikey.InboundAdmin), h.deleteInboundSource)
 	v1.POST("/inbound-sources/:id/rotate-token", need(apikey.InboundAdmin), h.rotateInboundSourceToken)
 	r.POST("/v1/inbound-sources/:id/push", authenticateInboundSource(h.log, h.store), h.pushInboundSource)
+	r.POST("/v1/inbound/webhook/:token", h.webhookInbound)
 }
