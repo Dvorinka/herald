@@ -2832,8 +2832,8 @@ const routes: Route[] = [
     if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
     const name = field(v, "name");
     const kind = field(v, "kind");
-    if (typeof name !== "string" || !name.trim() || (kind !== "fcm" && kind !== "apns")) {
-      throw new HttpError(400, "invalid_request", "name and a kind of fcm or apns are required.");
+    if (typeof name !== "string" || !name.trim() || (kind !== "fcm" && kind !== "apns" && kind !== "ntfy" && kind !== "gotify")) {
+      throw new HttpError(400, "invalid_request", "name and a kind of fcm, apns, ntfy or gotify are required.");
     }
     const credsObj = field(v, "credentials");
     const credStr = (k: string) => {
@@ -2851,6 +2851,17 @@ const routes: Route[] = [
       if (!cfgStr("project_id").trim() || !email.trim() || !privateKey.trim()) {
         throw new HttpError(400, "invalid_request", "An fcm push sender needs config.project_id, credentials.service_account_email and credentials.private_key.");
       }
+    } else if (kind === "ntfy") {
+      if (!cfgStr("server_url").trim()) {
+        throw new HttpError(400, "invalid_request", "A ntfy push sender needs config.server_url.");
+      }
+    } else if (kind === "gotify") {
+      if (!cfgStr("server_url").trim()) {
+        throw new HttpError(400, "invalid_request", "A gotify push sender needs config.server_url.");
+      }
+      if (!credStr("token").trim()) {
+        throw new HttpError(400, "invalid_request", "A gotify push sender needs credentials.token (the Gotify application token).");
+      }
     } else if (!cfgStr("team_id").trim() || !cfgStr("key_id").trim() || !cfgStr("bundle_id").trim() || !privateKey.trim()) {
       throw new HttpError(400, "invalid_request", "An apns push sender needs config.team_id, config.key_id, config.bundle_id and credentials.private_key.");
     }
@@ -2860,11 +2871,15 @@ const routes: Route[] = [
       enabled: typeof field(v, "enabled") === "boolean" ? Boolean(field(v, "enabled")) : true,
       config: kind === "fcm"
         ? { project_id: cfgStr("project_id").trim() }
-        : {
-          team_id: cfgStr("team_id").trim(), key_id: cfgStr("key_id").trim(),
-          bundle_id: cfgStr("bundle_id").trim(),
-          production: isObj(cfgObj) ? field(cfgObj, "production") === true : false,
-        },
+        : kind === "ntfy"
+          ? { server_url: cfgStr("server_url").trim(), ...(cfgStr("topic").trim() !== "" ? { topic: cfgStr("topic").trim() } : {}) }
+          : kind === "gotify"
+            ? { server_url: cfgStr("server_url").trim() }
+            : {
+              team_id: cfgStr("team_id").trim(), key_id: cfgStr("key_id").trim(),
+              bundle_id: cfgStr("bundle_id").trim(),
+              production: isObj(cfgObj) ? field(cfgObj, "production") === true : false,
+            },
       credentials_set: true, created_at: now, updated_at: now,
     };
     s.pushSenders.push(snd);

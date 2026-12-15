@@ -23,7 +23,7 @@ export interface PushSubscription {
   updated_at: string;
 }
 
-export type PushSenderKind = "fcm" | "apns";
+export type PushSenderKind = "fcm" | "apns" | "ntfy" | "gotify";
 
 /** Typed view of a push sender's config_json (fcm reads project_id; apns reads the rest). */
 export type PushSenderConfig = {
@@ -32,6 +32,8 @@ export type PushSenderConfig = {
   key_id?: string;
   bundle_id?: string;
   production?: boolean;
+  server_url?: string;
+  topic?: string;
 };
 
 export interface PushSender {
@@ -144,19 +146,26 @@ export interface CreatePushSenderForm {
   name: string;
   kind: PushSenderKind;
   enabled?: boolean;
-  /** fcm: {project_id}; apns: {team_id, key_id, bundle_id, production?} */
+  /** fcm: {project_id}; apns: {team_id, key_id, bundle_id, production?}; ntfy: {server_url, topic?}; gotify: {server_url} */
   config: PushSenderConfig;
   credentials: {
     service_account_email?: string;
-    private_key: string;
+    private_key?: string;
     token_uri?: string;
+    token?: string;
+    username?: string;
+    password?: string;
   };
 }
 
 export function createPushSenderBody(form: CreatePushSenderForm): Schemas["CreatePushSenderRequest"] {
-  const credentials: Schemas["PushSenderCredentials"] = { private_key: form.credentials.private_key };
+  const credentials: Schemas["PushSenderCredentials"] = {};
+  if (form.credentials.private_key) credentials.private_key = form.credentials.private_key;
   if (form.credentials.service_account_email?.trim()) credentials.service_account_email = form.credentials.service_account_email.trim();
   if (form.credentials.token_uri?.trim()) credentials.token_uri = form.credentials.token_uri.trim();
+  if (form.credentials.token) credentials.token = form.credentials.token;
+  if (form.credentials.username?.trim()) credentials.username = form.credentials.username.trim();
+  if (form.credentials.password) credentials.password = form.credentials.password;
   return {
     name: form.name.trim(),
     kind: form.kind,

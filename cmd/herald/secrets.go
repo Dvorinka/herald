@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -119,4 +121,38 @@ func runSecretsRotate(ctx context.Context, st *store.Store, keyring *secret.Keyr
 		fmt.Fprintf(out, "%s.%s: scanned=%d cumulative_rotated=%d current=%d\n", sc.table, sc.column, len(list), stats.Rotated, stats.Current)
 	}
 	return stats, nil
+}
+
+// secretsCLI dispatches `herald secrets rotate [--dry-run]`: it
+// builds the keyring from HERALD_SECRET_KEYS (first entry seals;
+// HERALD_SECRET_KEY is retained decrypt-only alongside) and
+// re-encrypts every sealed value not already under the active key.
+func secretsCLI(ctx context.Context, cfg config, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
+	if len(args) == 0 || args[0] != "rotate" {
+		return fmt.Errorf("usage: herald secrets rotate [--dry-run]")
+	}
+	dryRun := false
+	for _, a := range args[1:] {
+		switch a {
+		case "--dry-run":
+			dryRun = true
+		default:
+			return fmt.Errorf("unknown secrets rotate argument %q\nusage: herald secrets rotate [--dry-run]", a)
+		}
+	}
+	keyring, err := secret.ParseKeyring(cfg.secretKey, cfg.secretKeys)
+	if err != nil {
+		return err
+	}
+	stats, err := runSecretsRotate(ctx, store.New(pool), keyring, dryRun, stdout)
+	if err != nil {
+		return err
+	}
+	mode := "rotated"
+	if dryRun {
+		mode = "would rotate"
+	}
+	_, _ = fmt.Fprintf(stdout, "secrets rotate (%s): scanned=%d rotated=%d already-current=%d skipped=%d active-key=%s\n",
+		mode, stats.Scanned, stats.Rotated, stats.Current, stats.Skipped, keyring.ActiveID())
+	return nil
 }

@@ -248,6 +248,31 @@ func (w *Worker) deliverDevice(ctx context.Context, m store.PushMessage, sub sto
 			Token: sub.Endpoint, Title: m.Title, Body: m.Body, URL: strOrEmpty(m.URL), MessageID: m.ID,
 		})
 		return w.recordDeviceOutcome(ctx, m, providerID, err)
+	case "ntfy":
+		s, err := pushprovider.NewNtfySender(pushprovider.NtfyConfig{
+			ServerURL: cfg.ServerURL, Topic: cfg.Topic,
+			Token: creds.Token, Username: creds.Username, Password: creds.Password,
+			HTTPClient: w.httpClient,
+		})
+		if err != nil {
+			return w.store.RecordPushOutcome(ctx, store.PushOutcome{MessageID: m.ID, Permanent: true, ErrorDetail: err.Error()})
+		}
+		// The subscription endpoint is the ntfy topic.
+		providerID, err = s.Send(ctx, pushprovider.Message{
+			Title: m.Title, Body: m.Body, URL: strOrEmpty(m.URL), MessageID: m.ID, Topic: sub.Endpoint,
+		})
+		return w.recordDeviceOutcome(ctx, m, providerID, err)
+	case "gotify":
+		s, err := pushprovider.NewGotifySender(pushprovider.GotifyConfig{
+			ServerURL: cfg.ServerURL, Token: creds.Token, HTTPClient: w.httpClient,
+		})
+		if err != nil {
+			return w.store.RecordPushOutcome(ctx, store.PushOutcome{MessageID: m.ID, Permanent: true, ErrorDetail: err.Error()})
+		}
+		providerID, err = s.Send(ctx, pushprovider.Message{
+			Title: m.Title, Body: m.Body, URL: strOrEmpty(m.URL), MessageID: m.ID,
+		})
+		return w.recordDeviceOutcome(ctx, m, providerID, err)
 	default:
 		return w.store.RecordPushOutcome(ctx, store.PushOutcome{MessageID: m.ID, Permanent: true, ErrorDetail: "unknown push sender kind"})
 	}

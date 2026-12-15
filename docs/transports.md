@@ -817,6 +817,7 @@ provider in between.
   check prints `PASS`/`WARN`/`FAIL` with operator guidance; any
   `FAIL` exits nonzero. `--json` prints a machine-readable report.
   The command is read-only and needs no database.
+- **Proxy/source binding:** instance env `HERALD_DIRECT_PROXY_URL` (a `socks5://` or `http(s)://` proxy for MX connections, stdlib tunnel) and `HERALD_DIRECT_LOCAL_ADDR` (source address to bind dials to) apply to both the instance provider and DB-configured `direct` rows.
 - **Selecting it:** create a `direct` provider row (no credentials —
   optional `helo` only) or set `HERALD_OUTBOUND_PROVIDER=direct` with
   `HERALD_DIRECT_HELO` as the instance default, then select it on the
@@ -890,6 +891,17 @@ never imply them; only legacy `admin` passes). A sender is one of:
   callback wired for Plivo, so `sent` is terminal. (Plivo has no free
   ping endpoint, so the sender test-connection probe authenticates
   against the account endpoint and sends nothing; see the adapter.)
+- **`telnyx`** — Telnyx through its Messaging API (`POST
+  /v2/messages`, Bearer `api_key` from the sealed credentials;
+  `from_number` is the sender and must be E.164 — a provisioned
+  Telnyx number, never an alphanumeric Sender ID). The JSON body is
+  `{from, to, text}` (`media_urls` rides along for MMS). A response
+  carrying `data.id` is sent; HTTP 429/5xx and network failures are
+  transient, other 4xx permanent (401/403 are credentials and
+  suppress nothing), and a permanent response naming the destination
+  auto-suppresses it. There is no delivery-receipt callback wired
+  for Telnyx, so `sent` is terminal. The test-connection probe
+  authenticates against the account endpoint and sends nothing.
 - **`http`** — a generic JSON webhook: `POST config.endpoint` with
   `{to, from, body, id}`, Bearer `api_key` by default or Basic Auth when
   `config.auth_style` is `basic`. The endpoint is operator-configured
@@ -918,6 +930,7 @@ left for the provider to reject at send time:
 | `sns` | yes — a dedicated origination number purchased in Pinpoint in the sender's region | 1–11 chars, starts with a letter, letters/digits/spaces only (e.g. `INVICO`) |
 | `vonage` | yes | 1–11 chars, letters/digits/spaces, at least one letter (e.g. `INVICO`) |
 | `plivo` | yes — the only option (a provisioned Plivo number) | rejected with 400: Plivo sends from provisioned numbers, not alphanumeric Sender IDs |
+| `telnyx` | yes — the only option (a provisioned Telnyx number) | rejected with 400: Telnyx sends from provisioned numbers, not alphanumeric Sender IDs |
 | `http` | yes | generic short string, up to 32 chars; the far-end gateway decides what it accepts |
 | `android` | yes — the only option (the device SIM number) | rejected with 400: alphanumeric is meaningless on a device |
 
@@ -1070,6 +1083,16 @@ messages at `/v1/push/messages` (scopes `push:read` / `push:send` /
 - **`apns`** - Apple Push Notification service for iOS targets, using
   the sender's sealed APNs key material and topic; a gone-device
   response retires the subscription the same way.
+- **`ntfy`** - a self-hosted (or `ntfy.sh`) ntfy server
+  (`config.server_url`, optional `config.topic`; sealed bearer
+  `credentials.token` or a Basic username/password pair, or no auth).
+  The subscription endpoint is the ntfy topic (a message topic wins
+  when set), so one subscription per topic delivers through the
+  sender bound to it.
+- **`gotify`** - a self-hosted Gotify server (`config.server_url`,
+  sealed `credentials.token` application token). The subscription
+  endpoint is unused; messages post to the sender's Gotify
+  application.
 
 Rules shared with mail and SMS: suppression is checked before handoff,
 `Idempotency-Key` dedupes sends, a queued message can be canceled, and
@@ -1120,7 +1143,7 @@ Grafana and Keycloak. Herald accepts SMTP AUTH on 587 (STARTTLS) and 465
 | `gmail`, `msgraph`, `acs`, `mailersend` | None (send-only adapters) | — |
 | `sesv2` | SES event destinations over SNS (same path as `ses`) | v0.5 |
 | `direct` | The SMTP reply at once, then DSNs for anything later | v0.5 |
-| any | Complaint reports (ARF) through an inbound source - unshipped; planned for v1.2 | v1.2 (planned) |
+| any | Complaint reports (ARF, RFC 5965) through any inbound source: abuse/fraud/virus reports create a complaint suppression for the original recipient, opt-out a manual one (no email-status flip: ARF carries no VERP proof) | v1.2 |
 
 Every channel maps onto the same events: `email.delivered`, `email.delayed`,
 `email.bounced` and `email.complained`.
@@ -1234,7 +1257,7 @@ These are MIT or BSD. Name any new dependency in the PR, per
 | `direct` delivery and `herald doctor direct` | out | v0.5 |
 | IP pools and warm-up for high volume | out | v1.2 |
 | SMS senders (Twilio, SNS, Vonage, HTTP, Android), inbound SMS, replies/MMS | out/in | v1.0 (shipped) |
-| Push senders (WebPush, FCM, APNs) | out | v1.0 (shipped) |
+| Push senders (WebPush, FCM, APNs, ntfy, Gotify) | out | v1.0 (shipped; ntfy/Gotify v1.2) |
 | ARF complaint parsing | feedback | v1.2 (planned) |
 
 Something you need that is not on this list? Open a

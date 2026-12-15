@@ -43,6 +43,8 @@ type Worker struct {
 	bounceDomain  string
 	publicURL     string
 	directHELO    string
+	directProxy   string
+	directBind    string
 	interval      time.Duration
 	health        *providerHealth
 	tracer        trace.Tracer
@@ -75,6 +77,18 @@ type WorkerOption func(*Worker)
 // provider rows that carry no HELO of their own (the row's helo wins).
 func WithDirectHELO(helo string) WorkerOption {
 	return func(w *Worker) { w.directHELO = helo }
+}
+
+// WithDirectProxy routes direct-delivery MX connections through the
+// given socks5:// or http(s):// proxy URL (instance config).
+func WithDirectProxy(proxy string) WorkerOption {
+	return func(w *Worker) { w.directProxy = proxy }
+}
+
+// WithDirectBind binds direct-delivery dials to the given local
+// address (instance config).
+func WithDirectBind(addr string) WorkerOption {
+	return func(w *Worker) { w.directBind = addr }
 }
 
 // WithDeliveryConcurrency bounds how many claimed emails ProcessOnce
@@ -549,7 +563,7 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 		if row.HELO != nil && *row.HELO != "" {
 			helo = *row.HELO
 		}
-		p, err := provider.NewDirect(provider.DirectConfig{HELO: helo})
+		p, err := provider.NewDirect(provider.DirectConfig{HELO: helo, ProxyURL: w.directProxy, LocalAddr: w.directBind})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
 		}

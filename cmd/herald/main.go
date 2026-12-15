@@ -89,6 +89,7 @@ const usage = `usage:
   herald sms list|send --body B (--to N|--in-reply-to ID)   manage SMS messages
   herald push list|send --subscription-id ID --title T --body B   manage push messages
   herald backup verify [--json] [--sample N]   read-only backup/restore checks (docs/backup.md)
+  herald secrets rotate [--dry-run]           re-encrypt sealed values under the active HERALD_SECRET_KEYS key
   herald doctor direct [--json] [--domain D] [--helo H] [--ip IP]   preflight checks for direct delivery (docs/transports.md)
   herald version                  print the binary version`
 
@@ -182,6 +183,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return importResend(ctx, args[1:], cfg, store.New(pool), stdout)
 	case "backup":
 		return backupCLI(ctx, cfg, args[1:], pool, stdout)
+	case "secrets":
+		return secretsCLI(ctx, cfg, args[1:], pool, stdout)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
 	}
@@ -196,7 +199,7 @@ func outboundProvider(cfg config) (mailprovider.Provider, error) {
 			Host: cfg.smtpHost, Port: cfg.smtpPort, Username: cfg.smtpUser, Password: cfg.smtpPass, Security: cfg.smtpSecurity,
 		})
 	case "direct":
-		return mailprovider.NewDirect(mailprovider.DirectConfig{HELO: cfg.directHELO})
+		return mailprovider.NewDirect(mailprovider.DirectConfig{HELO: cfg.directHELO, ProxyURL: cfg.directProxy, LocalAddr: cfg.directBind})
 	case "":
 		// No instance default: every sending domain must select a
 		// provider row (see /v1/providers), or sends fail permanently.
@@ -382,6 +385,8 @@ type background struct {
 	bounceDomain    string
 	publicURL       string
 	directHELO      string
+	directProxy     string
+	directBind      string
 	inboundMaxBytes int64
 	vapid           pushprovider.Config
 	// pushClient rides the SSRF guard for subscription endpoints.
@@ -413,7 +418,7 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 		return background{}, err
 	}
 	pushClient := guard.HTTPClient(15 * time.Second)
-	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, inboundMaxBytes: cfg.inboundMaxBytes, vapid: vapidConfigFrom(cfg), pushClient: pushClient}, nil
+	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, inboundMaxBytes: cfg.inboundMaxBytes, vapid: vapidConfigFrom(cfg), pushClient: pushClient}, nil
 }
 
 // backgroundLoops is how many background goroutines start runs:
@@ -424,7 +429,7 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 const backgroundLoops = 10
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
-	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithDirectHELO(b.directHELO), outbox.WithTracerProvider(b.tracerProvider), outbox.WithMetricsObserver(b.providerObserver)).Run(ctx)
+	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithDirectHELO(b.directHELO), outbox.WithDirectProxy(b.directProxy), outbox.WithDirectBind(b.directBind), outbox.WithTracerProvider(b.tracerProvider), outbox.WithMetricsObserver(b.providerObserver)).Run(ctx)
 	go webhook.NewDispatcher(b.store, log, b.secret, b.guard, webhook.WithTracerProvider(b.tracerProvider)).Run(ctx)
 	go retention.New(b.store, log).Run(ctx)
 	go broadcast.New(b.store, log, store.FanOutOptions{PublicURL: b.publicURL, TokenKey: func() []byte { k := b.secret; return k[:] }()}).Run(ctx)
