@@ -166,7 +166,7 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
                   id="key-expiry"
                   className="h-10 w-full rounded-md border border-border-strong bg-bg px-3 text-md text-fg outline-none focus-visible:border-fg"
                   value={expiryPreset}
-                  onChange={(e) => setExpiryPreset(e.target.value as typeof expiryPreset)}
+                  onChange={(e) => { const v = e.target.value; if (v === "never" || v === "30d" || v === "90d" || v === "1y") setExpiryPreset(v); }}
                   data-testid="key-expiry"
                 >
                   <option value="never">{t("Never")}</option>
