@@ -1033,7 +1033,7 @@ interface ParsedInboundSource {
   host?: string | null; port?: number; username?: string | null; creds: InboundSourceCreds | null;
 }
 
-const SOURCE_TYPES: readonly string[] = ["push", "smtp", "provider", "imap", "ses", "mailgun", "postmark", "sendgrid", "jmap"];
+const SOURCE_TYPES: readonly string[] = ["push", "smtp", "provider", "imap", "ses", "mailgun", "postmark", "sendgrid", "jmap", "graph"];
 
 /** Validates a create (existing undefined) or partial update the way the Go handler does. */
 function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSource"] | undefined): ParsedInboundSource {
@@ -1045,15 +1045,15 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
   const typeRaw = field(v, "type");
   if (typeRaw !== undefined && typeof typeRaw !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
   const type = typeof typeRaw === "string" ? typeRaw.trim().toLowerCase() : undefined;
-  if (type !== undefined && !SOURCE_TYPES.includes(type)) throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider, imap, ses, mailgun, postmark or jmap are required.");
+  if (type !== undefined && !SOURCE_TYPES.includes(type)) throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider, imap, ses, mailgun, postmark, sendgrid, jmap or graph are required.");
   if (!partial && (name === undefined || name === "" || [...(name ?? "")].length > 120 || type === undefined)) {
-    throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider, imap, ses, mailgun, postmark or jmap are required.");
+    throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider, imap, ses, mailgun, postmark, sendgrid, jmap or graph are required.");
   }
   if (partial && name !== undefined && (name === "" || [...name].length > 120)) {
     throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
   }
   const checkedType: S["InboundSourceType"] | undefined =
-    type === "push" || type === "smtp" || type === "provider" || type === "imap" || type === "ses" || type === "mailgun" || type === "postmark" || type === "sendgrid" || type === "jmap" ? type : undefined;
+    type === "push" || type === "smtp" || type === "provider" || type === "imap" || type === "ses" || type === "mailgun" || type === "postmark" || type === "sendgrid" || type === "jmap" || type === "graph" ? type : undefined;
   const kind = existing?.type ?? checkedType;
   const out: ParsedInboundSource = { creds: null };
   if (name !== undefined) out.name = name;
@@ -1151,6 +1151,24 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
       const merged = { ...stored, ...out.creds };
       if (!jmapCredsValid(merged)) {
         throw new HttpError(400, "invalid_request", "A jmap source needs a non-empty credentials.access_token, or credentials.password together with a username (token at most 4096 characters, password at most 512).");
+      }
+      out.creds = merged;
+    }
+  }
+  if (kind === "graph") {
+    if (mergedHost && !/^https:\/\//i.test(mergedHost)) {
+      throw new HttpError(400, "invalid_request", "A graph source host must be an https:// base URL when set; cleartext Graph endpoints are refused.");
+    }
+    const graphValid = (c: InboundSourceCreds | undefined) => !!c && !!c.access_token;
+    if (!partial) {
+      if (!graphValid(out.creds ?? undefined)) {
+        throw new HttpError(400, "invalid_request", "A graph source needs a non-empty credentials.access_token (at most 4096 characters).");
+      }
+    } else if (credsRaw !== undefined) {
+      const stored = existing ? (s.inboundSourceCreds.get(existing.id) ?? {}) : {};
+      const merged = { ...stored, ...out.creds };
+      if (!graphValid(merged)) {
+        throw new HttpError(400, "invalid_request", "A graph source needs a non-empty credentials.access_token (at most 4096 characters).");
       }
       out.creds = merged;
     }
