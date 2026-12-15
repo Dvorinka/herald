@@ -847,6 +847,35 @@ behind were removed by exact name (diffed against the pre-run
 volume list, which the post-cleanup list matches), and the harness
 build directory under `.cache-tmp/` was removed.
 
+## Three-rep constrained re-run at 1 worker / 1M seed (2026-12-15)
+
+`./scripts/loadtest-constrained.sh -outbox-workers 1 -list-seed 1000000`,
+three consecutive reps on v1.1.1 code (bounded claim #341 included).
+The host was not idle: CI fleet jobs and local test suites ran during
+reps 1-2, so tail latencies carry contention noise; medians and the
+search/list numbers are the reliable signal.
+
+| Phase | Rep 1 | Rep 2 | Rep 3 | Target |
+|---|---|---|---|---|
+| send-accept p99 | 294 ms | 1073 ms | 1359 ms | < 50 ms — **MISS all reps** |
+| inbound 1 MB p99 | 155 ms | 206 ms | 1698 ms | < 200 ms — PASS/MISS/MISS (rep 3 has a 1.7 s tail spike) |
+| outbound @1 worker | 158/s | 123/s | 150/s | >= 100/s — **PASS all reps** |
+| webhook p95 | 4.62 s | 5.06 s | 4.46 s | < 5 s — PASS/MISS/PASS |
+| list first/deep/status p95 | <= 6 ms | <= 6 ms | <= 7 ms | < 300 ms — PASS |
+| list search `q` p95 | 542 ms | 532 ms | 564 ms | < 300 ms — **MISS all reps** |
+
+Outbound at one worker now clears 100/s in every rep (the #329 calm
+run measured a 92.6/s median at the same worker count; the bounded
+claim in #341 is the difference). Send-accept tails are the remaining
+miss: p50 stays 16-42 ms but p99 spikes under contention, and even
+the earlier uncontended single rep measured 77.7 ms. Search `q` was
+a real defect, fixed after these reps: the facet counts re-evaluated
+the six-branch trigram candidate UNION inside each of 13 per-status
+probes. Counting facets over one materialized candidate pass brought
+search-q to p95 103 ms at the same 1M seed (`-only list` re-run).
+Section 7.4 stays unticked: send-accept has no reliable pass yet,
+and the deciding run still owes a quiet host.
+
 ## Post-v1.1 constrained re-run (2026-12-15, single rep)
 
 `just load-test-constrained` on v1.1.1 code (bounded claim #341 and

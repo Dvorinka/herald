@@ -1109,6 +1109,35 @@ func (s *Store) CountEmailsByStatus(ctx context.Context, projectID string, filte
 		return s.countEmailsByStatusCapped(ctx, projectID, emailMode(filter.Mode))
 	}
 	unionQ := filter.Q != "" && s.emailQUnion(ctx, projectID, emailMode(filter.Mode), filter.Q)
+	if unionQ {
+		// The probe proved every branch matches < StatusCountCap
+		// rows, so the candidate union is bounded (< 6x cap): count
+		// it once, materialized, instead of re-evaluating the whole
+		// six-branch UNION inside each of the per-status probes
+		// below (13x candidate materialization measured ~500ms at
+		// 1M rows vs ~15ms for the candidates themselves). Counts
+		// stay exact and clamp to the same StatusCountCap semantics
+		// via LEAST.
+		where, args := emailListWhere(projectID, filter, false, true)
+		rows, err := s.db.Query(ctx, fmt.Sprintf(
+			`WITH cand AS MATERIALIZED (SELECT status FROM emails WHERE %s) SELECT status, LEAST(COUNT(*), %d) FROM cand GROUP BY status`, where, StatusCountCap), args...)
+		if err != nil {
+			return nil, fmt.Errorf("count emails by status: %w", err)
+		}
+		defer rows.Close()
+		out := map[string]int{}
+		for rows.Next() {
+			var status string
+			var count int64
+			if err := rows.Scan(&status, &count); err != nil {
+				return nil, fmt.Errorf("scan email status count: %w", err)
+			}
+			if count > 0 {
+				out[status] = int(count)
+			}
+		}
+		return out, rows.Err()
+	}
 	where, args := emailListWhere(projectID, filter, false, unionQ)
 	// One capped probe per status, the cap inside each branch, instead of
 	// a GROUP BY that counts every matching row just to clamp it: a
