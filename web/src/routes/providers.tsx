@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { formatNumber, formatRelative } from "@/lib/format";
 import { t, tn, useLocale } from "@/lib/i18n";
 import { statusOf } from "@/lib/status";
@@ -288,11 +289,12 @@ export interface InboundSourceForm {
   accessToken: string;
   mailboxId: string;
   accountId: string;
+  mapperJSON: string;
 }
 
 export const emptyInboundSourceForm: InboundSourceForm = {
   name: "", type: "push", domainId: "", enabled: true,
-  host: "", port: "", username: "", password: "", folder: "", moveToFolder: "", deleteAfter: false, apiKey: "", signingSecret: "", accessToken: "", mailboxId: "", accountId: "",
+  host: "", port: "", username: "", password: "", folder: "", moveToFolder: "", deleteAfter: false, apiKey: "", signingSecret: "", accessToken: "", mailboxId: "", accountId: "", mapperJSON: "",
 };
 
 /** One-line routing summary: a push source's token prefix, or host:port for the configured transports. */
@@ -307,6 +309,8 @@ function inboundCreds(f: InboundSourceForm): Schemas["InboundSourceCredentials"]
   if (f.type === "provider") {
     if (f.apiKey !== "") creds.api_key = f.apiKey;
     if (f.signingSecret !== "") creds.signing_secret = f.signingSecret;
+  } else if (f.type === "webhook") {
+    if (f.mapperJSON.trim() !== "") creds.mapper_json = f.mapperJSON;
   } else if (f.type === "graph" || f.type === "gmail") {
     if (f.accessToken !== "") creds.access_token = f.accessToken;
   } else if (f.type === "imap") {
@@ -834,6 +838,7 @@ function InboundSourceDialog({
                   { value: "jmap", label: "JMAP" },
                   { value: "graph", label: "Microsoft Graph" },
                   { value: "gmail", label: "Gmail API" },
+                  { value: "webhook", label: "Webhook mapper" },
                 ]}
               />
             </div>
@@ -888,6 +893,13 @@ function InboundSourceDialog({
                     {t("Delete messages after storing them")}
                   </label>
                 </>
+              )}
+              {type === "webhook" && (
+                <div className="field">
+                  <Label htmlFor="inbound-source-mapper">{t("Field mapping (JSON)")}</Label>
+                  <Textarea id="inbound-source-mapper" value={form.mapperJSON} onChange={(e) => set({ mapperJSON: e.target.value })} rows={5} className="font-mono text-xs" placeholder={'{"from":"sender","to":"recipients","subject":"title","text":"body"}'} data-testid="inbound-source-mapper" aria-describedby="inbound-source-mapper-hint" />
+                  <p id="inbound-source-mapper-hint" className="field-help">{t("Dotted field paths into the posted JSON: raw, or from+to plus optional cc, subject, text, html, message_id, headers.")}</p>
+                </div>
               )}
               {type === "jmap" || type === "graph" || type === "gmail" ? (
                 <>

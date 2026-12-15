@@ -27,6 +27,7 @@ const (
 	InboundSourceJMAP     = "jmap"
 	InboundSourceGraph    = "graph"
 	InboundSourceGmail    = "gmail"
+	InboundSourceWebhook  = "webhook"
 )
 
 // InboundSource is one configured way mail enters a project. Non-secret
@@ -111,6 +112,10 @@ type InboundSourceCredentials struct {
 	AccessToken string `json:"access_token,omitempty"`
 	MailboxID   string `json:"mailbox_id,omitempty"`
 	AccountID   string `json:"account_id,omitempty"`
+	// Generic'][ webhook mapper config (webhook sources only): the
+	// JSON mapping object validated by the API layer. Stored sealed
+	// with the other credentials.
+	MapperJSON string `json:"mapper_json,omitempty"`
 	// Postmark inbound webhook Basic Auth (postmark sources only):
 	// both set or both empty, mirroring a Postmark provider row's
 	// event-webhook pair.
@@ -137,7 +142,7 @@ func (c InboundSourceCredentials) empty() bool {
 		c.APIKey == "" && c.SigningSecret == "" &&
 		c.AccessKeyID == "" && c.SecretAccessKey == "" && c.Region == "" &&
 		c.SigningKey == "" && c.WebhookUsername == "" && c.WebhookPassword == "" && c.WebhookPublicKey == "" &&
-		c.AccessToken == "" && c.MailboxID == "" && c.AccountID == ""
+		c.AccessToken == "" && c.MailboxID == "" && c.AccountID == "" && c.MapperJSON == ""
 }
 
 const inboundSourceColumns = `id, project_id, domain_id, name, type, enabled, host, port, username,

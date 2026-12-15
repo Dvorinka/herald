@@ -1066,6 +1066,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/inbound/webhook/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generic JSON webhook delivery for one webhook mapper source
+         * @description The endpoint a generic webhook pusher posts to for one `webhook` inbound source: the token in the path must be that source's (`ins_...`, shown once at creation or rotation). The JSON object body is mapped to a raw message plus envelope recipients by the source's mapper config (`credentials.mapper_json`): either a `raw` passthrough field carrying the full RFC822 message, or `from`/`to` (plus optional `cc`, `subject`, `text`, `html`, `message_id` and passthrough `headers`) field paths. The mapped message commits through the one inbound accept path (source `webhook`) before the `202`; mapping problems answer `400`, store failures `503` so the pusher retries, and unknown tokens `404`.
+         */
+        post: operations["webhookInboundDelivery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inbound/ses/{token}": {
         parameters: {
             query?: never;
@@ -4908,7 +4928,7 @@ export interface components {
         /** @enum {string} */
         SuppressionType: "bounce" | "complaint" | "manual" | "sms";
         /** @enum {string} */
-        InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses" | "mailgun" | "postmark" | "sendgrid" | "jmap" | "graph" | "gmail";
+        InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses" | "mailgun" | "postmark" | "sendgrid" | "jmap" | "graph" | "gmail" | "webhook";
         /** @description Write-only secrets for the source's transport (mailbox password, OAuth2 client credentials, provider API key, webhook signing secret, SES S3 access key). Sealed at rest and never returned. */
         InboundSourceCredentials: {
             /** @description Mailbox or app password for an `imap` source; not needed when the OAuth2 trio below is set */
@@ -4946,6 +4966,8 @@ export interface components {
             webhook_username?: string;
             /** @description HTTP Basic Auth password for a `postmark` source inbound webhook; send together with `webhook_username` */
             webhook_password?: string;
+            /** @description webhook only. JSON field-mapping object: path strings (dotted, numeric segments index arrays) for raw, from, to, cc, subject, text, html, message_id, plus headers (header name to path). Either raw (a full RFC822 string) or from+to is required. Write-only; stored encrypted, never returned */
+            mapper_json?: string;
             /** @description Bearer access token for a `jmap` source; alternative to username plus password */
             access_token?: string;
             /** @description JMAP source only. Optional mailbox id scoping sync to one mailbox; omitted syncs the whole account with Email/changes */
@@ -8929,6 +8951,44 @@ export interface operations {
                 };
             };
             default: components["responses"]["Error"];
+        };
+    };
+    webhookInboundDelivery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The webhook source's token (`ins_...`). */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Stored (or a duplicate of a stored message) */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example accepted */
+                        status?: string;
+                        id?: string;
+                        duplicate?: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     sesInboundNotification: {
