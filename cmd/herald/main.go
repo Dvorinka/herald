@@ -549,7 +549,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: backgroundLoops, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: backgroundLoops, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

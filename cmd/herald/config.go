@@ -37,8 +37,9 @@ type config struct {
 	secureCookies           bool       // HERALD_SECURE_COOKIES, for HTTPS terminated at a reverse proxy
 	trustedProxies          []string   // HERALD_TRUSTED_PROXIES, comma-separated reverse-proxy IPs/CIDRs
 
-	rateLimitKeyPerMinute     int // HERALD_RATE_LIMIT_KEY_PER_MINUTE, default 600, 0 disables
-	rateLimitProjectPerMinute int // HERALD_RATE_LIMIT_PROJECT_PER_MINUTE, default 3000, 0 disables
+	rateLimitKeyPerMinute      int // HERALD_RATE_LIMIT_KEY_PER_MINUTE, default 600, 0 disables
+	callbackRateLimitPerMinute int // HERALD_CALLBACK_RATE_LIMIT_PER_MINUTE, default 1200, 0 disables
+	rateLimitProjectPerMinute  int // HERALD_RATE_LIMIT_PROJECT_PER_MINUTE, default 3000, 0 disables
 
 	storage     string // HERALD_STORAGE: postgres (default, bytea) | s3
 	s3Endpoint  string // HERALD_S3_ENDPOINT: custom endpoint for R2/MinIO; empty = AWS S3
@@ -205,6 +206,14 @@ func loadConfig(getenv func(string) string) (config, error) {
 			}
 			*e.dst = n
 		}
+	}
+	c.callbackRateLimitPerMinute = 1200
+	if v := getenv("HERALD_CALLBACK_RATE_LIMIT_PER_MINUTE"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return config{}, fmt.Errorf("HERALD_CALLBACK_RATE_LIMIT_PER_MINUTE %q is not a non-negative integer", v)
+		}
+		c.callbackRateLimitPerMinute = n
 	}
 	c.rateLimitKeyPerMinute = 600
 	if v := getenv("HERALD_RATE_LIMIT_KEY_PER_MINUTE"); v != "" {

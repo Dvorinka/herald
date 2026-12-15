@@ -208,7 +208,7 @@ func (h *handlers) sesInbound(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "id": m.ID, "duplicate": duplicate})
 }
 
-func (h *handlers) registerSESInboundRoute(r *gin.Engine) {
+func (h *handlers) registerSESInboundRoute(r gin.IRouter) {
 	r.POST("/v1/inbound/ses/:token", h.sesInbound)
 }
 

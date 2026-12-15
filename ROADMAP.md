@@ -536,7 +536,7 @@ remaining v1.0 gaps (section 7.4) and hardens transports and operations.
 - [x] Single-owner renewable Postgres IMAP leases and fenced OAuth refresh (one replica polls a mailbox; refresh-token rotation cannot race) (#336)
 - [x] Graceful shutdown drain and claim-generation outcome fencing (a stale claim cannot write outcomes for a newer claim) (HTTP drain via `http.Server.Shutdown`; `ExpectedAttempts` fencing #337)
 - [x] `HERALD_SECRET_KEYS` multi-key keyring and `herald secrets rotate` (rotate the sealing key without losing stored secrets) (#336, CLI dispatch #346)
-- [ ] Per-IP callback and session rate limits, plus startup warnings for proxy and cookie misconfiguration (session buckets, pre-bind login throttle and posture warnings shipped #340; per-IP callback limits pending)
+- [x] Per-IP callback and session rate limits, plus startup warnings for proxy and cookie misconfiguration (session buckets + pre-bind login throttle + posture warnings #340; per-IP callback limiter over provider feedback/inbound/SMS callbacks and token push)
 - [x] OIDC (issuer, subject) binding and group-to-role mapping (#338)
 - [ ] API key expiry, CIDR allowlists and per-organization quotas
 - [x] Durable, exportable audit log (CSV/JSONL export and SIEM-friendly shape) (#338)

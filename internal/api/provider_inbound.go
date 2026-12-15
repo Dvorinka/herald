@@ -373,7 +373,7 @@ func (h *handlers) postmarkInbound(c *gin.Context) {
 	h.storeProviderInbound(c, src, store.InboundSourcePostmark, recipients, raw)
 }
 
-func (h *handlers) registerProviderInboundRoutes(r *gin.Engine) {
+func (h *handlers) registerProviderInboundRoutes(r gin.IRouter) {
 	r.POST("/v1/inbound/mailgun/:token", h.mailgunInbound)
 	r.POST("/v1/inbound/postmark/:token", h.postmarkInbound)
 }

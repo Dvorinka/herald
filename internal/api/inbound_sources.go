@@ -900,7 +900,7 @@ func (h *handlers) pushInboundSource(c *gin.Context) {
 	}
 }
 
-func (h *handlers) registerInboundSourceRoutes(v1 *gin.RouterGroup, r *gin.Engine) {
+func (h *handlers) registerInboundSourceRoutes(v1 *gin.RouterGroup, r gin.IRouter) {
 	v1.POST("/inbound-sources", need(apikey.InboundAdmin), h.createInboundSource)
 	v1.GET("/inbound-sources", need(apikey.InboundRead), h.listInboundSources)
 	v1.GET("/inbound-sources/:id", need(apikey.InboundRead), h.getInboundSource)
