@@ -226,26 +226,29 @@ func (kr *Keyring) SealWith(id string, plaintext []byte) ([]byte, error) {
 // and falls back transparently to legacy unprefixed ciphertexts opened
 // with the legacy/any matching key.
 func (kr *Keyring) Open(ciphertext []byte) ([]byte, error) {
+	// A legacy nonce can, by chance or construction, start with the
+	// bytes "v1:" (even "v1:<activeID>:"): versioned parsing then
+	// fails (unknown/malformed header or GCM auth), but the value is
+	// still a perfectly good legacy ciphertext. Remember the
+	// versioned failure, fall through to the legacy attempt over the
+	// ENTIRE original bytes, and only surface the versioned error if
+	// legacy decryption fails too.
+	var versionedErr error
 	if id, aad, rest, ok := parseVersioned(ciphertext); ok {
 		k, exists := kr.keys[id]
 		if !exists {
-			return nil, fmt.Errorf("encrypted value uses unknown key id %q", id)
+			versionedErr = fmt.Errorf("encrypted value uses unknown key id %q", id)
+		} else if aead, err := k.aead(); err != nil {
+			versionedErr = err
+		} else if len(rest) < aead.NonceSize() {
+			versionedErr = errors.New("encrypted value is too short")
+		} else if plain, err := aead.Open(nil, rest[:aead.NonceSize()], rest[aead.NonceSize():], aad); err == nil {
+			return plain, nil
+		} else {
+			versionedErr = errors.New("encrypted value cannot be opened (wrong key or tampered header)")
 		}
-		aead, err := k.aead()
-		if err != nil {
-			return nil, err
-		}
-		if len(rest) < aead.NonceSize() {
-			return nil, errors.New("encrypted value is too short")
-		}
-		plain, err := aead.Open(nil, rest[:aead.NonceSize()], rest[aead.NonceSize():], aad)
-		if err != nil {
-			return nil, errors.New("encrypted value cannot be opened (wrong key or tampered header)")
-		}
-		return plain, nil
-	}
-	if strings.HasPrefix(string(ciphertext), versionPrefix) {
-		return nil, errors.New("encrypted value has a malformed version header")
+	} else if strings.HasPrefix(string(ciphertext), versionPrefix) {
+		versionedErr = errors.New("encrypted value has a malformed version header")
 	}
 	// Legacy fallback: try legacy key first, then others in order.
 	order := []string{}
@@ -265,6 +268,9 @@ func (kr *Keyring) Open(ciphertext []byte) ([]byte, error) {
 			lastErr = err
 		}
 	}
+	if versionedErr != nil {
+		return nil, versionedErr
+	}
 	if lastErr != nil {
 		return nil, lastErr
 	}
@@ -280,11 +286,24 @@ func (kr *Keyring) NeedsRotation(ciphertext []byte) bool {
 	if len(ciphertext) == 0 {
 		return false
 	}
-	id, _, _, ok := parseVersioned(ciphertext)
-	if !ok {
+	id, aad, rest, ok := parseVersioned(ciphertext)
+	if !ok || id != kr.activeID {
 		return true
 	}
-	return id != kr.activeID
+	// A legacy blob whose random nonce starts "v1:<activeID>:" parses
+	// as versioned under the active key but is not one: only a
+	// successful versioned GCM open with the active key proves the
+	// value is already current.
+	k, exists := kr.keys[kr.activeID]
+	if !exists {
+		return true
+	}
+	aead, err := k.aead()
+	if err != nil || len(rest) < aead.NonceSize() {
+		return true
+	}
+	_, err = aead.Open(nil, rest[:aead.NonceSize()], rest[aead.NonceSize():], aad)
+	return err != nil
 }
 
 // DeriveSubkey derives a purpose-separated key via HMAC-SHA256 domain

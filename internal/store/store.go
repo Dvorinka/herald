@@ -27,6 +27,11 @@ var (
 	ErrBlobUnavailable = errors.New("object storage not configured")
 	// ErrNotCancellable means the email is not in a cancellable (scheduled) state.
 	ErrNotCancellable = errors.New("email is not scheduled")
+	// ErrCredConflict means a credential-bearing update lost the
+	// optimistic-concurrency race: cred_version moved since the caller
+	// read the row (a concurrent edit or an OAuth rotation), so the
+	// write was fenced out instead of clobbering newer credentials.
+	ErrCredConflict = errors.New("credential version conflict")
 )
 
 type Store struct {

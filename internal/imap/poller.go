@@ -169,7 +169,12 @@ func (p *Poller) acquireLease(ctx context.Context, src store.InboundSource) (sto
 }
 
 // startRenewal renews the lease on a ticker tied to ctx; on loss it
-// cancels the returned context, which tears the session down.
+// cancels the returned context, which tears the session down. The
+// lease is only "confirmed" until confirmedUntil (the last successful
+// renewal + TTL, seeded at start): if that instant passes — repeated
+// DB errors, a hung renewal — the lease is declared lost just as it
+// would be if renewal reported a takeover, so a deaf replica steps
+// down instead of polling on an unconfirmed lease forever.
 func (p *Poller) startRenewal(ctx context.Context, sourceID string, lease sourceLease) (context.Context, context.CancelFunc, *atomic.Bool) {
 	lost := &atomic.Bool{}
 	if p.DisableLease || !lease.held {
@@ -181,15 +186,34 @@ func (p *Poller) startRenewal(ctx context.Context, sourceID string, lease source
 		interval = 50 * time.Millisecond
 	}
 	go func() {
+		confirmedUntil := time.Now().Add(p.leaseTTL())
+		timer := time.NewTimer(time.Until(confirmedUntil))
+		defer timer.Stop()
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		for {
 			select {
 			case <-child.Done():
 				return
+			case <-timer.C:
+				if time.Now().Before(confirmedUntil) {
+					// Stale tick racing a renewal reset: re-arm
+					// for the still-current confirmation instant.
+					timer.Reset(time.Until(confirmedUntil))
+					continue
+				}
+				lost.Store(true)
+				p.log().WarnContext(child, "imap lease: renewal unconfirmed past lease expiry; closing session", "source", sourceID)
+				cancel()
+				return
 			case <-t.C:
-				ok, err := p.Store.RenewIMAPLease(context.Background(), sourceID, p.ownerID(), lease.gen, p.leaseTTL())
+				renewCtx, renewCancel := context.WithTimeout(child, p.leaseTTL()/2)
+				renewStart := time.Now()
+				ok, err := p.Store.RenewIMAPLease(renewCtx, sourceID, p.ownerID(), lease.gen, p.leaseTTL())
+				renewCancel()
 				if err != nil {
+					// Not confirmed: the timer decides. Keep
+					// retrying on the ticker until it fires.
 					p.log().WarnContext(child, "imap lease: renew", "source", sourceID, "error", err)
 					continue
 				}
@@ -199,6 +223,8 @@ func (p *Poller) startRenewal(ctx context.Context, sourceID string, lease source
 					cancel()
 					return
 				}
+				confirmedUntil = renewStart.Add(p.leaseTTL())
+				timer.Reset(time.Until(confirmedUntil))
 			}
 		}
 	}()
@@ -346,9 +372,25 @@ func (p *Poller) watchSource(ctx context.Context, src store.InboundSource) {
 		return
 	}
 	defer p.releaseLease(ctx, src.ID, lease)
+	// One renewal loop for the watcher's whole life, across reconnect
+	// backoff: stopping it between connects left a window where a
+	// takeover during backoff went unnoticed and the next iteration
+	// performed a fresh OAuth exchange on a lease it no longer held.
+	sessCtx, stopRenewal, lost := p.startRenewal(ctx, src.ID, lease)
+	defer stopRenewal()
 	for ctx.Err() == nil {
+		if sessCtx.Err() != nil || lost.Load() {
+			return
+		}
 		// Re-read credentials on every (re)connect under the lease.
 		if fresh, err := p.Store.GetInboundSource(ctx, src.ProjectID, src.ID); err == nil {
+			if lease.held && fresh.LeaseGen != lease.gen {
+				// Taken over (or released and re-acquired) while we
+				// were disconnected: step down before any OAuth
+				// exchange or dial on this source.
+				log.InfoContext(ctx, "imap idle: lease generation changed; watcher stepping down", "source", src.ID)
+				return
+			}
 			src = fresh
 			if lease.held {
 				lease.credVersion = fresh.CredVersion
@@ -356,11 +398,12 @@ func (p *Poller) watchSource(ctx context.Context, src store.InboundSource) {
 		} else if ctx.Err() == nil {
 			log.WarnContext(ctx, "imap idle: re-read source before connect", "source", src.ID, "error", err)
 		}
-		sessCtx, stopRenewal, lost := p.startRenewal(ctx, src.ID, lease)
-		session, username, opened := p.openSource(sessCtx, src, &Stats{}, lease)
+		if sessCtx.Err() != nil || lost.Load() {
+			return
+		}
+		session, username, opened := p.openSource(sessCtx, src, &Stats{}, &lease)
 		if !opened {
-			stopRenewal()
-			if lost.Load() || ctx.Err() != nil {
+			if lost.Load() || sessCtx.Err() != nil || ctx.Err() != nil {
 				return
 			}
 			// Transient open failure (bad creds/server down): the
@@ -370,7 +413,6 @@ func (p *Poller) watchSource(ctx context.Context, src store.InboundSource) {
 		}
 		if !session.SupportsIDLE() {
 			session.Close()
-			stopRenewal()
 			return
 		}
 		var stats Stats
@@ -387,18 +429,21 @@ func (p *Poller) watchSource(ctx context.Context, src store.InboundSource) {
 			// Woke or timed out: loop ingests again immediately.
 		}
 		session.Close()
-		stopRenewal()
 		if lost.Load() {
 			log.InfoContext(ctx, "imap idle: lease lost; watcher stepping down", "source", src.ID)
 			return
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || sessCtx.Err() != nil {
 			return
 		}
 		if idleErr != nil {
 			log.WarnContext(ctx, "imap idle: wait failed; reconnecting after the poll interval", "source", src.ID, "error", idleErr)
+			// Back off on the lease context, not the bare watcher
+			// ctx: a takeover during the wait cancels sessCtx and is
+			// caught here (and again at the loop top) before any
+			// reconnect work happens.
 			select {
-			case <-ctx.Done():
+			case <-sessCtx.Done():
 				return
 			case <-time.After(p.interval()):
 			}
@@ -478,7 +523,7 @@ func (p *Poller) pollSource(ctx context.Context, src store.InboundSource) Stats 
 	defer p.releaseLease(ctx, src.ID, lease)
 	sessCtx, stopRenewal, lost := p.startRenewal(ctx, src.ID, lease)
 	defer stopRenewal()
-	session, username, opened := p.openSource(sessCtx, src, &stats, lease)
+	session, username, opened := p.openSource(sessCtx, src, &stats, &lease)
 	if !opened {
 		return stats
 	}
@@ -492,7 +537,7 @@ func (p *Poller) pollSource(ctx context.Context, src store.InboundSource) Stats 
 // refresh token stored it exchanges the token first (XOAUTH2) and
 // persists a rotated refresh token best-effort; without one it signs
 // in with the stored mailbox password. A skip is logged and counted.
-func (p *Poller) openSource(ctx context.Context, src store.InboundSource, stats *Stats, lease sourceLease) (Session, string, bool) {
+func (p *Poller) openSource(ctx context.Context, src store.InboundSource, stats *Stats, lease *sourceLease) (Session, string, bool) {
 	log := p.log()
 	skip := func(msg string, err error) {
 		stats.Skipped++
@@ -569,7 +614,7 @@ func (p *Poller) openSource(ctx context.Context, src store.InboundSource, stats 
 // already signed in, so a failed write only means the next exchange
 // retries with the old token (providers usually tolerate that until
 // the old token is revoked).
-func (p *Poller) persistRotatedRefresh(ctx context.Context, src store.InboundSource, creds store.InboundSourceCredentials, lease sourceLease) {
+func (p *Poller) persistRotatedRefresh(ctx context.Context, src store.InboundSource, creds store.InboundSourceCredentials, lease *sourceLease) {
 	plain, err := creds.Marshal()
 	if err != nil {
 		p.log().WarnContext(ctx, "imap source: marshal rotated OAuth2 credentials", "source", src.ID, "error", err)
@@ -580,15 +625,20 @@ func (p *Poller) persistRotatedRefresh(ctx context.Context, src store.InboundSou
 		p.log().WarnContext(ctx, "imap source: seal rotated OAuth2 credentials", "source", src.ID, "error", err)
 		return
 	}
-	if lease.held && !p.DisableLease {
-		updated, err := p.Store.UpdateIMAPRefreshTokenFenced(ctx, src.ID, lease.gen, lease.credVersion, sealed)
+	if lease != nil && lease.held && !p.DisableLease {
+		updated, err := p.Store.UpdateIMAPRefreshTokenFenced(ctx, src.ID, p.ownerID(), lease.gen, lease.credVersion, sealed)
 		if err != nil {
 			p.log().WarnContext(ctx, "imap source: persist rotated OAuth2 refresh token", "source", src.ID, "error", err)
 			return
 		}
 		if !updated {
 			p.log().WarnContext(ctx, "imap source: rotated OAuth2 refresh token fenced out (lease or credentials changed)", "source", src.ID)
+			return
 		}
+		// The row's cred_version just moved: keep our fence current so
+		// the next rotation in this lease's life fences on the new
+		// version instead of being fenced out by our own write.
+		lease.credVersion++
 		return
 	}
 	if err := p.Store.UpdateInboundSourceCredentials(ctx, src.ID, sealed); err != nil {

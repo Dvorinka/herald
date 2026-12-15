@@ -215,21 +215,70 @@ func (s *Store) GetInboundSourceByTokenHashAndType(ctx context.Context, tokenHas
 	return src, err
 }
 
-// UpdateInboundSource writes the whole row; the handler merges partial
-// input onto the current row first, so omitted fields keep their values.
+// UpdateInboundSourceOptions selects how UpdateInboundSourceWithOptions
+// treats the sealed credential blob.
+type UpdateInboundSourceOptions struct {
+	// UpdateCredentials, when false, leaves credentials_encrypted and
+	// cred_version untouched: a name-only PATCH can then never clobber
+	// a refresh token another replica rotated concurrently, nor bump
+	// the version other writers fence on.
+	UpdateCredentials bool
+	// ExpectedCredVersion is the cred_version the caller read the row
+	// at. Required (enforced in the UPDATE's WHERE) when
+	// UpdateCredentials is set: a mismatch means the credentials moved
+	// under the caller and the update returns ErrCredConflict.
+	ExpectedCredVersion int64
+}
+
+// UpdateInboundSource writes the whole row including credentials,
+// fenced on src.CredVersion; the handler merges partial input onto the
+// current row first, so omitted fields keep their values. Credential
+// edits use UpdateInboundSourceWithOptions so a credentials-free PATCH
+// never writes the blob.
 func (s *Store) UpdateInboundSource(ctx context.Context, projectID string, src InboundSource, actor EventActor) (InboundSource, error) {
+	return s.UpdateInboundSourceWithOptions(ctx, projectID, src, actor, UpdateInboundSourceOptions{
+		UpdateCredentials:   true,
+		ExpectedCredVersion: src.CredVersion,
+	})
+}
+
+// UpdateInboundSourceWithOptions is UpdateInboundSource with explicit
+// credential handling. With UpdateCredentials set, the write requires
+// cred_version = ExpectedCredVersion: zero rows then means either the
+// row is gone (ErrNotFound) or credentials moved (ErrCredConflict).
+func (s *Store) UpdateInboundSourceWithOptions(ctx context.Context, projectID string, src InboundSource, actor EventActor, opts UpdateInboundSourceOptions) (InboundSource, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return InboundSource{}, fmt.Errorf("begin update inbound source: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	src, err = scanInboundSource(tx.QueryRow(ctx, `
-		UPDATE inbound_sources SET domain_id = $3, name = $4, enabled = $5, host = $6, port = $7, username = $8,
-			credentials_encrypted = $9, cred_version = cred_version + 1, updated_at = now()
-		WHERE project_id = $1 AND id = $2
-		RETURNING `+inboundSourceColumns, projectID, src.ID, src.DomainID, src.Name, src.Enabled,
-		src.Host, src.Port, src.Username, src.CredentialsEncrypted))
+	sourceID := src.ID // scanInboundSource zeroes src on ErrNoRows.
+	if opts.UpdateCredentials {
+		src, err = scanInboundSource(tx.QueryRow(ctx, `
+			UPDATE inbound_sources SET domain_id = $3, name = $4, enabled = $5, host = $6, port = $7, username = $8,
+				credentials_encrypted = $9, cred_version = cred_version + 1, updated_at = now()
+			WHERE project_id = $1 AND id = $2 AND cred_version = $10
+			RETURNING `+inboundSourceColumns, projectID, src.ID, src.DomainID, src.Name, src.Enabled,
+			src.Host, src.Port, src.Username, src.CredentialsEncrypted, opts.ExpectedCredVersion))
+	} else {
+		src, err = scanInboundSource(tx.QueryRow(ctx, `
+			UPDATE inbound_sources SET domain_id = $3, name = $4, enabled = $5, host = $6, port = $7, username = $8,
+				updated_at = now()
+			WHERE project_id = $1 AND id = $2
+			RETURNING `+inboundSourceColumns, projectID, src.ID, src.DomainID, src.Name, src.Enabled,
+			src.Host, src.Port, src.Username))
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
+		if opts.UpdateCredentials {
+			var exists bool
+			if existsErr := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM inbound_sources WHERE project_id = $1 AND id = $2)`, projectID, sourceID).Scan(&exists); existsErr != nil {
+				return InboundSource{}, fmt.Errorf("check inbound source exists after conflict: %w", existsErr)
+			}
+			if !exists {
+				return InboundSource{}, ErrNotFound
+			}
+			return InboundSource{}, ErrCredConflict
+		}
 		return InboundSource{}, ErrNotFound
 	}
 	if isUniqueViolation(err) {
@@ -385,7 +434,7 @@ func (s *Store) RenewIMAPLease(ctx context.Context, sourceID, owner string, leas
 	tag, err := s.db.Exec(ctx, `
 		UPDATE inbound_sources
 		SET lease_until = now() + ($4 * interval '1 second'), updated_at = now()
-		WHERE id = $1 AND lease_owner = $2 AND lease_gen = $3`, sourceID, owner, leaseGen, ttl.Seconds())
+		WHERE id = $1 AND lease_owner = $2 AND lease_gen = $3 AND lease_until > now()`, sourceID, owner, leaseGen, ttl.Seconds())
 	if err != nil {
 		return false, fmt.Errorf("renew imap lease: %w", err)
 	}
@@ -404,16 +453,17 @@ func (s *Store) ReleaseIMAPLease(ctx context.Context, sourceID, owner string, le
 }
 
 // UpdateIMAPRefreshTokenFenced persists rotated OAuth credentials only
-// when the caller still holds lease generation leaseGen and the
-// credential version is still expectedCredVersion. A concurrent
-// credential edit (which bumps cred_version) or a lease takeover
-// (which bumps lease_gen) fences the write out, so a stale replica
+// when the caller still holds lease generation leaseGen (as owner,
+// unexpired) and the credential version is still
+// expectedCredVersion. A concurrent credential edit (which bumps
+// cred_version), a lease takeover (which bumps lease_gen), or a lease
+// that has merely expired fences the write out, so a stale replica
 // can never clobber newer credentials or a racing rotation.
-func (s *Store) UpdateIMAPRefreshTokenFenced(ctx context.Context, sourceID string, leaseGen, expectedCredVersion int64, encryptedCreds []byte) (bool, error) {
+func (s *Store) UpdateIMAPRefreshTokenFenced(ctx context.Context, sourceID string, owner string, leaseGen, expectedCredVersion int64, encryptedCreds []byte) (bool, error) {
 	tag, err := s.db.Exec(ctx, `
 		UPDATE inbound_sources
-		SET credentials_encrypted = $4, cred_version = cred_version + 1, updated_at = now()
-		WHERE id = $1 AND lease_gen = $2 AND cred_version = $3`, sourceID, leaseGen, expectedCredVersion, encryptedCreds)
+		SET credentials_encrypted = $5, cred_version = cred_version + 1, updated_at = now()
+		WHERE id = $1 AND lease_owner = $2 AND lease_gen = $3 AND lease_until > now() AND cred_version = $4`, sourceID, owner, leaseGen, expectedCredVersion, encryptedCreds)
 	if err != nil {
 		return false, fmt.Errorf("update imap refresh token (fenced): %w", err)
 	}

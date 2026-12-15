@@ -198,3 +198,78 @@ func TestDeriveSubkeySeparation(t *testing.T) {
 		t.Fatal("subkey opened another purpose's ciphertext")
 	}
 }
+
+// sealLegacyWithNonce seals plaintext in the legacy format with a
+// caller-chosen nonce, so a test can force the nonce bytes to spell a
+// versioned-looking header.
+func sealLegacyWithNonce(t *testing.T, k Key, nonce, plaintext []byte) []byte {
+	t.Helper()
+	aead, err := k.aead()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nonce) != aead.NonceSize() {
+		t.Fatalf("nonce is %d bytes, want %d", len(nonce), aead.NonceSize())
+	}
+	out := append([]byte(nil), nonce...)
+	return aead.Seal(out, nonce, plaintext, nil)
+}
+
+func legacyNonceWithPrefix(prefix string) []byte {
+	nonce := make([]byte, 12)
+	copy(nonce, prefix)
+	for i := len(prefix); i < len(nonce); i++ {
+		nonce[i] = byte('A' + i)
+	}
+	return nonce
+}
+
+// A legacy ciphertext whose random 12-byte nonce happens to start with
+// "v1:" must not be mistaken for a versioned one: Open fell back to a
+// malformed-header error, and NeedsRotation reported a "v1:<active>:"
+// impostor as already current (so rotation skipped it forever). Both
+// must instead open via the legacy fallback and report rotation.
+func TestKeyringLegacyNonceWithVersionPrefix(t *testing.T) {
+	k1, k2 := testKey(t), otherKey(t, 9)
+	kr, err := ParseKeyring("", "k1="+b64(k1)+",k2="+b64(k2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kr.ActiveID() != "k1" {
+		t.Fatalf("active = %q, want k1", kr.ActiveID())
+	}
+	cases := []struct {
+		name   string
+		key    Key
+		prefix string
+	}{
+		{"nonce spells the active key id", k1, "v1:k1:"},
+		{"nonce spells a malformed header", k1, "v1:bad!!"},
+		{"nonce spells active id, sealed under retired key", k2, "v1:k1:"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			blob := sealLegacyWithNonce(t, tc.key, legacyNonceWithPrefix(tc.prefix), []byte("secret"))
+			if string(blob[:len(tc.prefix)]) != tc.prefix {
+				t.Fatalf("setup: blob nonce prefix = %q, want %q", blob[:len(tc.prefix)], tc.prefix)
+			}
+			plain, err := kr.Open(blob)
+			if err != nil || string(plain) != "secret" {
+				t.Fatalf("keyring open legacy impostor: %q %v", plain, err)
+			}
+			if !kr.NeedsRotation(blob) {
+				t.Fatal("legacy impostor reported as current; rotation would skip it")
+			}
+			rotated, err := kr.Seal(plain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kr.NeedsRotation(rotated) {
+				t.Fatal("rotated value still needs rotation")
+			}
+			if p, err := kr.Open(rotated); err != nil || string(p) != "secret" {
+				t.Fatalf("open rotated: %q %v", p, err)
+			}
+		})
+	}
+}

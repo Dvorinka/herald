@@ -174,7 +174,23 @@ func Dial(ctx context.Context, cfg Config) (*Client, error) {
 		if guard == nil {
 			guard = netguard.NewDefault()
 		}
-		conn, err = guard.DialTLSContext(ctx, "tcp", addr, cfg.TLSConfig)
+		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: cfg.Host}
+		if cfg.TLSConfig != nil {
+			tlsCfg = cfg.TLSConfig.Clone()
+			if tlsCfg.ServerName == "" {
+				tlsCfg.ServerName = cfg.Host
+			}
+			if tlsCfg.MinVersion == 0 {
+				tlsCfg.MinVersion = tls.VersionTLS12
+			}
+		}
+		// Bound the whole guarded dial (TCP + TLS handshake) by the
+		// configured timeout: a peer that accepts TCP but stalls the
+		// handshake must fail at the deadline, not hang forever on a
+		// context.Background() caller.
+		dialCtx, cancel := context.WithDeadline(ctx, deadline)
+		defer cancel()
+		conn, err = guard.DialTLSContext(dialCtx, "tcp", addr, tlsCfg)
 	} else {
 		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: cfg.Host}
 		if cfg.TLSConfig != nil {

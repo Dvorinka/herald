@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/inbound"
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/testdb"
@@ -981,7 +983,7 @@ func TestFencedRefreshTokenWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale := []byte("stale-rotated-refresh")
-	updated, err := st.UpdateIMAPRefreshTokenFenced(ctx, src.ID, gen, fresh.CredVersion, stale)
+	updated, err := st.UpdateIMAPRefreshTokenFenced(ctx, src.ID, "owner-a", gen, fresh.CredVersion, stale)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -993,12 +995,12 @@ func TestFencedRefreshTokenWrite(t *testing.T) {
 		t.Fatal("stale rotation clobbered edited credentials")
 	}
 	// With the current cred_version the fenced write lands.
-	updated, err = st.UpdateIMAPRefreshTokenFenced(ctx, src.ID, gen, after.CredVersion, stale)
+	updated, err = st.UpdateIMAPRefreshTokenFenced(ctx, src.ID, "owner-a", gen, after.CredVersion, stale)
 	if err != nil || !updated {
 		t.Fatalf("fenced write with current version: updated=%v err=%v", updated, err)
 	}
 	// Wrong lease generation is fenced out too.
-	updated, _ = st.UpdateIMAPRefreshTokenFenced(ctx, src.ID, gen+99, after.CredVersion+1, stale)
+	updated, _ = st.UpdateIMAPRefreshTokenFenced(ctx, src.ID, "owner-a", gen+99, after.CredVersion+1, stale)
 	if updated {
 		t.Fatal("wrong-generation fenced write succeeded")
 	}
@@ -1014,5 +1016,137 @@ func TestFencedRefreshTokenWrite(t *testing.T) {
 	}
 	if _, ok, err := st.AcquireIMAPLease(ctx, src.ID, "owner-b", time.Minute); err != nil || !ok {
 		t.Fatalf("acquire after release ok=%v err=%v", ok, err)
+	}
+}
+
+// A guarded dial to a peer that accepts TCP and then stalls the TLS
+// handshake forever must fail at Config.Timeout, not hang on the
+// caller's (here non-expiring) context.
+func TestGuardedDialTLSHandshakeStallTimesOut(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				// Stall: never speak TLS (or anything else).
+				_, _ = io.Copy(io.Discard, conn)
+			}(conn)
+		}
+	}()
+	port := ln.Addr().(*net.TCPAddr).Port
+	guard, err := netguard.New("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err = Dial(context.Background(), Config{
+		Host: "127.0.0.1", Port: port, Username: "u@example.com", Password: "pw",
+		Timeout: 150 * time.Millisecond, Guard: guard, DisableGuard: false,
+	})
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("dial to a TLS-stalling peer succeeded")
+	}
+	if elapsed >= time.Second {
+		t.Fatalf("dial took %v, want a timeout well under 1s (err=%v)", elapsed, err)
+	}
+	if elapsed < 100*time.Millisecond {
+		t.Fatalf("dial failed after %v, before the 150ms timeout could govern it (err=%v)", elapsed, err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) && !strings.Contains(strings.ToLower(err.Error()), "timeout") && !strings.Contains(strings.ToLower(err.Error()), "deadline") {
+		t.Fatalf("dial error = %v, want a timeout/deadline error after %v", err, elapsed)
+	}
+}
+
+// errIdleSession supports IDLE but fails the wait immediately, which
+// sends the watcher into its reconnect backoff.
+type errIdleSession struct {
+	fakeSession
+	idleCh   chan struct{}
+	idleOnce sync.Once
+}
+
+func (s *errIdleSession) SupportsIDLE() bool { return true }
+func (s *errIdleSession) Idle(context.Context, time.Duration) (bool, error) {
+	s.idleOnce.Do(func() { close(s.idleCh) })
+	return false, fmt.Errorf("idle wait failed (test)")
+}
+
+// A lease takeover during the watcher's reconnect backoff must make it
+// step down before another OAuth2 exchange: the renewal loop now runs
+// across backoff, and the loop top re-checks the lease generation
+// before openSource touches the token endpoint again.
+func TestWatcherStepsDownAfterLeaseTakeoverDuringReconnectBackoff(t *testing.T) {
+	pool := testdb.New(t)
+	st := store.New(pool)
+	key := testKey()
+
+	var exchanges atomic.Int32
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		exchanges.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "ya29.fake-token",
+			"expires_in":   3600,
+			"token_type":   "Bearer",
+		})
+	}))
+	t.Cleanup(tokenSrv.Close)
+
+	_, src := setupOAuthSource(t, st, key, "imap.example.com", 993, "support@example.com", store.InboundSourceCredentials{
+		OAuthClientID: "cid", OAuthClientSecret: "csecret", OAuthRefreshToken: "old-refresh", OAuthProvider: "google",
+	})
+	sess := &errIdleSession{fakeSession: fakeSession{uidValidity: 9}, idleCh: make(chan struct{})}
+	var dials atomic.Int32
+	p := New(st, key, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	p.OwnerID = "replica-1"
+	p.LeaseTTL = 30 * time.Second
+	p.Interval = 600 * time.Millisecond // reconnect backoff after the IDLE failure
+	p.HTTPClient = tokenSrv.Client()
+	p.OAuthTokenURL = tokenSrv.URL
+	p.DialFunc = func(context.Context, Config) (Session, error) {
+		dials.Add(1)
+		return sess, nil
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.watchSource(ctx, src)
+	}()
+	select {
+	case <-sess.idleCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("watcher never reached its failing IDLE wait")
+	}
+	// The watcher is in reconnect backoff. Take its lease over.
+	if _, err := pool.Exec(context.Background(), `UPDATE inbound_sources SET lease_until = now() - interval '1 second' WHERE id = $1`, src.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := st.AcquireIMAPLease(context.Background(), src.ID, "replica-2", time.Minute); err != nil || !ok {
+		t.Fatalf("takeover acquire ok=%v err=%v", ok, err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		cancel()
+		<-done
+		t.Fatal("watcher did not step down after lease takeover during backoff")
+	}
+	if got := exchanges.Load(); got != 1 {
+		t.Fatalf("OAuth2 exchanges = %d, want exactly 1 (no stale exchange after takeover)", got)
+	}
+	if got := dials.Load(); got != 1 {
+		t.Fatalf("dials = %d, want exactly 1", got)
 	}
 }

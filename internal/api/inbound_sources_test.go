@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/secret"
@@ -384,5 +385,184 @@ func TestInboundSourceValidationAndCredentials(t *testing.T) {
 		"credentials": map[string]any{"password": ""},
 	}, nil); rec.Code != http.StatusBadRequest {
 		t.Fatalf("patch imap password blank: %d %s, want 400", rec.Code, rec.Body)
+	}
+}
+
+func sealSourceCreds(t *testing.T, key secret.Key, creds store.InboundSourceCredentials) []byte {
+	t.Helper()
+	plain, err := creds.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := secret.Seal(key, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sealed
+}
+
+func openSourceCreds(t *testing.T, key secret.Key, src store.InboundSource) store.InboundSourceCredentials {
+	t.Helper()
+	plain, err := secret.Open(key, src.CredentialsEncrypted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds, err := store.UnmarshalInboundSourceCredentials(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return creds
+}
+
+// A name-only PATCH must not write the credential blob or bump
+// cred_version: a poller rotation that landed just before the PATCH
+// (here simulated by the store-side rotation write) survives it
+// byte-for-byte.
+func TestInboundSourceNameOnlyPatchLeavesRotatedCredentials(t *testing.T) {
+	d := deps(testdb.New(t))
+	ctx := context.Background()
+	project, _, key, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+	rec := jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{
+		"name": "mailbox", "type": "imap", "host": "imap.gmail.com", "username": "inbound@example.com",
+		"credentials": map[string]any{"oauth_client_id": "cid", "oauth_client_secret": "sec", "oauth_refresh_token": "rt-old", "oauth_provider": "google"},
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create imap oauth source: %d %s", rec.Code, rec.Body)
+	}
+	src := decodeSource(t, rec)
+
+	// The poller rotates the refresh token between our creates.
+	rotated := sealSourceCreds(t, d.SecretKey, store.InboundSourceCredentials{
+		OAuthClientID: "cid", OAuthClientSecret: "sec", OAuthRefreshToken: "rt-rotated", OAuthProvider: "google",
+	})
+	if err := d.Store.UpdateInboundSourceCredentials(ctx, src.ID, rotated); err != nil {
+		t.Fatal(err)
+	}
+	before, err := d.Store.GetInboundSource(ctx, project.ID, src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec = jsonRequest(t, r, "PATCH", "/v1/inbound-sources/"+src.ID, key, map[string]any{"name": "renamed"}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("name-only patch: %d %s", rec.Code, rec.Body)
+	}
+	after, err := d.Store.GetInboundSource(ctx, project.ID, src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Name != "renamed" {
+		t.Fatalf("name after patch = %q, want renamed", after.Name)
+	}
+	if after.CredVersion != before.CredVersion {
+		t.Fatalf("cred_version moved on a name-only patch: %d -> %d", before.CredVersion, after.CredVersion)
+	}
+	if string(after.CredentialsEncrypted) != string(before.CredentialsEncrypted) {
+		t.Fatal("name-only patch rewrote the credential blob")
+	}
+	if creds := openSourceCreds(t, d.SecretKey, after); creds.OAuthRefreshToken != "rt-rotated" {
+		t.Fatalf("refresh token after name-only patch = %q, want the rotated one", creds.OAuthRefreshToken)
+	}
+}
+
+// A credential PATCH whose read goes stale mid-request (a poller
+// rotation lands while the handler is resolving domain_id — here the
+// domains table is locked so the handler provably read the pre-
+// rotation row first) must fence out, re-read, and merge onto the
+// rotated blob instead of clobbering it.
+func TestInboundSourceCredentialPatchRetriesAfterConcurrentRotation(t *testing.T) {
+	d := deps(testdb.New(t))
+	ctx := context.Background()
+	project, _, key, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+	dom := jsonRequest(t, r, "POST", "/v1/domains", key, map[string]any{"name": "example.com"}, nil)
+	if dom.Code != http.StatusCreated {
+		t.Fatalf("create domain: %d %s", dom.Code, dom.Body)
+	}
+	var domain struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(dom.Body.Bytes(), &domain); err != nil || domain.ID == "" {
+		t.Fatalf("domain response %q: %v", dom.Body, err)
+	}
+	rec := jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{
+		"name": "mailbox", "type": "imap", "host": "imap.gmail.com", "username": "inbound@example.com", "domain_id": domain.ID,
+		"credentials": map[string]any{"oauth_client_id": "cid", "oauth_client_secret": "sec", "oauth_refresh_token": "rt-old", "oauth_provider": "google"},
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create imap oauth source: %d %s", rec.Code, rec.Body)
+	}
+	src := decodeSource(t, rec)
+
+	// Hold an exclusive lock on domains (the handler's domain_id
+	// resolution blocks on it after reading the source row) and, in
+	// the same transaction, rotate the refresh token + bump
+	// cred_version. The rotation stays invisible until commit.
+	tx, err := d.DB.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `LOCK TABLE domains IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	rotated := sealSourceCreds(t, d.SecretKey, store.InboundSourceCredentials{
+		OAuthClientID: "cid", OAuthClientSecret: "sec", OAuthRefreshToken: "rt-rotated", OAuthProvider: "google",
+	})
+	if _, err := tx.Exec(ctx, `UPDATE inbound_sources SET credentials_encrypted = $1, cred_version = cred_version + 1, updated_at = now() WHERE id = $2`, rotated, src.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	body, err := json.Marshal(map[string]any{
+		"name": "patched", "domain_id": domain.ID,
+		"credentials": map[string]any{"password": "patched-password"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resultCh := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		req := httptest.NewRequest("PATCH", "/v1/inbound-sources/"+src.ID, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		resultCh <- rec
+	}()
+	// Let the handler read the pre-rotation row and block on the
+	// domains lock before the rotation becomes visible.
+	time.Sleep(500 * time.Millisecond)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var patchRec *httptest.ResponseRecorder
+	select {
+	case patchRec = <-resultCh:
+	case <-time.After(10 * time.Second):
+		t.Fatal("credential patch did not finish after the rotation committed")
+	}
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("credential patch after concurrent rotation: %d %s, want 200 (merged on retry)", patchRec.Code, patchRec.Body)
+	}
+	after, err := d.Store.GetInboundSource(ctx, project.ID, src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds := openSourceCreds(t, d.SecretKey, after)
+	if creds.OAuthRefreshToken != "rt-rotated" {
+		t.Fatalf("refresh token = %q, want the concurrently rotated one preserved", creds.OAuthRefreshToken)
+	}
+	if creds.Password != "patched-password" {
+		t.Fatalf("password = %q, want the patched one applied on retry", creds.Password)
+	}
+	if after.Name != "patched" {
+		t.Fatalf("name = %q, want patched", after.Name)
 	}
 }

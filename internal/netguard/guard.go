@@ -281,10 +281,17 @@ func (g *Guard) DialTLSContext(ctx context.Context, network, addr string, tlsCon
 		return nil, err
 	}
 	tlsConn := tls.Client(raw, cfg)
+	// Bound the handshake by the caller's deadline even if ctx carries
+	// no cancellation of its own: HandshakeContext honours ctx, and the
+	// socket deadline is the backstop that interrupts a stalled peer.
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = raw.SetDeadline(deadline)
+	}
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		_ = raw.Close()
 		return nil, err
 	}
+	_ = raw.SetDeadline(time.Time{})
 	return tlsConn, nil
 }
 
