@@ -34,6 +34,11 @@ type config struct {
 	mxDomain                string     // HERALD_SMTP_MX_DOMAIN, default localhost
 	mxTLSCertFile           string     // HERALD_SMTP_MX_TLS_CERT_FILE
 	mxTLSKeyFile            string     // HERALD_SMTP_MX_TLS_KEY_FILE
+	mxACME                  bool       // HERALD_SMTP_MX_ACME: obtain the MX certificate via ACME (TLS-ALPN) for mxDomain
+	mxACMECacheDir          string     // HERALD_SMTP_MX_ACME_CACHE_DIR; empty = os.UserCacheDir()/herald/acme
+	mxVerifyAuth            bool       // HERALD_SMTP_MX_VERIFY_AUTH: live SPF/DKIM/DMARC on the MX listener
+	mxRspamdURL             string     // HERALD_SMTP_MX_RSPAMD_URL: optional rspamd /checkv2 endpoint
+	mxRspamdPassword        string     // HERALD_SMTP_MX_RSPAMD_PASSWORD: optional rspamd password header
 	secureCookies           bool       // HERALD_SECURE_COOKIES, for HTTPS terminated at a reverse proxy
 	trustedProxies          []string   // HERALD_TRUSTED_PROXIES, comma-separated reverse-proxy IPs/CIDRs
 
@@ -150,12 +155,36 @@ func loadConfig(getenv func(string) string) (config, error) {
 		vapidSubject:      strings.TrimSpace(getenv("HERALD_VAPID_SUBJECT")),
 		mxAddr:            getenv("HERALD_SMTP_MX_ADDR"), mxDomain: getenv("HERALD_SMTP_MX_DOMAIN"),
 		mxTLSCertFile: getenv("HERALD_SMTP_MX_TLS_CERT_FILE"), mxTLSKeyFile: getenv("HERALD_SMTP_MX_TLS_KEY_FILE"),
+		mxACMECacheDir:   strings.TrimSpace(getenv("HERALD_SMTP_MX_ACME_CACHE_DIR")),
+		mxRspamdURL:      strings.TrimRight(strings.TrimSpace(getenv("HERALD_SMTP_MX_RSPAMD_URL")), "/"),
+		mxRspamdPassword: getenv("HERALD_SMTP_MX_RSPAMD_PASSWORD"),
 	}
 	if c.mxDomain == "" {
 		c.mxDomain = "localhost"
 	}
 	if (c.mxTLSCertFile == "") != (c.mxTLSKeyFile == "") {
 		return config{}, errors.New("HERALD_SMTP_MX_TLS_CERT_FILE and HERALD_SMTP_MX_TLS_KEY_FILE must be set together")
+	}
+	for _, tc := range []struct {
+		env string
+		dst *bool
+	}{
+		{"HERALD_SMTP_MX_ACME", &c.mxACME},
+		{"HERALD_SMTP_MX_VERIFY_AUTH", &c.mxVerifyAuth},
+	} {
+		if v := strings.TrimSpace(getenv(tc.env)); v != "" {
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return config{}, fmt.Errorf("%s %q is not a boolean", tc.env, v)
+			}
+			*tc.dst = b
+		}
+	}
+	if c.mxACME && c.mxTLSCertFile != "" {
+		return config{}, errors.New("HERALD_SMTP_MX_ACME and HERALD_SMTP_MX_TLS_CERT_FILE are mutually exclusive; pick file certificates or ACME")
+	}
+	if c.mxACME && c.mxDomain == "localhost" {
+		return config{}, errors.New("HERALD_SMTP_MX_ACME needs a real HERALD_SMTP_MX_DOMAIN (ACME cannot issue for localhost)")
 	}
 	if c.s3AccessKey == "" {
 		c.s3AccessKey = getenv("AWS_ACCESS_KEY_ID")

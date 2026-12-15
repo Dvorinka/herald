@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
@@ -35,6 +36,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
+	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/Dvorinka/herald/internal/alerts"
 	"github.com/Dvorinka/herald/internal/api"
@@ -209,6 +211,28 @@ func newPool(ctx context.Context, cfg config) (*pgxpool.Pool, error) {
 		pcfg.MinConns = cfg.dbMinConns
 	}
 	return pgxpool.NewWithConfig(ctx, pcfg)
+}
+
+// mxACME builds the autocert manager for the MX listener's
+// certificate (TLS-ALPN challenge on the MX port itself; no port 80
+// listener, no http-01). The host policy admits only the configured
+// MX domain, and certificates persist in the cache dir (0700).
+func mxACME(domain, cacheDir string) (*autocert.Manager, error) {
+	if cacheDir == "" {
+		base, err := os.UserCacheDir()
+		if err != nil {
+			return nil, err
+		}
+		cacheDir = filepath.Join(base, "herald", "acme")
+	}
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		return nil, err
+	}
+	return &autocert.Manager{
+		Prompt:     autocert.AcceptTOS,
+		HostPolicy: autocert.HostWhitelist(domain),
+		Cache:      autocert.DirCache(cacheDir),
+	}, nil
 }
 
 func outboundProvider(cfg config) (mailprovider.Provider, error) {
@@ -533,11 +557,18 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 				return fmt.Errorf("smtp mx tls: %w", err)
 			}
 			mxTLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		} else if cfg.mxACME {
+			mgr, err := mxACME(cfg.mxDomain, cfg.mxACMECacheDir)
+			if err != nil {
+				return fmt.Errorf("smtp mx acme: %w", err)
+			}
+			mxTLS = mgr.TLSConfig()
 		}
 		mxErrc = make(chan error, 1)
 		go func() {
 			mxErrc <- smtpd.Serve(ctx, b.store, log, smtpd.Options{
 				Addr: cfg.mxAddr, Domain: cfg.mxDomain, TLSConfig: mxTLS, MaxMessageBytes: cfg.inboundMaxBytes,
+				VerifyAuth: cfg.mxVerifyAuth, RspamdURL: cfg.mxRspamdURL, RspamdPassword: cfg.mxRspamdPassword,
 			})
 		}()
 	}
