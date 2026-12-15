@@ -147,6 +147,10 @@ func (h *handlers) acceptInboundRaw(c *gin.Context, projectID, source string) {
 	var recipients []string
 	ct := c.ContentType()
 	if ct == "message/rfc822" {
+		if c.Request.ContentLength > h.inboundMaxBytes {
+			fail(c, http.StatusRequestEntityTooLarge, "message_too_large", "The inbound message is over the configured size limit.")
+			return
+		}
 		var err error
 		raw, err = io.ReadAll(io.LimitReader(c.Request.Body, h.inboundMaxBytes+1))
 		if err != nil {

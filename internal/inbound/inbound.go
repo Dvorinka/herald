@@ -189,9 +189,21 @@ func AcceptPushed(ctx context.Context, st *store.Store, projectID, source string
 		return store.InboundMessage{}, false, err
 	}
 	sha := sha256.Sum256(raw)
-	m, dup, err := st.StoreInboundRawRouted(ctx, projectID, source, recipients, raw, sha[:], DedupeHash(raw), parsed.MessageID, pusherAPIKeyID, pusherIP, route)
+	// Exact-duplicate probe first: a byte-identical retry returns the
+	// existing row without paying for the shifted-copy dedupe fingerprint
+	// (header canonicalisation over the whole message). The fingerprint
+	// is computed only on a probe miss, just before the store call that
+	// needs it; the store re-probes exactly as well, so a racing copy
+	// that lands in between still dedupes there.
+	m, dup, err := st.FindInboundBySHA(ctx, projectID, sha[:])
 	if err != nil {
 		return m, dup, err
+	}
+	if !dup {
+		m, dup, err = st.StoreInboundRawRouted(ctx, projectID, source, recipients, raw, sha[:], DedupeHash(raw), parsed.MessageID, pusherAPIKeyID, pusherIP, route)
+		if err != nil {
+			return m, dup, err
+		}
 	}
 	applyParsed := func() {
 		m.From, m.To, m.Cc, m.Subject, m.MessageID, m.InReplyTo, m.ReferenceIDs, m.HeaderDate, m.Headers = parsed.From, parsed.To, parsed.Cc, parsed.Subject, parsed.MessageID, parsed.InReplyTo, parsed.ReferenceIDs, parsed.HeaderDate, parsed.Headers
@@ -226,15 +238,15 @@ func AcceptPushed(ctx context.Context, st *store.Store, projectID, source string
 		m.RouteRuleID = &route.ID
 	}
 	applyParsed()
-	// DMARC aggregate reports ride inbound mail as gzipped XML attachments
-	// (the rua mailbox). Digesting them is best-effort and happens only on
-	// this non-duplicate path: an exact retry has already been digested (and
-	// the report store dedupes on org+report_id regardless), and a digest
-	// failure must never fail an ingest the source was already acked for.
-	ingestDmarcReports(ctx, st, projectID, m.ID, raw)
-	// TLS-RPT reports ride the same path as JSON(.gz) attachments (the
-	// domain's tlsrpt mailbox); same best-effort, non-duplicate rules.
-	ingestTlsrptReports(ctx, st, projectID, m.ID, raw)
+	// DMARC aggregate reports (gzipped XML attachments, the rua mailbox)
+	// and TLS-RPT reports (JSON(.gz) attachments, the tlsrpt mailbox)
+	// ride this same path. Digesting is best-effort and happens only on
+	// this non-duplicate path: an exact retry has already been digested
+	// (and the report stores dedupe regardless), and a digest failure
+	// must never fail an ingest the source was already acked for.
+	// ReportAttachmentBodies gates and walks the MIME tree once: ordinary
+	// mail never buffers a single leaf body for this.
+	ingestReports(ctx, st, projectID, m.ID, raw)
 	// Forwarding happens after the parse commit and only on the
 	// non-duplicate path above: a byte-identical retry or a shifted
 	// duplicate returns earlier and never forwards twice. Best-effort
@@ -245,6 +257,49 @@ func AcceptPushed(ctx context.Context, st *store.Store, projectID, source string
 		queueForward(ctx, st, projectID, m, route, parsed, raw)
 	}
 	return m, false, nil
+}
+
+// ingestReports digests any DMARC/TLS-RPT reports the message carries.
+// One gated MIME walk collects candidate bodies; each is offered to both
+// parsers (each parser validates its own format, so a DMARC XML body
+// simply fails JSON parsing and vice versa). Best-effort per report.
+func ingestReports(ctx context.Context, st *store.Store, projectID, inboundID string, raw []byte) {
+	bodies, eligible := ReportAttachmentBodies(raw)
+	if !eligible {
+		return
+	}
+	for _, body := range bodies {
+		if data, err := maybeGunzipLimit(body, maxDmarcXMLBytes); err == nil && len(data) > 0 && len(data) <= maxDmarcXMLBytes {
+			if rep, ok := ParseDmarcReport(data); ok {
+				rep.ProjectID = projectID
+				rep.InboundID = &inboundID
+				inserted, err := st.InsertDmarcReport(ctx, rep)
+				if err != nil {
+					slog.Default().WarnContext(ctx, "store dmarc report",
+						"error", err, "project_id", projectID, "inbound_id", inboundID, "org_name", rep.OrgName, "report_id", rep.ReportID)
+				} else if inserted {
+					slog.Default().DebugContext(ctx, "ingested dmarc report",
+						"project_id", projectID, "inbound_id", inboundID, "org_name", rep.OrgName, "domain", rep.Domain, "report_id", rep.ReportID, "records", len(rep.Records))
+				}
+			}
+		}
+		if data, err := maybeGunzipLimit(body, maxTlsrptJSONBytes); err == nil && len(data) > 0 && len(data) <= maxTlsrptJSONBytes {
+			if reps, ok := ParseTlsrptReport(data); ok {
+				for _, rep := range reps {
+					rep.ProjectID = projectID
+					rep.InboundID = &inboundID
+					inserted, err := st.InsertTlsrptReport(ctx, rep)
+					if err != nil {
+						slog.Default().WarnContext(ctx, "store tlsrpt report",
+							"error", err, "project_id", projectID, "inbound_id", inboundID, "org_name", rep.OrgName, "report_id", rep.ReportID, "policy_domain", rep.PolicyDomain)
+					} else if inserted {
+						slog.Default().DebugContext(ctx, "ingested tlsrpt report",
+							"project_id", projectID, "inbound_id", inboundID, "org_name", rep.OrgName, "policy_domain", rep.PolicyDomain, "report_id", rep.ReportID, "failures", len(rep.Failures))
+					}
+				}
+			}
+		}
+	}
 }
 
 // queueForward queues the stored raw message as an ordinary outbound
