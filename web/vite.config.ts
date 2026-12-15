@@ -20,7 +20,9 @@ export default defineConfig({
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
   server: target ? { proxy: { "/v1": { target, changeOrigin: true } } } : {},
   build: {
-    sourcemap: true,
+    // Embedded production builds omit .map files (binary size); opt in
+    // with HERALD_SOURCEMAPS=1 when debugging a deployed dashboard.
+    sourcemap: process.env["HERALD_SOURCEMAPS"] === "1",
     // Vendors change less often than the app; separate chunks stay cached across deploys.
     rolldownOptions: {
       output: {

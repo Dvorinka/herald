@@ -1,11 +1,27 @@
 package api
 
 import (
+	"io/fs"
 	"net/http"
 	"strings"
 	"testing"
 	"testing/fstest"
 )
+
+// nonSeekFS wraps an fs.FS so Open returns files that hide io.Seeker,
+// exercising serveDashboardFile's ReadAll fallback (embed.FS files are
+// seekable and take the zero-copy path).
+type nonSeekFS struct{ inner fs.FS }
+
+func (n nonSeekFS) Open(name string) (fs.File, error) {
+	f, err := n.inner.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return nonSeekFile{f}, nil
+}
+
+type nonSeekFile struct{ fs.File }
 
 func dashboardFS() fstest.MapFS {
 	return fstest.MapFS{
@@ -60,6 +76,39 @@ func TestDashboardServesShellAndAssets(t *testing.T) {
 	rec, _ := do(t, r, http.MethodHead, "/", nil)
 	if rec.Code != http.StatusOK || rec.Body.Len() != 0 {
 		t.Fatalf("HEAD /: %d with a %d-byte body", rec.Code, rec.Body.Len())
+	}
+}
+
+func TestDashboardSeekableAndNonSeekableServeRanges(t *testing.T) {
+	variants := []struct {
+		name  string
+		files fs.FS
+	}{
+		{"seekable MapFS", dashboardFS()},
+		{"non-seekable wrapper", nonSeekFS{dashboardFS()}},
+	}
+	for _, v := range variants {
+		t.Run(v.name, func(t *testing.T) {
+			d := deps(nil)
+			d.WebFS = v.files
+			r := New(d)
+			// Full body plus cache headers.
+			rec, _ := do(t, r, http.MethodGet, "/assets/app-abc.js", nil)
+			if rec.Code != http.StatusOK || rec.Body.String() != "console.log(1)" {
+				t.Fatalf("GET asset: %d %q", rec.Code, rec.Body.String())
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+				t.Fatalf("Cache-Control %q", got)
+			}
+			// Range request: ServeContent must honor it on both paths.
+			rec, _ = do(t, r, http.MethodGet, "/assets/app-abc.js", map[string]string{"Range": "bytes=0-3"})
+			if rec.Code != http.StatusPartialContent || rec.Body.String() != "cons" {
+				t.Fatalf("range GET: %d %q, want 206 cons", rec.Code, rec.Body.String())
+			}
+			if got := rec.Header().Get("Content-Range"); !strings.HasPrefix(got, "bytes 0-3/") {
+				t.Fatalf("Content-Range %q", got)
+			}
+		})
 	}
 }
 
