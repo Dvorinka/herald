@@ -4,6 +4,7 @@ package netguard
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -161,13 +162,25 @@ func (g *Guard) resolveAndValidate(ctx context.Context, host string) ([]netip.Ad
 	if len(ips) == 0 {
 		return nil, fmt.Errorf("webhook host %q has no IP addresses", host)
 	}
+	// Normalize IPv4-mapped IPv6 (::ffff:127.0.0.1) to IPv4 so every
+	// later check (and the dial itself) sees the real address family.
+	normalized := make([]netip.Addr, 0, len(ips))
+	hasBlocked := false
 	for _, addr := range ips {
 		addr = addr.Unmap()
+		normalized = append(normalized, addr)
 		if blocked(addr) && !g.allowed(host, addr) {
-			return nil, fmt.Errorf("webhook host %q resolves to a private, local or non-public address", host)
+			hasBlocked = true
 		}
 	}
-	return ips, nil
+	if hasBlocked {
+		// Reject the whole destination when any answer is private/
+		// local/non-public and not explicitly allowlisted: a mix of
+		// public and private answers (DNS rebinding / round-robin)
+		// must never get a chance to dial the private one.
+		return nil, fmt.Errorf("webhook host %q resolves to a private, local or non-public address", host)
+	}
+	return normalized, nil
 }
 
 func (g *Guard) ValidateURL(ctx context.Context, rawURL string) error {
@@ -181,7 +194,8 @@ func (g *Guard) ValidateURL(ctx context.Context, rawURL string) error {
 
 func (g *Guard) HTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
-		Timeout: timeout,
+		Timeout:       timeout,
+		CheckRedirect: g.checkRedirect,
 		Transport: &http.Transport{
 			Proxy:                 nil,
 			DialContext:           g.dialContext,
@@ -192,6 +206,86 @@ func (g *Guard) HTTPClient(timeout time.Duration) *http.Client {
 			ExpectContinueTimeout: time.Second,
 		},
 	}
+}
+
+// HTTPClientNoRedirects is HTTPClient that never follows a redirect:
+// the 3xx response is returned to the caller as-is. Use for fetches
+// (e.g. an SNS signing certificate) where a redirect could bounce the
+// request to an attacker-chosen host.
+func (g *Guard) HTTPClientNoRedirects(timeout time.Duration) *http.Client {
+	c := g.HTTPClient(timeout)
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return c
+}
+
+// checkRedirect validates every redirect hop: at most 10, http/https
+// only, no URL userinfo credentials, no https→http downgrade, and the
+// target host must pass the same DNS/IP policy (the transport's
+// DialContext revalidates again at connect time).
+func (g *Guard) checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("netguard: too many redirects")
+	}
+	if req.URL == nil {
+		return errors.New("netguard: redirect has no URL")
+	}
+	if req.URL.User != nil {
+		return errors.New("netguard: redirect URL must not contain credentials")
+	}
+	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+		return errors.New("netguard: redirect URL must be http or https")
+	}
+	if len(via) > 0 && via[0].URL != nil && via[0].URL.Scheme == "https" && req.URL.Scheme == "http" {
+		return errors.New("netguard: redirect must not downgrade https to http")
+	}
+	if req.URL.Hostname() == "" {
+		return errors.New("netguard: redirect URL host is empty")
+	}
+	_, err := g.resolveAndValidate(req.Context(), req.URL.Hostname())
+	return err
+}
+
+// DialContext is the exported guarded dialer for non-HTTP TCP
+// transports (IMAP, SMTP): it resolves, rejects any destination with
+// a non-public answer (unless explicitly allowlisted), and dials a
+// validated IP directly.
+func (g *Guard) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return g.dialContext(ctx, network, addr)
+}
+
+// DialTLSContext dials addr through the guard and wraps the
+// connection in TLS. The TLS ServerName defaults to the dialed host
+// (certificate verification against the intended hostname is
+// preserved); a caller-supplied config is cloned, never mutated.
+func (g *Guard) DialTLSContext(ctx context.Context, network, addr string, tlsConfig *tls.Config) (net.Conn, error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host}
+	if tlsConfig != nil {
+		cfg = tlsConfig.Clone()
+		if cfg.ServerName == "" {
+			cfg.ServerName = host
+		}
+		if cfg.MinVersion == 0 {
+			cfg.MinVersion = tls.VersionTLS12
+		}
+	}
+	// Dial TCP through the guard first, then wrap in TLS pinned to
+	// the intended hostname.
+	raw, err := g.dialContext(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	tlsConn := tls.Client(raw, cfg)
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	return tlsConn, nil
 }
 
 func (g *Guard) dialContext(ctx context.Context, network, addr string) (net.Conn, error) {

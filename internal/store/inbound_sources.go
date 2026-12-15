@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Dvorinka/herald/internal/id"
 )
@@ -56,6 +57,11 @@ type InboundSource struct {
 	LastUsedAt           *time.Time
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
+	// IMAP lease (single-owner polling across replicas, Council 2 #3).
+	LeaseOwner  *string
+	LeaseUntil  *time.Time
+	LeaseGen    int64
+	CredVersion int64
 }
 
 // InboundSourceCredentials is the plaintext inside CredentialsEncrypted.
@@ -115,12 +121,14 @@ func (c InboundSourceCredentials) empty() bool {
 }
 
 const inboundSourceColumns = `id, project_id, domain_id, name, type, enabled, host, port, username,
-	credentials_encrypted, token_hash, token_prefix, cursor, last_used_at, created_at, updated_at`
+	credentials_encrypted, token_hash, token_prefix, cursor, last_used_at, created_at, updated_at,
+	lease_owner, lease_until, lease_gen, cred_version`
 
 func scanInboundSource(row pgx.Row) (InboundSource, error) {
 	var s InboundSource
 	err := row.Scan(&s.ID, &s.ProjectID, &s.DomainID, &s.Name, &s.Type, &s.Enabled, &s.Host, &s.Port, &s.Username,
-		&s.CredentialsEncrypted, &s.TokenHash, &s.TokenPrefix, &s.Cursor, &s.LastUsedAt, &s.CreatedAt, &s.UpdatedAt)
+		&s.CredentialsEncrypted, &s.TokenHash, &s.TokenPrefix, &s.Cursor, &s.LastUsedAt, &s.CreatedAt, &s.UpdatedAt,
+		&s.LeaseOwner, &s.LeaseUntil, &s.LeaseGen, &s.CredVersion)
 	return s, err
 }
 
@@ -217,7 +225,7 @@ func (s *Store) UpdateInboundSource(ctx context.Context, projectID string, src I
 	defer func() { _ = tx.Rollback(ctx) }()
 	src, err = scanInboundSource(tx.QueryRow(ctx, `
 		UPDATE inbound_sources SET domain_id = $3, name = $4, enabled = $5, host = $6, port = $7, username = $8,
-			credentials_encrypted = $9, updated_at = now()
+			credentials_encrypted = $9, cred_version = cred_version + 1, updated_at = now()
 		WHERE project_id = $1 AND id = $2
 		RETURNING `+inboundSourceColumns, projectID, src.ID, src.DomainID, src.Name, src.Enabled,
 		src.Host, src.Port, src.Username, src.CredentialsEncrypted))
@@ -333,7 +341,7 @@ func (s *Store) UpdateInboundSourceCursor(ctx context.Context, sourceID, cursor 
 // alone: the worker owns the refresh, the project scope was checked when
 // the source was configured.
 func (s *Store) UpdateInboundSourceCredentials(ctx context.Context, sourceID string, sealed []byte) error {
-	tag, err := s.db.Exec(ctx, `UPDATE inbound_sources SET credentials_encrypted = $2, updated_at = now() WHERE id = $1`, sourceID, sealed)
+	tag, err := s.db.Exec(ctx, `UPDATE inbound_sources SET credentials_encrypted = $2, cred_version = cred_version + 1, updated_at = now() WHERE id = $1`, sourceID, sealed)
 	if err != nil {
 		return fmt.Errorf("update inbound source credentials: %w", err)
 	}
@@ -341,6 +349,75 @@ func (s *Store) UpdateInboundSourceCredentials(ctx context.Context, sourceID str
 		return ErrNotFound
 	}
 	return nil
+}
+
+// Pool exposes the underlying pool for the `herald secrets rotate`
+// maintenance command (cmd/herald/secrets.go), which must scan sealed
+// columns across tables. Application code should use typed Store
+// methods instead.
+func (s *Store) Pool() *pgxpool.Pool { return s.db }
+
+// AcquireIMAPLease takes (or re-takes, for the same owner) the
+// single-owner lease on an IMAP source. It succeeds when the lease is
+// free, expired, or already held by owner; each acquisition bumps
+// lease_gen, fencing any previous holder. Returns the new generation.
+func (s *Store) AcquireIMAPLease(ctx context.Context, sourceID, owner string, ttl time.Duration) (leaseGen int64, acquired bool, err error) {
+	err = s.db.QueryRow(ctx, `
+		UPDATE inbound_sources
+		SET lease_owner = $2, lease_until = now() + ($3 * interval '1 second'),
+		    lease_gen = lease_gen + 1, updated_at = now()
+		WHERE id = $1 AND (lease_until IS NULL OR lease_until <= now() OR lease_owner = $2)
+		RETURNING lease_gen`, sourceID, owner, ttl.Seconds()).Scan(&leaseGen)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("acquire imap lease: %w", err)
+	}
+	return leaseGen, true, nil
+}
+
+// RenewIMAPLease extends the lease held by owner at leaseGen. It
+// returns false when the lease has been taken over (owner or
+// generation no longer matches) — the caller must stop using the
+// source immediately.
+func (s *Store) RenewIMAPLease(ctx context.Context, sourceID, owner string, leaseGen int64, ttl time.Duration) (bool, error) {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE inbound_sources
+		SET lease_until = now() + ($4 * interval '1 second'), updated_at = now()
+		WHERE id = $1 AND lease_owner = $2 AND lease_gen = $3`, sourceID, owner, leaseGen, ttl.Seconds())
+	if err != nil {
+		return false, fmt.Errorf("renew imap lease: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// ReleaseIMAPLease releases the lease if owner/leaseGen still hold it.
+func (s *Store) ReleaseIMAPLease(ctx context.Context, sourceID, owner string, leaseGen int64) error {
+	_, err := s.db.Exec(ctx, `
+		UPDATE inbound_sources SET lease_owner = NULL, lease_until = NULL, updated_at = now()
+		WHERE id = $1 AND lease_owner = $2 AND lease_gen = $3`, sourceID, owner, leaseGen)
+	if err != nil {
+		return fmt.Errorf("release imap lease: %w", err)
+	}
+	return nil
+}
+
+// UpdateIMAPRefreshTokenFenced persists rotated OAuth credentials only
+// when the caller still holds lease generation leaseGen and the
+// credential version is still expectedCredVersion. A concurrent
+// credential edit (which bumps cred_version) or a lease takeover
+// (which bumps lease_gen) fences the write out, so a stale replica
+// can never clobber newer credentials or a racing rotation.
+func (s *Store) UpdateIMAPRefreshTokenFenced(ctx context.Context, sourceID string, leaseGen, expectedCredVersion int64, encryptedCreds []byte) (bool, error) {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE inbound_sources
+		SET credentials_encrypted = $4, cred_version = cred_version + 1, updated_at = now()
+		WHERE id = $1 AND lease_gen = $2 AND cred_version = $3`, sourceID, leaseGen, expectedCredVersion, encryptedCreds)
+	if err != nil {
+		return false, fmt.Errorf("update imap refresh token (fenced): %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 // TouchInboundSource records a successful push through the source.

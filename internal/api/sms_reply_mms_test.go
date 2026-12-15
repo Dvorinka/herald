@@ -294,7 +294,7 @@ func TestSMSMediaTwilioWorkerAndResend(t *testing.T) {
 		t.Fatalf("message media_urls = %v, want %v", msg.MediaURLs, media)
 	}
 
-	w := smsworker.New(d.Store, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w := smsworker.New(d.Store, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)), smsworker.WithHTTPClient(srv.Client()))
 	if _, err := w.ProcessOnce(ctx); err != nil {
 		t.Fatal(err)
 	}

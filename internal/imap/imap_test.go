@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -821,5 +822,197 @@ func TestPollOnceConcurrentSourcesBounded(t *testing.T) {
 	// Sequential would take >=600ms; two-at-a-time takes ~300ms.
 	if elapsed >= 550*time.Millisecond {
 		t.Fatalf("poll took %v; sources do not appear to poll concurrently", elapsed)
+	}
+}
+
+// blockingIdleSession blocks in Idle until ctx is done, and records Close.
+type blockingIdleSession struct {
+	fakeSession
+	closedCh  chan struct{}
+	closeOnce sync.Once
+}
+
+func (s *blockingIdleSession) SupportsIDLE() bool { return true }
+func (s *blockingIdleSession) Idle(ctx context.Context, _ time.Duration) (bool, error) {
+	<-ctx.Done()
+	return false, ctx.Err()
+}
+func (s *blockingIdleSession) Close() error {
+	s.closeOnce.Do(func() { close(s.closedCh) })
+	return nil
+}
+
+func TestTwoPollersOneLeaseOwner(t *testing.T) {
+	pool := testdb.New(t)
+	st := store.New(pool)
+	key := testKey()
+	raw := rawMessage("lease", "lease@example.com", "To: rcpt@example.com")
+	sess := &fakeSession{msgs: map[uint32][]byte{61: raw}, unseen: []uint32{61}, uidValidity: 9}
+	_, src := setupSource(t, st, key, "imap.example.com", 993, "support@example.com", "pw")
+
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var dials atomic.Int32
+	dial := func(ctx context.Context, cfg Config) (Session, error) {
+		dials.Add(1)
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return sess, nil
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	p1 := New(st, key, log)
+	p1.OwnerID, p1.LeaseTTL, p1.DialFunc = "replica-1", 30*time.Second, dial
+	p2 := New(st, key, log)
+	p2.OwnerID, p2.LeaseTTL, p2.DialFunc = "replica-2", 30*time.Second, dial
+
+	ctx := context.Background()
+	done1 := make(chan Stats, 1)
+	go func() {
+		s, _ := p1.PollOnce(ctx)
+		done1 <- s
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first poller never dialed")
+	}
+	// Second replica tries while the first holds the lease.
+	s2, err := p2.PollOnce(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s2.Ingested != 0 || s2.Skipped != 1 {
+		t.Fatalf("second poller stats = %+v, want skipped (lease held by replica-1)", s2)
+	}
+	close(release)
+	s1 := <-done1
+	if s1.Ingested != 1 {
+		t.Fatalf("first poller stats = %+v, want 1 ingested", s1)
+	}
+	if dials.Load() != 1 {
+		t.Fatalf("dials = %d, want exactly 1 active owner", dials.Load())
+	}
+	_ = src
+}
+
+func TestLeaseLossClosesWatcherSession(t *testing.T) {
+	pool := testdb.New(t)
+	st := store.New(pool)
+	key := testKey()
+	sess := &blockingIdleSession{fakeSession: fakeSession{uidValidity: 9}, closedCh: make(chan struct{})}
+	_, src := setupSource(t, st, key, "imap.example.com", 993, "support@example.com", "pw")
+
+	p := New(st, key, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	p.OwnerID = "replica-1"
+	p.LeaseTTL = 300 * time.Millisecond
+	p.DialFunc = func(context.Context, Config) (Session, error) { return sess, nil }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.watchSource(ctx, src)
+	}()
+	// Wait until the watcher holds the lease and is idling.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var owner *string
+		err := pool.QueryRow(context.Background(), `SELECT lease_owner FROM inbound_sources WHERE id = $1`, src.ID).Scan(&owner)
+		if err == nil && owner != nil && *owner == "replica-1" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("watcher never acquired the lease")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Expire replica-1's lease and take it over as replica-2.
+	if _, err := pool.Exec(context.Background(), `UPDATE inbound_sources SET lease_until = now() - interval '1 second' WHERE id = $1`, src.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := st.AcquireIMAPLease(context.Background(), src.ID, "replica-2", time.Minute); err != nil || !ok {
+		t.Fatalf("takeover acquire ok=%v err=%v", ok, err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("watcher did not step down after lease loss")
+	}
+	select {
+	case <-sess.closedCh:
+	default:
+		t.Fatal("session was not closed on lease loss")
+	}
+}
+
+func TestFencedRefreshTokenWrite(t *testing.T) {
+	pool := testdb.New(t)
+	st := store.New(pool)
+	key := testKey()
+	ctx := context.Background()
+	_, src := setupSource(t, st, key, "imap.example.com", 993, "support@example.com", "pw")
+
+	gen, ok, err := st.AcquireIMAPLease(ctx, src.ID, "owner-a", time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("acquire ok=%v err=%v", ok, err)
+	}
+	// A competing replica cannot acquire while the lease is live.
+	if _, ok, _ := st.AcquireIMAPLease(ctx, src.ID, "owner-b", time.Minute); ok {
+		t.Fatal("second owner acquired a live lease")
+	}
+	fresh, err := st.GetInboundSource(ctx, src.ProjectID, src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Concurrent credential edit bumps cred_version and fences us out.
+	edited := fresh
+	plain, _ := store.InboundSourceCredentials{Password: "edited-password"}.Marshal()
+	sealedEdit, _ := secret.Seal(key, plain)
+	edited.CredentialsEncrypted = sealedEdit
+	if _, err := st.UpdateInboundSource(ctx, src.ProjectID, edited, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	stale := []byte("stale-rotated-refresh")
+	updated, err := st.UpdateIMAPRefreshTokenFenced(ctx, src.ID, gen, fresh.CredVersion, stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated {
+		t.Fatal("stale fenced write succeeded after credential edit")
+	}
+	after, _ := st.GetInboundSource(ctx, src.ProjectID, src.ID)
+	if string(after.CredentialsEncrypted) == string(stale) {
+		t.Fatal("stale rotation clobbered edited credentials")
+	}
+	// With the current cred_version the fenced write lands.
+	updated, err = st.UpdateIMAPRefreshTokenFenced(ctx, src.ID, gen, after.CredVersion, stale)
+	if err != nil || !updated {
+		t.Fatalf("fenced write with current version: updated=%v err=%v", updated, err)
+	}
+	// Wrong lease generation is fenced out too.
+	updated, _ = st.UpdateIMAPRefreshTokenFenced(ctx, src.ID, gen+99, after.CredVersion+1, stale)
+	if updated {
+		t.Fatal("wrong-generation fenced write succeeded")
+	}
+	// Renew/release honour generation.
+	if ok, _ := st.RenewIMAPLease(ctx, src.ID, "owner-a", gen, time.Minute); !ok {
+		t.Fatal("renew by holder failed")
+	}
+	if ok, _ := st.RenewIMAPLease(ctx, src.ID, "owner-a", gen+99, time.Minute); ok {
+		t.Fatal("renew with wrong generation succeeded")
+	}
+	if err := st.ReleaseIMAPLease(ctx, src.ID, "owner-a", gen); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := st.AcquireIMAPLease(ctx, src.ID, "owner-b", time.Minute); err != nil || !ok {
+		t.Fatalf("acquire after release ok=%v err=%v", ok, err)
 	}
 }
