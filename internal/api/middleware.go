@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"runtime/debug"
@@ -149,6 +150,13 @@ func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, fa
 				log.ErrorContext(c.Request.Context(), "authenticate", "error", err, "request_id", c.GetString(ctxRequestID))
 				failFn(c, http.StatusServiceUnavailable, "unavailable", "Could not check the API key. Try again shortly.")
 				return
+			}
+			if len(key.AllowedCIDRs) > 0 {
+				ip, err := netip.ParseAddr(c.ClientIP())
+				if err != nil || !apikey.IPAllowed(key.AllowedCIDRs, ip) {
+					failFn(c, http.StatusForbidden, "ip_not_allowed", "This API key is restricted to specific client IP ranges.")
+					return
+				}
 			}
 			if p := c.GetHeader("Herald-Project"); p != "" && p != key.ProjectSlug {
 				failFn(c, http.StatusForbidden, "project_mismatch", "This API key belongs to project "+key.ProjectSlug+", not the one in Herald-Project.")

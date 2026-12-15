@@ -27,6 +27,14 @@ type APIKey struct {
 	CreatedAt   time.Time
 	LastUsedAt  *time.Time
 	RevokedAt   *time.Time
+	// ExpiresAt, when set, is the moment the key stops authenticating
+	// (checked against Postgres now() in Authenticate, so a key past
+	// expiry is indistinguishable from a revoked one). AllowedCIDRs
+	// (canonical prefix strings, empty = any IP) is enforced by the
+	// HTTP middleware; SMTP submission has no HTTP client IP and
+	// relies on expiry + revocation only.
+	ExpiresAt    *time.Time
+	AllowedCIDRs []string
 	// RateLimitKeyPerMinute / RateLimitProjectPerMinute are the project's
 	// stored bucket overrides (nil = no override, the instance default
 	// applies). Authenticate fills them from the projects row it already
@@ -43,16 +51,21 @@ func (s *Store) Authenticate(ctx context.Context, hash []byte) (APIKey, error) {
 	var dbNow time.Time
 	err := s.db.QueryRow(ctx, `
 		SELECT k.id, k.project_id, p.slug, k.name, k.prefix, k.mode, k.scopes, k.created_at, k.last_used_at, k.revoked_at,
+			k.expires_at, k.allowed_cidrs,
 			p.rate_limit_key_per_minute, p.rate_limit_project_per_minute, now()
 		FROM api_keys k JOIN projects p ON p.id = k.project_id
 		WHERE k.hash = $1 AND k.revoked_at IS NULL`, hash,
 	).Scan(&k.ID, &k.ProjectID, &k.ProjectSlug, &k.Name, &k.Prefix, &k.Mode, &k.Scopes, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt,
+		&k.ExpiresAt, &k.AllowedCIDRs,
 		&k.RateLimitKeyPerMinute, &k.RateLimitProjectPerMinute, &dbNow)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return APIKey{}, ErrNotFound
 	}
 	if err != nil {
 		return APIKey{}, fmt.Errorf("authenticate: %w", err)
+	}
+	if k.ExpiresAt != nil && !dbNow.Before(*k.ExpiresAt) {
+		return APIKey{}, ErrNotFound
 	}
 	// Minute precision is plenty. Judge staleness against Postgres time
 	// (dbNow rode along on the SELECT above, so host clock skew cannot
@@ -77,11 +90,20 @@ func (s *Store) Authenticate(ctx context.Context, hash []byte) (APIKey, error) {
 // A mode other than Test mints a live key. The optional actor records
 // apikey.created in the same transaction; handlers pass actorOf(c).
 func (s *Store) CreateAPIKey(ctx context.Context, projectID, name string, scopes []apikey.Scope, mode apikey.Mode, actors ...EventActor) (APIKey, string, error) {
+	return s.CreateAPIKeyWithPolicy(ctx, projectID, name, scopes, mode, nil, nil, actors...)
+}
+
+// CreateAPIKeyWithPolicy is CreateAPIKey with an optional expiry and
+// CIDR allowlist (canonical prefix strings; see apikey.ParseCIDRs).
+func (s *Store) CreateAPIKeyWithPolicy(ctx context.Context, projectID, name string, scopes []apikey.Scope, mode apikey.Mode, expiresAt *time.Time, allowedCIDRs []string, actors ...EventActor) (APIKey, string, error) {
 	plain, prefix, hash := apikey.New(mode)
 	if mode != apikey.Test {
 		mode = apikey.Live
 	}
-	k := APIKey{ID: id.New("key"), ProjectID: projectID, Name: name, Prefix: prefix, Mode: string(mode)}
+	if allowedCIDRs == nil {
+		allowedCIDRs = []string{}
+	}
+	k := APIKey{ID: id.New("key"), ProjectID: projectID, Name: name, Prefix: prefix, Mode: string(mode), ExpiresAt: expiresAt, AllowedCIDRs: allowedCIDRs}
 	for _, sc := range scopes {
 		k.Scopes = append(k.Scopes, string(sc))
 	}
@@ -91,16 +113,21 @@ func (s *Store) CreateAPIKey(ctx context.Context, projectID, name string, scopes
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	err = tx.QueryRow(ctx, `
-		INSERT INTO api_keys (id, project_id, name, prefix, hash, scopes, mode)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING created_at`, k.ID, projectID, name, prefix, hash, k.Scopes, k.Mode,
+		INSERT INTO api_keys (id, project_id, name, prefix, hash, scopes, mode, expires_at, allowed_cidrs)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		RETURNING created_at`, k.ID, projectID, name, prefix, hash, k.Scopes, k.Mode, k.ExpiresAt, k.AllowedCIDRs,
 	).Scan(&k.CreatedAt)
 	if err != nil {
 		return APIKey{}, "", fmt.Errorf("create api key: %w", err)
 	}
-	if _, err := insertEventActorTx(ctx, tx, projectID, "apikey.created", "api_key", k.ID, map[string]any{
-		"name": k.Name, "mode": k.Mode, "scopes": k.Scopes,
-	}, firstActor(actors)); err != nil {
+	eventData := map[string]any{"name": k.Name, "mode": k.Mode, "scopes": k.Scopes}
+	if k.ExpiresAt != nil {
+		eventData["expires_at"] = k.ExpiresAt.Format(time.RFC3339)
+	}
+	if len(k.AllowedCIDRs) > 0 {
+		eventData["allowed_cidrs"] = k.AllowedCIDRs
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "apikey.created", "api_key", k.ID, eventData, firstActor(actors)); err != nil {
 		return APIKey{}, "", err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -111,7 +138,7 @@ func (s *Store) CreateAPIKey(ctx context.Context, projectID, name string, scopes
 
 func (s *Store) ListAPIKeys(ctx context.Context, projectID string) ([]APIKey, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT id, project_id, name, prefix, mode, scopes, created_at, last_used_at, revoked_at
+		SELECT id, project_id, name, prefix, mode, scopes, created_at, last_used_at, revoked_at, expires_at, allowed_cidrs
 		FROM api_keys WHERE project_id = $1 ORDER BY created_at DESC, id DESC`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list api keys: %w", err)
@@ -120,7 +147,7 @@ func (s *Store) ListAPIKeys(ctx context.Context, projectID string) ([]APIKey, er
 	var out []APIKey
 	for rows.Next() {
 		var k APIKey
-		if err := rows.Scan(&k.ID, &k.ProjectID, &k.Name, &k.Prefix, &k.Mode, &k.Scopes, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt); err != nil {
+		if err := rows.Scan(&k.ID, &k.ProjectID, &k.Name, &k.Prefix, &k.Mode, &k.Scopes, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt, &k.ExpiresAt, &k.AllowedCIDRs); err != nil {
 			return nil, fmt.Errorf("scan api key: %w", err)
 		}
 		out = append(out, k)
@@ -170,12 +197,13 @@ func (s *Store) CreateSubmissionEmail(ctx context.Context, keyHash []byte, expec
 
 	var keyID, projectID, mode string
 	var scopes []string
+	var expiresAt *time.Time
 	err = tx.QueryRow(ctx, `
-		SELECT id, project_id, mode, scopes
+		SELECT id, project_id, mode, scopes, expires_at
 		FROM api_keys
 		WHERE hash = $1 AND revoked_at IS NULL
 		FOR SHARE`, keyHash,
-	).Scan(&keyID, &projectID, &mode, &scopes)
+	).Scan(&keyID, &projectID, &mode, &scopes, &expiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Email{}, false, ErrKeyRevoked
 	}
@@ -183,6 +211,9 @@ func (s *Store) CreateSubmissionEmail(ctx context.Context, keyHash []byte, expec
 		return Email{}, false, fmt.Errorf("lock submission key: %w", err)
 	}
 	if keyID != expectedKeyID || projectID != in.ProjectID || !apikey.SendOnly(scopes) {
+		return Email{}, false, ErrKeyRevoked
+	}
+	if expiresAt != nil && !time.Now().UTC().Before(*expiresAt) {
 		return Email{}, false, ErrKeyRevoked
 	}
 	in.Mode = mode

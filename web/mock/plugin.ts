@@ -366,8 +366,24 @@ function apiKeyFields(v: unknown): S["CreateApiKeyRequest"] {
   }
   const mode = field(v, "mode");
   if (mode !== undefined && mode !== "live" && mode !== "test") throw new HttpError(400, "invalid_request", "mode must be live or test.");
+  const expiresRaw = field(v, "expires_at");
+  let expires_at: string | undefined;
+  if (expiresRaw !== undefined && expiresRaw !== null) {
+    if (typeof expiresRaw !== "string" || Number.isNaN(Date.parse(expiresRaw)) || new Date(expiresRaw).getTime() <= Date.now()) {
+      throw new HttpError(400, "invalid_request", "expires_at must be an RFC3339 timestamp in the future.");
+    }
+    expires_at = new Date(expiresRaw).toISOString();
+  }
+  const cidrsRaw = field(v, "allowed_cidrs");
+  let allowed_cidrs: string[] | undefined;
+  if (cidrsRaw !== undefined) {
+    if (!Array.isArray(cidrsRaw) || cidrsRaw.length > 16 || cidrsRaw.some((x) => typeof x !== "string" || !/^([0-9a-fA-F:.]+)(\/\d{1,3})?$/.test(x.trim()))) {
+      throw new HttpError(400, "invalid_request", "allowed_cidrs must be at most 16 CIDR prefixes or IP addresses.");
+    }
+    allowed_cidrs = cidrsRaw.map((x) => String(x).trim()).filter((x) => x !== "");
+  }
   // SAFETY: the Array.isArray and valid.includes checks above narrow every element to a declared scope.
-  return { name: name.trim(), scopes: scopes.map(String) as S["CreateApiKeyRequest"]["scopes"], mode: (mode as S["Mode"] | undefined) ?? "live" };
+  return { name: name.trim(), scopes: scopes.map(String) as S["CreateApiKeyRequest"]["scopes"], mode: (mode as S["Mode"] | undefined) ?? "live", ...(expires_at ? { expires_at } : {}), ...(allowed_cidrs ? { allowed_cidrs } : {}) };
 }
 
 /** Validate one suppression entry the way the Go handler does; throws HttpError. */
@@ -3523,6 +3539,8 @@ const routes: Route[] = [
       created_at: iso(Date.now()),
       last_used_at: null,
       revoked_at: null,
+      expires_at: body.expires_at ?? null,
+      allowed_cidrs: body.allowed_cidrs ?? [],
     };
     s.apiKeys.unshift(key);
     s.auditLog.push({

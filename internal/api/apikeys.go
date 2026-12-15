@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -13,9 +14,11 @@ import (
 )
 
 type createAPIKeyRequest struct {
-	Name   string   `json:"name"`
-	Scopes []string `json:"scopes"`
-	Mode   string   `json:"mode"`
+	Name         string   `json:"name"`
+	Scopes       []string `json:"scopes"`
+	Mode         string   `json:"mode"`
+	ExpiresAt    *string  `json:"expires_at"`
+	AllowedCIDRs []string `json:"allowed_cidrs"`
 }
 
 func apiKeyJSON(k store.APIKey) gin.H {
@@ -23,8 +26,13 @@ func apiKeyJSON(k store.APIKey) gin.H {
 	if mode == "" {
 		mode = string(apikey.Live)
 	}
+	cidrs := k.AllowedCIDRs
+	if cidrs == nil {
+		cidrs = []string{}
+	}
 	return gin.H{"id": k.ID, "name": k.Name, "prefix": k.Prefix, "mode": mode, "scopes": k.Scopes,
-		"created_at": k.CreatedAt, "last_used_at": k.LastUsedAt, "revoked_at": k.RevokedAt}
+		"created_at": k.CreatedAt, "last_used_at": k.LastUsedAt, "revoked_at": k.RevokedAt,
+		"expires_at": k.ExpiresAt, "allowed_cidrs": cidrs}
 }
 
 func validScopes(values []string) ([]apikey.Scope, bool) {
@@ -59,7 +67,21 @@ func (h *handlers) createAPIKey(c *gin.Context) {
 	if req.Mode == string(apikey.Test) {
 		mode = apikey.Test
 	}
-	k, plain, err := h.store.CreateAPIKey(c.Request.Context(), keyOf(c).ProjectID, req.Name, scopes, mode, actorOf(c))
+	var expiresAt *time.Time
+	if req.ExpiresAt != nil {
+		t, err := time.Parse(time.RFC3339, strings.TrimSpace(*req.ExpiresAt))
+		if err != nil || !t.After(time.Now().UTC()) {
+			fail(c, http.StatusBadRequest, "invalid_request", "expires_at must be an RFC3339 timestamp in the future.")
+			return
+		}
+		expiresAt = &t
+	}
+	cidrs, okCIDRs := apikey.ParseCIDRs(req.AllowedCIDRs)
+	if !okCIDRs {
+		fail(c, http.StatusBadRequest, "invalid_request", "allowed_cidrs must be at most 16 CIDR prefixes or IP addresses.")
+		return
+	}
+	k, plain, err := h.store.CreateAPIKeyWithPolicy(c.Request.Context(), keyOf(c).ProjectID, req.Name, scopes, mode, expiresAt, cidrs, actorOf(c))
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the API key. Try again shortly.")
 		return
