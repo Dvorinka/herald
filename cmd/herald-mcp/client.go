@@ -14,28 +14,38 @@ import (
 	"time"
 )
 
-// maxResponseBytes caps one herald API response body. List and detail
-// payloads (including a full email or inbound MIME tree as JSON) sit far
-// below this; the cap only guards a misbehaving upstream.
-const maxResponseBytes = 10 << 20
+// maxResponseBytes caps one JSON herald API response body.
+// defaultMaxRawBytes caps raw MIME downloads (GET /v1/inbound/{id}/raw),
+// matching Herald's default 40 MiB inbound limit unless overridden via
+// HERALD_MCP_MAX_RAW_BYTES.
+const (
+	maxResponseBytes   = 10 << 20
+	defaultMaxRawBytes = 40 << 20
+)
 
 // heraldClient is a thin HTTP client for the public herald API. It never
 // imports herald internals: auth, project selection and scopes all happen
 // server-side, exactly as for curl. The API key is only ever sent as a
 // Bearer header and never printed.
 type heraldClient struct {
-	baseURL string
-	apiKey  string
-	project string // optional Herald-Project header; empty = the key's project
-	hc      *http.Client
+	baseURL     string
+	apiKey      string
+	project     string // optional Herald-Project header; empty = the key's project
+	maxRawBytes int64
+	hc          *http.Client
 }
 
 func newHeraldClient(cfg config) heraldClient {
+	rawLimit := cfg.maxRawBytes
+	if rawLimit <= 0 {
+		rawLimit = defaultMaxRawBytes
+	}
 	return heraldClient{
-		baseURL: cfg.baseURL,
-		apiKey:  cfg.apiKey,
-		project: cfg.project,
-		hc:      &http.Client{Timeout: 30 * time.Second},
+		baseURL:     cfg.baseURL,
+		apiKey:      cfg.apiKey,
+		project:     cfg.project,
+		maxRawBytes: rawLimit,
+		hc:          &http.Client{Timeout: 30 * time.Second},
 	}
 }
 
@@ -44,6 +54,18 @@ func newHeraldClient(cfg config) heraldClient {
 // key); an HTTP error status is not an err — the caller surfaces it as a
 // tool error so the API's own code and message reach the caller verbatim.
 func (c heraldClient) do(ctx context.Context, method, path string, query url.Values, body []byte, extra map[string]string) (int, []byte, error) {
+	return c.doWithLimit(ctx, method, path, query, body, extra, maxResponseBytes)
+}
+
+func (c heraldClient) doRaw(ctx context.Context, method, path string, query url.Values, body []byte, extra map[string]string) (int, []byte, error) {
+	limit := c.maxRawBytes
+	if limit <= 0 {
+		limit = defaultMaxRawBytes
+	}
+	return c.doWithLimit(ctx, method, path, query, body, extra, limit)
+}
+
+func (c heraldClient) doWithLimit(ctx context.Context, method, path string, query url.Values, body []byte, extra map[string]string, limit int64) (int, []byte, error) {
 	u := c.baseURL + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
@@ -72,12 +94,12 @@ func (c heraldClient) do(ctx context.Context, method, path string, query url.Val
 		return 0, nil, fmt.Errorf("%s %s: %w (is herald serving at %s?)", method, path, err, c.baseURL)
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return resp.StatusCode, b, err
 	}
-	if int64(len(b)) > maxResponseBytes {
-		return resp.StatusCode, b, fmt.Errorf("response exceeds %d bytes", maxResponseBytes)
+	if int64(len(b)) > limit {
+		return resp.StatusCode, b, fmt.Errorf("response exceeds %d bytes", limit)
 	}
 	return resp.StatusCode, b, nil
 }

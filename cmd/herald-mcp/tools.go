@@ -868,7 +868,7 @@ func noArgsCall(method, path string) func(s *server, ctx context.Context, raw js
 // valid UTF-8 is returned as text, anything else as base64, so the model
 // always sees a JSON-safe payload.
 func (s *server) callAPIRaw(ctx context.Context, path string) any {
-	status, body, err := s.client.do(ctx, http.MethodGet, path, nil, nil, nil)
+	status, body, err := s.client.doRaw(ctx, http.MethodGet, path, nil, nil, nil)
 	if err != nil {
 		return toolErrorResult(err.Error())
 	}

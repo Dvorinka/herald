@@ -37,14 +37,21 @@ class _NoCrossOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: N802 - stdlib name
         old = urllib.parse.urlparse(req.full_url)
-        new = urllib.parse.urlparse(newurl)
+        new = urllib.parse.urlparse(urllib.parse.urljoin(req.full_url, newurl))
+        if new.scheme not in ("http", "https"):
+            raise HeraldError(0, "redirect_invalid_scheme", f"refusing redirect to {newurl}")
         old_port = old.port or (443 if old.scheme == "https" else 80)
         new_port = new.port or (443 if new.scheme == "https" else 80)
         if old.scheme == "https" and new.scheme == "http":
             raise HeraldError(0, "redirect_downgrade", f"refusing https -> http redirect to {newurl}")
         if (old.scheme, old.hostname, old_port) != (new.scheme, new.hostname, new_port):
             raise HeraldError(0, "redirect_cross_origin", f"refusing cross-origin redirect to {newurl}")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None:
+            auth = req.unredirected_hdrs.get("Authorization")
+            if auth:
+                redirected.add_unredirected_header("Authorization", auth)
+        return redirected
 
 
 @dataclass

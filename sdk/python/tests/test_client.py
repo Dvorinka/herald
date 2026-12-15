@@ -180,6 +180,45 @@ class ClientTests(unittest.TestCase):
         finally:
             redir.shutdown(); redir.server_close(); target2.shutdown(); target2.server_close()
 
+    def test_same_origin_redirect_preserves_authorization(self):
+        seen_auth = []
+
+        class SameOriginRedir(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/v1/emails/em_1":
+                    self.send_response(307)
+                    self.send_header("Location", "/v1/emails/redirected")
+                    self.end_headers()
+                    return
+                if self.path == "/v1/emails/redirected":
+                    auth = self.headers.get("Authorization")
+                    seen_auth.append(auth)
+                    if auth != "Bearer hk_test_secret":
+                        self.send_response(401)
+                        self.end_headers()
+                        return
+                    payload = b'{"id":"em_1","ok":true}'
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        srv = HTTPServer(("127.0.0.1", 0), SameOriginRedir)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            client = HeraldClient(f"http://127.0.0.1:{srv.server_address[1]}", "hk_test_secret")
+            res = client.get_email("em_1")
+            self.assertEqual(res, {"id": "em_1", "ok": True})
+            self.assertEqual(seen_auth, ["Bearer hk_test_secret"])
+        finally:
+            srv.shutdown(); srv.server_close()
+
     def test_raw_and_error(self):
         self.assertEqual(self.client.get_inbound_raw("in_1"), b"From: a@b.co\r\n\r\nhello")
         with self.assertRaises(HeraldError) as cm:

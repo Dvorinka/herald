@@ -142,6 +142,9 @@ func TestLoadConfig(t *testing.T) {
 				if c.project != "" {
 					t.Errorf("project = %q, want empty", c.project)
 				}
+				if c.maxRawBytes != defaultMaxRawBytes {
+					t.Errorf("maxRawBytes = %d, want %d", c.maxRawBytes, defaultMaxRawBytes)
+				}
 			},
 		},
 		{
@@ -164,6 +167,25 @@ func TestLoadConfig(t *testing.T) {
 					t.Errorf("baseURL = %q", c.baseURL)
 				}
 			},
+		},
+		{
+			name: "HERALD_MCP_MAX_RAW_BYTES custom",
+			env:  map[string]string{"HERALD_API_KEY": "hk_live_x", "HERALD_MCP_MAX_RAW_BYTES": "52428800"},
+			check: func(t *testing.T, c config) {
+				if c.maxRawBytes != 52428800 {
+					t.Errorf("maxRawBytes = %d, want 52428800", c.maxRawBytes)
+				}
+			},
+		},
+		{
+			name:    "invalid HERALD_MCP_MAX_RAW_BYTES non-int",
+			env:     map[string]string{"HERALD_API_KEY": "hk_live_x", "HERALD_MCP_MAX_RAW_BYTES": "abc"},
+			wantErr: "HERALD_MCP_MAX_RAW_BYTES",
+		},
+		{
+			name:    "invalid HERALD_MCP_MAX_RAW_BYTES non-positive",
+			env:     map[string]string{"HERALD_API_KEY": "hk_live_x", "HERALD_MCP_MAX_RAW_BYTES": "0"},
+			wantErr: "HERALD_MCP_MAX_RAW_BYTES",
 		},
 		{
 			name:    "invalid base url",
@@ -765,11 +787,23 @@ func TestOversizedResponseIsToolError(t *testing.T) {
 	if !strings.Contains(text, "exceeds") {
 		t.Fatalf("tool error text = %q, want exceeds", text)
 	}
+	// Raw downloads allow up to maxRawBytes (40 MiB default) so >10 MiB messages succeed.
 	input2 := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_inbound_raw","arguments":{"id":"in_1"}}}` + "\n"
 	out2 := runSession(t, testConfig(srv.URL), input2)
 	tr2 := mustToolResult(t, parseLines(t, out2)[0])
-	if !tr2.IsError {
-		t.Fatalf("raw isError=false, want explicit error for oversized body")
+	if tr2.IsError || len(tr2.Content) == 0 || len(tr2.Content[0].Text) != len(big) {
+		t.Fatalf("raw >10 MiB under default maxRawBytes failed: isError=%v len=%d", tr2.IsError, len(tr2.Content[0].Text))
+	}
+	// Overflow above configured maxRawBytes must still fail explicitly.
+	cfgSmall := testConfig(srv.URL)
+	cfgSmall.maxRawBytes = 1024
+	_, srvSmall := newFakeHerald(200, strings.Repeat("y", 2048))
+	defer srvSmall.Close()
+	cfgSmall.baseURL = srvSmall.URL
+	out3 := runSession(t, cfgSmall, input2)
+	tr3 := mustToolResult(t, parseLines(t, out3)[0])
+	if !tr3.IsError || len(tr3.Content) == 0 || !strings.Contains(tr3.Content[0].Text, "exceeds 1024 bytes") {
+		t.Fatalf("raw overflow want error with 'exceeds 1024 bytes', got %+v", tr3)
 	}
 }
 
