@@ -100,6 +100,9 @@ func (s *Store) CreateAPIKeyWithPolicy(ctx context.Context, projectID, name stri
 	if mode != apikey.Test {
 		mode = apikey.Live
 	}
+	if allowedCIDRs == nil {
+		allowedCIDRs = []string{}
+	}
 	k := APIKey{ID: id.New("key"), ProjectID: projectID, Name: name, Prefix: prefix, Mode: string(mode), ExpiresAt: expiresAt, AllowedCIDRs: allowedCIDRs}
 	for _, sc := range scopes {
 		k.Scopes = append(k.Scopes, string(sc))

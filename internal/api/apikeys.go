@@ -26,9 +26,13 @@ func apiKeyJSON(k store.APIKey) gin.H {
 	if mode == "" {
 		mode = string(apikey.Live)
 	}
+	cidrs := k.AllowedCIDRs
+	if cidrs == nil {
+		cidrs = []string{}
+	}
 	return gin.H{"id": k.ID, "name": k.Name, "prefix": k.Prefix, "mode": mode, "scopes": k.Scopes,
 		"created_at": k.CreatedAt, "last_used_at": k.LastUsedAt, "revoked_at": k.RevokedAt,
-		"expires_at": k.ExpiresAt, "allowed_cidrs": k.AllowedCIDRs}
+		"expires_at": k.ExpiresAt, "allowed_cidrs": cidrs}
 }
 
 func validScopes(values []string) ([]apikey.Scope, bool) {
