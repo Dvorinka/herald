@@ -49,6 +49,10 @@ export interface ProviderForm {
   webhookPassword: string;
   apiToken: string;
   accountId: string;
+  accessToken: string;
+  userId: string;
+  accessKey: string;
+  senderAddress: string;
   publicKey: string;
   host: string;
   port: string;
@@ -60,7 +64,7 @@ export interface ProviderForm {
 
 export const emptyProviderForm: ProviderForm = {
   name: "", type: "ses", region: "", accessKeyId: "", secretAccessKey: "",
-  serverToken: "", messageStream: "", apiKey: "", signingKey: "", domain: "", projectId: "", webhookUsername: "", publicKey: "", webhookPassword: "", apiToken: "", accountId: "",
+  serverToken: "", messageStream: "", apiKey: "", signingKey: "", domain: "", projectId: "", webhookUsername: "", publicKey: "", webhookPassword: "", apiToken: "", accountId: "", accessToken: "", userId: "", accessKey: "", senderAddress: "",
   host: "", port: "587", security: "starttls", username: "", password: "", helo: "",
 };
 
@@ -74,6 +78,10 @@ export function routingSummary(p: Provider): string {
   if (p.type === "sparkpost") return p.host ? `SparkPost API (${p.host})` : "SparkPost API";
   if (p.type === "scaleway") return p.host ? `Scaleway TEM (${p.host})` : "Scaleway TEM";
   if (p.type === "mailjet") return p.host ? `Mailjet API (${p.host})` : "Mailjet API";
+  if (p.type === "gmail") return p.host ? `Gmail API (${p.host})` : "Gmail API";
+  if (p.type === "msgraph") return p.host ? `Microsoft Graph (${p.host})` : "Microsoft Graph";
+  if (p.type === "mailersend") return p.host ? `MailerSend API (${p.host})` : "MailerSend API";
+  if (p.type === "acs") return p.host ?? "Azure Communication Services";
   return `${p.host ?? "?"}:${p.port ?? 587} (${p.security ?? "starttls"})`;
 }
 
@@ -129,6 +137,28 @@ if (f.type === "sparkpost") {
       name, type: "sparkpost", api_key: f.apiKey, port: 587, security: "starttls",
       ...(f.webhookUsername !== "" && f.webhookPassword !== "" ? { webhook_username: f.webhookUsername, webhook_password: f.webhookPassword } : {}),
       ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
+    };
+  }
+  if (f.type === "gmail" || f.type === "msgraph") {
+    // SAFETY: port/security are required by the generated type but ignored for gmail/msgraph by the API.
+    return {
+      name, type: f.type, access_token: f.accessToken, port: 587, security: "starttls",
+      ...(f.userId.trim() !== "" ? { user_id: f.userId.trim() } : {}),
+      ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
+    };
+  }
+  if (f.type === "mailersend") {
+    // SAFETY: port/security are required by the generated type but ignored for mailersend by the API.
+    return {
+      name, type: "mailersend", api_key: f.apiKey, port: 587, security: "starttls",
+      ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
+    };
+  }
+  if (f.type === "acs") {
+    // SAFETY: port/security are required by the generated type but ignored for acs by the API.
+    return {
+      name, type: "acs", access_key: f.accessKey, host: f.host.trim(), port: 587, security: "starttls",
+      ...(f.senderAddress.trim() !== "" ? { sender_address: f.senderAddress.trim() } : {}),
     };
   }
   if (f.type === "mailjet") {
@@ -188,6 +218,17 @@ export function updateProviderBody(p: Provider, f: ProviderForm): Schemas["Updat
     if (f.apiKey !== "") out.api_key = f.apiKey;
     if (f.webhookUsername !== "") out.webhook_username = f.webhookUsername;
     if (f.webhookPassword !== "") out.webhook_password = f.webhookPassword;
+    if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
+  } else if (p.type === "gmail" || p.type === "msgraph") {
+    if (f.accessToken !== "") out.access_token = f.accessToken;
+    if (f.userId.trim() !== "") out.user_id = f.userId.trim();
+    if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
+  } else if (p.type === "mailersend") {
+    if (f.apiKey !== "") out.api_key = f.apiKey;
+    if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
+  } else if (p.type === "acs") {
+    if (f.accessKey !== "") out.access_key = f.accessKey;
+    if (f.senderAddress.trim() !== "") out.sender_address = f.senderAddress.trim();
     if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
   } else if (p.type === "mailjet") {
     if (f.apiKey !== "") out.api_key = f.apiKey;
@@ -369,8 +410,12 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
         ? form.apiKey.trim() !== "" && form.projectId.trim() !== ""
         : form.type === "mailjet"
         ? form.apiKey.trim() !== "" && form.signingKey.trim() !== ""
-        : form.type === "mailgun" || form.type === "brevo" || form.type === "sparkpost"
+        : form.type === "mailgun" || form.type === "brevo" || form.type === "sparkpost" || form.type === "mailersend"
         ? form.apiKey.trim() !== ""
+        : form.type === "gmail" || form.type === "msgraph"
+        ? form.accessToken.trim() !== ""
+        : form.type === "acs"
+        ? form.accessKey.trim() !== "" && form.host.trim() !== ""
         : form.type === "direct"
           ? true
           : form.host.trim() !== "" && portOf(form.port) !== undefined));
@@ -395,7 +440,7 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
           ) : (
             <div className="field">
               <span className="field-label">{t("Type")}</span>
-              <Seg label={t("Provider type")} value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "mailgun", label: "Mailgun" }, { value: "brevo", label: "Brevo" }, { value: "sparkpost", label: "SparkPost" }, { value: "scaleway", label: "Scaleway" }, { value: "mailjet", label: "Mailjet" }]} />
+              <Seg label={t("Provider type")} value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "mailgun", label: "Mailgun" }, { value: "brevo", label: "Brevo" }, { value: "sparkpost", label: "SparkPost" }, { value: "scaleway", label: "Scaleway" }, { value: "mailjet", label: "Mailjet" }, { value: "gmail", label: "Gmail API" }, { value: "msgraph", label: "Microsoft Graph" }, { value: "acs", label: "Azure Communication Services" }, { value: "mailersend", label: "MailerSend" }]} />
             </div>
           )}
           {form.type === "ses" || form.type === "sesv2" ? (
@@ -518,6 +563,39 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
               </Field>
               <Field id="provider-webhook-password" label={t("Webhook password (optional)")} help={credHelp}>
                 <Input id="provider-webhook-password" type="password" autoComplete="new-password" value={form.webhookPassword} onChange={(e) => set({ webhookPassword: e.target.value })} data-testid="provider-webhook-password" />
+              </Field>
+            </>
+          ) : form.type === "gmail" || form.type === "msgraph" ? (
+            <>
+              <Field id="provider-access-token" label={t("Access token")} help={credHelp}>
+                <Input id="provider-access-token" type="password" required={!editing} autoComplete="new-password" value={form.accessToken} onChange={(e) => set({ accessToken: e.target.value })} data-testid="provider-access-token" />
+              </Field>
+              <Field id="provider-user-id" label={t("Mailbox / user ID (optional)")} help={t("Blank sends as the authorized user (me). Graph accepts a user id or UPN.")}>
+                <Input id="provider-user-id" maxLength={253} value={form.userId} onChange={(e) => set({ userId: e.target.value })} placeholder="me" data-testid="provider-user-id" />
+              </Field>
+              <Field id="provider-host" label={t("API base URL (optional)")} help={form.type === "gmail" ? t("Blank uses gmail.googleapis.com.") : t("Blank uses graph.microsoft.com.")}>
+                <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder={form.type === "gmail" ? "https://gmail.googleapis.com" : "https://graph.microsoft.com"} data-testid="provider-host" />
+              </Field>
+            </>
+          ) : form.type === "mailersend" ? (
+            <>
+              <Field id="provider-api-key" label={t("API key")} help={credHelp}>
+                <Input id="provider-api-key" type="password" required={!editing} autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="provider-api-key" />
+              </Field>
+              <Field id="provider-host" label={t("API base URL (optional)")} help={t("Blank uses api.mailersend.com.")}>
+                <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.mailersend.com" data-testid="provider-host" />
+              </Field>
+            </>
+          ) : form.type === "acs" ? (
+            <>
+              <Field id="provider-access-key" label={t("Access key")} help={credHelp}>
+                <Input id="provider-access-key" type="password" required={!editing} autoComplete="new-password" value={form.accessKey} onChange={(e) => set({ accessKey: e.target.value })} data-testid="provider-access-key" />
+              </Field>
+              <Field id="provider-host" label={t("Resource endpoint")} help={t("The Azure Communication Services resource endpoint, e.g. https://<resource>.communication.azure.com.")}>
+                <Input id="provider-host" required={!editing} maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://<resource>.communication.azure.com" data-testid="provider-host" />
+              </Field>
+              <Field id="provider-sender-address" label={t("Sender address (optional)")} help={t("Blank derives the verified ACS sender from the message From header.")}>
+                <Input id="provider-sender-address" maxLength={320} value={form.senderAddress} onChange={(e) => set({ senderAddress: e.target.value })} data-testid="provider-sender-address" />
               </Field>
             </>
           ) : form.type === "scaleway" ? (

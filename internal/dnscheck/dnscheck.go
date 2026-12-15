@@ -38,7 +38,7 @@ func Provider(d store.Domain, instanceProvider string) string {
 // their service, so none gets a herald DKIM record here.
 func Records(d store.Domain, instanceProvider string) []Record {
 	spf := "v=spf1 mx ~all"
-	providerManagedDKIM := Provider(d, instanceProvider) == "ses" || Provider(d, instanceProvider) == "postmark" || Provider(d, instanceProvider) == "mailgun" || Provider(d, instanceProvider) == "brevo" || Provider(d, instanceProvider) == "scaleway" || Provider(d, instanceProvider) == "cloudflare" || Provider(d, instanceProvider) == "resend" || Provider(d, instanceProvider) == "sendgrid" || Provider(d, instanceProvider) == "mailjet" || Provider(d, instanceProvider) == "sparkpost"
+	providerManagedDKIM := Provider(d, instanceProvider) == "ses" || Provider(d, instanceProvider) == "postmark" || Provider(d, instanceProvider) == "mailgun" || Provider(d, instanceProvider) == "brevo" || Provider(d, instanceProvider) == "scaleway" || Provider(d, instanceProvider) == "cloudflare" || Provider(d, instanceProvider) == "resend" || Provider(d, instanceProvider) == "sendgrid" || Provider(d, instanceProvider) == "mailjet" || Provider(d, instanceProvider) == "sparkpost" || Provider(d, instanceProvider) == "gmail" || Provider(d, instanceProvider) == "msgraph" || Provider(d, instanceProvider) == "acs" || Provider(d, instanceProvider) == "mailersend"
 	switch Provider(d, instanceProvider) {
 	case "ses", "sesv2":
 		spf = "v=spf1 include:amazonses.com ~all"
@@ -58,6 +58,10 @@ func Records(d store.Domain, instanceProvider string) []Record {
 		spf = "v=spf1 include:spf.mailjet.com ~all"
 	case "sparkpost":
 		spf = "v=spf1 include:_spf.sparkpostmail.com ~all"
+	case "gmail":
+		spf = "v=spf1 include:_spf.google.com ~all"
+	case "msgraph":
+		spf = "v=spf1 include:spf.protection.outlook.com ~all"
 	}
 	records := []Record{
 		{Purpose: "SPF sender policy", Type: "TXT", Host: d.Name, Value: spf, Required: true},

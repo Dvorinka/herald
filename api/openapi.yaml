@@ -9292,7 +9292,7 @@ components:
           pattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
         provider:
           type: string
-          enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare, mailjet, sparkpost]
+          enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare, mailjet, sparkpost, gmail, msgraph, acs, mailersend]
           description: The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
         provider_id:
           type: string
@@ -9353,7 +9353,7 @@ components:
 
     SMSSenderKind:
       type: string
-      enum: [twilio, http, android, sns, vonage]
+      enum: [twilio, http, android, sns, vonage, plivo]
 
     SMSConfig:
       type: object
@@ -9368,7 +9368,7 @@ components:
           description: http kind only; bearer (default) sends credentials.api_key, basic sends username/password
         base_url:
           type: string
-          description: twilio, sns and vonage kinds only — API base URL override (twilio default https://api.twilio.com; sns default https://sns.{region}.amazonaws.com; vonage default https://rest.nexmo.com)
+          description: twilio, sns, vonage and plivo kinds only — API base URL override (twilio default https://api.twilio.com; sns default https://sns.{region}.amazonaws.com; vonage default https://rest.nexmo.com; plivo default https://api.plivo.com)
         callback_secret:
           type: string
           description: vonage kind only — when set, the Vonage delivery-receipt callback must carry ?secret=<value> or it answers 401; when unset, the unguessable sender id in the callback path is the only credential (same optional-auth stance as other provider callbacks)
@@ -9390,8 +9390,8 @@ components:
     SMSSenderCredentials:
       type: object
       properties:
-        account_sid: { type: string, description: twilio only }
-        auth_token: { type: string, description: twilio only }
+        account_sid: { type: string, description: "twilio only; plivo: the Plivo Auth ID" }
+        auth_token: { type: string, description: "twilio only; plivo: the Plivo auth token" }
         api_key: { type: string, description: "http bearer auth; vonage: the Vonage API key" }
         api_secret: { type: string, description: vonage only — the Vonage API secret (Basic Auth with api_key) }
         username: { type: string, description: http basic auth }
@@ -9745,7 +9745,7 @@ components:
 
     ProviderType:
       type: string
-      enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare, mailjet, sparkpost]
+      enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare, mailjet, sparkpost, gmail, msgraph, acs, mailersend]
 
     Provider:
       type: object
@@ -9915,6 +9915,22 @@ components:
           type: string
           maxLength: 255
           description: SMTP and direct only. For direct, the EHLO name presented to recipient MX servers; omitted uses the instance HERALD_DIRECT_HELO.
+        access_token:
+          type: string
+          maxLength: 4096
+          description: Required for `gmail` and `msgraph` (a static OAuth2 bearer token for the sending user, sent in the Authorization header). Write-only; stored encrypted, never returned.
+        user_id:
+          type: string
+          maxLength: 253
+          description: Gmail and msgraph only. The mailbox Graph or Gmail sends as; Gmail defaults to `me`, Graph takes the user id or UPN and defaults to `me`. Stored encrypted with the other credentials, never returned.
+        access_key:
+          type: string
+          maxLength: 512
+          description: Required for `acs` (the Azure Communication Services account access key, base64). Write-only; stored encrypted, never returned.
+        sender_address:
+          type: string
+          maxLength: 320
+          description: ACS only. Optional verified ACS sender address override; omitted derives it from the message From header. Stored encrypted with the other credentials, never returned.
 
     UpdateProviderRequest:
       type: object
@@ -9934,7 +9950,11 @@ components:
         signing_key: { type: string, maxLength: 512, description: Mailgun only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) }
         project_id: { type: string, maxLength: 128, description: Scaleway only. Write-only replacement; an empty value is refused (a scaleway provider needs a project_id) }
         domain: { type: string, maxLength: 253, description: Mailgun only. Sending domain for the API path; an empty value clears it back to deriving from the sender address }
-        host: { type: string, maxLength: 253, description: SMTP relay host, or Postmark/Mailgun/Brevo/Scaleway API base-URL override }
+        host: { type: string, maxLength: 253, description: SMTP relay host, or Postmark/Mailgun/Brevo/Scaleway API base-URL override. Required for `acs` (the Azure Communication Services resource endpoint, e.g. https://<resource>.communication.azure.com) }
+        access_token: { type: string, maxLength: 4096, description: Gmail and msgraph only. Write-only replacement; an empty value is refused (a gmail or msgraph provider needs an access token) }
+        user_id: { type: string, maxLength: 253, description: Gmail and msgraph only. Mailbox to send as; an empty value clears it back to the default (`me`) }
+        access_key: { type: string, maxLength: 512, description: ACS only. Write-only replacement; an empty value is refused (an acs provider needs an access key) }
+        sender_address: { type: string, maxLength: 320, description: ACS only. Verified sender address override; an empty value clears it back to deriving from the message From header }
         access_key_id: { type: string, maxLength: 512, description: Write-only replacement }
         secret_access_key: { type: string, maxLength: 512, description: Write-only replacement }
         port: { type: integer, minimum: 1, maximum: 65535 }

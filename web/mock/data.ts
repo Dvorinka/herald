@@ -58,7 +58,7 @@ export interface ProjectStore {
   /** Mock-only device tokens: the API returns a token only on create/rotate. */
   smsDeviceTokens: Map<string, string>;
   /** Mock-only credential store: the API never returns these, only credentials_set. */
-  providerCreds: Map<string, { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; signing_key?: string; domain?: string; project_id?: string; api_token?: string; account_id?: string }>;
+  providerCreds: Map<string, { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; signing_key?: string; domain?: string; project_id?: string; api_token?: string; account_id?: string; access_token?: string; user_id?: string; access_key?: string; sender_address?: string }>
   inboundSources: S["InboundSource"][];
   inboundRoutes: S["InboundRoute"][];
   dmarc: S["DmarcReport"][];

@@ -12,7 +12,7 @@ import type { JsonValue } from "./contacts";
  * the generated client without changing any call site here.
  */
 
-export type SmsSenderKind = "twilio" | "http" | "android" | "sns" | "vonage";
+export type SmsSenderKind = "twilio" | "http" | "android" | "sns" | "vonage" | "plivo";
 export type SmsMessageStatus = "queued" | "sending" | "sent" | "delivered" | "failed" | "suppressed" | "canceled";
 
 /** Sender configuration: flat provider settings (endpoint, auth style, device facts). */
@@ -178,6 +178,13 @@ export function createSmsSenderBody(form: CreateSmsSenderForm): CreateSmsSenderB
   if (form.kind === "android") return body;
   if (form.fromNumber.trim()) body.from_number = form.fromNumber.trim();
   if (form.kind === "twilio") {
+    const credentials: Record<string, string> = {};
+    if (form.accountSid?.trim()) credentials.account_sid = form.accountSid.trim();
+    if (form.authToken?.trim()) credentials.auth_token = form.authToken.trim();
+    if (Object.keys(credentials).length > 0) body.credentials = credentials;
+    return body;
+  }
+  if (form.kind === "plivo") {
     const credentials: Record<string, string> = {};
     if (form.accountSid?.trim()) credentials.account_sid = form.accountSid.trim();
     if (form.authToken?.trim()) credentials.auth_token = form.authToken.trim();
