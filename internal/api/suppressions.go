@@ -17,10 +17,6 @@ import (
 
 var suppressionDomain = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
 
-// smsAddressRe accepts E.164-ish phone numbers stored as sms suppression
-// addresses.
-var smsAddressRe = regexp.MustCompile(`^\+?[0-9][0-9 ()\-]{1,30}$`)
-
 func validSuppressionType(typ string) bool {
 	return typ == "manual" || typ == "bounce" || typ == "complaint" || typ == "sms"
 }
@@ -135,12 +131,13 @@ func normalizeSuppressionRequest(req *createSuppressionRequest) string {
 			return "address must be at most 320 characters."
 		}
 		if req.Type == "sms" {
-			// SMS suppressions key on a phone number, not an email
-			// address (see store insertSMSSuppressionTx).
-			if !smsAddressRe.MatchString(v) {
-				return "address must be a phone number for sms suppressions."
+			// SMS suppressions key on canonical E.164 numbers so formatted
+			// numbers still match the exact lookup at SMS send time.
+			norm, ok := normalizeE164(v)
+			if !ok {
+				return "address must be a valid E.164 phone number for sms suppressions."
 			}
-			req.Address = &v
+			req.Address = &norm
 		} else {
 			v = strings.ToLower(v)
 			parsed, err := parseAddressList([]string{v})
@@ -152,6 +149,9 @@ func normalizeSuppressionRequest(req *createSuppressionRequest) string {
 		}
 	}
 	if req.Domain != nil {
+		if req.Type == "sms" {
+			return "sms suppressions require a phone address, not a domain."
+		}
 		v := strings.ToLower(strings.TrimSpace(*req.Domain))
 		if len(v) > 253 || !suppressionDomain.MatchString(v) {
 			return "domain must be a domain name, not an address or URL."

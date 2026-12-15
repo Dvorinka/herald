@@ -12,6 +12,10 @@ import (
 	"github.com/Dvorinka/herald/internal/id"
 )
 
+// ErrKeyRevoked means the submission API key was revoked, belongs to another
+// project, or no longer holds send permission at persistence time.
+var ErrKeyRevoked = errors.New("api key revoked or invalid")
+
 type APIKey struct {
 	ID          string
 	ProjectID   string
@@ -146,4 +150,75 @@ func (s *Store) RevokeAPIKey(ctx context.Context, projectID, keyID string, actor
 		return fmt.Errorf("commit revoke api key: %w", err)
 	}
 	return nil
+}
+
+// CreateSubmissionEmail revalidates the submission API key under a FOR SHARE
+// row lock in the same transaction that persists the email, preventing a
+// concurrent revocation from racing past a pre-persistence key check.
+func (s *Store) CreateSubmissionEmail(ctx context.Context, keyHash []byte, expectedKeyID string, in CreateEmailInput) (Email, bool, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Email{}, false, err
+	}
+	defer tx.Rollback(ctx)
+
+	var keyID, projectID, mode string
+	var scopes []string
+	err = tx.QueryRow(ctx, `
+		SELECT id, project_id, mode, scopes
+		FROM api_keys
+		WHERE hash = $1 AND revoked_at IS NULL
+		FOR SHARE`, keyHash,
+	).Scan(&keyID, &projectID, &mode, &scopes)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Email{}, false, ErrKeyRevoked
+	}
+	if err != nil {
+		return Email{}, false, fmt.Errorf("lock submission key: %w", err)
+	}
+	if keyID != expectedKeyID || projectID != in.ProjectID || !apikey.SendOnly(scopes) {
+		return Email{}, false, ErrKeyRevoked
+	}
+	in.Mode = mode
+
+	e, duplicate, err := s.createEmailTx(ctx, tx, in)
+	if errors.Is(err, errIdempotencyRace) {
+		_ = tx.Rollback(ctx)
+		var live int
+		qerr := s.db.QueryRow(ctx, `
+			SELECT 1 FROM api_keys
+			WHERE hash = $1 AND id = $2 AND revoked_at IS NULL`, keyHash, expectedKeyID,
+		).Scan(&live)
+		if errors.Is(qerr, pgx.ErrNoRows) {
+			return Email{}, false, ErrKeyRevoked
+		}
+		if qerr != nil {
+			return Email{}, false, fmt.Errorf("recheck submission key: %w", qerr)
+		}
+		var priorID string
+		var priorHash []byte
+		qerr = s.db.QueryRow(ctx, `
+			SELECT email_id, body_hash FROM idempotency_keys
+			WHERE project_id = $1 AND key = $2`, in.ProjectID, in.IdempotencyKey,
+		).Scan(&priorID, &priorHash)
+		if qerr != nil {
+			return Email{}, false, fmt.Errorf("read racing idempotency key: %w", qerr)
+		}
+		if string(priorHash) != string(in.BodyHash) {
+			return Email{}, false, ErrIdempotencyConflict
+		}
+		existing, err := s.GetEmail(ctx, in.ProjectID, priorID)
+		return existing, true, err
+	}
+	if err != nil {
+		return Email{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Email{}, false, fmt.Errorf("commit email: %w", err)
+	}
+	if duplicate {
+		e.Recipients, err = s.emailRecipients(ctx, e.ID)
+		return e, true, err
+	}
+	return e, false, nil
 }

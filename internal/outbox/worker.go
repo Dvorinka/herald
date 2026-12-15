@@ -739,6 +739,7 @@ func (w *Worker) send(ctx context.Context, e store.Email) (store.SendOutcome, er
 	inChain := len(candidates) > 1
 	var raw []byte
 	built := false
+	tracked := false
 	var lastName string
 	var lastErr error
 	lastRetryable := false
@@ -826,7 +827,10 @@ func (w *Worker) send(ctx context.Context, e store.Email) (store.SendOutcome, er
 			if e.RawMIME != nil {
 				raw = e.RawMIME
 			} else {
-				e = w.applyTracking(ctx, e)
+				if !tracked {
+					e = w.applyTracking(ctx, e)
+					tracked = true
+				}
 				raw, err = provider.BuildMIME(e, to, cc)
 				if err != nil {
 					return failed(err.Error(), "invalid_message")

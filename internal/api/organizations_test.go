@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/testdb"
 )
 
@@ -240,5 +241,50 @@ func TestOrganizationsLastOwnerAndProjectAssignment(t *testing.T) {
 	var owners int
 	if err := d.DB.QueryRow(ctx, `SELECT count(*) FROM organization_memberships WHERE organization_id=$1 AND role='owner'`, orgID).Scan(&owners); err != nil || owners != 1 {
 		t.Fatalf("owners after concurrent removals=%d err=%v, want exactly 1", owners, err)
+	}
+
+	// Removed caller cannot use stale callerRole to re-add or remove members.
+	bystanderID := insertAccount(t, d, "Bystander Bob", "bob@example.com", "correct horse battery")
+	if err := d.Store.AddOrganizationMember(ctx, orgID, bystanderID, "owner", devID, "owner"); err != store.ErrOrgForbidden {
+		t.Fatalf("removed caller AddOrganizationMember err=%v, want ErrOrgForbidden", err)
+	}
+	if err := d.Store.RemoveOrganizationMember(ctx, orgID, bystanderID, "owner", devID); err != store.ErrOrgForbidden {
+		t.Fatalf("removed caller RemoveOrganizationMember err=%v, want ErrOrgForbidden", err)
+	}
+
+	// Project assignment cannot move a project directly from another org without unassigning first.
+	var survivingOwner string
+	if err := d.DB.QueryRow(ctx, `SELECT user_id FROM organization_memberships WHERE organization_id=$1 AND role='owner'`, orgID).Scan(&survivingOwner); err != nil {
+		t.Fatalf("read surviving org1 owner: %v", err)
+	}
+	org1Cookie, org1CSRF := cookie, csrf
+	if survivingOwner == adminID {
+		org1Cookie, org1CSRF = amyCookie, amyCSRF
+		if _, err := d.DB.Exec(ctx, `UPDATE project_memberships SET role='owner' WHERE project_id=$1 AND user_id=$2`, proj.ID, adminID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bobCookie, bobCSRF, _ := loginCookies(t, r, "bob@example.com", "correct horse battery")
+	rec, org2 := orgDo(t, r, "POST", "/v1/organizations", `{"name":"Rival Agency"}`, bobCookie, bobCSRF)
+	if rec.Code != 201 {
+		t.Fatalf("create org2 %d %s", rec.Code, rec.Body)
+	}
+	org2ID := org2["id"].(string)
+	rec, _ = orgDo(t, r, "POST", "/v1/organizations/"+orgID+"/projects", fmt.Sprintf(`{"project_id":%q}`, proj.ID), org1Cookie, org1CSRF)
+	if rec.Code != 204 || assignedOrg() != orgID {
+		t.Fatalf("assign to org1: %d org=%q", rec.Code, assignedOrg())
+	}
+	insertPM(bystanderID, "admin")
+	rec, _ = orgDo(t, r, "POST", "/v1/organizations/"+org2ID+"/projects", fmt.Sprintf(`{"project_id":%q}`, proj.ID), bobCookie, bobCSRF)
+	if rec.Code != 404 || assignedOrg() != orgID {
+		t.Fatalf("cross-org hijack assign: %d org=%q, want 404 and project still in org1", rec.Code, assignedOrg())
+	}
+	rec, _ = orgDo(t, r, "DELETE", "/v1/organizations/"+orgID+"/projects/"+proj.ID, "", org1Cookie, org1CSRF)
+	if rec.Code != 204 || assignedOrg() != "" {
+		t.Fatalf("unassign from org1: %d org=%q", rec.Code, assignedOrg())
+	}
+	rec, _ = orgDo(t, r, "POST", "/v1/organizations/"+org2ID+"/projects", fmt.Sprintf(`{"project_id":%q}`, proj.ID), bobCookie, bobCSRF)
+	if rec.Code != 204 || assignedOrg() != org2ID {
+		t.Fatalf("assign to org2 after unassign: %d org=%q, want 204/org2", rec.Code, assignedOrg())
 	}
 }

@@ -203,6 +203,31 @@ func TestSuppressionTypeSMSParity(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || len(list.Data) != 1 || list.Data[0].Type != "manual" {
 		t.Fatalf("type=manual must exclude sms: %q", rec.Body)
 	}
+
+	// Formatted phone numbers normalize to canonical E.164 on store; invalid
+	// phone numbers and domain-targeted SMS suppressions are rejected.
+	rec = jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+		"type": "sms", "address": "+1 (415) 555-0198", "reason": "formatted",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create formatted sms suppression: %d %s", rec.Code, rec.Body)
+	}
+	var formatted struct {
+		Type    string  `json:"type"`
+		Address *string `json:"address"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &formatted); err != nil || formatted.Type != "sms" || formatted.Address == nil || *formatted.Address != "+14155550198" {
+		t.Fatalf("formatted sms suppression response %q err=%v", rec.Body, err)
+	}
+	for _, bad := range []map[string]any{
+		{"type": "sms", "address": "not-a-phone", "reason": "bad"},
+		{"type": "sms", "domain": "example.com", "reason": "bad domain"},
+	} {
+		rec = jsonRequest(t, r, "POST", "/v1/suppressions", key, bad, nil)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid sms suppression %+v: %d %s", bad, rec.Code, rec.Body)
+		}
+	}
 }
 
 func TestSuppressionImportSkipsExistingAndReportsInvalid(t *testing.T) {

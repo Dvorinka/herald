@@ -377,3 +377,86 @@ func TestSubmissionSuppressedRecipientIsDropped(t *testing.T) {
 		t.Fatalf("all-suppressed submission status = %q, want suppressed", status)
 	}
 }
+
+func TestSubmissionRevokedDuringOpenDataRejectedAndTestDoesNotSwallowLive(t *testing.T) {
+	f := start(t)
+	ctx := context.Background()
+
+	// 1. Key revoked after DATA starts (mid-stream) must be rejected before persistence.
+	key, liveKey, err := f.st.CreateAPIKey(ctx, f.project, "stream-revoke", []apikey.Scope{apikey.Send}, apikey.Live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := dial(t, f.addr, liveKey)
+	if err := c.Mail("alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Rcpt("bob@example.net"); err != nil {
+		t.Fatal(err)
+	}
+	w, err := c.Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	half := strings.Replace(message, "<sub-1@example.com>", "<sub-stream-revoke@example.com>", 1)
+	if _, err := w.Write([]byte(half[:len(half)/2])); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.RevokeAPIKey(ctx, f.project, key.ID, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte(half[len(half)/2:])); err != nil {
+		t.Logf("stream write after revoke: %v", err)
+	}
+	if err := w.Close(); err == nil {
+		t.Fatal("DATA whose key was revoked while streaming was accepted")
+	}
+	c.Close()
+	var count int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM emails WHERE project_id = $1`, f.project).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("emails after revoked mid-stream DATA=%d, want 0", count)
+	}
+
+	// 2. Test-mode submission with a Message-ID must not swallow a live submission with the same Message-ID.
+	_, testKey, err := f.st.CreateAPIKey(ctx, f.project, "sandbox-idem", []apikey.Scope{apikey.Send}, apikey.Test)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharedMsg := strings.Replace(message, "<sub-1@example.com>", "<shared-msg-1@example.com>", 1)
+	for _, tc := range []struct {
+		key  string
+		want string
+	}{
+		{testKey, "test"},
+		{f.sendKey, "live"},
+	} {
+		sc := dial(t, f.addr, tc.key)
+		if err := sc.Mail("alice@example.com"); err != nil {
+			t.Fatal(err)
+		}
+		if err := sc.Rcpt("bob@example.net"); err != nil {
+			t.Fatal(err)
+		}
+		dw, err := sc.Data()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dw.Write([]byte(sharedMsg)); err != nil {
+			t.Fatal(err)
+		}
+		if err := dw.Close(); err != nil {
+			t.Fatalf("%s send close: %v", tc.want, err)
+		}
+		sc.Quit()
+	}
+	var liveCount, totalCount int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE mode = 'live') FROM emails WHERE project_id = $1`, f.project).Scan(&totalCount, &liveCount); err != nil {
+		t.Fatal(err)
+	}
+	if totalCount != 2 || liveCount != 1 {
+		t.Fatalf("total=%d live=%d after test then live same Message-ID, want 2 total and 1 live", totalCount, liveCount)
+	}
+}

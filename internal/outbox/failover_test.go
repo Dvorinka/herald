@@ -2,8 +2,10 @@ package outbox
 
 import (
 	"context"
+	"encoding/base64"
 	"io"
 	"log/slog"
+	"net/mail"
 	"strings"
 	"testing"
 	"time"
@@ -390,5 +392,58 @@ func TestFailoverPartialSuppressionRebuildsForSecondary(t *testing.T) {
 	}
 	if suppressedRecipients != 1 {
 		t.Fatalf("suppressed recipient rows=%d, want 1 (drop@example.net)", suppressedRecipients)
+	}
+}
+
+func TestFailoverPartialSuppressionKeepsTrackingOptOut(t *testing.T) {
+	primary := startSMTPSinkWithDataResponse(t, "451 4.3.0 temporary failure")
+	secondary := startSMTPSink(t)
+	_, st, _, projectID, _, _ := failoverSetup(t, primary, secondary)
+	ctx := context.Background()
+	if err := st.SetTrackingEnabled(ctx, projectID, true, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "", "https://mail.example.com")
+
+	errc := suppressOnPrimaryReject(primary, &st, &projectID, "drop@example.net")
+	htmlBody := `<html><body><a href="https://example.com/optout-target">link</a></body></html>`
+	e, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: "sender@example.com", Subject: "Opt-out failover", HTML: &htmlBody,
+		Headers: map[string]string{"X-Herald-No-Track": "1"},
+		To:      []string{"keep@example.net", "drop@example.net"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	processOne(t, w)
+	awaitSuppressionInsert(t, errc)
+
+	got, err := st.GetEmail(ctx, projectID, e.ID)
+	if err != nil || got.Status != "sent" {
+		t.Fatalf("status=%s err=%v last=%v, want sent", got.Status, err, got.LastError)
+	}
+	select {
+	case raw := <-secondary.raw:
+		msg, err := mail.ReadMessage(strings.NewReader(raw))
+		if err != nil {
+			t.Fatalf("parse secondary MIME: %v\n%s", err, raw)
+		}
+		encoded, err := io.ReadAll(msg.Body)
+		if err != nil {
+			t.Fatalf("read secondary MIME body: %v", err)
+		}
+		decoded, err := base64.StdEncoding.DecodeString(string(encoded))
+		if err != nil {
+			t.Fatalf("decode secondary MIME body: %v\n%s", err, encoded)
+		}
+		body := string(decoded)
+		if !strings.Contains(body, "https://example.com/optout-target") {
+			t.Fatalf("rebuilt failover body lost original URL:\n%s", body)
+		}
+		if strings.Contains(body, "/t/c/") || strings.Contains(body, "/t/o/") {
+			t.Fatalf("rebuilt failover MIME re-injected tracking despite X-Herald-No-Track:\n%s", body)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("secondary received no message")
 	}
 }

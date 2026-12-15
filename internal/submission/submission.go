@@ -472,7 +472,8 @@ func (s *session) Data(r io.Reader) error {
 	}
 	// Message-ID is submission's idempotency key (docs/transports.md):
 	// the same Message-ID from the same project within 24h returns the
-	// same email instead of queueing a second copy.
+	// same email instead of queueing a second copy. Test and live keys use
+	// separate namespaces so a test send never swallows a live send.
 	var idemKey string
 	var bodyHash []byte
 	if p.messageID != "" {
@@ -486,13 +487,20 @@ func (s *session) Data(r io.Reader) error {
 		})
 		h := sha256.Sum256(canon)
 		bodyHash = h[:]
-		idemKey = "smtp:" + p.messageID
+		if s.mode == string(apikey.Test) {
+			idemKey = "smtp:test:" + p.messageID
+		} else {
+			idemKey = "smtp:" + p.messageID
+		}
 	}
-	e, _, err := s.b.st.CreateEmail(ctx, store.CreateEmailInput{
+	e, _, err := s.b.st.CreateSubmissionEmail(ctx, s.keyHash, s.apiKeyID, store.CreateEmailInput{
 		ProjectID: s.projectID, Mode: s.mode, APIKeyID: s.apiKeyID, Sender: s.from, Subject: p.subject, Text: textPtr, HTML: htmlPtr,
 		ReplyTo: p.replyTo, Headers: p.headers, Tags: map[string]string{},
 		To: to, CC: cc, Attachments: p.attachments, IdempotencyKey: idemKey, BodyHash: bodyHash, Dropped: hits,
 	})
+	if errors.Is(err, store.ErrKeyRevoked) {
+		return smtpError(535, [3]int{5, 7, 8}, "Authentication credentials were revoked or changed.")
+	}
 	if errors.Is(err, store.ErrIdempotencyConflict) {
 		return smtpError(550, [3]int{5, 6, 0}, "This Message-ID was already used with different content.")
 	}
