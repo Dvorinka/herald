@@ -505,7 +505,7 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 	}
 	hash := sha256.Sum256(canonicalBody(req))
 	if idemKey != "" {
-		e, duplicate, err := h.store.FindIdempotentEmail(ctx, projectID, idemKey, hash[:])
+		e, duplicate, err := h.store.FindIdempotentEmailScoped(ctx, projectID, "http", mode, idemKey, hash[:])
 		if errors.Is(err, store.ErrIdempotencyConflict) {
 			return store.Email{}, false, &requestError{status: http.StatusConflict, code: "idempotency_conflict", msg: "That Idempotency-Key was already used with a different payload."}
 		}
@@ -603,7 +603,7 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 	e, duplicate, err := h.store.CreateEmail(ctx, store.CreateEmailInput{
 		ProjectID: projectID, Mode: mode, Sender: req.From, Subject: req.Subject, HTML: req.HTML, Text: req.Text,
 		ReplyTo: req.ReplyTo, Headers: req.Headers, Tags: req.Tags, To: req.To, CC: req.CC, BCC: req.BCC,
-		ScheduledAt: req.ScheduledAt, Attachments: attachments, IdempotencyKey: idemKey, BodyHash: hash[:], Dropped: dropped,
+		ScheduledAt: req.ScheduledAt, Attachments: attachments, IdempotencyKey: idemKey, IdempotencyTransport: "http", BodyHash: hash[:], Dropped: dropped,
 		TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: req.Variables, TopicID: topicIDPtr, APIKeyID: actor.APIKeyID, ActorUserID: actor.UserID,
 	})
 	if errors.Is(err, store.ErrIdempotencyConflict) {
@@ -695,7 +695,7 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 		}
 		hash := sha256.Sum256(canonicalBody(item.sendEmailRequest))
 		if item.IdempotencyKey != "" {
-			e, duplicate, err := h.store.FindIdempotentEmail(c.Request.Context(), projectID, item.IdempotencyKey, hash[:])
+			e, duplicate, err := h.store.FindIdempotentEmailScoped(c.Request.Context(), projectID, "http", keyOf(c).Mode, item.IdempotencyKey, hash[:])
 			if errors.Is(err, store.ErrIdempotencyConflict) {
 				results[i] = batchError("idempotency_conflict", "That idempotency_key was already used with a different payload.")
 				continue
@@ -786,7 +786,7 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 		inputs = append(inputs, store.CreateEmailInput{
 			ProjectID: projectID, Mode: keyOf(c).Mode, Sender: item.From, Subject: item.Subject, HTML: item.HTML, Text: item.Text,
 			ReplyTo: item.ReplyTo, Headers: item.Headers, Tags: item.Tags, To: item.To, CC: item.CC, BCC: item.BCC,
-			ScheduledAt: item.ScheduledAt, Attachments: attachments, IdempotencyKey: item.IdempotencyKey, BodyHash: hash[:],
+			ScheduledAt: item.ScheduledAt, Attachments: attachments, IdempotencyKey: item.IdempotencyKey, IdempotencyTransport: "http", BodyHash: hash[:],
 			TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: item.Variables, TopicID: topicIDPtr,
 			APIKeyID: sendingKeyID(c), ActorUserID: actorUserID(c),
 		})

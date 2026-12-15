@@ -116,3 +116,72 @@ func TestDownRejectsTestModeRows(t *testing.T) {
 		t.Fatalf("down after removing test-mode rows: %v", err)
 	}
 }
+
+func TestSMSE164BackfillAndIdempotencyNamespaceMigration(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Empty(t)
+	p, err := migrations.Provider(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+
+	const beforeNamespace = 20261214005023
+	if _, err := p.UpTo(ctx, beforeNamespace); err != nil {
+		t.Fatalf("up to %d: %v", beforeNamespace, err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO projects (id, slug, name) VALUES ('prj_sms_bf', 'sms-bf', 'SMS Backfill')`); err != nil {
+		t.Fatal(err)
+	}
+	// Seed pre-migration formatted SMS suppressions (duplicates + 00-prefix + invalid/ambiguous).
+	for _, row := range []struct{ id, addr string }{
+		{"sup_fmt1", "+1 (415) 555-1234"},
+		{"sup_fmt2", "+1-415-555-1234"},
+		{"sup_intl", "00420 777 123 456"},
+		{"sup_ambig", "555-0199"},
+	} {
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO suppressions (id, project_id, type, address, reason)
+			VALUES ($1, 'prj_sms_bf', 'sms', $2, 'opt_out')`, row.id, row.addr); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := p.Up(ctx); err != nil {
+		t.Fatalf("apply namespace + sms backfill migration: %v", err)
+	}
+
+	rows, err := pool.Query(ctx, `SELECT id, address FROM suppressions WHERE project_id = 'prj_sms_bf' AND type = 'sms' ORDER BY address`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]int{}
+	for rows.Next() {
+		var sid, addr string
+		if err := rows.Scan(&sid, &addr); err != nil {
+			t.Fatal(err)
+		}
+		got[addr]++
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got["+14155551234"] != 1 || got["+420777123456"] != 1 || got["555-0199"] != 1 {
+		t.Fatalf("backfilled sms suppressions = %v, want +14155551234, +420777123456, 555-0199", got)
+	}
+
+	// Verify DownTo beforeNamespace + Up again cleans cleanly even when idempotency_keys spans transports.
+	if _, err := pool.Exec(ctx, `INSERT INTO emails (id, project_id, status, sender, subject, mode) VALUES ('em_down1', 'prj_sms_bf', 'queued', 'a@b.co', 's', 'live'), ('em_down2', 'prj_sms_bf', 'test', 'a@b.co', 's', 'test')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO idempotency_keys (project_id, transport, mode, key, body_hash, email_id, expires_at) VALUES ('prj_sms_bf', 'http', 'live', 'k1', E'\\x01', 'em_down1', now() + interval '1 hour'), ('prj_sms_bf', 'smtp', 'test', 'k1', E'\\x02', 'em_down2', now() + interval '1 hour')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.DownTo(ctx, beforeNamespace); err != nil {
+		t.Fatalf("down to %d: %v", beforeNamespace, err)
+	}
+	if _, err := p.Up(ctx); err != nil {
+		t.Fatalf("re-up after down: %v", err)
+	}
+}

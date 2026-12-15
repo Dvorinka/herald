@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
@@ -458,5 +459,68 @@ func TestSubmissionRevokedDuringOpenDataRejectedAndTestDoesNotSwallowLive(t *tes
 	}
 	if totalCount != 2 || liveCount != 1 {
 		t.Fatalf("total=%d live=%d after test then live same Message-ID, want 2 total and 1 live", totalCount, liveCount)
+	}
+}
+
+func TestSubmissionIdempotencyIsolatedFromHTTPAndArbitraryMessageIDs(t *testing.T) {
+	f := start(t)
+	ctx := context.Background()
+	_, testKey, err := f.st.CreateAPIKey(ctx, f.project, "sandbox-iso", []apikey.Scope{apikey.Send}, apikey.Test)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sendSMTP := func(key, msgID, subj string) {
+		t.Helper()
+		c := dial(t, f.addr, key)
+		if err := c.Mail("alice@example.com"); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Rcpt("bob@example.net"); err != nil {
+			t.Fatal(err)
+		}
+		w, err := c.Data()
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := fmt.Sprintf("From: Alice <alice@example.com>\r\nTo: bob@example.net\r\nSubject: %s\r\nMessage-ID: %s\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nhello %s\r\n", subj, msgID, subj)
+		if _, err := w.Write([]byte(raw)); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatalf("smtp %s (%s) close: %v", subj, msgID, err)
+		}
+		c.Quit()
+	}
+
+	// Test SMTP Message-ID <abc> must not collide with live SMTP <test:abc> or <abc>.
+	sendSMTP(testKey, "<abc>", "smtp-test-abc")
+	sendSMTP(f.sendKey, "test:<abc>", "smtp-live-prefixed")
+	sendSMTP(f.sendKey, "<abc>", "smtp-live-abc")
+
+	// Caller-chosen HTTP keys (including matching <abc> and smtp:test:<abc>) must not collide with SMTP or between HTTP live/test.
+	text := "http body"
+	for _, item := range []struct {
+		mode, key string
+		hash      []byte
+	}{
+		{"live", "<abc>", []byte("http-live-abc")},
+		{"test", "<abc>", []byte("http-test-abc")},
+		{"live", "smtp:test:<abc>", []byte("http-live-prefixed")},
+	} {
+		if _, dup, err := f.st.CreateEmail(ctx, store.CreateEmailInput{
+			ProjectID: f.project, Mode: item.mode, Sender: "alice@example.com", Subject: item.mode + "-" + item.key,
+			Text: &text, To: []string{"bob@example.net"},
+			IdempotencyKey: item.key, IdempotencyTransport: "http", BodyHash: item.hash,
+		}); err != nil || dup {
+			t.Fatalf("http (%s,%s) create err=%v dup=%v", item.mode, item.key, err, dup)
+		}
+	}
+
+	var count int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM emails WHERE project_id = $1`, f.project).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 6 {
+		t.Fatalf("total distinct emails across namespaces = %d, want 6", count)
 	}
 }

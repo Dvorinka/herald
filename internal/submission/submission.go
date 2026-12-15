@@ -487,16 +487,12 @@ func (s *session) Data(r io.Reader) error {
 		})
 		h := sha256.Sum256(canon)
 		bodyHash = h[:]
-		if s.mode == string(apikey.Test) {
-			idemKey = "smtp:test:" + p.messageID
-		} else {
-			idemKey = "smtp:" + p.messageID
-		}
+		idemKey = p.messageID
 	}
 	e, _, err := s.b.st.CreateSubmissionEmail(ctx, s.keyHash, s.apiKeyID, store.CreateEmailInput{
 		ProjectID: s.projectID, Mode: s.mode, APIKeyID: s.apiKeyID, Sender: s.from, Subject: p.subject, Text: textPtr, HTML: htmlPtr,
 		ReplyTo: p.replyTo, Headers: p.headers, Tags: map[string]string{},
-		To: to, CC: cc, Attachments: p.attachments, IdempotencyKey: idemKey, BodyHash: bodyHash, Dropped: hits,
+		To: to, CC: cc, Attachments: p.attachments, IdempotencyKey: idemKey, IdempotencyTransport: "smtp", BodyHash: bodyHash, Dropped: hits,
 	})
 	if errors.Is(err, store.ErrKeyRevoked) {
 		return smtpError(535, [3]int{5, 7, 8}, "Authentication credentials were revoked or changed.")

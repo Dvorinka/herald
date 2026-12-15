@@ -195,11 +195,13 @@ func (s *Store) CreateSubmissionEmail(ctx context.Context, keyHash []byte, expec
 		if qerr != nil {
 			return Email{}, false, fmt.Errorf("recheck submission key: %w", qerr)
 		}
+		transport, idemMode := idempotencyNamespace(in.IdempotencyTransport, in.Mode)
 		var priorID string
 		var priorHash []byte
 		qerr = s.db.QueryRow(ctx, `
 			SELECT email_id, body_hash FROM idempotency_keys
-			WHERE project_id = $1 AND key = $2`, in.ProjectID, in.IdempotencyKey,
+			WHERE project_id = $1 AND transport = $2 AND mode = $3 AND key = $4`,
+			in.ProjectID, transport, idemMode, in.IdempotencyKey,
 		).Scan(&priorID, &priorHash)
 		if qerr != nil {
 			return Email{}, false, fmt.Errorf("read racing idempotency key: %w", qerr)
