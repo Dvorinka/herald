@@ -1917,6 +1917,18 @@ export function useAssignOrganizationProject(orgId: string) {
   });
 }
 
+export function useUpdateOrganizationQuota(orgId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (monthlyMessageLimit: number) =>
+      unwrap(api.PATCH("/v1/organizations/{orgId}", { params: { header: orgCsrf(), path: { orgId } }, body: { monthly_message_limit: monthlyMessageLimit } })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["organization", orgId] });
+      void qc.invalidateQueries({ queryKey: ["organizations"] });
+    },
+  });
+}
+
 export function useUnassignOrganizationProject(orgId: string) {
   const qc = useQueryClient();
   return useMutation({

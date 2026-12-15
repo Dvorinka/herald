@@ -527,6 +527,16 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 	if rerr := h.senderDomainGate(ctx, projectID, mode, req.From); rerr != nil {
 		return store.Email{}, false, rerr
 	}
+	if mode != string(apikey.Test) {
+		over, err := h.store.OrgQuotaExceeded(ctx, projectID)
+		if err != nil {
+			h.log.ErrorContext(ctx, "check organization quota", "error", err)
+			return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check the organization quota. Try again shortly."}
+		}
+		if over {
+			return store.Email{}, false, &requestError{status: http.StatusTooManyRequests, code: "org_quota_exceeded", msg: "The monthly message limit for this organization is exhausted."}
+		}
+	}
 	var templateIDPtr *string
 	var templateVersionPtr *int
 	if req.TemplateID != "" {

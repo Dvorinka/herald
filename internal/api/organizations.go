@@ -15,7 +15,7 @@ import (
 // grants no project access — project_memberships still gate every project.
 
 func orgJSON(o store.Organization) gin.H {
-	return gin.H{"id": o.ID, "name": o.Name, "role": o.Role, "created_at": o.CreatedAt}
+	return gin.H{"id": o.ID, "name": o.Name, "role": o.Role, "created_at": o.CreatedAt, "monthly_message_limit": o.MonthlyMessageLimit}
 }
 
 func (h *handlers) loadOrg(c *gin.Context) (store.Organization, bool) {
@@ -92,6 +92,33 @@ func (h *handlers) getOrganization(c *gin.Context) {
 	}
 	body["members"] = mlist
 	c.JSON(http.StatusOK, body)
+}
+
+// updateOrganizationQuota sets the org's monthly live-message
+// limit (0 = unlimited). Owner/admin only; any member may read it
+// back via the organization GET.
+func (h *handlers) updateOrganizationQuota(c *gin.Context) {
+	org, ok := h.loadOrg(c)
+	if !ok {
+		return
+	}
+	if org.Role != "owner" && org.Role != "admin" {
+		fail(c, http.StatusForbidden, "forbidden", "Only organization owners and admins may change the monthly message limit.")
+		return
+	}
+	var req struct {
+		MonthlyMessageLimit *int `json:"monthly_message_limit"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.MonthlyMessageLimit == nil || *req.MonthlyMessageLimit < 0 || *req.MonthlyMessageLimit > 100000000 {
+		fail(c, http.StatusBadRequest, "invalid_request", "monthly_message_limit must be an integer between 0 and 100000000.")
+		return
+	}
+	if err := h.store.SetOrganizationMonthlyLimit(c.Request.Context(), org.ID, *req.MonthlyMessageLimit); err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the monthly message limit. Try again shortly.")
+		return
+	}
+	org.MonthlyMessageLimit = *req.MonthlyMessageLimit
+	c.JSON(http.StatusOK, orgJSON(org))
 }
 
 func (h *handlers) addOrganizationMember(c *gin.Context) {
