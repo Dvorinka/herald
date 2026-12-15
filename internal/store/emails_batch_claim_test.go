@@ -320,3 +320,97 @@ func TestClaimEmailsBatchBroadcastPriorityAndScheduledEvents(t *testing.T) {
 		t.Fatalf("scheduled batch events %v, want [email.queued email.attempted]", types)
 	}
 }
+
+// The bounded fast path (no direct instance provider and no direct
+// provider rows anywhere) must claim in exactly the order the
+// materialized recursive claim did — FIFO within the transactional
+// class, stale-sending lease reclaim, scheduled promotion — while
+// carrying raw_mime with the picked rows. Adding a direct provider row
+// (even one nothing selects) must flip the claim back to the recursive
+// path with identical observable results, as must a "direct" instance
+// provider name. The direct-cap/fairness batches above already cover the
+// recursive path's cap behaviour; this pins the equivalence of the two
+// paths at the claim boundary.
+func TestClaimEmailsBoundedFastPathAndDirectFallbackIdentical(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := store.New(pool)
+	p, _, _, err := s.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := 0
+	seeded := seedDirectClaimEmails(t, ctx, pool, s, p.ID, &seq, "alpha.test", 6)
+	if _, err := pool.Exec(ctx, `UPDATE emails SET raw_mime = 'raw-zero'::bytea WHERE id = $1`, seeded[0].ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fast path: bounded FIFO batches, raw_mime riding along.
+	batch := claimBatch(t, ctx, s, "smtp", 3)
+	if got, want := batchIDs(batch), []string{seeded[0].ID, seeded[1].ID, seeded[2].ID}; len(got) != 3 || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("fast-path batch %v, want FIFO %v", got, want)
+	}
+	if string(batch[0].RawMIME) != "raw-zero" {
+		t.Fatalf("fast-path claimed raw_mime %q, want %q (carried on the picked row)", batch[0].RawMIME, "raw-zero")
+	}
+	batch = claimBatch(t, ctx, s, "smtp", 3)
+	if got, want := batchIDs(batch), []string{seeded[3].ID, seeded[4].ID, seeded[5].ID}; len(got) != 3 || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("fast-path second batch %v, want FIFO %v", got, want)
+	}
+
+	// Lease reclaim: a stale sending row is claimable again and, holding
+	// the earliest next_attempt_at, claims ahead of a due scheduled row.
+	if _, err := pool.Exec(ctx, `UPDATE emails SET updated_at = now() - interval '3 minutes' WHERE id = $1`, seeded[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	text := "body"
+	future := time.Now().Add(time.Hour)
+	sched, _, err := s.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: p.ID, Sender: "sender@example.com", Subject: "Scheduled", Text: &text,
+		To: []string{"three@example.com"}, ScheduledAt: &future,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE emails SET scheduled_at = now() - interval '1 second' WHERE id = $1`, sched.ID); err != nil {
+		t.Fatal(err)
+	}
+	batch = claimBatch(t, ctx, s, "smtp", 1)
+	if len(batch) != 1 || batch[0].ID != seeded[1].ID || batch[0].Attempts != 2 {
+		t.Fatalf("lease-reclaim batch %v, want stale %s attempt 2", batchIDs(batch), seeded[1].ID)
+	}
+	batch = claimBatch(t, ctx, s, "smtp", 1)
+	if len(batch) != 1 || batch[0].ID != sched.ID {
+		t.Fatalf("scheduled batch %v, want [%s]", batchIDs(batch), sched.ID)
+	}
+
+	// Fallback: a direct provider row now exists (selected by nothing),
+	// so claims take the recursive path — same FIFO order, same raw_mime
+	// readback, attempted events still naming the instance provider.
+	if _, err := s.CreateProvider(ctx, store.Provider{
+		ProjectID: p.ID, Name: "direct", Type: "direct", CredentialsEncrypted: []byte("{}"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	more := seedDirectClaimEmails(t, ctx, pool, s, p.ID, &seq, "alpha.test", 4)
+	if _, err := pool.Exec(ctx, `UPDATE emails SET raw_mime = 'raw-more'::bytea WHERE id = $1`, more[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	batch = claimBatch(t, ctx, s, "smtp", 2)
+	if got, want := batchIDs(batch), []string{more[0].ID, more[1].ID}; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("direct-exists fallback batch %v, want FIFO %v", got, want)
+	}
+	if string(batch[0].RawMIME) != "raw-more" {
+		t.Fatalf("fallback claimed raw_mime %q, want %q", batch[0].RawMIME, "raw-more")
+	}
+	// A "direct" instance provider name also takes the recursive path:
+	// with it every row's effective type is direct, so the remaining
+	// alpha.test rows sit behind the per-destination cap (the earlier
+	// claimed-and-still-sending alpha rows count in flight), while a
+	// fresh destination claims FIFO under the cap.
+	directSeeds := seedDirectClaimEmails(t, ctx, pool, s, p.ID, &seq, "delta.test", 2)
+	batch = claimBatch(t, ctx, s, "direct", 2)
+	if got, want := batchIDs(batch), []string{directSeeds[0].ID, directSeeds[1].ID}; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("direct-instance fallback batch %v, want FIFO %v", got, want)
+	}
+}

@@ -1235,6 +1235,8 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 		projectID    string
 		providerID   string
 		providerType string
+		rawMIME      []byte
+		hasRaw       bool
 	}
 	// Materialized due set (ROADMAP 7.4): the due rows, their effective
 	// provider type, destination domains and the fresh-sending in-flight
@@ -1248,8 +1250,58 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 	// claimer skips rows this transaction has locked and retries on its
 	// next loop iteration after this batch commits). The sender-domain/effective-type resolution mirrors
 	// the worker handoff precedence (see the single-claim comment).
+	// Bounded fast path: the recursive materialized claim below locks the
+	// ENTIRE due set before applying the limit, which costs O(due set) per
+	// claim (a 3,000-row backlog re-evaluated ~564,000 times across a
+	// drain) solely so direct destinations get per-destination caps and
+	// fairness. When neither the instance provider nor any provider row
+	// is 'direct', caps and fairness cannot bind — effective type can
+	// never be direct (instance fallback is $1, row types come from
+	// providers) — so the claim takes the bounded ordered select instead:
+	// same due predicate (queued due, scheduled due, stale-sending lease
+	// reclaim), same broadcast-then-FIFO order, LIMIT applied before the
+	// lock so only the claimed rows are ever locked or returned, raw_mime
+	// riding along. Whenever providerName is 'direct' or any direct
+	// provider row exists anywhere, the materialized path below runs
+	// unchanged. The id tiebreaker only orders rows the original order
+	// left tied (identical broadcast class, next_attempt_at, created_at).
+	fastPath := false
+	if providerName != "direct" {
+		var anyDirect bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM providers WHERE type = 'direct')`).Scan(&anyDirect); err != nil {
+			return nil, fmt.Errorf("check direct providers: %w", err)
+		}
+		fastPath = !anyDirect
+	}
 	destDomain := "lower(regexp_replace(split_part(r.address, '@', 2), '[^a-zA-Z0-9.-].*$', ''))"
-	claimQuery := fmt.Sprintf(`
+	var claimQuery string
+	claimArgs := []any{providerName, DirectPerDestinationConcurrency, limit}
+	if fastPath {
+		claimQuery = `
+		SELECT e.id, e.status AS prior_status, e.project_id,
+			coalesce(pv.id, '') AS provider_id, coalesce(pv.type, '') AS provider_type, e.raw_mime
+		FROM (
+			SELECT * FROM emails e0
+			WHERE e0.mode = 'live'
+			  AND ((e0.status = 'queued' AND e0.next_attempt_at <= now())
+			   OR (e0.status = 'scheduled' AND e0.scheduled_at <= now())
+			   OR (e0.status = 'sending' AND e0.updated_at < now() - interval '2 minutes'))
+			ORDER BY (e0.tags ? 'broadcast'), e0.next_attempt_at, e0.created_at, e0.id
+			LIMIT $1
+			FOR UPDATE SKIP LOCKED
+		) e
+		LEFT JOIN domains d ON d.project_id = e.project_id
+			AND lower(d.name) = lower(split_part(regexp_replace(e.sender, '^.*@', ''), '>', 1))
+		LEFT JOIN projects pr ON pr.id = e.project_id
+		LEFT JOIN providers pv ON pv.id = coalesce(d.provider_id, pr.default_provider_id)
+		WHERE e.mode = 'live' AND e.status IN ('queued', 'scheduled', 'sending')
+		  AND ((e.status = 'queued' AND e.next_attempt_at <= now())
+		   OR (e.status = 'scheduled' AND e.scheduled_at <= now())
+		   OR (e.status = 'sending' AND e.updated_at < now() - interval '2 minutes'))
+		ORDER BY (e.tags ? 'broadcast'), e.next_attempt_at, e.created_at, e.id`
+		claimArgs = []any{limit}
+	} else {
+		claimQuery = fmt.Sprintf(`
 		WITH RECURSIVE
 		sending_dest AS MATERIALIZED (
 			SELECT e2.id AS email_id, %s AS dest_domain
@@ -1312,16 +1364,24 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 			WHERE pk.rn < $3
 		)
 		SELECT id, prior_status, project_id, provider_id, provider_type FROM picks ORDER BY rn`, destDomain)
-	rows, err := tx.Query(ctx, claimQuery, providerName, DirectPerDestinationConcurrency, limit)
+	}
+	rows, err := tx.Query(ctx, claimQuery, claimArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("claim emails: %w", err)
 	}
 	var picks []pickedRow
 	for rows.Next() {
 		var p pickedRow
-		if err := rows.Scan(&p.id, &p.priorStatus, &p.projectID, &p.providerID, &p.providerType); err != nil {
+		var scanErr error
+		if fastPath {
+			scanErr = rows.Scan(&p.id, &p.priorStatus, &p.projectID, &p.providerID, &p.providerType, &p.rawMIME)
+			p.hasRaw = true
+		} else {
+			scanErr = rows.Scan(&p.id, &p.priorStatus, &p.projectID, &p.providerID, &p.providerType)
+		}
+		if scanErr != nil {
 			rows.Close()
-			return nil, fmt.Errorf("scan claim pick: %w", err)
+			return nil, fmt.Errorf("scan claim pick: %w", scanErr)
 		}
 		picks = append(picks, p)
 	}
@@ -1496,24 +1556,41 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 		}
 		a.Content = data
 	}
-	rawRows, err := s.db.Query(ctx, `SELECT id, raw_mime FROM emails WHERE id = ANY($1)`, ids)
-	if err != nil {
-		return nil, fmt.Errorf("read claimed raw mime: %w", err)
+	// The bounded claim selects raw_mime with the picked rows, so the
+	// fast path skips this round trip entirely; the recursive path does
+	// not carry raw_mime through its picks and reads it back in one
+	// batched query, as before.
+	allHaveRaw := true
+	for _, p := range picks {
+		if !p.hasRaw {
+			allHaveRaw = false
+			break
+		}
 	}
-	for rawRows.Next() {
-		var emailID string
-		var raw []byte
-		if err := rawRows.Scan(&emailID, &raw); err != nil {
+	if allHaveRaw {
+		for _, p := range picks {
+			out[indexByID[p.id]].RawMIME = p.rawMIME
+		}
+	} else {
+		rawRows, err := s.db.Query(ctx, `SELECT id, raw_mime FROM emails WHERE id = ANY($1)`, ids)
+		if err != nil {
+			return nil, fmt.Errorf("read claimed raw mime: %w", err)
+		}
+		for rawRows.Next() {
+			var emailID string
+			var raw []byte
+			if err := rawRows.Scan(&emailID, &raw); err != nil {
+				rawRows.Close()
+				return nil, fmt.Errorf("read claimed raw mime: %w", err)
+			}
+			out[indexByID[emailID]].RawMIME = raw
+		}
+		if err := rawRows.Err(); err != nil {
 			rawRows.Close()
 			return nil, fmt.Errorf("read claimed raw mime: %w", err)
 		}
-		out[indexByID[emailID]].RawMIME = raw
-	}
-	if err := rawRows.Err(); err != nil {
 		rawRows.Close()
-		return nil, fmt.Errorf("read claimed raw mime: %w", err)
 	}
-	rawRows.Close()
 	return out, nil
 }
 

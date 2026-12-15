@@ -5,8 +5,7 @@ package outbox
 import (
 	"bytes"
 	"context"
-	"crypto/x509"
-	"encoding/pem"
+	"crypto"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -28,17 +27,19 @@ import (
 )
 
 type Worker struct {
-	store        *store.Store
-	provider     provider.Provider
-	log          *slog.Logger
-	secretKey    secret.Key
-	bounceDomain string
-	publicURL    string
-	directHELO   string
-	interval     time.Duration
-	health       *providerHealth
-	tracer       trace.Tracer
-	concurrency  int
+	store         *store.Store
+	provider      provider.Provider
+	log           *slog.Logger
+	secretKey     secret.Key
+	bounceDomain  string
+	publicURL     string
+	directHELO    string
+	interval      time.Duration
+	health        *providerHealth
+	tracer        trace.Tracer
+	concurrency   int
+	providerCache *providerCache
+	dkimCache     *dkimSignerCache
 }
 
 // defaultDeliveryConcurrency bounds how many claimed emails one worker
@@ -90,11 +91,21 @@ func WithTracerProvider(tp trace.TracerProvider) WorkerOption {
 }
 
 func NewWorker(st *store.Store, p provider.Provider, log *slog.Logger, secretKey secret.Key, bounceDomain string, publicURL string, opts ...WorkerOption) *Worker {
-	w := &Worker{store: st, provider: p, log: log, secretKey: secretKey, bounceDomain: bounceDomain, publicURL: publicURL, interval: time.Second, health: newProviderHealth(), tracer: trace.NewNoopTracerProvider().Tracer("herald/outbox"), concurrency: defaultDeliveryConcurrency}
+	w := &Worker{store: st, provider: p, log: log, secretKey: secretKey, bounceDomain: bounceDomain, publicURL: publicURL, interval: time.Second, health: newProviderHealth(), tracer: trace.NewNoopTracerProvider().Tracer("herald/outbox"), concurrency: defaultDeliveryConcurrency, providerCache: newProviderCache(maxCachedProviders), dkimCache: newDKIMSignerCache(maxCachedDKIMSigners)}
 	for _, opt := range opts {
 		opt(w)
 	}
 	return w
+}
+
+// Close releases the cached DB-configured provider adapters (closing any
+// that hold pooled connections) and drops the parsed DKIM signers.
+// Idempotent; a Worker closed here is not expected to send again, and its
+// caches would rebuild on demand if one did.
+func (w *Worker) Close() {
+	if w.providerCache != nil {
+		w.providerCache.close()
+	}
 }
 
 func (w *Worker) Run(ctx context.Context) {
@@ -389,7 +400,22 @@ func failoverEvent(e store.Email, cand providerCandidate, position int, outcome,
 	return store.PendingEvent{Type: "email.failover", Data: data}
 }
 
+// buildProvider returns the cached adapter for a DB-configured provider
+// row, building (decrypting credentials, constructing the adapter) only on
+// a cache miss. The key carries the row's UpdatedAt, so a provider update
+// builds fresh with the new credentials while unchanged rows reuse the
+// same adapter — and its connection pool — across every send. A nil cache
+// (a Worker not built via NewWorker) builds uncached, as before.
 func (w *Worker) buildProvider(row store.Provider) (provider.Provider, error) {
+	if w.providerCache == nil {
+		return w.buildProviderUncached(row)
+	}
+	return w.providerCache.getOrBuild(providerCacheKeyFor(row), func() (provider.Provider, error) {
+		return w.buildProviderUncached(row)
+	})
+}
+
+func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, error) {
 	plain, err := secret.Open(w.secretKey, row.CredentialsEncrypted)
 	if err != nil {
 		return nil, fmt.Errorf("%w: provider credentials cannot be read with this instance key", errProviderUnusable)
@@ -576,6 +602,20 @@ func (w *Worker) buildProvider(row store.Provider) (provider.Provider, error) {
 	}
 }
 
+// dkimSigner returns the cached parsed signer for a domain's sealed key,
+// decrypting and parsing only on a cache miss. The cache key hashes the
+// sealed bytes, so a rotation (or identical key re-sealed) is picked up
+// immediately on the next send. A nil cache builds uncached, as before.
+func (w *Worker) dkimSigner(d *store.Domain) (crypto.Signer, error) {
+	if w.dkimCache == nil {
+		return parseDKIMSigner(w.secretKey, d.DKIMPrivateEncrypted)
+	}
+	key := dkimCacheKeyFor(d.ID, d.DKIMSelector, d.DKIMPrivateEncrypted)
+	return w.dkimCache.getOrParse(key, func() (crypto.Signer, error) {
+		return parseDKIMSigner(w.secretKey, d.DKIMPrivateEncrypted)
+	})
+}
+
 func (w *Worker) signIfDomain(ctx context.Context, e store.Email, raw []byte, resolved resolvedProvider) ([]byte, error) {
 	// SES and SESv2 sign with Easy DKIM themselves and Postmark/Mailgun/Brevo sign with
 	// the sender domain's DKIM configured there; herald never adds a
@@ -598,17 +638,9 @@ func (w *Worker) signIfDomain(ctx context.Context, e store.Email, raw []byte, re
 		}
 		d = &found
 	}
-	keyPEM, err := secret.Open(w.secretKey, d.DKIMPrivateEncrypted)
+	key, err := w.dkimSigner(d)
 	if err != nil {
-		return nil, fmt.Errorf("open dkim key: %w", err)
-	}
-	block, _ := pem.Decode(keyPEM)
-	if block == nil {
-		return nil, fmt.Errorf("dkim key is not PEM")
-	}
-	key, err := x509.ParsePKCS1PrivateKey(block.Bytes)
-	if err != nil {
-		return nil, fmt.Errorf("parse dkim key: %w", err)
+		return nil, err
 	}
 	var signed bytes.Buffer
 	err = dkim.Sign(&signed, bytes.NewReader(raw), &dkim.SignOptions{
