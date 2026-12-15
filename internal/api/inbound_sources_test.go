@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -564,5 +566,113 @@ func TestInboundSourceCredentialPatchRetriesAfterConcurrentRotation(t *testing.T
 	}
 	if after.Name != "patched" {
 		t.Fatalf("name = %q, want patched", after.Name)
+	}
+}
+
+// Concurrent host-only and credential-only PATCHes must serialise
+// under the inbound_sources row lock: neither may revert the other's
+// change with a stale read, and the credential patch merges onto the
+// current blob instead of clobbering it. A trailing name-only PATCH
+// still leaves the blob and cred_version byte-identical.
+func TestInboundSourceConcurrentHostAndCredentialPatchesSerialize(t *testing.T) {
+	d := deps(testdb.New(t))
+	ctx := context.Background()
+	project, _, key, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+	rec := jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{
+		"name": "mailbox", "type": "imap", "host": "imap.example.com", "username": "inbound@example.com",
+		"credentials": map[string]any{"oauth_client_id": "cid", "oauth_client_secret": "sec", "oauth_refresh_token": "rt-old", "oauth_provider": "google"},
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create imap oauth source: %d %s", rec.Code, rec.Body)
+	}
+	src := decodeSource(t, rec)
+	initial, err := d.Store.GetInboundSource(ctx, project.ID, src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	patch := func(body []byte) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("PATCH", "/v1/inbound-sources/"+src.ID, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+
+	const iterations = 5
+	for i := range iterations {
+		host := fmt.Sprintf("imap%d.example.com", i+2)
+		password := fmt.Sprintf("patched-password-%d", i)
+		hostBody, err := json.Marshal(map[string]any{"host": host})
+		if err != nil {
+			t.Fatal(err)
+		}
+		credBody, err := json.Marshal(map[string]any{"credentials": map[string]any{"password": password}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		results := make([]*httptest.ResponseRecorder, 2)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			results[0] = patch(hostBody)
+		}()
+		go func() {
+			defer wg.Done()
+			results[1] = patch(credBody)
+		}()
+		wg.Wait()
+		for j, rec := range results {
+			if rec.Code != http.StatusOK {
+				t.Fatalf("iteration %d patch %d: %d %s, want 200", i, j, rec.Code, rec.Body)
+			}
+		}
+		after, err := d.Store.GetInboundSource(ctx, project.ID, src.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.Host == nil || *after.Host != host {
+			t.Fatalf("iteration %d: host = %v, want %q (a concurrent patch reverted it)", i, after.Host, host)
+		}
+		creds := openSourceCreds(t, d.SecretKey, after)
+		if creds.Password != password {
+			t.Fatalf("iteration %d: password = %q, want %q", i, creds.Password, password)
+		}
+		if creds.OAuthRefreshToken != "rt-old" {
+			t.Fatalf("iteration %d: refresh token = %q, want the stored one preserved", i, creds.OAuthRefreshToken)
+		}
+		if want := initial.CredVersion + int64(i+1); after.CredVersion != want {
+			t.Fatalf("iteration %d: cred_version = %d, want %d (only credential patches bump it)", i, after.CredVersion, want)
+		}
+	}
+
+	// Name-only PATCH after the concurrent rounds: blob and version
+	// byte-identical.
+	before, err := d.Store.GetInboundSource(ctx, project.ID, src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = jsonRequest(t, r, "PATCH", "/v1/inbound-sources/"+src.ID, key, map[string]any{"name": "renamed"}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("name-only patch: %d %s", rec.Code, rec.Body)
+	}
+	after, err := d.Store.GetInboundSource(ctx, project.ID, src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Name != "renamed" {
+		t.Fatalf("name after patch = %q, want renamed", after.Name)
+	}
+	if after.CredVersion != before.CredVersion {
+		t.Fatalf("cred_version moved on a name-only patch: %d -> %d", before.CredVersion, after.CredVersion)
+	}
+	if string(after.CredentialsEncrypted) != string(before.CredentialsEncrypted) {
+		t.Fatal("name-only patch rewrote the credential blob")
 	}
 }

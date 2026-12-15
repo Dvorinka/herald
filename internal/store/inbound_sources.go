@@ -298,6 +298,78 @@ func (s *Store) UpdateInboundSourceWithOptions(ctx context.Context, projectID st
 	return src, nil
 }
 
+// PatchInboundSource applies a caller-supplied mutation to one inbound
+// source under a row lock: the current row is read FOR UPDATE inside a
+// transaction, mutate computes the replacement metadata (and, when it
+// reports updateCredentials, the sealed credential blob) from that
+// fresh locked row, and the UPDATE lands in the same transaction.
+// Concurrent PATCHes therefore serialise on the row lock instead of
+// racing a read-merge-write outside any lock: a host-only PATCH can
+// never revert a concurrent credential rotation, and a
+// credential-only PATCH merges onto the blob that is current at
+// update time. When updateCredentials is false the UPDATE leaves
+// credentials_encrypted and cred_version untouched, preserving the
+// name-only PATCH invariant of UpdateInboundSourceWithOptions (which
+// stays for the optimistic-concurrency callers/tests that use it).
+func (s *Store) PatchInboundSource(ctx context.Context, projectID, sourceID string, actor EventActor, mutate func(cur InboundSource) (InboundSource, bool, error)) (InboundSource, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return InboundSource{}, fmt.Errorf("begin patch inbound source: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	cur, err := scanInboundSource(tx.QueryRow(ctx, `SELECT `+inboundSourceColumns+` FROM inbound_sources WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, sourceID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return InboundSource{}, ErrNotFound
+	}
+	if err != nil {
+		return InboundSource{}, fmt.Errorf("read inbound source for patch: %w", err)
+	}
+	updated, updateCreds, err := mutate(cur)
+	if err != nil {
+		return InboundSource{}, err
+	}
+	// Identity and type are not patchable: pin them to the locked row
+	// so a mutate that built its result from cur (the expected shape)
+	// can never retarget the write at another row or change its type.
+	updated.ID = cur.ID
+	updated.ProjectID = cur.ProjectID
+	updated.Type = cur.Type
+	var row InboundSource
+	if updateCreds {
+		row, err = scanInboundSource(tx.QueryRow(ctx, `
+			UPDATE inbound_sources SET domain_id = $3, name = $4, enabled = $5, host = $6, port = $7, username = $8,
+				credentials_encrypted = $9, cred_version = cred_version + 1, updated_at = now()
+			WHERE project_id = $1 AND id = $2
+			RETURNING `+inboundSourceColumns, projectID, sourceID, updated.DomainID, updated.Name, updated.Enabled,
+			updated.Host, updated.Port, updated.Username, updated.CredentialsEncrypted))
+	} else {
+		row, err = scanInboundSource(tx.QueryRow(ctx, `
+			UPDATE inbound_sources SET domain_id = $3, name = $4, enabled = $5, host = $6, port = $7, username = $8,
+				updated_at = now()
+			WHERE project_id = $1 AND id = $2
+			RETURNING `+inboundSourceColumns, projectID, sourceID, updated.DomainID, updated.Name, updated.Enabled,
+			updated.Host, updated.Port, updated.Username))
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return InboundSource{}, ErrNotFound
+	}
+	if isUniqueViolation(err) {
+		return InboundSource{}, ErrExists
+	}
+	if err != nil {
+		return InboundSource{}, fmt.Errorf("patch inbound source: %w", err)
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "inbound_source.updated", "inbound_source", row.ID, map[string]any{
+		"name": row.Name, "type": row.Type, "enabled": row.Enabled,
+	}, actor); err != nil {
+		return InboundSource{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return InboundSource{}, fmt.Errorf("commit patch inbound source: %w", err)
+	}
+	return row, nil
+}
+
 func (s *Store) DeleteInboundSource(ctx context.Context, projectID, sourceID string, actor EventActor) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {

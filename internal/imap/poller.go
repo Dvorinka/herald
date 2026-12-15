@@ -74,6 +74,10 @@ type Poller struct {
 	// LeaseTTL is how long an IMAP source lease is held before
 	// renewal. 0: 90s.
 	LeaseTTL time.Duration
+	// RenewLeaseFunc renews the lease. Nil: Store.RenewIMAPLease.
+	// Test seam: a renewal that blocks past its context deadline
+	// (a stuck DB call) must not delay the lease watchdog.
+	RenewLeaseFunc func(ctx context.Context, sourceID, owner string, leaseGen int64, ttl time.Duration) (bool, error)
 	// Guard validates IMAP dial targets (nil: default guard).
 	// DisableGuard is the test seam for loopback servers.
 	Guard        *netguard.Guard
@@ -142,6 +146,11 @@ type sourceLease struct {
 	gen         int64
 	credVersion int64
 	held        bool
+	// acquiredAt is when acquisition started (recorded before the
+	// AcquireIMAPLease RPC, so the post-acquisition re-read counts
+	// against the TTL): the lease is unconfirmed past
+	// acquiredAt+TTL until a renewal succeeds.
+	acquiredAt time.Time
 }
 
 // acquireLease claims the Postgres lease for src and re-reads the row
@@ -150,6 +159,7 @@ func (p *Poller) acquireLease(ctx context.Context, src store.InboundSource) (sto
 	if p.DisableLease {
 		return src, sourceLease{}, true
 	}
+	acquiredAt := time.Now()
 	gen, ok, err := p.Store.AcquireIMAPLease(ctx, src.ID, p.ownerID(), p.leaseTTL())
 	if err != nil {
 		p.log().WarnContext(ctx, "imap lease: acquire", "source", src.ID, "error", err)
@@ -165,55 +175,111 @@ func (p *Poller) acquireLease(ctx context.Context, src store.InboundSource) (sto
 		return src, sourceLease{}, false
 	}
 	fresh.LeaseGen = gen
-	return fresh, sourceLease{gen: gen, credVersion: fresh.CredVersion, held: true}, true
+	return fresh, sourceLease{gen: gen, credVersion: fresh.CredVersion, held: true, acquiredAt: acquiredAt}, true
+}
+
+// renewIMAPLease is the renewal RPC behind RenewLeaseFunc (test
+// seam) or the store.
+func (p *Poller) renewIMAPLease(ctx context.Context, sourceID string, leaseGen int64) (bool, error) {
+	if p.RenewLeaseFunc != nil {
+		return p.RenewLeaseFunc(ctx, sourceID, p.ownerID(), leaseGen, p.leaseTTL())
+	}
+	return p.Store.RenewIMAPLease(ctx, sourceID, p.ownerID(), leaseGen, p.leaseTTL())
 }
 
 // startRenewal renews the lease on a ticker tied to ctx; on loss it
 // cancels the returned context, which tears the session down. The
-// lease is only "confirmed" until confirmedUntil (the last successful
-// renewal + TTL, seeded at start): if that instant passes — repeated
-// DB errors, a hung renewal — the lease is declared lost just as it
-// would be if renewal reported a takeover, so a deaf replica steps
-// down instead of polling on an unconfirmed lease forever.
+// lease is only "confirmed" until confirmedUntil (seeded at
+// acquiredAt+TTL, then the last successful renewal start + TTL): if
+// that instant passes — repeated DB errors, a hung renewal — the
+// lease is declared lost just as it would be if renewal reported a
+// takeover, so a deaf replica steps down instead of polling on an
+// unconfirmed lease forever.
+//
+// The expiry watchdog is decoupled from the renewal RPC loop: an
+// AfterFunc timer guarded by mu fires at confirmedUntil and cancels
+// the session even while a RenewIMAPLease call is blocked (a context
+// deadline alone cannot be trusted to unwind a stuck driver call).
+// Renewal ticks cap their context at min(now+TTL/2, confirmedUntil)
+// so a well-behaved RPC also stops waiting at the expiry instant.
 func (p *Poller) startRenewal(ctx context.Context, sourceID string, lease sourceLease) (context.Context, context.CancelFunc, *atomic.Bool) {
 	lost := &atomic.Bool{}
 	if p.DisableLease || !lease.held {
 		return ctx, func() {}, lost
 	}
 	child, cancel := context.WithCancel(ctx)
+	confirmedUntil := lease.acquiredAt.Add(p.leaseTTL())
+	if lease.acquiredAt.IsZero() {
+		confirmedUntil = time.Now().Add(p.leaseTTL())
+	}
+	if time.Now().After(confirmedUntil) {
+		lost.Store(true)
+		p.log().WarnContext(child, "imap lease: already expired after acquisition; closing session", "source", sourceID)
+		cancel()
+		return child, cancel, lost
+	}
 	interval := p.leaseTTL() / 3
 	if interval < 50*time.Millisecond {
 		interval = 50 * time.Millisecond
 	}
+	var mu sync.Mutex
+	var timer *time.Timer
+	timer = time.AfterFunc(time.Until(confirmedUntil), func() {
+		mu.Lock()
+		until := confirmedUntil
+		if time.Now().Before(until) {
+			// Stale firing racing a renewal reset: re-arm for
+			// the still-current confirmation instant.
+			timer.Reset(time.Until(until))
+			mu.Unlock()
+			return
+		}
+		mu.Unlock()
+		lost.Store(true)
+		p.log().WarnContext(context.WithoutCancel(child), "imap lease: renewal unconfirmed past lease expiry; closing session", "source", sourceID)
+		cancel()
+	})
 	go func() {
-		confirmedUntil := time.Now().Add(p.leaseTTL())
-		timer := time.NewTimer(time.Until(confirmedUntil))
-		defer timer.Stop()
+		<-child.Done()
+		mu.Lock()
+		timer.Stop()
+		mu.Unlock()
+	}()
+	go func() {
+		defer func() {
+			mu.Lock()
+			timer.Stop()
+			mu.Unlock()
+		}()
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		for {
 			select {
 			case <-child.Done():
 				return
-			case <-timer.C:
-				if time.Now().Before(confirmedUntil) {
-					// Stale tick racing a renewal reset: re-arm
-					// for the still-current confirmation instant.
-					timer.Reset(time.Until(confirmedUntil))
+			case <-t.C:
+				now := time.Now()
+				mu.Lock()
+				until := confirmedUntil
+				mu.Unlock()
+				if !now.Before(until) {
 					continue
 				}
-				lost.Store(true)
-				p.log().WarnContext(child, "imap lease: renewal unconfirmed past lease expiry; closing session", "source", sourceID)
-				cancel()
-				return
-			case <-t.C:
-				renewCtx, renewCancel := context.WithTimeout(child, p.leaseTTL()/2)
+				capDeadline := now.Add(p.leaseTTL() / 2)
+				if until.Before(capDeadline) {
+					capDeadline = until
+				}
+				renewCtx, renewCancel := context.WithDeadline(child, capDeadline)
 				renewStart := time.Now()
-				ok, err := p.Store.RenewIMAPLease(renewCtx, sourceID, p.ownerID(), lease.gen, p.leaseTTL())
+				ok, err := p.renewIMAPLease(renewCtx, sourceID, lease.gen)
 				renewCancel()
 				if err != nil {
-					// Not confirmed: the timer decides. Keep
-					// retrying on the ticker until it fires.
+					if child.Err() != nil {
+						return
+					}
+					// Not confirmed: the watchdog timer
+					// decides. Keep retrying on the ticker
+					// until it fires.
 					p.log().WarnContext(child, "imap lease: renew", "source", sourceID, "error", err)
 					continue
 				}
@@ -223,8 +289,19 @@ func (p *Poller) startRenewal(ctx context.Context, sourceID string, lease source
 					cancel()
 					return
 				}
-				confirmedUntil = renewStart.Add(p.leaseTTL())
-				timer.Reset(time.Until(confirmedUntil))
+				if lost.Load() || child.Err() != nil {
+					return
+				}
+				mu.Lock()
+				if !lost.Load() && child.Err() == nil {
+					confirmedUntil = renewStart.Add(p.leaseTTL())
+					timer.Stop()
+					timer.Reset(time.Until(confirmedUntil))
+				}
+				mu.Unlock()
+				if child.Err() != nil {
+					return
+				}
 			}
 		}
 	}()
