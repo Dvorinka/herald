@@ -820,12 +820,10 @@ func TestPollOnceConcurrentSourcesBounded(t *testing.T) {
 		mu.Unlock()
 		return &fakeSession{uidValidity: 9}, nil
 	}
-	start := time.Now()
 	stats, err := p.PollOnce(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	elapsed := time.Since(start)
 	if stats.Sources != 4 || stats.Skipped != 0 {
 		t.Fatalf("stats = %+v, want 4 sources, none skipped", stats)
 	}
@@ -834,10 +832,9 @@ func TestPollOnceConcurrentSourcesBounded(t *testing.T) {
 	if maxSeen != 2 {
 		t.Fatalf("max concurrent dials = %d, want bound 2", maxSeen)
 	}
-	// Sequential would take >=1000ms; two-at-a-time takes ~500ms.
-	if elapsed >= 800*time.Millisecond {
-		t.Fatalf("poll took %v; sources do not appear to poll concurrently", elapsed)
-	}
+	// No elapsed assertion: the maxSeen bound above is the
+	// deterministic concurrency proof, and wall-clock bounds flake
+	// on loaded CI runners (852ms observed against an 800ms bound).
 }
 
 // blockingIdleSession blocks in Idle until ctx is done, and records Close.
