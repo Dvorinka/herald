@@ -1,0 +1,508 @@
+package herald
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+// Resource types and methods covering the rest of the /v1 contract.
+// Every path verified against api/openapi.yaml.
+
+// --- Inbound ---
+
+type InboundSummary struct {
+	ID        string    `json:"id"`
+	Status    string    `json:"status"`
+	From      string    `json:"from"`
+	Subject   string    `json:"subject"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type InboundList struct {
+	Data       []InboundSummary `json:"data"`
+	NextCursor *string          `json:"next_cursor"`
+}
+
+func (c *Client) ListInbound(ctx context.Context, params url.Values) (InboundList, error) {
+	var out InboundList
+	err := c.do(ctx, http.MethodGet, "/v1/inbound"+query(params), nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) GetInbound(ctx context.Context, id string) (InboundSummary, error) {
+	var out InboundSummary
+	err := c.do(ctx, http.MethodGet, "/v1/inbound/"+url.PathEscape(id), nil, nil, &out)
+	return out, err
+}
+
+// GetInboundRaw returns the stored RFC 822 message byte-identical
+// (GET /v1/inbound/{id}/raw).
+func (c *Client) GetInboundRaw(ctx context.Context, id string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/v1/inbound/"+url.PathEscape(id)+"/raw", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	if c.Project != "" {
+		req.Header.Set("Herald-Project", c.Project)
+	}
+	hc := c.HTTPClient
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var wrap struct {
+			Error Error `json:"error"`
+		}
+		_ = json.Unmarshal(data, &wrap)
+		wrap.Error.Status = resp.StatusCode
+		return nil, &wrap.Error
+	}
+	return data, nil
+}
+
+func (c *Client) ReprocessInbound(ctx context.Context, id string) (InboundSummary, error) {
+	var out InboundSummary
+	err := c.do(ctx, http.MethodPost, "/v1/inbound/"+url.PathEscape(id)+"/reprocess", nil, nil, &out)
+	return out, err
+}
+
+// --- Domains ---
+
+type Domain struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+}
+
+type DomainList struct {
+	Data []Domain `json:"data"`
+}
+
+type CreateDomainRequest struct {
+	Name          string   `json:"name"`
+	Provider      string   `json:"provider,omitempty"`
+	ProviderID    string   `json:"provider_id,omitempty"`
+	ProviderChain []string `json:"provider_chain,omitempty"`
+	Region        string   `json:"region,omitempty"`
+}
+
+func (c *Client) ListDomains(ctx context.Context) (DomainList, error) {
+	var out DomainList
+	err := c.do(ctx, http.MethodGet, "/v1/domains", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) CreateDomain(ctx context.Context, req CreateDomainRequest) (Domain, error) {
+	var out Domain
+	err := c.do(ctx, http.MethodPost, "/v1/domains", req, nil, &out)
+	return out, err
+}
+
+type DomainRecords struct {
+	Domain       string            `json:"domain"`
+	Records      []json.RawMessage `json:"records"`
+	Instructions []string          `json:"instructions"`
+}
+
+func (c *Client) GetDomainRecords(ctx context.Context, id string) (DomainRecords, error) {
+	var out DomainRecords
+	err := c.do(ctx, http.MethodGet, "/v1/domains/"+url.PathEscape(id)+"/records", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) VerifyDomain(ctx context.Context, id string) (DomainRecords, error) {
+	var out DomainRecords
+	err := c.do(ctx, http.MethodPost, "/v1/domains/"+url.PathEscape(id)+"/verify", nil, nil, &out)
+	return out, err
+}
+
+type DomainHealthCheck struct {
+	ID              string `json:"id"`
+	DomainID        string `json:"domain_id"`
+	RecordsFound    int    `json:"records_found"`
+	RecordsRequired int    `json:"records_required"`
+	DNSDrift        bool   `json:"dns_drift"`
+	Blocklisted     bool   `json:"blocklisted"`
+}
+
+type DomainHealthCheckList struct {
+	Data       []DomainHealthCheck `json:"data"`
+	NextCursor *string             `json:"next_cursor"`
+}
+
+// GetDomainHealthHistory is GET /v1/domains/{id}/health-history (the spec
+// has no /health path).
+func (c *Client) GetDomainHealthHistory(ctx context.Context, id string, params url.Values) (DomainHealthCheckList, error) {
+	var out DomainHealthCheckList
+	err := c.do(ctx, http.MethodGet, "/v1/domains/"+url.PathEscape(id)+"/health-history"+query(params), nil, nil, &out)
+	return out, err
+}
+
+// --- Suppressions ---
+
+type Suppression struct {
+	ID        string    `json:"id"`
+	Type      string    `json:"type"`
+	Address   string    `json:"address"`
+	Domain    string    `json:"domain"`
+	Reason    string    `json:"reason"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type SuppressionList struct {
+	Data       []Suppression  `json:"data"`
+	NextCursor *string        `json:"next_cursor"`
+	TypeCounts map[string]int `json:"type_counts"`
+}
+
+type CreateSuppressionRequest struct {
+	Type    string `json:"type,omitempty"`
+	Address string `json:"address,omitempty"`
+	Domain  string `json:"domain,omitempty"`
+	Reason  string `json:"reason"`
+	Notes   string `json:"notes,omitempty"`
+}
+
+func (c *Client) ListSuppressions(ctx context.Context, params url.Values) (SuppressionList, error) {
+	var out SuppressionList
+	err := c.do(ctx, http.MethodGet, "/v1/suppressions"+query(params), nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) CreateSuppression(ctx context.Context, req CreateSuppressionRequest) (Suppression, error) {
+	var out Suppression
+	err := c.do(ctx, http.MethodPost, "/v1/suppressions", req, nil, &out)
+	return out, err
+}
+
+func (c *Client) DeleteSuppression(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/suppressions/"+url.PathEscape(id), nil, nil, nil)
+}
+
+// --- Webhooks ---
+
+type WebhookEndpoint struct {
+	ID     string   `json:"id"`
+	URL    string   `json:"url"`
+	Events []string `json:"events"`
+	Status string   `json:"status"`
+}
+
+type WebhookEndpointList struct {
+	Data []WebhookEndpoint `json:"data"`
+}
+
+type CreateWebhookEndpointRequest struct {
+	URL            string   `json:"url"`
+	Events         []string `json:"events"`
+	Description    string   `json:"description,omitempty"`
+	InboundInclude []string `json:"inbound_include,omitempty"`
+}
+
+func (c *Client) ListWebhooks(ctx context.Context) (WebhookEndpointList, error) {
+	var out WebhookEndpointList
+	err := c.do(ctx, http.MethodGet, "/v1/webhook-endpoints", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) CreateWebhook(ctx context.Context, req CreateWebhookEndpointRequest) (WebhookEndpoint, error) {
+	var out WebhookEndpoint
+	err := c.do(ctx, http.MethodPost, "/v1/webhook-endpoints", req, nil, &out)
+	return out, err
+}
+
+func (c *Client) DeleteWebhook(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/webhook-endpoints/"+url.PathEscape(id), nil, nil, nil)
+}
+
+type WebhookDelivery struct {
+	ID         string `json:"id"`
+	EndpointID string `json:"endpoint_id"`
+	EventType  string `json:"event_type"`
+	Status     string `json:"status"`
+}
+
+type WebhookDeliveryList struct {
+	Data       []WebhookDelivery `json:"data"`
+	NextCursor *string           `json:"next_cursor"`
+}
+
+func (c *Client) ListWebhookDeliveries(ctx context.Context, endpointID string, params url.Values) (WebhookDeliveryList, error) {
+	var out WebhookDeliveryList
+	err := c.do(ctx, http.MethodGet, "/v1/webhook-endpoints/"+url.PathEscape(endpointID)+"/deliveries"+query(params), nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) ReplayWebhookDelivery(ctx context.Context, id string) (WebhookDelivery, error) {
+	var out WebhookDelivery
+	err := c.do(ctx, http.MethodPost, "/v1/webhook-deliveries/"+url.PathEscape(id)+"/replay", nil, nil, &out)
+	return out, err
+}
+
+// --- Templates ---
+
+type TemplateSummary struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Version int    `json:"version"`
+	Subject string `json:"subject"`
+}
+
+type TemplateList struct {
+	Data []TemplateSummary `json:"data"`
+}
+
+type CreateTemplateRequest struct {
+	Name    string `json:"name"`
+	Subject string `json:"subject"`
+	HTML    string `json:"html,omitempty"`
+	Text    string `json:"text,omitempty"`
+}
+
+func (c *Client) ListTemplates(ctx context.Context) (TemplateList, error) {
+	var out TemplateList
+	err := c.do(ctx, http.MethodGet, "/v1/templates", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) CreateTemplate(ctx context.Context, req CreateTemplateRequest) (TemplateSummary, error) {
+	var out TemplateSummary
+	err := c.do(ctx, http.MethodPost, "/v1/templates", req, nil, &out)
+	return out, err
+}
+
+type PreviewTemplateRequest struct {
+	Variables map[string]any `json:"variables,omitempty"`
+	Version   *int           `json:"version,omitempty"`
+}
+
+type RenderedTemplate struct {
+	Subject   string         `json:"subject"`
+	HTML      string         `json:"html"`
+	Text      string         `json:"text"`
+	Variables map[string]any `json:"variables"`
+}
+
+func (c *Client) PreviewTemplate(ctx context.Context, id string, req PreviewTemplateRequest) (RenderedTemplate, error) {
+	var out RenderedTemplate
+	err := c.do(ctx, http.MethodPost, "/v1/templates/"+url.PathEscape(id)+"/preview", req, nil, &out)
+	return out, err
+}
+
+// --- Contacts & broadcasts ---
+
+type Contact struct {
+	ID           string         `json:"id"`
+	EmailAddress string         `json:"email_address"`
+	Properties   map[string]any `json:"properties"`
+}
+
+type ContactList struct {
+	Data       []Contact `json:"data"`
+	NextCursor *string   `json:"next_cursor"`
+}
+
+type CreateContactRequest struct {
+	EmailAddress string         `json:"email_address"`
+	Properties   map[string]any `json:"properties,omitempty"`
+}
+
+func (c *Client) ListContacts(ctx context.Context, params url.Values) (ContactList, error) {
+	var out ContactList
+	err := c.do(ctx, http.MethodGet, "/v1/contacts"+query(params), nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) CreateContact(ctx context.Context, req CreateContactRequest) (Contact, error) {
+	var out Contact
+	err := c.do(ctx, http.MethodPost, "/v1/contacts", req, nil, &out)
+	return out, err
+}
+
+func (c *Client) DeleteContact(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/contacts/"+url.PathEscape(id), nil, nil, nil)
+}
+
+type Broadcast struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+}
+
+type BroadcastList struct {
+	Data []Broadcast `json:"data"`
+}
+
+func (c *Client) ListBroadcasts(ctx context.Context) (BroadcastList, error) {
+	var out BroadcastList
+	err := c.do(ctx, http.MethodGet, "/v1/broadcasts", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) GetBroadcast(ctx context.Context, id string) (Broadcast, error) {
+	var out Broadcast
+	err := c.do(ctx, http.MethodGet, "/v1/broadcasts/"+url.PathEscape(id), nil, nil, &out)
+	return out, err
+}
+
+// --- Stats, search, audit, providers ---
+
+type Stats struct {
+	Range  string          `json:"range"`
+	Totals json.RawMessage `json:"totals"`
+}
+
+func (c *Client) GetStats(ctx context.Context, params url.Values) (Stats, error) {
+	var out Stats
+	err := c.do(ctx, http.MethodGet, "/v1/stats"+query(params), nil, nil, &out)
+	return out, err
+}
+
+type SearchResults struct {
+	Emails       []json.RawMessage `json:"emails"`
+	Inbound      []json.RawMessage `json:"inbound"`
+	Suppressions []json.RawMessage `json:"suppressions"`
+	Domains      []json.RawMessage `json:"domains"`
+}
+
+func (c *Client) Search(ctx context.Context, q string) (SearchResults, error) {
+	var out SearchResults
+	params := url.Values{"q": {q}}
+	err := c.do(ctx, http.MethodGet, "/v1/search"+query(params), nil, nil, &out)
+	return out, err
+}
+
+type AuditLogList struct {
+	Data       []json.RawMessage `json:"data"`
+	NextCursor *string           `json:"next_cursor"`
+}
+
+func (c *Client) GetAuditLog(ctx context.Context, params url.Values) (AuditLogList, error) {
+	var out AuditLogList
+	err := c.do(ctx, http.MethodGet, "/v1/audit-log"+query(params), nil, nil, &out)
+	return out, err
+}
+
+type Provider struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+type ProviderList struct {
+	Data []Provider `json:"data"`
+}
+
+func (c *Client) ListProviders(ctx context.Context) (ProviderList, error) {
+	var out ProviderList
+	err := c.do(ctx, http.MethodGet, "/v1/providers", nil, nil, &out)
+	return out, err
+}
+
+// --- SMS & push ---
+
+type SendSMSRequest struct {
+	To             string         `json:"to,omitempty"`
+	Body           string         `json:"body"`
+	SenderID       string         `json:"sender_id,omitempty"`
+	InReplyTo      string         `json:"in_reply_to,omitempty"`
+	MediaURLs      []string       `json:"media_urls,omitempty"`
+	IdempotencyKey string         `json:"idempotency_key,omitempty"`
+	Metadata       map[string]any `json:"metadata,omitempty"`
+}
+
+type SMSMessage struct {
+	ID     string `json:"id"`
+	To     string `json:"to"`
+	Body   string `json:"body"`
+	Status string `json:"status"`
+}
+
+type SMSMessageList struct {
+	Data       []SMSMessage `json:"data"`
+	NextCursor *string      `json:"next_cursor"`
+}
+
+// SendSMS sends an SMS (POST /v1/sms/messages). The header key takes
+// precedence over the body's idempotency_key when both are set.
+func (c *Client) SendSMS(ctx context.Context, req SendSMSRequest, idempotencyKey string) (SMSMessage, error) {
+	var out SMSMessage
+	err := c.do(ctx, http.MethodPost, "/v1/sms/messages", req, idemExtra(idempotencyKey), &out)
+	return out, err
+}
+
+func (c *Client) ListSMS(ctx context.Context, params url.Values) (SMSMessageList, error) {
+	var out SMSMessageList
+	err := c.do(ctx, http.MethodGet, "/v1/sms/messages"+query(params), nil, nil, &out)
+	return out, err
+}
+
+type SMSInboundList struct {
+	Data       []json.RawMessage `json:"data"`
+	NextCursor *string           `json:"next_cursor"`
+}
+
+func (c *Client) ListSMSInbound(ctx context.Context, params url.Values) (SMSInboundList, error) {
+	var out SMSInboundList
+	err := c.do(ctx, http.MethodGet, "/v1/sms/inbound"+query(params), nil, nil, &out)
+	return out, err
+}
+
+type SendPushRequest struct {
+	SubscriptionID string         `json:"subscription_id"`
+	SenderID       string         `json:"sender_id,omitempty"`
+	Title          string         `json:"title"`
+	Body           string         `json:"body"`
+	URL            string         `json:"url,omitempty"`
+	IdempotencyKey string         `json:"idempotency_key,omitempty"`
+	Metadata       map[string]any `json:"metadata,omitempty"`
+}
+
+type PushMessage struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Body   string `json:"body"`
+	Status string `json:"status"`
+}
+
+type PushMessageList struct {
+	Data       []PushMessage `json:"data"`
+	NextCursor *string       `json:"next_cursor"`
+}
+
+func (c *Client) SendPush(ctx context.Context, req SendPushRequest, idempotencyKey string) (PushMessage, error) {
+	var out PushMessage
+	err := c.do(ctx, http.MethodPost, "/v1/push/messages", req, idemExtra(idempotencyKey), &out)
+	return out, err
+}
+
+func (c *Client) ListPush(ctx context.Context, params url.Values) (PushMessageList, error) {
+	var out PushMessageList
+	err := c.do(ctx, http.MethodGet, "/v1/push/messages"+query(params), nil, nil, &out)
+	return out, err
+}
+
+// BatchSendResponse is POST /v1/emails/batch's result envelope.
+type BatchSendResponse struct {
+	Data []BatchEmailResult `json:"data"`
+}
+
+type BatchEmailResult struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	Error  *struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}

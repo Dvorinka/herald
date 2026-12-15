@@ -434,3 +434,137 @@ func TestEventsTailInvalidCursorRestartsLive(t *testing.T) {
 		t.Fatalf("reconnect after=%q, want live-only (empty)", secondAfter)
 	}
 }
+
+func TestDomainsCLI(t *testing.T) {
+	var calls []string
+	var project string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		project = r.Header.Get("Herald-Project")
+		json.NewEncoder(w).Encode(map[string]any{"id": "d_1", "name": "mail.acme.test", "domain": "mail.acme.test", "records": []any{}, "instructions": []string{}})
+	}))
+	defer srv.Close()
+	env := map[string]string{"HERALD_API_URL": srv.URL, "HERALD_API_KEY": "hk_live_x"}
+	getenv := func(k string) string { return env[k] }
+	var out bytes.Buffer
+	if err := domainsCLI(context.Background(), []string{"list", "--project", "acme", "--json"}, getenv, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	if project != "acme" || !strings.Contains(out.String(), `"id":"d_1"`) {
+		t.Fatalf("project=%q out=%q", project, out.String())
+	}
+	out.Reset()
+	if err := domainsCLI(context.Background(), []string{"create", "--name", "mail.acme.test", "--provider", "smtp"}, getenv, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := domainsCLI(context.Background(), []string{"records", "d_1"}, getenv, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := domainsCLI(context.Background(), []string{"verify", "d_1"}, getenv, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := "GET /v1/domains|POST /v1/domains|GET /v1/domains/d_1/records|POST /v1/domains/d_1/verify"
+	if got := strings.Join(calls, "|"); got != want {
+		t.Fatalf("calls=%s want %s", got, want)
+	}
+}
+
+func TestProvidersInboundSuppressionsCLI(t *testing.T) {
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		if strings.HasSuffix(r.URL.Path, "/raw") {
+			_, _ = w.Write([]byte("From: a@b.co\r\n\r\nhello"))
+			return
+		}
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(204)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"id": "x_1", "status": "ok", "data": []any{}})
+	}))
+	defer srv.Close()
+	env := map[string]string{"HERALD_API_URL": srv.URL, "HERALD_API_KEY": "hk_live_x", "HERALD_PROJECT": "envproj"}
+	getenv := func(k string) string { return env[k] }
+	var out bytes.Buffer
+	run := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out.Reset()
+	}
+	run(providersCLI(context.Background(), []string{"list", "--json"}, getenv, &out, nil))
+	run(inboundCLI(context.Background(), []string{"list", "--status", "received"}, getenv, &out, nil))
+	if err := inboundCLI(context.Background(), []string{"raw", "in_1"}, getenv, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "hello") {
+		t.Fatalf("raw out=%q", out.String())
+	}
+	out.Reset()
+	run(inboundCLI(context.Background(), []string{"reprocess", "in_1"}, getenv, &out, nil))
+	run(suppressionsCLI(context.Background(), []string{"list", "--type", "sms"}, getenv, &out, nil))
+	run(suppressionsCLI(context.Background(), []string{"add", "--reason", "opted out", "--address", "a@b.co", "--type", "sms"}, getenv, &out, nil))
+	if err := suppressionsCLI(context.Background(), []string{"remove", "s_1"}, getenv, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "removed s_1") {
+		t.Fatalf("remove out=%q", out.String())
+	}
+	want := "GET /v1/providers|GET /v1/inbound|GET /v1/inbound/in_1/raw|POST /v1/inbound/in_1/reprocess|GET /v1/suppressions|POST /v1/suppressions|DELETE /v1/suppressions/s_1"
+	if got := strings.Join(calls, "|"); got != want {
+		t.Fatalf("calls=%s want %s", got, want)
+	}
+}
+
+func TestSMSPushCLIAndProjectJSON(t *testing.T) {
+	var calls []string
+	var projects []string
+	var idem string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		projects = append(projects, r.Header.Get("Herald-Project"))
+		idem = r.Header.Get("Idempotency-Key")
+		json.NewEncoder(w).Encode(map[string]any{"id": "x_1", "status": "queued"})
+	}))
+	defer srv.Close()
+	env := map[string]string{"HERALD_API_URL": srv.URL, "HERALD_API_KEY": "hk_live_x"}
+	getenv := func(k string) string { return env[k] }
+	var out bytes.Buffer
+	if err := smsCLI(context.Background(), []string{"send", "--body", "hi", "--to", "+1000", "--idempotency-key", "sms-k", "--project", "acme"}, getenv, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	if idem != "sms-k" || projects[len(projects)-1] != "acme" {
+		t.Fatalf("idem=%q projects=%v", idem, projects)
+	}
+	out.Reset()
+	if err := smsCLI(context.Background(), []string{"list", "--json"}, getenv, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"id":"x_1"`) {
+		t.Fatalf("sms list --json out=%q", out.String())
+	}
+	out.Reset()
+	if err := pushCLI(context.Background(), []string{"send", "--subscription-id", "ps_1", "--title", "t", "--body", "b"}, getenv, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := pushCLI(context.Background(), []string{"list"}, getenv, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := "POST /v1/sms/messages|GET /v1/sms/messages|POST /v1/push/messages|GET /v1/push/messages"
+	if got := strings.Join(calls, "|"); got != want {
+		t.Fatalf("calls=%s want %s", got, want)
+	}
+	// send honours --project/--json too.
+	out.Reset()
+	if err := sendCLI(context.Background(), []string{"--from", "a@b.co", "--to", "c@d.co", "--subject", "Hi", "--text", "x", "--project", "acme", "--json"}, getenv, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"id":"x_1"`) || projects[len(projects)-1] != "acme" {
+		t.Fatalf("send --json out=%q projects=%v", out.String(), projects)
+	}
+}

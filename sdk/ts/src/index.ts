@@ -4,10 +4,12 @@
 import type { components } from "./schema.js";
 
 export type { components };
+export { verifyWebhookSignature } from "./webhooks.js";
 export type SendEmailRequest = components["schemas"]["SendEmailRequest"];
 export type SendEmailResponse = components["schemas"]["SendEmailResponse"];
 export type Email = components["schemas"]["Email"];
 export type EmailSummary = components["schemas"]["EmailSummary"];
+export type EmailList = components["schemas"]["EmailList"];
 export type Event = components["schemas"]["Event"];
 export type Me = components["schemas"]["Me"];
 export type InstanceHealth = components["schemas"]["InstanceHealth"];
@@ -27,29 +29,27 @@ export class HeraldError extends Error {
 export interface HeraldOptions {
   baseURL: string;
   apiKey: string;
+  /** Project slug sent as Herald-Project on every request. */
+  project?: string;
   fetch?: typeof fetch;
 }
+
+type Params = Record<string, string>;
 
 export class Herald {
   readonly #base: string;
   readonly #key: string;
+  readonly #project: string | undefined;
   readonly #fetch: typeof fetch;
 
   constructor(opts: HeraldOptions) {
     this.#base = opts.baseURL.replace(/\/$/, "");
     this.#key = opts.apiKey;
+    this.#project = opts.project;
     this.#fetch = opts.fetch ?? fetch;
   }
 
-  async #req<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const res = await this.#fetch(`${this.#base}${path}`, {
-      ...init,
-      headers: {
-        authorization: `Bearer ${this.#key}`,
-        "content-type": "application/json",
-        ...(init.headers as Record<string, string> | undefined),
-      },
-    });
+  async #handle<T>(res: Response): Promise<T> {
     const body = (await res.json().catch(() => ({}))) as {
       error?: { code?: string; message?: string; request_id?: string };
     } & T;
@@ -64,14 +64,49 @@ export class Herald {
     return body;
   }
 
+  async #req<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const res = await this.#fetch(`${this.#base}${path}`, {
+      ...init,
+      headers: {
+        authorization: `Bearer ${this.#key}`,
+        "content-type": "application/json",
+        ...(this.#project ? { "herald-project": this.#project } : {}),
+        ...(init.headers as Record<string, string> | undefined),
+      },
+    });
+    return this.#handle<T>(res);
+  }
+
+  async #reqText(path: string): Promise<string> {
+    const res = await this.#fetch(`${this.#base}${path}`, {
+      headers: {
+        authorization: `Bearer ${this.#key}`,
+        ...(this.#project ? { "herald-project": this.#project } : {}),
+      },
+    });
+    if (!res.ok) {
+      const body = await this.#handle<Record<string, never>>(res).catch((e: unknown) => {
+        throw e;
+      });
+      void body;
+    }
+    return res.text();
+  }
+
+  #qs(params?: Params): string {
+    return params && Object.keys(params).length ? `?${new URLSearchParams(params)}` : "";
+  }
+
+  #idem(key?: string): Record<string, string> | undefined {
+    return key ? { "idempotency-key": key } : undefined;
+  }
+
   /** Queue an email. Pass idempotencyKey to honor Idempotency-Key on POST /v1/emails. */
   sendEmail(req: SendEmailRequest, opts?: { idempotencyKey?: string }) {
     return this.#req<SendEmailResponse>("/v1/emails", {
       method: "POST",
       body: JSON.stringify(req),
-      headers: opts?.idempotencyKey
-        ? { "idempotency-key": opts.idempotencyKey }
-        : undefined,
+      headers: this.#idem(opts?.idempotencyKey),
     });
   }
 
@@ -79,12 +114,11 @@ export class Herald {
     return this.#req<Email>(`/v1/emails/${encodeURIComponent(id)}`);
   }
 
-  listEmails(params?: Record<string, string>) {
-    const q = params ? `?${new URLSearchParams(params)}` : "";
-    return this.#req<{ data: EmailSummary[] }>(`/v1/emails${q}`);
+  listEmails(params?: Params) {
+    return this.#req<EmailList>(`/v1/emails${this.#qs(params)}`);
   }
 
-  listEvents(params?: Record<string, string>) {
+  listEvents(params?: Params) {
     const q = params ? `?${new URLSearchParams(params)}` : "";
     return this.#req<{ data: Event[] }>(`/v1/events${q}`);
   }
@@ -95,5 +129,175 @@ export class Herald {
 
   getInstanceHealth() {
     return this.#req<InstanceHealth>("/v1/instance/health");
+  }
+
+  // -- Resource groups (same /v1 operations, grouped for discoverability) --
+
+  get emails() {
+    return {
+      send: (req: SendEmailRequest, opts?: { idempotencyKey?: string }) => this.sendEmail(req, opts),
+      batch: (emails: SendEmailRequest[]) =>
+        this.#req<components["schemas"]["BatchSendResponse"]>("/v1/emails/batch", {
+          method: "POST",
+          body: JSON.stringify({ emails }),
+        }),
+      get: (id: string) => this.getEmail(id),
+      list: (params?: Params) => this.listEmails(params),
+      cancel: (id: string) =>
+        this.#req<SendEmailResponse>(`/v1/emails/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+      resend: (id: string) =>
+        this.#req<SendEmailResponse>(`/v1/emails/${encodeURIComponent(id)}/resend`, { method: "POST" }),
+    };
+  }
+
+  get inbound() {
+    return {
+      list: (params?: Params) => this.#req<components["schemas"]["InboundList"]>(`/v1/inbound${this.#qs(params)}`),
+      get: (id: string) => this.#req<components["schemas"]["Inbound"]>(`/v1/inbound/${encodeURIComponent(id)}`),
+      getRaw: (id: string) => this.#reqText(`/v1/inbound/${encodeURIComponent(id)}/raw`),
+      reprocess: (id: string) =>
+        this.#req<components["schemas"]["InboundSummary"]>(`/v1/inbound/${encodeURIComponent(id)}/reprocess`, {
+          method: "POST",
+        }),
+      listRoutes: () => this.#req<components["schemas"]["InboundRouteList"]>("/v1/inbound-routes"),
+      testRoute: (req: components["schemas"]["TestInboundRouteRequest"]) =>
+        this.#req<components["schemas"]["TestInboundRouteResult"]>("/v1/inbound-routes/test", {
+          method: "POST",
+          body: JSON.stringify(req),
+        }),
+    };
+  }
+
+  get domains() {
+    return {
+      list: () => this.#req<components["schemas"]["DomainList"]>("/v1/domains"),
+      create: (req: components["schemas"]["CreateDomainRequest"]) =>
+        this.#req<components["schemas"]["Domain"]>("/v1/domains", { method: "POST", body: JSON.stringify(req) }),
+      records: (id: string) =>
+        this.#req<components["schemas"]["DomainRecords"]>(`/v1/domains/${encodeURIComponent(id)}/records`),
+      verify: (id: string) =>
+        this.#req<components["schemas"]["DomainRecords"]>(`/v1/domains/${encodeURIComponent(id)}/verify`, {
+          method: "POST",
+        }),
+      healthHistory: (id: string, params?: Params) =>
+        this.#req<components["schemas"]["DomainHealthCheckList"]>(
+          `/v1/domains/${encodeURIComponent(id)}/health-history${this.#qs(params)}`,
+        ),
+    };
+  }
+
+  get suppressions() {
+    return {
+      list: (params?: Params) =>
+        this.#req<components["schemas"]["SuppressionList"]>(`/v1/suppressions${this.#qs(params)}`),
+      create: (req: components["schemas"]["CreateSuppressionRequest"]) =>
+        this.#req<components["schemas"]["Suppression"]>("/v1/suppressions", {
+          method: "POST",
+          body: JSON.stringify(req),
+        }),
+      remove: (id: string) =>
+        this.#req<Record<string, never>>(`/v1/suppressions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+      delete: (id: string) =>
+        this.#req<Record<string, never>>(`/v1/suppressions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    };
+  }
+
+  get webhooks() {
+    return {
+      list: () => this.#req<components["schemas"]["WebhookEndpointList"]>("/v1/webhook-endpoints"),
+      create: (req: components["schemas"]["CreateWebhookEndpointRequest"]) =>
+        this.#req<components["schemas"]["WebhookEndpoint"]>("/v1/webhook-endpoints", {
+          method: "POST",
+          body: JSON.stringify(req),
+        }),
+      delete: (id: string) =>
+        this.#req<Record<string, never>>(`/v1/webhook-endpoints/${encodeURIComponent(id)}`, { method: "DELETE" }),
+      deliveries: (endpointId: string, params?: Params) =>
+        this.#req<components["schemas"]["WebhookDeliveryList"]>(
+          `/v1/webhook-endpoints/${encodeURIComponent(endpointId)}/deliveries${this.#qs(params)}`,
+        ),
+      replayDelivery: (id: string) =>
+        this.#req<components["schemas"]["WebhookDelivery"]>(
+          `/v1/webhook-deliveries/${encodeURIComponent(id)}/replay`,
+          { method: "POST" },
+        ),
+    };
+  }
+
+  get templates() {
+    return {
+      list: () => this.#req<components["schemas"]["TemplateList"]>("/v1/templates"),
+      create: (req: components["schemas"]["CreateTemplateRequest"]) =>
+        this.#req<components["schemas"]["TemplateSummary"]>("/v1/templates", {
+          method: "POST",
+          body: JSON.stringify(req),
+        }),
+      preview: (id: string, req: components["schemas"]["PreviewTemplateRequest"]) =>
+        this.#req<components["schemas"]["RenderedTemplate"]>(`/v1/templates/${encodeURIComponent(id)}/preview`, {
+          method: "POST",
+          body: JSON.stringify(req),
+        }),
+    };
+  }
+
+  get contacts() {
+    return {
+      list: (params?: Params) => this.#req<components["schemas"]["ContactList"]>(`/v1/contacts${this.#qs(params)}`),
+      create: (req: components["schemas"]["CreateContactRequest"]) =>
+        this.#req<components["schemas"]["Contact"]>("/v1/contacts", { method: "POST", body: JSON.stringify(req) }),
+      delete: (id: string) =>
+        this.#req<Record<string, never>>(`/v1/contacts/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    };
+  }
+
+  get broadcasts() {
+    return {
+      list: () => this.#req<components["schemas"]["BroadcastList"]>("/v1/broadcasts"),
+      get: (id: string) => this.#req<components["schemas"]["Broadcast"]>(`/v1/broadcasts/${encodeURIComponent(id)}`),
+    };
+  }
+
+  get stats() {
+    return (params?: Params) => this.#req<components["schemas"]["Stats"]>(`/v1/stats${this.#qs(params)}`);
+  }
+
+  search(q: string) {
+    return this.#req<components["schemas"]["SearchResults"]>(`/v1/search?${new URLSearchParams({ q })}`);
+  }
+
+  get auditLog() {
+    return (params?: Params) => this.#req<components["schemas"]["AuditLogList"]>(`/v1/audit-log${this.#qs(params)}`);
+  }
+
+  get providers() {
+    return {
+      list: () => this.#req<components["schemas"]["ProviderList"]>("/v1/providers"),
+    };
+  }
+
+  get sms() {
+    return {
+      send: (req: components["schemas"]["SendSMSRequest"], opts?: { idempotencyKey?: string }) =>
+        this.#req<components["schemas"]["SMSMessage"]>("/v1/sms/messages", {
+          method: "POST",
+          body: JSON.stringify(req),
+          headers: this.#idem(opts?.idempotencyKey),
+        }),
+      list: (params?: Params) => this.#req<components["schemas"]["SMSMessageList"]>(`/v1/sms/messages${this.#qs(params)}`),
+      listInbound: (params?: Params) =>
+        this.#req<components["schemas"]["SMSInboundList"]>(`/v1/sms/inbound${this.#qs(params)}`),
+    };
+  }
+
+  get push() {
+    return {
+      send: (req: components["schemas"]["SendPushRequest"], opts?: { idempotencyKey?: string }) =>
+        this.#req<components["schemas"]["PushMessage"]>("/v1/push/messages", {
+          method: "POST",
+          body: JSON.stringify(req),
+          headers: this.#idem(opts?.idempotencyKey),
+        }),
+      list: (params?: Params) => this.#req<components["schemas"]["PushMessageList"]>(`/v1/push/messages${this.#qs(params)}`),
+    };
   }
 }
