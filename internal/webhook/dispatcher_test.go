@@ -561,7 +561,7 @@ func TestDispatcherRunDeliversConcurrently(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(150 * time.Millisecond)
+		time.Sleep(250 * time.Millisecond)
 		inFlight.Add(-1)
 		hits.Add(1)
 		w.WriteHeader(http.StatusNoContent)
@@ -598,8 +598,8 @@ func TestDispatcherRunDeliversConcurrently(t *testing.T) {
 	if maxInFlight.Load() < 3 {
 		t.Fatalf("max concurrent deliveries = %d, want >= 3 (sequential dispatcher would be 1)", maxInFlight.Load())
 	}
-	if elapsed > 800*time.Millisecond {
-		t.Fatalf("batch of %d x 150ms took %v; sequential floor is %v", n, elapsed, n*150*time.Millisecond)
+	if elapsed > 1300*time.Millisecond {
+		t.Fatalf("batch of %d x 250ms took %v; sequential floor is %v", n, elapsed, n*250*time.Millisecond)
 	}
 }
 

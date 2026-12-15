@@ -345,7 +345,7 @@ func TestCheckOnceRunsDomainsConcurrently(t *testing.T) {
 			}
 		}
 		defer inflight.Add(-1)
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(200 * time.Millisecond)
 		switch host {
 		case "m0.acme.test", "m1.acme.test", "m2.acme.test", "m3.acme.test", "m4.acme.test", "m5.acme.test":
 			return []string{"v=spf1 mx ~all"}, nil
@@ -363,8 +363,8 @@ func TestCheckOnceRunsDomainsConcurrently(t *testing.T) {
 	if err := c.CheckOnce(ctx, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if elapsed := time.Since(start); elapsed > 900*time.Millisecond {
-		t.Fatalf("pass took %v for %d slow domains; want concurrent (sequential would be >1.2s)", elapsed, n)
+	if elapsed := time.Since(start); elapsed > 1500*time.Millisecond {
+		t.Fatalf("pass took %v for %d slow domains; want concurrent (sequential would be >2.4s)", elapsed, n)
 	}
 	if got := maxInflight.Load(); got < 3 {
 		t.Fatalf("max inflight TXT lookups = %d, want >=3", got)

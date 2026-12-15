@@ -266,7 +266,7 @@ func (d *delayedDeleteBlobs) Delete(ctx context.Context, key string) error {
 func TestRetentionSweepDeletesObjectsConcurrently(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.New(t)
-	blobs := &delayedDeleteBlobs{memBlobs: newMemBlobs(), delay: 150 * time.Millisecond}
+	blobs := &delayedDeleteBlobs{memBlobs: newMemBlobs(), delay: 250 * time.Millisecond}
 	s := store.New(pool, store.WithBlobStore(blobs))
 	projectID := blobProject(t, s)
 	if _, err := s.SetRetention(ctx, projectID, store.Retention{InboundDays: 0, OutboundDays: 36500}, store.EventActor{}); err != nil {
@@ -298,8 +298,8 @@ func TestRetentionSweepDeletesObjectsConcurrently(t *testing.T) {
 	if m := blobs.max.Load(); m < 3 {
 		t.Errorf("max concurrent deletes = %d, want >=3 (sequential sweep gives 1)", m)
 	}
-	// Sequential deletes would take n*150ms = 1.2s for the deletes alone.
-	if elapsed >= 700*time.Millisecond {
-		t.Errorf("sweep took %v, want <700ms (bounded-concurrent deletes)", elapsed)
+	// Sequential deletes would take n*250ms = 2s for the deletes alone.
+	if elapsed >= 900*time.Millisecond {
+		t.Errorf("sweep took %v, want <900ms (bounded-concurrent deletes)", elapsed)
 	}
 }
