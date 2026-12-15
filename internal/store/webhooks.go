@@ -339,6 +339,38 @@ func (s *Store) WebhookDeliveryRequestBody(ctx context.Context, deliveryID strin
 	return body, nil
 }
 
+// WithLockedWebhookDelivery runs fn while holding the delivery row lock
+// (SELECT ... FOR UPDATE on webhook_deliveries), passing fn the row's
+// current request_body as read under that lock. EraseContact takes the
+// same row lock when it redacts queued bodies, so a caller that does its
+// final reload, signing and bounded HTTP handoff inside fn serializes
+// cleanly against erasure: either erasure committed first and fn sees
+// the redacted body, or fn's handoff finishes (bounded by the caller's
+// HTTP timeout) before erasure can commit. fn returning an error rolls
+// back; a missing delivery is ErrNotFound and fn never runs.
+func (s *Store) WithLockedWebhookDelivery(ctx context.Context, deliveryID string, fn func(freshBody string) error) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin locked webhook delivery: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var fresh string
+	err = tx.QueryRow(ctx, `SELECT request_body FROM webhook_deliveries WHERE id = $1 FOR UPDATE`, deliveryID).Scan(&fresh)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lock webhook delivery: %w", err)
+	}
+	if err := fn(fresh); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit locked webhook delivery: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) GetWebhookDelivery(ctx context.Context, projectID, deliveryID string) (WebhookDelivery, error) {
 	d, err := scanDelivery(s.db.QueryRow(ctx, `SELECT `+deliveryColumns+`
 		FROM webhook_deliveries WHERE project_id = $1 AND id = $2`, projectID, deliveryID))

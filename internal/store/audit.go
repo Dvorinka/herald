@@ -276,6 +276,18 @@ func appendAuditTx(ctx context.Context, q pgx.Tx, in AuditRecordInput) (AuditRec
 	if err != nil {
 		return AuditRecord{}, err
 	}
+	// Normalize through Postgres jsonb before hashing: jsonb rewrites
+	// number literals (1e2 -> 100, 1e-5 -> 0.00001, -0.0 -> 0.0), so the
+	// hashed form must be the form read back, or VerifyAuditChain fails
+	// on exponent/trailing-zero inputs.
+	var dbDetails json.RawMessage
+	if err := q.QueryRow(ctx, `SELECT $1::jsonb`, details).Scan(&dbDetails); err != nil {
+		return AuditRecord{}, fmt.Errorf("normalize audit details jsonb: %w", err)
+	}
+	details, err = canonicalDetails(dbDetails)
+	if err != nil {
+		return AuditRecord{}, err
+	}
 	rec := AuditRecord{
 		ID: id.New("aud"), OrganizationID: in.OrganizationID, ProjectID: in.ProjectID,
 		ActorType: in.ActorType, ActorID: in.ActorID, ActorName: in.ActorName, ActorIP: in.ActorIP,

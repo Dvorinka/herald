@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -9,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -342,8 +344,8 @@ func TestOIDCCallbackLinksExistingUser(t *testing.T) {
 			foundLink = c.Value
 		}
 	}
-	if foundLink != bootIDStr {
-		t.Fatalf("link cookie %q, want signed-in user %v", foundLink, bootID)
+	if wantLink := u.Query().Get("state") + ":" + bootIDStr; foundLink != wantLink {
+		t.Fatalf("link cookie %q, want state-bound %q", foundLink, wantLink)
 	}
 	allCookies := append(append([]*http.Cookie{}, cookies...), sessionCookies...)
 	rec = doOIDCCallback(t, r, allCookies, u.Query().Get("state"))
@@ -607,5 +609,166 @@ func TestOIDCGroupRoleSyncAndAuditDetails(t *testing.T) {
 	}
 	if _, err := d.Store.MembershipRole(ctx, proj.ID, bootID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("membership resurrected by login sync: err=%v want ErrNotFound", err)
+	}
+}
+
+// oidcDepsLogged is oidcDeps with the handler log captured, so tests can
+// assert the exact oidcFail reason (the browser only sees the generic
+// redirect).
+func oidcDepsLogged(t *testing.T, f *fakeIssuer, logBuf *bytes.Buffer) (Deps, http.Handler) {
+	t.Helper()
+	d := deps(testdb.New(t))
+	d.Log = slog.New(slog.NewTextHandler(logBuf, nil))
+	d.OIDC = oidc.Config{
+		Issuer:       f.srv.URL,
+		ClientID:     testOIDCClientID,
+		ClientSecret: testOIDCSecret,
+		RedirectURI:  "http://herald.test/v1/auth/oidc/callback",
+	}
+	return d, New(d)
+}
+
+func bootstrapSessionCookies(t *testing.T, r http.Handler) (string, []*http.Cookie) {
+	t.Helper()
+	boot, me, _ := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, nil)
+	if boot.Code != http.StatusCreated {
+		t.Fatalf("bootstrap: %d %s", boot.Code, boot.Body)
+	}
+	idStr, _ := me["user"].(map[string]any)["id"].(string)
+	return idStr, []*http.Cookie{
+		{Name: "herald_session", Value: sessionCookie(t, boot)},
+		{Name: "herald_csrf", Value: csrfCookie(t, boot)},
+	}
+}
+
+// withoutCookie drops every cookie with the given name (a browser jar
+// applying a clearing Set-Cookie, plus test-injected replacements).
+func withoutCookie(cookies []*http.Cookie, name string) []*http.Cookie {
+	var out []*http.Cookie
+	for _, c := range cookies {
+		if c.Name != name {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func TestOIDCNormalLoginClearsLeftoverLinkCookie(t *testing.T) {
+	f := newFakeIssuer(t)
+	_, r := oidcDeps(t, f)
+	bootID, sessionCookies := bootstrapSessionCookies(t, r)
+
+	// Abandoned ?link=1 flow: the browser holds a state-bound link cookie.
+	_, linkCookies := startOIDCLoginWithCookies(t, r, f, "/v1/auth/oidc/login?link=1", sessionCookies)
+	var leftover *http.Cookie
+	for _, c := range linkCookies {
+		if c.Name == oidcLinkCookie {
+			leftover = c
+		}
+	}
+	if leftover == nil || !strings.Contains(leftover.Value, ":"+bootID) {
+		t.Fatalf("setup: abandoned link cookie %+v, want state-bound cookie for %s", leftover, bootID)
+	}
+
+	// The next plain login (browser still carrying that cookie) must
+	// explicitly clear it, so it can never be inherited.
+	req := httptest.NewRequest("GET", "/v1/auth/oidc/login", nil)
+	req.AddCookie(leftover)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("normal login after abandoned link: %d %s", rec.Code, rec.Body)
+	}
+	cleared := false
+	for _, raw := range rec.Header().Values("Set-Cookie") {
+		if strings.HasPrefix(raw, oidcLinkCookie+"=;") && strings.Contains(raw, "Max-Age=0") {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Fatalf("normal login did not clear %s; Set-Cookie: %v", oidcLinkCookie, rec.Header().Values("Set-Cookie"))
+	}
+	var clearedCookie *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == oidcLinkCookie {
+			clearedCookie = c
+		}
+	}
+	if clearedCookie == nil || clearedCookie.Value != "" {
+		t.Fatalf("parsed clearing cookie %+v, want present and empty", clearedCookie)
+	}
+}
+
+func TestOIDCCallbackRejectsStaleLinkCookie(t *testing.T) {
+	f := newFakeIssuer(t)
+	f.overrides = map[string]any{"email": "sam@example.com", "name": "Sam Ortiz"}
+	var logBuf bytes.Buffer
+	d, r := oidcDepsLogged(t, f, &logBuf)
+	bootID, sessionCookies := bootstrapSessionCookies(t, r)
+
+	attempt := func(makeLink func(state string) string) {
+		t.Helper()
+		u, cookies := startOIDCLogin(t, r, f, "/v1/auth/oidc/login")
+		staleLink := makeLink(u.Query().Get("state"))
+		cookies = withoutCookie(cookies, oidcLinkCookie)
+		cookies = append(cookies, &http.Cookie{Name: oidcLinkCookie, Value: staleLink})
+		cookies = append(cookies, sessionCookies...)
+		rec := doOIDCCallback(t, r, cookies, u.Query().Get("state"))
+		assertOIDCRefused(t, rec)
+		if !strings.Contains(logBuf.String(), "link_state_mismatch") {
+			t.Fatalf("stale link cookie %q refused without link_state_mismatch; log:\n%s", staleLink, logBuf.String())
+		}
+	}
+
+	// Bound to a different flow's state.
+	attempt(func(string) string { return "stale-state:" + bootID })
+	// Malformed: no state prefix at all.
+	attempt(func(string) string { return bootID })
+	// Malformed: empty user id after a correct state prefix.
+	attempt(func(state string) string { return state + ":" })
+
+	// Failing closed happens before any token exchange, and the
+	// subject is never bound.
+	if f.tokenCalls != 0 {
+		t.Fatalf("stale link cookie reached the token endpoint (%d calls)", f.tokenCalls)
+	}
+	if _, err := d.Store.UserByOIDCIdentity(context.Background(), f.srv.URL, "subject-1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("stale link callback bound subject: err=%v want ErrNotFound", err)
+	}
+}
+
+func TestOIDCCallbackLinkRejectsAlreadyBoundDifferentUser(t *testing.T) {
+	f := newFakeIssuer(t)
+	f.overrides = map[string]any{"sub": "subject-1", "email": "bound@example.com", "name": "Bound User"}
+	var logBuf bytes.Buffer
+	d, r := oidcDepsLogged(t, f, &logBuf)
+	ctx := context.Background()
+
+	// Browser signed in as the bootstrap user (A).
+	bootID, sessionCookies := bootstrapSessionCookies(t, r)
+	// subject-1 already belongs to a different local account (B).
+	bound, err := d.Store.CreateOIDCUser(ctx, "Bound User", "bound@example.com", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Store.BindOIDCIdentity(ctx, bound.ID, f.srv.URL, "subject-1", "bound@example.com"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Explicit ?link=1 as A, but the IdP subject is B's: fail closed,
+	// never silently switch the browser to B.
+	u, cookies := startOIDCLoginWithCookies(t, r, f, "/v1/auth/oidc/login?link=1", sessionCookies)
+	allCookies := append(append([]*http.Cookie{}, cookies...), sessionCookies...)
+	rec := doOIDCCallback(t, r, allCookies, u.Query().Get("state"))
+	assertOIDCRefused(t, rec)
+	if !strings.Contains(logBuf.String(), "identity_already_linked") {
+		t.Fatalf("already-bound link callback refused without identity_already_linked; log:\n%s", logBuf.String())
+	}
+	// No session was minted for B (assertOIDCRefused already checks the
+	// response carries no herald_session), and B's binding is intact
+	// while A gained none.
+	got, err := d.Store.UserByOIDCIdentity(ctx, f.srv.URL, "subject-1")
+	if err != nil || got.ID != bound.ID {
+		t.Fatalf("bound identity after refused link: %+v err=%v, want user %s (boot %s)", got, err, bound.ID, bootID)
 	}
 }

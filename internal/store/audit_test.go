@@ -40,6 +40,43 @@ func TestAuditChainAppendAndVerify(t *testing.T) {
 	}
 }
 
+// TestAuditChainVerifiesExponentAndTrailingZeroNumbers: Postgres jsonb
+// rewrites number literals on storage (1e2 -> 100, 1e-5 -> 0.00001,
+// -0.0 -> 0.0). The write path must hash the jsonb-normalized form, or
+// read-back verification immediately fails on these inputs.
+func TestAuditChainVerifiesExponentAndTrailingZeroNumbers(t *testing.T) {
+	ctx := context.Background()
+	s := store.New(testdb.New(t))
+	p, _, _, err := s.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs := []string{
+		`{"a":1e2}`,
+		`{"a":1.500}`,
+		`{"a":1e-5}`,
+		`{"a":1e25}`,
+		`{"a":-0.0}`,
+		`{"a":1e2,"b":1.500,"c":1e-5,"d":1e25,"e":-0.0}`,
+	}
+	for i, details := range inputs {
+		if _, err := s.AppendAuditRecord(ctx, store.AuditRecordInput{
+			ProjectID: &p.ID, ActorType: "user", ActorID: "usr_1", Action: "thing.done",
+			ResourceType: "thing", ResourceID: fmt.Sprint(i),
+			Details: json.RawMessage(details),
+		}); err != nil {
+			t.Fatalf("append %s: %v", details, err)
+		}
+		n, err := s.VerifyAuditChain(ctx)
+		if err != nil {
+			t.Fatalf("verify after inserting %s: %v (n=%d)", details, err, n)
+		}
+		if n != i+1 {
+			t.Fatalf("verify after inserting %s: n=%d want %d", details, n, i+1)
+		}
+	}
+}
+
 func TestAuditChainConcurrentAppends(t *testing.T) {
 	ctx := context.Background()
 	s := store.New(testdb.New(t))

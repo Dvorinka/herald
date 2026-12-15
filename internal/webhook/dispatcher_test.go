@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -690,6 +691,193 @@ func TestDispatcherClaimedContactDeliveryReloadsRedactedBody(t *testing.T) {
 	}
 	if !strings.Contains(body, "email_sha256") {
 		t.Fatalf("claimed delivery body lacks redacted hash: %s", body)
+	}
+}
+
+// setupContactDeliveryWithServer is setupContactDelivery with a
+// caller-supplied endpoint handler, for tests that must control when
+// the HTTP handoff returns.
+func setupContactDeliveryWithServer(t *testing.T, handler http.HandlerFunc) (*pgxpool.Pool, *store.Store, string, *Dispatcher, store.Contact) {
+	t.Helper()
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	projectID := testProjectID(t, pool, st)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	key := secret.Key{}
+	sec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
+	if _, err := st.CreateWebhookEndpoint(ctx, projectID, server.URL, "test", []string{"contact.*"}, nil, sealSecret(t, key, sec)); err != nil {
+		t.Fatal(err)
+	}
+	ct, err := st.CreateContact(ctx, projectID, "ada@example.com", json.RawMessage(`{}`), store.EventActor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pool, st, projectID, newTestDispatcher(t, st, key, "127.0.0.1"), ct
+}
+
+func claimOneContactDelivery(t *testing.T, st *store.Store) store.ClaimedWebhookDelivery {
+	t.Helper()
+	claimed, err := st.ClaimWebhookDeliveries(context.Background(), 1)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim: len=%d err=%v", len(claimed), err)
+	}
+	if !strings.HasPrefix(claimed[0].Delivery.EventType, "contact.") {
+		t.Fatalf("claimed type %q, want contact.*", claimed[0].Delivery.EventType)
+	}
+	return claimed[0]
+}
+
+// Ordering (a): a contact.* handoff already in flight (holding the
+// delivery row lock across the bounded POST) blocks a concurrent
+// EraseContact until the POST returns.
+func TestDispatcherContactHandoffBlocksErasureUntilPOSTReturns(t *testing.T) {
+	ctx := context.Background()
+	entered := make(chan []byte, 1)
+	release := make(chan struct{})
+	_, st, projectID, d, ct := setupContactDeliveryWithServer(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		entered <- body
+		<-release
+		w.WriteHeader(http.StatusNoContent)
+	})
+	claimed := claimOneContactDelivery(t, st)
+	if !strings.Contains(claimed.Delivery.RequestBody, "ada@example.com") {
+		t.Fatalf("setup: claimed body lacks plaintext: %s", claimed.Delivery.RequestBody)
+	}
+
+	deliverDone := make(chan error, 1)
+	go func() { deliverDone <- d.deliverOne(ctx, claimed.Delivery, claimed.Endpoint) }()
+	var posted []byte
+	select {
+	case posted = <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("endpoint never received the in-flight handoff")
+	}
+	// The handoff reloaded and posted before erasure started.
+	if !strings.Contains(string(posted), "ada@example.com") {
+		t.Fatalf("in-flight handoff body = %s, want plaintext (it started first)", posted)
+	}
+
+	eraseDone := make(chan error, 1)
+	go func() {
+		_, err := st.EraseContact(ctx, projectID, ct.ID, false, store.EventActor{})
+		eraseDone <- err
+	}()
+	select {
+	case err := <-eraseDone:
+		t.Fatalf("EraseContact returned (%v) while the contact handoff was in flight; want it blocked on the delivery lock", err)
+	case <-time.After(400 * time.Millisecond):
+	}
+
+	close(release)
+	select {
+	case err := <-deliverDone:
+		if err != nil {
+			t.Fatalf("deliverOne: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("deliverOne did not finish after the endpoint answered")
+	}
+	select {
+	case err := <-eraseDone:
+		if err != nil {
+			t.Fatalf("EraseContact after handoff: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("EraseContact did not finish after the handoff released the lock")
+	}
+}
+
+// Ordering (b): an erasure holding the delivery row lock (here: a
+// transaction that has already rewritten the queued body to its
+// redacted form, exactly EraseContact's locked update) makes the
+// dispatcher wait at the lock, and only the redacted body is posted
+// once the lock is released.
+func TestDispatcherContactWaitsForErasureLockAndPostsRedacted(t *testing.T) {
+	ctx := context.Background()
+	got := make(chan []byte, 4)
+	pool, st, projectID, d, ct := setupContactDeliveryWithServer(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got <- body
+		w.WriteHeader(http.StatusNoContent)
+	})
+	claimed := claimOneContactDelivery(t, st)
+	deliveryID := claimed.Delivery.ID
+
+	// Hold the delivery lock with the redacted body already written,
+	// mirroring EraseContact's locked redaction update.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var origBody string
+	if err := tx.QueryRow(ctx, `SELECT request_body FROM webhook_deliveries WHERE id = $1 FOR UPDATE`, deliveryID).Scan(&origBody); err != nil {
+		t.Fatalf("lock delivery for simulated erasure: %v", err)
+	}
+	if !strings.Contains(origBody, "ada@example.com") {
+		t.Fatalf("setup: queued body lacks plaintext: %s", origBody)
+	}
+	sum := sha256.Sum256([]byte("ada@example.com"))
+	hash := hex.EncodeToString(sum[:])
+	redacted := fmt.Sprintf(`{"type":"contact.created","data":{"contact_id":%q,"email_sha256":%q}}`, ct.ID, hash)
+	if _, err := tx.Exec(ctx, `UPDATE webhook_deliveries SET request_body = $1 WHERE id = $2`, redacted, deliveryID); err != nil {
+		t.Fatalf("write redacted body under lock: %v", err)
+	}
+
+	// Real concurrent erasure (blocks on the same row lock) and the
+	// dispatcher both pile up behind tx.
+	eraseDone := make(chan error, 1)
+	go func() {
+		_, err := st.EraseContact(ctx, projectID, ct.ID, false, store.EventActor{})
+		eraseDone <- err
+	}()
+	deliverDone := make(chan error, 1)
+	go func() { deliverDone <- d.deliverOne(ctx, claimed.Delivery, claimed.Endpoint) }()
+
+	select {
+	case body := <-got:
+		t.Fatalf("dispatcher posted while the erasure lock was held: %s", body)
+	case err := <-deliverDone:
+		t.Fatalf("deliverOne returned (%v) while the erasure lock was held; want it waiting", err)
+	case err := <-eraseDone:
+		t.Fatalf("EraseContact returned (%v) while the lock was held; want it waiting", err)
+	case <-time.After(400 * time.Millisecond):
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("release simulated erasure lock: %v", err)
+	}
+	select {
+	case err := <-deliverDone:
+		if err != nil {
+			t.Fatalf("deliverOne: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("deliverOne did not finish after the lock was released")
+	}
+	select {
+	case err := <-eraseDone:
+		if err != nil {
+			t.Fatalf("EraseContact: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("EraseContact did not finish after the lock was released")
+	}
+
+	var posted []byte
+	select {
+	case posted = <-got:
+	case <-time.After(2 * time.Second):
+		t.Fatal("endpoint received no delivery after the lock was released")
+	}
+	if strings.Contains(string(posted), "ada@example.com") {
+		t.Fatalf("delivery after erasure lock dispatched plaintext: %s", posted)
+	}
+	if !strings.Contains(string(posted), "email_sha256") || !strings.Contains(string(posted), hash) {
+		t.Fatalf("delivery after erasure lock = %s, want redacted email_sha256 %s", posted, hash)
 	}
 }
 

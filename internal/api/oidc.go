@@ -94,17 +94,21 @@ func (h *handlers) setOIDCCookie(c *gin.Context, name, value string) {
 	})
 }
 
+func (h *handlers) clearOIDCCookie(c *gin.Context, name string) {
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     name,
+		Value:    "",
+		Path:     "/v1/auth/oidc",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   h.useSecureCookies(c),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
 func (h *handlers) clearOIDCCookies(c *gin.Context) {
 	for _, name := range []string{oidcStateCookie, oidcNonceCookie, oidcVerifierCookie, oidcNextCookie, oidcLinkCookie} {
-		http.SetCookie(c.Writer, &http.Cookie{
-			Name:     name,
-			Value:    "",
-			Path:     "/v1/auth/oidc",
-			MaxAge:   -1,
-			HttpOnly: true,
-			Secure:   h.useSecureCookies(c),
-			SameSite: http.SameSiteLaxMode,
-		})
+		h.clearOIDCCookie(c, name)
 	}
 }
 
@@ -168,7 +172,16 @@ func (h *handlers) oidcLogin(c *gin.Context) {
 	h.setOIDCCookie(c, oidcVerifierCookie, verifier)
 	h.setOIDCCookie(c, oidcNextCookie, safeNextPath(c.Query("next")))
 	if link {
-		h.setOIDCCookie(c, oidcLinkCookie, linkUserID)
+		// Bind link intent to this exact OAuth state: the callback
+		// only treats the flow as a link when the cookie's state
+		// prefix constant-time-matches the callback state, so a
+		// stale cookie from an abandoned flow cannot turn a later
+		// plain login into an account link.
+		h.setOIDCCookie(c, oidcLinkCookie, state+":"+linkUserID)
+	} else {
+		// A normal login must never inherit a leftover link cookie
+		// from an unfinished ?link=1 flow.
+		h.clearOIDCCookie(c, oidcLinkCookie)
 	}
 
 	scope := "openid profile email"
@@ -228,6 +241,19 @@ func (h *handlers) oidcCallback(c *gin.Context) {
 		h.oidcFail(c, "state_mismatch")
 		return
 	}
+	// A link cookie is only honored when it was minted for this exact
+	// state (see oidcLogin): "state:userID". Anything malformed or
+	// bound to another flow's state fails closed before any exchange.
+	isLink := linkUserCookie != ""
+	var linkUserID string
+	if isLink {
+		cookieState, cookieUserID, ok := strings.Cut(linkUserCookie, ":")
+		if !ok || cookieUserID == "" || subtle.ConstantTimeCompare([]byte(cookieState), []byte(state)) != 1 {
+			h.oidcFail(c, "link_state_mismatch")
+			return
+		}
+		linkUserID = cookieUserID
+	}
 	idToken, err := h.oidcClient.ExchangeCode(ctx, code, h.oidcRedirectURI(c), verifier)
 	if err != nil {
 		h.oidcFail(c, "token_exchange")
@@ -262,10 +288,26 @@ func (h *handlers) oidcCallback(c *gin.Context) {
 	switch {
 	case err == nil:
 		// Bound: u is the account this subject was first bound to.
-	case errors.Is(err, store.ErrNotFound):
-		if linkUserCookie != "" {
+		// On an explicit link flow the browser must still be signed
+		// in as the account the cookie names, and that account must
+		// be u itself: otherwise completing the flow would silently
+		// switch the browser to a different local account than the
+		// one the user asked to link.
+		if isLink {
 			_, sessUser, serr := sessionFromCookie(c, h.store)
-			if serr != nil || sessUser.ID != linkUserCookie {
+			if serr != nil || sessUser.ID != linkUserID {
+				h.oidcFail(c, "link_session_mismatch")
+				return
+			}
+			if u.ID != linkUserID {
+				h.oidcFail(c, "identity_already_linked")
+				return
+			}
+		}
+	case errors.Is(err, store.ErrNotFound):
+		if isLink {
+			_, sessUser, serr := sessionFromCookie(c, h.store)
+			if serr != nil || sessUser.ID != linkUserID {
 				h.oidcFail(c, "link_session_mismatch")
 				return
 			}

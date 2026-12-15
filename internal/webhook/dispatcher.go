@@ -196,58 +196,74 @@ func (d *Dispatcher) deliverOne(ctx context.Context, delivery store.WebhookDeliv
 	} else if err := d.guard.ValidateURL(ctx, endpoint.URL); err != nil {
 		deliverErr = err
 	} else {
-		bodyStr := delivery.RequestBody
-		// contact.* bodies are reloaded immediately before signing and
-		// posting: a GDPR erasure may have redacted the queued body
-		// after this delivery was claimed, and the claimed copy would
-		// dispatch the plaintext address. Fail closed (no POST) when
-		// the reload fails, including a vanished delivery row.
-		if strings.HasPrefix(delivery.EventType, "contact.") {
-			fresh, rerr := d.store.WebhookDeliveryRequestBody(ctx, delivery.ID)
-			if rerr != nil {
-				deliverErr = rerr
-			} else {
-				bodyStr = fresh
-				delivery.RequestBody = fresh
+		// post signs bodyStr and hands it to the endpoint, recording the
+		// response status/body for FinishWebhookDelivery. A transport or
+		// signing failure is returned as the delivery error; any HTTP
+		// status is a completed handoff (Finish judges success by code).
+		// d.client carries the dispatcher's timeout (10s, well under the
+		// 15s bound the contact lock below relies on), so holding the
+		// delivery row lock across post is bounded.
+		post := func(bodyStr string) error {
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.URL, bytes.NewReader([]byte(bodyStr)))
+			if err != nil {
+				return err
 			}
-		}
-		if deliverErr == nil && len(endpoint.InboundInclude) > 0 {
-			bodyStr = d.enrichInboundBody(ctx, delivery, endpoint)
-		}
-		var req *http.Request
-		var err error
-		if deliverErr == nil {
-			req, err = http.NewRequestWithContext(ctx, http.MethodPost, endpoint.URL, bytes.NewReader([]byte(bodyStr)))
-		}
-		if err != nil {
-			deliverErr = err
-		} else {
 			ts := start.Unix()
 			body := []byte(bodyStr)
 			sigs := make([]string, 0, len(secrets))
 			for _, signingSecret := range secrets {
 				sig, signErr := signature(signingSecret, delivery.ID, ts, body)
 				if signErr != nil {
-					deliverErr = signErr
-					break
+					return signErr
 				}
 				sigs = append(sigs, sig)
 			}
-			if deliverErr == nil {
-				req.Header.Set("content-type", "application/json")
-				req.Header.Set("webhook-id", delivery.ID)
-				req.Header.Set("webhook-timestamp", fmt.Sprint(ts))
-				req.Header.Set("webhook-signature", strings.Join(sigs, " "))
-				resp, err := d.client.Do(req)
-				if err != nil {
-					deliverErr = err
-				} else {
-					code := resp.StatusCode
-					status = &code
-					b, _ := io.ReadAll(io.LimitReader(resp.Body, 4097))
-					_ = resp.Body.Close()
-					responseBody = string(b)
+			req.Header.Set("content-type", "application/json")
+			req.Header.Set("webhook-id", delivery.ID)
+			req.Header.Set("webhook-timestamp", fmt.Sprint(ts))
+			req.Header.Set("webhook-signature", strings.Join(sigs, " "))
+			resp, err := d.client.Do(req)
+			if err != nil {
+				return err
+			}
+			code := resp.StatusCode
+			status = &code
+			b, _ := io.ReadAll(io.LimitReader(resp.Body, 4097))
+			_ = resp.Body.Close()
+			responseBody = string(b)
+			return nil
+		}
+		if strings.HasPrefix(delivery.EventType, "contact.") {
+			// contact.* bodies are reloaded, signed and posted while
+			// holding the webhook_deliveries row lock — the same lock
+			// EraseContact takes to redact queued bodies — so erasure
+			// and plaintext handoff serialize on the row: if erasure
+			// committed first, fresh is the redacted body; if this
+			// handoff starts first, EraseContact blocks until the
+			// bounded POST returns. Fail closed (no POST) when the
+			// lock/reload fails, including a vanished delivery row.
+			// Enrichment is safe under the lock here: contact payloads
+			// are never inbound.*, so enrichInboundBody returns the
+			// fresh body unchanged and never persists from this path.
+			err := d.store.WithLockedWebhookDelivery(ctx, delivery.ID, func(fresh string) error {
+				bodyStr := fresh
+				if len(endpoint.InboundInclude) > 0 {
+					freshDelivery := delivery
+					freshDelivery.RequestBody = fresh
+					bodyStr = d.enrichInboundBody(ctx, freshDelivery, endpoint)
 				}
+				return post(bodyStr)
+			})
+			if err != nil {
+				deliverErr = err
+			}
+		} else {
+			bodyStr := delivery.RequestBody
+			if len(endpoint.InboundInclude) > 0 {
+				bodyStr = d.enrichInboundBody(ctx, delivery, endpoint)
+			}
+			if err := post(bodyStr); err != nil {
+				deliverErr = err
 			}
 		}
 	}
