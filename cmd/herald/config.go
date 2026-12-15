@@ -12,6 +12,7 @@ import (
 	"github.com/Dvorinka/herald/internal/bounce"
 	"github.com/Dvorinka/herald/internal/oidc"
 	"github.com/Dvorinka/herald/internal/pushprovider"
+	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/telemetry"
 )
 
@@ -22,6 +23,7 @@ type config struct {
 	databaseURL             string     // HERALD_DATABASE_URL, required
 	logLevel                slog.Level // HERALD_LOG_LEVEL: debug | info | warn | error, default info
 	secretKey               string     // HERALD_SECRET_KEY, base64 32 bytes, required for serve
+	secretKeys              string     // HERALD_SECRET_KEYS, "k2=<b64>,k1=<b64>" multi-key ring; first entry seals, all open
 	inboundMaxBytes         int64      // HERALD_INBOUND_MAX_BYTES, default 40 MiB
 	webhookPrivateAllowlist string     // HERALD_WEBHOOK_PRIVATE_ALLOWLIST, comma-separated hosts/IPs/CIDRs
 	retentionInboundDays    int        // HERALD_RETENTION_INBOUND_DAYS, default 90 (new projects)
@@ -122,7 +124,8 @@ func parseTrustedProxies(raw string) ([]string, error) {
 func loadConfig(getenv func(string) string) (config, error) {
 	c := config{
 		addr: getenv("HERALD_ADDR"), databaseURL: getenv("HERALD_DATABASE_URL"), secretKey: getenv("HERALD_SECRET_KEY"),
-		provider: strings.ToLower(getenv("HERALD_OUTBOUND_PROVIDER")), sesRegion: getenv("HERALD_SES_REGION"),
+		secretKeys: strings.TrimSpace(getenv("HERALD_SECRET_KEYS")),
+		provider:   strings.ToLower(getenv("HERALD_OUTBOUND_PROVIDER")), sesRegion: getenv("HERALD_SES_REGION"),
 		awsAccess: getenv("AWS_ACCESS_KEY_ID"), awsSecret: getenv("AWS_SECRET_ACCESS_KEY"),
 		smtpHost: getenv("HERALD_SMTP_HOST"), smtpUser: getenv("HERALD_SMTP_USERNAME"), smtpPass: getenv("HERALD_SMTP_PASSWORD"),
 		smtpSecurity: strings.ToLower(getenv("HERALD_SMTP_SECURITY")), directHELO: strings.TrimSpace(getenv("HERALD_DIRECT_HELO")), webhookPrivateAllowlist: getenv("HERALD_WEBHOOK_PRIVATE_ALLOWLIST"),
@@ -232,6 +235,15 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}
 	if c.databaseURL == "" {
 		return c, errors.New("HERALD_DATABASE_URL is not set (see .env.example)")
+	}
+	// Validate the encryption keyring format when configured (never
+	// log key material): HERALD_SECRET_KEYS entries must be
+	// <id>=<base64 32-byte key>, and HERALD_SECRET_KEY alone must be a
+	// valid legacy key when both are set.
+	if c.secretKeys != "" {
+		if _, err := secret.ParseKeyring(c.secretKey, c.secretKeys); err != nil {
+			return c, err
+		}
 	}
 	if threshold := getenv("HERALD_SOFT_BOUNCE_THRESHOLD"); threshold != "" {
 		n, err := strconv.Atoi(threshold)

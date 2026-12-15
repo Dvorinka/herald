@@ -554,154 +554,163 @@ func (h *handlers) getInboundSource(c *gin.Context) {
 	c.JSON(http.StatusOK, h.inboundSourceJSON(src))
 }
 
+// inboundPatchError is a validation (400) or unavailable (503)
+// failure raised inside PatchInboundSource's mutate, which runs
+// under the row lock; updateInboundSource renders it after the
+// store transaction rolls back.
+type inboundPatchError struct {
+	status int
+	code   string
+	msg    string
+}
+
+func (e *inboundPatchError) Error() string { return e.msg }
+
 func (h *handlers) updateInboundSource(c *gin.Context) {
 	var req updateInboundSourceRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid inbound source JSON.")
 		return
 	}
-	invalid := func(msg string) {
-		fail(c, http.StatusBadRequest, "invalid_request", msg)
-	}
 	ctx := c.Request.Context()
 	projectID := keyOf(c).ProjectID
-	src, err := h.store.GetInboundSource(ctx, projectID, c.Param("id"))
-	if errors.Is(err, store.ErrNotFound) {
-		fail(c, http.StatusNotFound, "not_found", "There is no inbound source with that id in this project.")
-		return
-	}
-	if err != nil {
-		h.log.ErrorContext(ctx, "get inbound source for update", "error", err)
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound source. Try again shortly.")
-		return
-	}
-	if req.Type != nil && strings.ToLower(strings.TrimSpace(*req.Type)) != src.Type {
-		invalid("An inbound source's type cannot be changed; create a new source instead.")
-		return
-	}
-	if req.Name != nil {
-		name, ok := srcField(req.Name, 120)
-		if !ok || name == nil || *name == "" {
-			invalid("name must be non-blank and at most 120 characters.")
-			return
+	// Read-validate-merge-seal runs inside PatchInboundSource under
+	// the row lock, on the fresh locked row: concurrent PATCHes (and
+	// poller credential rotations, which take the same row lock via
+	// their UPDATE) serialise cleanly instead of racing an unlocked
+	// read-then-write. A PATCH without credentials never writes the
+	// blob or bumps cred_version (updateCredentials=false below).
+	updated, err := h.store.PatchInboundSource(ctx, projectID, c.Param("id"), actorOf(c), func(cur store.InboundSource) (store.InboundSource, bool, error) {
+		src := cur
+		invalid := func(msg string) (store.InboundSource, bool, error) {
+			return store.InboundSource{}, false, &inboundPatchError{status: http.StatusBadRequest, code: "invalid_request", msg: msg}
 		}
-		src.Name = *name
-	}
-	if req.Enabled != nil {
-		src.Enabled = *req.Enabled
-	}
-	if req.Host != nil {
-		host, ok := srcField(req.Host, 253)
-		if !ok || strings.ContainsAny(*host, " \t\r\n") {
-			invalid("host must be a hostname or IP without spaces.")
-			return
+		if req.Type != nil && strings.ToLower(strings.TrimSpace(*req.Type)) != src.Type {
+			return invalid("An inbound source's type cannot be changed; create a new source instead.")
 		}
-		if *host == "" {
-			host = nil
-		}
-		src.Host = host
-	}
-	if src.Type == store.InboundSourceIMAP && (src.Host == nil || *src.Host == "") {
-		invalid("An imap source needs a host.")
-		return
-	}
-	if req.Port != nil {
-		if *req.Port < 1 || *req.Port > 65535 {
-			invalid("port must be between 1 and 65535.")
-			return
-		}
-		src.Port = req.Port
-	}
-	if req.Username != nil {
-		username, ok := srcField(req.Username, 512)
-		if !ok {
-			invalid("username must be at most 512 characters.")
-			return
-		}
-		if *username == "" {
-			username = nil
-		}
-		src.Username = username
-	}
-	if src.Type == store.InboundSourceIMAP && (src.Username == nil || *src.Username == "") {
-		invalid("An imap source needs a username (the mailbox address to sign in as).")
-		return
-	}
-	if req.DomainID != nil {
-		domainID, err := h.inboundSourceDomain(c, projectID, req.DomainID)
-		if err != nil {
-			return
-		}
-		src.DomainID = domainID
-	}
-	if req.Credentials != nil {
-		if src.Type == store.InboundSourcePush {
-			invalid("A push source authenticates with its generated token; credentials do not apply.")
-			return
-		}
-		var creds store.InboundSourceCredentials
-		var ok bool
-		if src.Type == store.InboundSourceSES {
-			// Merge onto the stored blob: omitted AWS fields keep their
-			// current values, so rotating one key does not blank the rest.
-			creds, ok = req.Credentials.sesCredentials(h.storedCredentials(src))
-			if !ok || creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
-				invalid("A ses source needs a non-empty access_key_id and secret_access_key (each at most 512 characters, region without spaces).")
-				return
+		if req.Name != nil {
+			name, ok := srcField(req.Name, 120)
+			if !ok || name == nil || *name == "" {
+				return invalid("name must be non-blank and at most 120 characters.")
 			}
-		} else if src.Type == store.InboundSourceMailgun {
-			creds, ok = req.Credentials.mailgunCredentials(h.storedCredentials(src))
-			if !ok || creds.SigningKey == "" {
-				invalid("A mailgun source needs a non-empty signing_key (at most 512 characters).")
-				return
+			src.Name = *name
+		}
+		if req.Enabled != nil {
+			src.Enabled = *req.Enabled
+		}
+		if req.Host != nil {
+			host, ok := srcField(req.Host, 253)
+			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+				return invalid("host must be a hostname or IP without spaces.")
 			}
-		} else if src.Type == store.InboundSourcePostmark {
-			creds, ok = req.Credentials.postmarkCredentials(h.storedCredentials(src))
-			if !ok || !validPostmarkPair(creds) {
-				invalid("A postmark source's webhook_username and webhook_password must be sent together (each at most 512 characters), or both empty for no Basic Auth.")
-				return
+			if *host == "" {
+				host = nil
 			}
-		} else if src.Type == store.InboundSourceSendGrid {
-			// Merge onto the stored blob: an omitted public_key keeps
-			// the stored key; an explicit empty value clears it.
-			creds, ok = req.Credentials.sendgridCredentials(h.storedCredentials(src))
+			src.Host = host
+		}
+		if src.Type == store.InboundSourceIMAP && (src.Host == nil || *src.Host == "") {
+			return invalid("An imap source needs a host.")
+		}
+		if req.Port != nil {
+			if *req.Port < 1 || *req.Port > 65535 {
+				return invalid("port must be between 1 and 65535.")
+			}
+			src.Port = req.Port
+		}
+		if req.Username != nil {
+			username, ok := srcField(req.Username, 512)
 			if !ok {
-				invalid("A sendgrid source's public_key must be an ECDSA P-256 public key (base64 DER or PEM) of at most 1024 characters.")
-				return
+				return invalid("username must be at most 512 characters.")
 			}
-		} else if src.Type == store.InboundSourceIMAP {
-			// Merge onto the stored blob: omitted fields keep their
-			// current values, so a host-only PATCH does not blank the
-			// password or the OAuth2 credentials.
-			creds, ok = req.Credentials.imapCredentials(h.storedCredentials(src))
-			if !ok || !validIMAPCredentials(creds) {
-				invalid("An imap source needs a non-empty credentials.password, or oauth_client_id, oauth_client_secret and oauth_refresh_token (password/client fields at most 512 characters, refresh token at most 4096).")
-				return
+			if *username == "" {
+				username = nil
 			}
-		} else {
-			creds, ok = req.Credentials.credentials()
-			if !ok {
-				invalid("Each credential must be at most 512 characters.")
-				return
+			src.Username = username
+		}
+		if src.Type == store.InboundSourceIMAP && (src.Username == nil || *src.Username == "") {
+			return invalid("An imap source needs a username (the mailbox address to sign in as).")
+		}
+		if req.DomainID != nil {
+			if strings.TrimSpace(*req.DomainID) == "" {
+				src.DomainID = nil
+			} else {
+				domainID := strings.TrimSpace(*req.DomainID)
+				if _, err := h.store.GetDomain(ctx, projectID, domainID); err != nil {
+					if errors.Is(err, store.ErrNotFound) {
+						return invalid("domain_id must name a domain in this project.")
+					}
+					h.log.ErrorContext(ctx, "read domain for inbound source", "error", err)
+					return store.InboundSource{}, false, &inboundPatchError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check the domain. Try again shortly."}
+				}
+				src.DomainID = &domainID
 			}
 		}
-		sealed, err := h.sealInboundCredentials(creds)
-		if err != nil {
-			fail(c, http.StatusServiceUnavailable, "unavailable", "Source credentials cannot be encrypted with this configuration.")
+		if req.Credentials != nil {
+			if src.Type == store.InboundSourcePush {
+				return invalid("A push source authenticates with its generated token; credentials do not apply.")
+			}
+			var creds store.InboundSourceCredentials
+			var ok bool
+			if src.Type == store.InboundSourceSES {
+				// Merge onto the stored blob: omitted AWS fields keep their
+				// current values, so rotating one key does not blank the rest.
+				creds, ok = req.Credentials.sesCredentials(h.storedCredentials(src))
+				if !ok || creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
+					return invalid("A ses source needs a non-empty access_key_id and secret_access_key (each at most 512 characters, region without spaces).")
+				}
+			} else if src.Type == store.InboundSourceMailgun {
+				creds, ok = req.Credentials.mailgunCredentials(h.storedCredentials(src))
+				if !ok || creds.SigningKey == "" {
+					return invalid("A mailgun source needs a non-empty signing_key (at most 512 characters).")
+				}
+			} else if src.Type == store.InboundSourcePostmark {
+				creds, ok = req.Credentials.postmarkCredentials(h.storedCredentials(src))
+				if !ok || !validPostmarkPair(creds) {
+					return invalid("A postmark source's webhook_username and webhook_password must be sent together (each at most 512 characters), or both empty for no Basic Auth.")
+				}
+			} else if src.Type == store.InboundSourceSendGrid {
+				// Merge onto the stored blob: an omitted public_key keeps
+				// the stored key; an explicit empty value clears it.
+				creds, ok = req.Credentials.sendgridCredentials(h.storedCredentials(src))
+				if !ok {
+					return invalid("A sendgrid source's public_key must be an ECDSA P-256 public key (base64 DER or PEM) of at most 1024 characters.")
+				}
+			} else if src.Type == store.InboundSourceIMAP {
+				// Merge onto the stored blob: omitted fields keep their
+				// current values, so a host-only PATCH does not blank the
+				// password or the OAuth2 credentials.
+				creds, ok = req.Credentials.imapCredentials(h.storedCredentials(src))
+				if !ok || !validIMAPCredentials(creds) {
+					return invalid("An imap source needs a non-empty credentials.password, or oauth_client_id, oauth_client_secret and oauth_refresh_token (password/client fields at most 512 characters, refresh token at most 4096).")
+				}
+			} else {
+				creds, ok = req.Credentials.credentials()
+				if !ok {
+					return invalid("Each credential must be at most 512 characters.")
+				}
+			}
+			sealed, err := h.sealInboundCredentials(creds)
+			if err != nil {
+				return store.InboundSource{}, false, &inboundPatchError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Source credentials cannot be encrypted with this configuration."}
+			}
+			src.CredentialsEncrypted = sealed
+		}
+		return src, req.Credentials != nil, nil
+	})
+	if err != nil {
+		var patchErr *inboundPatchError
+		if errors.As(err, &patchErr) {
+			fail(c, patchErr.status, patchErr.code, patchErr.msg)
 			return
 		}
-		src.CredentialsEncrypted = sealed
-	}
-	updated, err := h.store.UpdateInboundSource(ctx, projectID, src, actorOf(c))
-	if errors.Is(err, store.ErrNotFound) {
-		fail(c, http.StatusNotFound, "not_found", "There is no inbound source with that id in this project.")
-		return
-	}
-	if errors.Is(err, store.ErrExists) {
-		fail(c, http.StatusConflict, "inbound_source_exists", "An inbound source with that name already exists in this project.")
-		return
-	}
-	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "There is no inbound source with that id in this project.")
+			return
+		}
+		if errors.Is(err, store.ErrExists) {
+			fail(c, http.StatusConflict, "inbound_source_exists", "An inbound source with that name already exists in this project.")
+			return
+		}
 		h.log.ErrorContext(ctx, "update inbound source", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the inbound source. Try again shortly.")
 		return

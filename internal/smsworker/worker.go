@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/smsprovider"
 	"github.com/Dvorinka/herald/internal/store"
@@ -69,8 +70,17 @@ func WithConcurrency(n int) Option {
 	}
 }
 
+// WithHTTPClient overrides the provider HTTP client (test seam for
+// httptest loopback servers). Without it, deliveries use a
+// netguard-guarded client so a sender's base_url can never reach
+// private/loopback targets unless explicitly allowlisted.
+func WithHTTPClient(c *http.Client) Option {
+	return func(w *Worker) { w.httpClient = c }
+}
+
 func New(st *store.Store, key secret.Key, log *slog.Logger, opts ...Option) *Worker {
-	w := &Worker{store: st, secretKey: key, log: log, interval: time.Second, batch: 10, lease: Lease}
+	w := &Worker{store: st, secretKey: key, log: log, interval: time.Second, batch: 10, lease: Lease,
+		httpClient: netguard.NewDefault().HTTPClient(30 * time.Second)}
 	w.newSender = func(snd store.SMSSender, creds store.SMSCredentials) (smsprovider.Sender, error) {
 		return smsprovider.NewForSender(snd, creds, w.httpClient)
 	}

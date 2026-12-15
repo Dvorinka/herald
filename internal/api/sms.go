@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/smsprovider"
 	"github.com/Dvorinka/herald/internal/store"
@@ -646,7 +647,15 @@ func (h *handlers) testSMSSender(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the stored credentials. Try again shortly.")
 		return
 	}
-	adapter, err := smsprovider.NewForSender(snd, creds, nil)
+	// Never probe with an unguarded client: the sender's base_url is
+	// operator-supplied config, and a private/loopback target must be
+	// explicitly allowlisted (webhookGuard carries the operator's
+	// allowlist; tests inject an allowlisted guard for httptest).
+	guard := h.webhookGuard
+	if guard == nil {
+		guard = netguard.NewDefault()
+	}
+	adapter, err := smsprovider.NewForSender(snd, creds, guard.HTTPClient(15*time.Second))
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid_request", "This sender is not configured completely enough to probe: "+err.Error())
 		return

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/smsworker"
 	"github.com/Dvorinka/herald/internal/store"
@@ -273,7 +274,7 @@ func TestSMSProviderSendWorkerDelivers(t *testing.T) {
 		t.Fatalf("queued: %+v", msg)
 	}
 
-	w := smsworker.New(d.Store, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w := smsworker.New(d.Store, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)), smsworker.WithHTTPClient(srv.Client()))
 	if _, err := w.ProcessOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -648,5 +649,48 @@ func TestSMSSenderIDPatchRules(t *testing.T) {
 	}
 	if rec := jsonRequest(t, r, "PATCH", "/v1/sms/senders/"+legacy.ID, key, map[string]any{"from_number": legacyFrom}, nil); rec.Code != http.StatusBadRequest {
 		t.Fatalf("patch legacy sender-id back: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// TestSMSSenderProbeGuarded: the connection probe goes through the
+// netguard-guarded client — a loopback provider base_url is refused
+// unless the operator allowlists it, and admitted when allowlisted.
+func TestSMSSenderProbeGuarded(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = w.Write([]byte(`{"friendly_name":"ok"}`))
+	}))
+	defer srv.Close()
+
+	probe := func(t *testing.T, allowlist string) int {
+		t.Helper()
+		d := deps(testdb.New(t))
+		if allowlist != "" {
+			g, err := netguard.New(allowlist)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.WebhookGuard = g
+		}
+		key := projectAndKey(t, d)
+		r := New(d)
+		rec := jsonRequest(t, r, "POST", "/v1/sms/senders", key, map[string]any{
+			"name": "twilio", "kind": "twilio", "from_number": "+15550001111",
+			"credentials": map[string]any{"account_sid": "ACtest", "auth_token": "topsecret"},
+			"config":      map[string]any{"base_url": srv.URL},
+		}, nil)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create twilio sender: %d %s", rec.Code, rec.Body)
+		}
+		var sender smsSenderResp
+		decodeSMS(t, rec, &sender)
+		rec = jsonRequest(t, r, "POST", "/v1/sms/senders/"+sender.ID+"/test", key, nil, nil)
+		return rec.Code
+	}
+
+	if code := probe(t, ""); code != http.StatusServiceUnavailable {
+		t.Fatalf("loopback probe without allowlist: %d, want 503 (sms_probe_failed)", code)
+	}
+	if code := probe(t, "127.0.0.1"); code != http.StatusOK {
+		t.Fatalf("allowlisted loopback probe: %d, want 200", code)
 	}
 }
