@@ -25,6 +25,56 @@ func insertStoreUser(t *testing.T, pool *pgxpool.Pool, name, email string) strin
 	return uid
 }
 
+func TestProjectsForUserReturnsRateLimitOverrides(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := store.New(pool)
+
+	p, _, _, err := s.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, _, err := s.CreateProject(ctx, "beta", "Beta", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid := insertStoreUser(t, pool, "Owner", "owner@example.com")
+	if err := s.AddMembership(ctx, p.ID, uid, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddMembership(ctx, other.ID, uid, "viewer"); err != nil {
+		t.Fatal(err)
+	}
+	seven, zero := 7, 0
+	if _, err := s.SetProjectRateLimits(ctx, "acme", &seven, &zero, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+
+	projects, err := s.ProjectsForUser(ctx, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bySlug := map[string]store.Membership{}
+	for _, m := range projects {
+		bySlug[m.ProjectSlug] = m
+	}
+	m, ok := bySlug["acme"]
+	if !ok {
+		t.Fatalf("projects for user missing acme: %+v", projects)
+	}
+	if m.RateLimitKeyPerMinute == nil || *m.RateLimitKeyPerMinute != 7 ||
+		m.RateLimitProjectPerMinute == nil || *m.RateLimitProjectPerMinute != 0 {
+		t.Fatalf("acme overrides key=%v project=%v, want 7/0", m.RateLimitKeyPerMinute, m.RateLimitProjectPerMinute)
+	}
+	m, ok = bySlug["beta"]
+	if !ok {
+		t.Fatalf("projects for user missing beta: %+v", projects)
+	}
+	if m.RateLimitKeyPerMinute != nil || m.RateLimitProjectPerMinute != nil {
+		t.Fatalf("beta overrides key=%v project=%v, want nil/nil", m.RateLimitKeyPerMinute, m.RateLimitProjectPerMinute)
+	}
+}
+
 func TestInviteLifecycleStore(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.New(t)

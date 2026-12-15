@@ -12,6 +12,7 @@ import (
 
 	"github.com/emersion/go-msgauth/dkim"
 	"github.com/emersion/go-msgauth/dmarc"
+	"golang.org/x/net/publicsuffix"
 
 	"github.com/Dvorinka/herald/internal/dnscheck"
 )
@@ -177,22 +178,41 @@ func (e *spfEval) evalMechanism(ctx context.Context, term, domain string, lookup
 		}
 		return res, true, ""
 	case "a", "mx", "exists":
-		target, cidrPart := domain, ""
-		if strings.HasPrefix(rest, name+":") {
-			target, cidrPart, _ = strings.Cut(rest[len(name)+1:], "/")
-			if cidrPart == "" && !strings.Contains(rest, "/") {
-				// a:domain with no cidr
+		mech := strings.ToLower(name)
+		target, cidrSpec := domain, ""
+		hasColon, hasCIDR := false, false
+		remainder := rest[len(name):]
+		if strings.HasPrefix(remainder, ":") {
+			hasColon = true
+			after := remainder[1:]
+			if idx := strings.Index(after, "/"); idx >= 0 {
+				target, cidrSpec, hasCIDR = after[:idx], after[idx:], true
+			} else {
+				target = after
 			}
-		} else if strings.HasPrefix(rest, name+"/") {
-			cidrPart = rest[len(name)+1:]
-			if i := strings.IndexByte(cidrPart, '/'); i >= 0 {
-				cidrPart = cidrPart[:i]
+			if target == "" {
+				return "", false, "permerror"
 			}
+		} else if strings.HasPrefix(remainder, "/") {
+			cidrSpec, hasCIDR = remainder, true
+		} else if remainder != "" {
+			return "", false, "permerror"
+		}
+		if mech == "exists" {
+			// RFC 7208 §5.7: exists requires a domain-spec and takes no CIDR mask.
+			if !hasColon || hasCIDR {
+				return "", false, "permerror"
+			}
+			cidrSpec = ""
+		}
+		v4Bits, v6Bits, ok := parseDualCIDR(cidrSpec)
+		if !ok {
+			return "", false, "permerror"
 		}
 		if hard := e.countLookup(lookups); hard != "" {
 			return "", false, hard
 		}
-		ips, kind := e.resolveMechanismAddrs(ctx, strings.ToLower(name), target)
+		ips, kind := e.resolveMechanismAddrs(ctx, mech, target)
 		switch kind {
 		case "temperror":
 			return "", false, "temperror"
@@ -204,7 +224,7 @@ func (e *spfEval) evalMechanism(ctx context.Context, term, domain string, lookup
 			return "", false, ""
 		}
 		for _, cand := range ips {
-			if e.addrMatches(cand, cidrPart) {
+			if e.addrMatches(cand, v4Bits, v6Bits) {
 				return res, true, ""
 			}
 		}
@@ -333,15 +353,72 @@ func parseCIDRLen(s string) (int, error) {
 	return n, nil
 }
 
-func (e *spfEval) addrMatches(cand netip.Addr, cidr string) bool {
-	if cidr == "" {
-		return cand == e.ip
+// parseDualCIDR parses an SPF a/mx dual-CIDR mask (RFC 7208 §5.3/§5.4):
+// "/24", "//64" or "/24//64". Empty spec means the defaults (32 for IPv4,
+// 128 for IPv6). ok is false on a malformed or out-of-range mask (permerror
+// upstream): extra or single-second slashes, an empty trailing "//", or a
+// length outside 0..32 (v4) / 0..128 (v6).
+func parseDualCIDR(spec string) (v4Bits, v6Bits int, ok bool) {
+	v4Bits, v6Bits = 32, 128
+	if spec == "" {
+		return v4Bits, v6Bits, true
 	}
-	n, err := parseCIDRLen(cidr)
-	if err != nil {
+	if !strings.HasPrefix(spec, "/") {
+		return 0, 0, false
+	}
+	rest := spec[1:]
+	if rest == "" {
+		return 0, 0, false
+	}
+	if strings.HasPrefix(rest, "/") {
+		v6Part := rest[1:]
+		if v6Part == "" || strings.Contains(v6Part, "/") {
+			return 0, 0, false
+		}
+		n, err := parseCIDRLen(v6Part)
+		if err != nil || n < 0 || n > 128 {
+			return 0, 0, false
+		}
+		return 32, n, true
+	}
+	if strings.Contains(rest, "//") {
+		parts := strings.Split(rest, "//")
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" ||
+			strings.Contains(parts[0], "/") || strings.Contains(parts[1], "/") {
+			return 0, 0, false
+		}
+		v4n, err := parseCIDRLen(parts[0])
+		if err != nil || v4n < 0 || v4n > 32 {
+			return 0, 0, false
+		}
+		v6n, err := parseCIDRLen(parts[1])
+		if err != nil || v6n < 0 || v6n > 128 {
+			return 0, 0, false
+		}
+		return v4n, v6n, true
+	}
+	if strings.Contains(rest, "/") {
+		return 0, 0, false
+	}
+	n, err := parseCIDRLen(rest)
+	if err != nil || n < 0 || n > 32 {
+		return 0, 0, false
+	}
+	return n, 128, true
+}
+
+func (e *spfEval) addrMatches(cand netip.Addr, v4Bits, v6Bits int) bool {
+	if cand.Is4() != e.ip.Is4() {
 		return false
 	}
-	return netip.PrefixFrom(cand, n).Masked().Contains(e.ip)
+	bits := v4Bits
+	if !cand.Is4() {
+		bits = v6Bits
+	}
+	if bits < 0 || bits > cand.BitLen() {
+		return false
+	}
+	return netip.PrefixFrom(cand, bits).Masked().Contains(e.ip)
 }
 
 // verifySPF evaluates SPF for peer ip and the envelope domain. A null
@@ -412,13 +489,14 @@ func verifyDKIMLive(ctx context.Context, look dnsLookup, raw []byte) (string, []
 
 func orgDomain(domain string) string {
 	domain = strings.TrimSuffix(strings.ToLower(domain), ".")
-	parts := strings.Split(domain, ".")
-	if len(parts) <= 2 {
+	if domain == "" {
+		return ""
+	}
+	org, err := publicsuffix.EffectiveTLDPlusOne(domain)
+	if err != nil {
 		return domain
 	}
-	// shortcut: last two labels. A public-suffix list would be needed for
-	// co.uk-style domains; upgrade when multi-label suffixes matter.
-	return strings.Join(parts[len(parts)-2:], ".")
+	return org
 }
 
 func dmarcAligned(authDomain, fromDomain string, mode dmarc.AlignmentMode) bool {
@@ -457,11 +535,23 @@ func verifyDMARCLive(ctx context.Context, look dnsLookup, raw []byte, res Authen
 	if from == "" {
 		return "none"
 	}
-	rec, err := dmarc.LookupWithOptions(from, &dmarc.LookupOptions{
-		LookupTXT: func(domain string) ([]string, error) { return look.txt(ctx, domain) },
-	})
+	lookup := func(domain string) (*dmarc.Record, error) {
+		return dmarc.LookupWithOptions(domain, &dmarc.LookupOptions{
+			LookupTXT: func(d string) ([]string, error) { return look.txt(ctx, d) },
+		})
+	}
+	rec, err := lookup(from)
 	if errors.Is(err, dmarc.ErrNoPolicy) {
-		return "none"
+		// RFC 7489 §6.6.3: a subdomain with no policy of its own inherits
+		// the organizational domain's policy.
+		org := orgDomain(from)
+		if org == "" || org == from {
+			return "none"
+		}
+		rec, err = lookup(org)
+		if errors.Is(err, dmarc.ErrNoPolicy) {
+			return "none"
+		}
 	}
 	if err != nil || rec == nil {
 		return "temperror"

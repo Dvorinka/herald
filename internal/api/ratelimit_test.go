@@ -105,6 +105,74 @@ func TestSessionOnlyRateLimitReturns429(t *testing.T) {
 	}
 }
 
+func setSessionProjectOverrides(t *testing.T, d Deps, slug string, keyPerMinute, projectPerMinute *int) {
+	t.Helper()
+	if _, err := d.Store.SetProjectRateLimits(context.Background(), slug, keyPerMinute, projectPerMinute, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionRateLimitHonoursStricterProjectOverride(t *testing.T) {
+	pool := testdb.New(t)
+	d := deps(pool)
+	d.RateLimitKeyPerMinute = 100
+	d.RateLimitProjectPerMinute = 100
+	h := New(d)
+	cookie, csrf := bootstrapSessionProject(t, d, h, "acme")
+	setSessionProjectOverrides(t, d, "acme", intPtr(2), intPtr(2))
+	header := map[string]string{"Herald-Project": "acme"}
+
+	for i := 0; i < 2; i++ {
+		if rec, _, _ := doSession(t, h, "GET", "/v1/emails", cookie, csrf, header); rec.Code != http.StatusOK {
+			t.Fatalf("session request %d: %d, want allowed under override 2", i+1, rec.Code)
+		}
+	}
+	rec, _, eb := doSession(t, h, "GET", "/v1/emails", cookie, csrf, header)
+	if rec.Code != http.StatusTooManyRequests || eb.Error.Code != "rate_limited" {
+		t.Fatalf("session stricter override: %d code=%q, want 429 rate_limited", rec.Code, eb.Error.Code)
+	}
+}
+
+func TestSessionRateLimitHonoursHigherProjectOverride(t *testing.T) {
+	pool := testdb.New(t)
+	d := deps(pool)
+	d.RateLimitKeyPerMinute = 2
+	d.RateLimitProjectPerMinute = 2
+	h := New(d)
+	cookie, csrf := bootstrapSessionProject(t, d, h, "acme")
+	setSessionProjectOverrides(t, d, "acme", intPtr(5), intPtr(5))
+	header := map[string]string{"Herald-Project": "acme"}
+
+	// Five allowed: the lower instance default (2) must not clamp the
+	// higher stored override.
+	for i := 0; i < 5; i++ {
+		if rec, _, _ := doSession(t, h, "GET", "/v1/emails", cookie, csrf, header); rec.Code != http.StatusOK {
+			t.Fatalf("session request %d: %d %s, want allowed under override 5", i+1, rec.Code, rec.Body)
+		}
+	}
+	rec, _, eb := doSession(t, h, "GET", "/v1/emails", cookie, csrf, header)
+	if rec.Code != http.StatusTooManyRequests || eb.Error.Code != "rate_limited" {
+		t.Fatalf("session higher override exhausted: %d code=%q, want 429 rate_limited", rec.Code, eb.Error.Code)
+	}
+}
+
+func TestSessionRateLimitHonoursZeroProjectOverride(t *testing.T) {
+	pool := testdb.New(t)
+	d := deps(pool)
+	d.RateLimitKeyPerMinute = 2
+	d.RateLimitProjectPerMinute = 2
+	h := New(d)
+	cookie, csrf := bootstrapSessionProject(t, d, h, "acme")
+	setSessionProjectOverrides(t, d, "acme", intPtr(0), intPtr(0))
+	header := map[string]string{"Herald-Project": "acme"}
+
+	for i := 0; i < 5; i++ {
+		if rec, _, _ := doSession(t, h, "GET", "/v1/emails", cookie, csrf, header); rec.Code != http.StatusOK {
+			t.Fatalf("session request %d: %d, want allowed with override 0 disabling both buckets", i+1, rec.Code)
+		}
+	}
+}
+
 func TestRateLimitDisabledByZero(t *testing.T) {
 	pool := testdb.New(t)
 	d := deps(pool) // zero rates in the shared test deps: no buckets exist

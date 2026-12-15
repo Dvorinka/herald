@@ -30,6 +30,7 @@ const (
 	defaultMaxRecipients       = 100
 	defaultMaxConnectionsPerIP = 32
 	acceptTimeout              = 30 * time.Second
+	defaultEnrichTimeout       = 5 * time.Second
 )
 
 type Options struct {
@@ -59,6 +60,10 @@ type Options struct {
 	RspamdTimeout  time.Duration // zero means 5s
 	// RspamdHTTPClient overrides the netguard-guarded default client.
 	RspamdHTTPClient *http.Client
+	// EnrichTimeout bounds the optional rspamd/auth enrichment context,
+	// kept separate from the storage acceptTimeout so a slow DNS or
+	// rspamd lookup never consumes the storage budget. Zero means 5s.
+	EnrichTimeout time.Duration
 }
 
 type backend struct {
@@ -76,6 +81,7 @@ type backend struct {
 	rspamdPassword string
 	rspamdTimeout  time.Duration
 	rspamdClient   *http.Client
+	enrichTimeout  time.Duration
 
 	mu    sync.Mutex
 	conns map[string]int
@@ -102,13 +108,17 @@ func New(st *store.Store, log *slog.Logger, opts Options) *gosmtp.Server {
 	if rspamdClient == nil && opts.RspamdURL != "" {
 		rspamdClient = netguard.NewDefault().HTTPClient(rspamdTimeout)
 	}
+	enrichTimeout := opts.EnrichTimeout
+	if enrichTimeout <= 0 {
+		enrichTimeout = defaultEnrichTimeout
+	}
 	b := &backend{
 		st: st, log: log, maxMessage: maxMessage, maxRcpts: maxRcpts, maxPerIP: maxPerIP,
 		domain: opts.Domain, conns: map[string]int{},
 		verifyAuth: opts.VerifyAuth,
 		look:       dnsLookup{txt: opts.LookupTXT, ip: opts.LookupIP, mx: opts.LookupMX},
 		rspamdURL:  opts.RspamdURL, rspamdPassword: opts.RspamdPassword,
-		rspamdTimeout: rspamdTimeout, rspamdClient: rspamdClient,
+		rspamdTimeout: rspamdTimeout, rspamdClient: rspamdClient, enrichTimeout: enrichTimeout,
 	}
 	s := gosmtp.NewServer(b)
 	s.Domain = opts.Domain
@@ -268,28 +278,39 @@ func (s *session) Data(r io.Reader) error {
 		byProject[rcpt.projectID] = append(byProject[rcpt.projectID], rcpt.address)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), acceptTimeout)
-	defer cancel()
-
 	// Optional enrichment, only when explicitly enabled: with both hooks
 	// off, raw reaches storage byte-identical (the long-standing tests).
 	// rspamd verdicts and auth results are computed on the original bytes,
-	// then prepended as headers on the stored copy.
+	// then prepended as headers on the stored copy. Enrichment runs on its
+	// own bounded context, cancelled as soon as it finishes, so a slow or
+	// stalled DNS/rspamd lookup never consumes the storage budget below
+	// (and enrichment stays fail-open: storage always proceeds).
 	stored := raw
-	if s.b.rspamdURL != "" {
-		var allRcpts []string
-		for _, r := range s.rcpts {
-			allRcpts = append(allRcpts, r.address)
+	if s.b.rspamdURL != "" || s.b.verifyAuth {
+		enrichTimeout := s.b.enrichTimeout
+		if enrichTimeout <= 0 {
+			enrichTimeout = defaultEnrichTimeout
 		}
-		verdict := s.b.rspamdCheck(ctx, s.ipKey, raw, s.mailFrom, allRcpts)
-		stored = append([]byte("X-Herald-Rspamd: "+verdict.headerValue()+"\r\n"), stored...)
+		enrichCtx, enrichCancel := context.WithTimeout(context.Background(), enrichTimeout)
+		if s.b.rspamdURL != "" {
+			var allRcpts []string
+			for _, r := range s.rcpts {
+				allRcpts = append(allRcpts, r.address)
+			}
+			verdict := s.b.rspamdCheck(enrichCtx, s.ipKey, raw, s.mailFrom, allRcpts)
+			stored = append([]byte("X-Herald-Rspamd: "+verdict.headerValue()+"\r\n"), stored...)
+		}
+		if s.b.verifyAuth {
+			res := verifyAuthLive(enrichCtx, s.b.look, s.ipKey, s.mailFrom, s.helo, raw)
+			s.b.log.Info("smtp auth results", "spf", res.SPF, "dkim", res.DKIM, "dmarc", res.DMARC,
+				"spf_domain", res.SPFDomain, "from_domain", res.FromDomain)
+			stored = append([]byte("Authentication-Results: "+res.header(s.b.domain)+"\r\n"), stored...)
+		}
+		enrichCancel()
 	}
-	if s.b.verifyAuth {
-		res := verifyAuthLive(ctx, s.b.look, s.ipKey, s.mailFrom, s.helo, raw)
-		s.b.log.Info("smtp auth results", "spf", res.SPF, "dkim", res.DKIM, "dmarc", res.DMARC,
-			"spf_domain", res.SPFDomain, "from_domain", res.FromDomain)
-		stored = append([]byte("Authentication-Results: "+res.header(s.b.domain)+"\r\n"), stored...)
-	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), acceptTimeout)
+	defer cancel()
 
 	var firstID string
 	for _, projectID := range order {

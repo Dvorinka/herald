@@ -226,6 +226,172 @@ func TestDMARCAlignedUnalignedStrictAndNone(t *testing.T) {
 	}
 }
 
+func TestDMARCPublicSuffixOrgAndOrgFallback(t *testing.T) {
+	// orgDomain must use the public-suffix list: a.co.uk and b.co.uk are
+	// different organizations, while mail.a.co.uk belongs to a.co.uk.
+	for domain, want := range map[string]string{
+		"a.co.uk":         "a.co.uk",
+		"b.co.uk":         "b.co.uk",
+		"mail.a.co.uk":    "a.co.uk",
+		"example.com":     "example.com",
+		"sub.example.com": "example.com",
+	} {
+		if got := orgDomain(domain); got != want {
+			t.Fatalf("orgDomain(%q)=%q, want %q", domain, got, want)
+		}
+	}
+
+	eval := func(fromDomain, mailFromDomain string, txt map[string][]string) AuthenticationResults {
+		raw := []byte("From: Sender <sender@" + fromDomain + ">\r\nTo: a@in.example\r\nSubject: x\r\n\r\nbody\r\n")
+		return verifyAuthLive(context.Background(), fakeDNS{txt: txt}.lookup(), "192.0.2.10", "sender@"+mailFromDomain, "helo.example", raw)
+	}
+
+	// Relaxed DMARC: b.co.uk does not align with a.co.uk (last-two-labels
+	// would wrongly call both "co.uk" and pass).
+	res := eval("a.co.uk", "b.co.uk", map[string][]string{
+		"b.co.uk":        {"v=spf1 ip4:192.0.2.10 -all"},
+		"_dmarc.a.co.uk": {"v=DMARC1; p=none;"},
+	})
+	if res.SPF != "pass" || res.DMARC != "fail" {
+		t.Fatalf("a.co.uk vs b.co.uk: %+v, want spf=pass dmarc=fail", res)
+	}
+
+	// Relaxed DMARC: mail.a.co.uk aligns with a.co.uk.
+	res = eval("a.co.uk", "mail.a.co.uk", map[string][]string{
+		"mail.a.co.uk":   {"v=spf1 ip4:192.0.2.10 -all"},
+		"_dmarc.a.co.uk": {"v=DMARC1; p=none;"},
+	})
+	if res.SPF != "pass" || res.DMARC != "pass" {
+		t.Fatalf("mail.a.co.uk vs a.co.uk: %+v, want spf=pass dmarc=pass", res)
+	}
+
+	// RFC 7489 §6.6.3: sub.example.com has no policy of its own and
+	// inherits _dmarc.example.com, so an aligned SPF pass is a DMARC pass
+	// (not "none").
+	res = eval("sub.example.com", "sub.example.com", map[string][]string{
+		"sub.example.com":    {"v=spf1 ip4:192.0.2.10 -all"},
+		"_dmarc.example.com": {"v=DMARC1; p=none;"},
+	})
+	if res.SPF != "pass" || res.DMARC != "pass" {
+		t.Fatalf("org fallback: %+v, want spf=pass dmarc=pass", res)
+	}
+}
+
+func TestParseDualCIDRAndSPFADualCIDR(t *testing.T) {
+	for _, tc := range []struct {
+		spec   string
+		v4, v6 int
+		ok     bool
+	}{
+		{"", 32, 128, true},
+		{"/24", 24, 128, true},
+		{"//64", 32, 64, true},
+		{"/24//64", 24, 64, true},
+		{"/0", 0, 128, true},
+		{"//0", 32, 0, true},
+		{"/", 0, 0, false},
+		{"//", 0, 0, false},
+		{"/24/", 0, 0, false},
+		{"/24//", 0, 0, false},
+		{"/24/64", 0, 0, false},
+		{"/24//64/extra", 0, 0, false},
+		{"/33", 0, 0, false},
+		{"//129", 0, 0, false},
+		{"/24//129", 0, 0, false},
+		{"/33//64", 0, 0, false},
+		{"/abc", 0, 0, false},
+		{"24", 0, 0, false},
+	} {
+		v4, v6, ok := parseDualCIDR(tc.spec)
+		if ok != tc.ok || (ok && (v4 != tc.v4 || v6 != tc.v6)) {
+			t.Fatalf("parseDualCIDR(%q)=(%d,%d,%v), want (%d,%d,%v)", tc.spec, v4, v6, ok, tc.v4, tc.v6, tc.ok)
+		}
+	}
+
+	// a/24//64: IPv4 is widened to /24, IPv6 only to /64.
+	lookFor := func(record string, ips map[string][]net.IP, mxs map[string][]*net.MX) dnsLookup {
+		return fakeDNS{
+			txt: map[string][]string{"dual.example": {record}, "dualmx.example": {record}},
+			ips: ips, mxs: mxs,
+		}.lookup()
+	}
+	v4AndV6 := map[string][]net.IP{
+		"dual.example":        {net.ParseIP("192.0.2.10"), net.ParseIP("2001:db8::1")},
+		"mail.dualmx.example": {net.ParseIP("192.0.2.10"), net.ParseIP("2001:db8::1")},
+	}
+	mxMap := map[string][]*net.MX{"dualmx.example": {{Host: "mail.dualmx.example", Pref: 10}}}
+
+	cases := []struct{ name, record, peer, from, want string }{
+		{"v6 same /24 different /64 rejected", "v=spf1 a/24//64 -all", "2001:db8:1::1", "s@dual.example", "fail"},
+		{"v6 same /64 passes", "v=spf1 a/24//64 -all", "2001:db8::99", "s@dual.example", "pass"},
+		{"v4 same /24 passes dual", "v=spf1 a/24//64 -all", "192.0.2.99", "s@dual.example", "pass"},
+		{"a//64 v6 same /64 passes", "v=spf1 a//64 -all", "2001:db8::99", "s@dual.example", "pass"},
+		{"a//64 keeps v4 /32", "v=spf1 a//64 -all", "192.0.2.99", "s@dual.example", "fail"},
+		{"a//64 v4 exact passes", "v=spf1 a//64 -all", "192.0.2.10", "s@dual.example", "pass"},
+		{"mx/24 v6 not widened past /128", "v=spf1 mx/24 -all", "2001:db8::99", "s@dualmx.example", "fail"},
+		{"mx/24 v4 /24 passes", "v=spf1 mx/24 -all", "192.0.2.99", "s@dualmx.example", "pass"},
+		{"invalid a/33 permerror", "v=spf1 a/33 -all", "192.0.2.10", "s@dual.example", "permerror"},
+		{"invalid a//129 permerror", "v=spf1 a//129 -all", "2001:db8::1", "s@dual.example", "permerror"},
+		{"exists with cidr permerror", "v=spf1 exists:dual.example/24 -all", "192.0.2.10", "s@dual.example", "permerror"},
+		{"exists without domain permerror", "v=spf1 exists -all", "192.0.2.10", "s@dual.example", "permerror"},
+		{"exists with domain passes like a", "v=spf1 exists:dual.example -all", "192.0.2.10", "s@dual.example", "pass"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _ := verifySPF(context.Background(), lookFor(tc.record, v4AndV6, mxMap), tc.peer, tc.from, "helo.example")
+			if got != tc.want {
+				t.Fatalf("record %q peer %s from %s: spf=%s, want %s", tc.record, tc.peer, tc.from, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMXSlowEnrichmentStillStores(t *testing.T) {
+	pool := testdb.New(t)
+	st := store.New(pool)
+	project := createProject(t, st, "mx-slow-enrich")
+	createDomain(t, pool, st, project.ID, "in.example", true)
+
+	// DNS blocks until the enrichment context is cancelled (with a
+	// fallback so a regression cannot hang the suite forever).
+	slowTXT := func(ctx context.Context, _ string) ([]string, error) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Second):
+			return nil, &net.DNSError{IsNotFound: true}
+		}
+	}
+	addr := startTestServer(t, st, Options{
+		VerifyAuth:    true,
+		EnrichTimeout: 100 * time.Millisecond,
+		LookupTXT:     slowTXT,
+	})
+	client := smtpClient(t, addr)
+	raw := rawMessage()
+	start := time.Now()
+	if err := sendRaw(t, client, "sender@example.net", []string{"anyone@in.example"}, raw); err != nil {
+		t.Fatalf("send with slow enrichment: %v (want stored 250)", err)
+	}
+	elapsed := time.Since(start)
+	_ = client.Quit()
+	if elapsed > 3*time.Second {
+		t.Fatalf("slow enrichment took %s; storage was blocked by enrichment", elapsed)
+	}
+
+	messages, _, err := st.ListInbound(context.Background(), project.ID, store.InboundFilter{Limit: 10})
+	if err != nil || len(messages) != 1 {
+		t.Fatalf("list: %v (%d messages), want the message stored", err, len(messages))
+	}
+	stored, err := st.GetInboundRaw(context.Background(), project.ID, messages[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stored), "Authentication-Results:") || !strings.HasSuffix(string(stored), string(raw)) {
+		t.Fatalf("stored raw missing enrichment header or original suffix:\n%s", stored)
+	}
+}
+
 func TestRspamdCleanSpamAndFailOpen(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	newBackend := func(srv *httptest.Server, timeout time.Duration) *backend {

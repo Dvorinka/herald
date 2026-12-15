@@ -212,7 +212,19 @@ func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, fa
 		if !resolveSessionProject(c, st, sess, u) {
 			return
 		}
-		if lim.Enabled() && !enforceSessionRateLimit(c, log, st, lim, failFn, keyOf(c).ProjectID, "user:"+u.ID) {
+		// Session requests honour the resolved project's stored overrides,
+		// same rules as API keys: a non-nil override wins per bucket (0
+		// disables it), nil keeps the env default. resolveSessionProject
+		// copied the overrides onto the ctxKey principal.
+		eff := lim
+		k := keyOf(c)
+		if k.RateLimitKeyPerMinute != nil {
+			eff.KeyPerMinute = *k.RateLimitKeyPerMinute
+		}
+		if k.RateLimitProjectPerMinute != nil {
+			eff.ProjectPerMinute = *k.RateLimitProjectPerMinute
+		}
+		if eff.Enabled() && !enforceSessionRateLimit(c, log, st, eff, failFn, keyOf(c).ProjectID, "user:"+u.ID) {
 			return
 		}
 		c.Next()
@@ -397,6 +409,7 @@ func resolveSessionProject(c *gin.Context, st *store.Store, sess store.Session, 
 	c.Set(ctxKey, store.APIKey{
 		ID: "session:" + sess.ID, ProjectID: m.ProjectID, ProjectSlug: m.ProjectSlug,
 		Name: "dashboard session", Scopes: roleScopes(m.Role),
+		RateLimitKeyPerMinute: m.RateLimitKeyPerMinute, RateLimitProjectPerMinute: m.RateLimitProjectPerMinute,
 	})
 	c.Set(ctxSession, sess)
 	c.Set(ctxUser, u)
