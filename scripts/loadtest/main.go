@@ -234,12 +234,12 @@ func run(o options) error {
 
 	sentViaHTTP := 0
 	if phases["send"] {
-		n, err := phaseSend(ctx, srv.URL, key, o, hc)
+		n, pass, err := phaseSend(ctx, srv.URL, key, o, hc)
 		if err != nil {
 			return err
 		}
 		sentViaHTTP = n
-		verdicts.add(verdictSend, n == o.sendRequests)
+		verdicts.add(verdictSend, pass)
 	}
 	if phases["inbound"] {
 		verdicts.add(verdictInbound, phaseInbound(ctx, srv.URL, key, o, hc))
@@ -482,7 +482,7 @@ func scratchDB(ctx context.Context, url string, keep bool) (*pgxpool.Pool, func(
 // workers stopped, so provider time cannot enter the measurement. The
 // returned count is how many rows were accepted (the outbound phase's
 // default drain size).
-func phaseSend(ctx context.Context, base, key string, o options, hc *http.Client) (int, error) {
+func phaseSend(ctx context.Context, base, key string, o options, hc *http.Client) (int, bool, error) {
 	// Unmeasured warmup (25 posts): connection pools, planner caches,
 	// and Postgres buffer warm-up are not the steady-state accept path
 	// §7.4 budgets. Warmup rows are real queued emails; they are not
@@ -558,7 +558,7 @@ func phaseSend(ctx context.Context, base, key string, o options, hc *http.Client
 	pass := s.errors == 0 && s.percentile(99) < 50*time.Millisecond
 	resultLine("send-accept", "p99<50ms", s, pass)
 	fmt.Printf("DETAIL phase=send-accept statuses=%v wall=%s rate=%.0f/s\n", statuses, time.Since(start).Round(time.Millisecond), rate(s.n, time.Since(start)))
-	return s.n, nil
+	return s.n, pass, nil
 }
 
 // --- phase 2: inbound ------------------------------------------------------

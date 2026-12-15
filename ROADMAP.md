@@ -520,56 +520,56 @@ remaining v1.0 gaps (section 7.4) and hardens transports and operations.
 
 **Performance and resource footprint**
 
-- [ ] Compact the send-accept and rate-limit paths (fewer queries and allocations per accepted message)
-- [ ] Bounded non-direct outbox claim, plus batch event and webhook writes instead of per-row writes
-- [ ] Cached database, SMTP/provider connection pools and DKIM signers (no per-send setup)
-- [ ] Inbound zero-copy report gating (skip copies/work that a report cannot need)
-- [ ] N+1 list elimination on the dashboard list endpoints
-- [ ] pgxpool sizing exposed and documented for small hosts
-- [ ] Lock-free fixed Prometheus metrics, plus operational gauges for queue depth, providers and pools
-- [ ] Strip embedded `.map` source maps from the shipped dashboard and zero-copy asset serving - closes section 7.4 with margin
+- [x] Compact the send-accept and rate-limit paths (fewer queries and allocations per accepted message) (#333)
+- [x] Bounded non-direct outbox claim, plus batch event and webhook writes instead of per-row writes (#341, #337)
+- [x] Cached database, SMTP/provider connection pools and DKIM signers (no per-send setup) (#341)
+- [x] Inbound zero-copy report gating (skip copies/work that a report cannot need) (#333)
+- [x] N+1 list elimination on the dashboard list endpoints (#333)
+- [ ] pgxpool sizing exposed and documented for small hosts (pool gauges shipped #335; env sizing pending)
+- [x] Lock-free fixed Prometheus metrics, plus operational gauges for queue depth, providers and pools (bounded series keys + `herald_queue_depth`/`herald_provider_*`/`herald_db_pool_*` gauges, #335)
+- [x] Strip embedded `.map` source maps from the shipped dashboard and zero-copy asset serving (#333; the §7.4 constrained re-run that decides the section 7.4 targets is still owed — see §7.4)
 
 **Enterprise security and HA**
 
-- [ ] Full netguard egress enforcement (SMS, IMAP, SMTP and redirect-following fetches ride the same guard as webhooks)
-- [ ] Opt-in strict provider callback authentication and SES TopicArn binding (reject unsigned/unbound callbacks when configured)
-- [ ] Single-owner renewable Postgres IMAP leases and fenced OAuth refresh (one replica polls a mailbox; refresh-token rotation cannot race)
-- [ ] Graceful shutdown drain and claim-generation outcome fencing (a stale claim cannot write outcomes for a newer claim)
-- [ ] `HERALD_SECRET_KEYS` multi-key keyring and `herald secrets rotate` (rotate the sealing key without losing stored secrets)
-- [ ] Per-IP callback and session rate limits, plus startup warnings for proxy and cookie misconfiguration
-- [ ] OIDC (issuer, subject) binding and group-to-role mapping
+- [x] Full netguard egress enforcement (SMS, IMAP, SMTP and redirect-following fetches ride the same guard as webhooks) (#336)
+- [x] Opt-in strict provider callback authentication and SES TopicArn binding (reject unsigned/unbound callbacks when configured) (#337)
+- [x] Single-owner renewable Postgres IMAP leases and fenced OAuth refresh (one replica polls a mailbox; refresh-token rotation cannot race) (#336)
+- [x] Graceful shutdown drain and claim-generation outcome fencing (a stale claim cannot write outcomes for a newer claim) (HTTP drain via `http.Server.Shutdown`; `ExpectedAttempts` fencing #337)
+- [x] `HERALD_SECRET_KEYS` multi-key keyring and `herald secrets rotate` (rotate the sealing key without losing stored secrets) (#336, CLI dispatch #346)
+- [ ] Per-IP callback and session rate limits, plus startup warnings for proxy and cookie misconfiguration (session buckets, pre-bind login throttle and posture warnings shipped #340; per-IP callback limits pending)
+- [x] OIDC (issuer, subject) binding and group-to-role mapping (#338)
 - [ ] API key expiry, CIDR allowlists and per-organization quotas
-- [ ] Durable, exportable audit log (CSV/JSONL export and SIEM-friendly shape)
-- [ ] Go `Fuzz*` targets in CI, plus release CycloneDX SBOM, govulncheck and Cosign attestation
-- [ ] Helm chart, Prometheus alert rules and a Grafana dashboard
-- [ ] Contact GDPR export and erasure flows
+- [x] Durable, exportable audit log (CSV/JSONL export and SIEM-friendly shape) (#338)
+- [x] Go `Fuzz*` targets in CI, plus release CycloneDX SBOM, govulncheck and Cosign attestation (#336; release gate repaired #342/#343)
+- [x] Helm chart, Prometheus rules and a Grafana dashboard (`deploy/helm/herald`, `deploy/monitoring/`, #337)
+- [x] Contact GDPR export and erasure flows (#338)
 
 **Connections and developer experience**
 
-- [ ] SMTP AUTH LOGIN/CRAM-MD5/XOAUTH2 (Microsoft 365 and Google Workspace) plus submission AUTH LOGIN
-- [ ] SendGrid Basic Auth hardening for the event webhook, and a Generic Inbound Webhook Mapper source
-- [ ] IMAP folder/move/delete actions, live MX authentication checks (SPF/DKIM/DMARC/ARC), and an optional rspamd hook; ACME for the MX listener
-- [ ] herald-mcp v1.1 (about 30 scoped tools over the public API)
-- [ ] Full-coverage Go and TypeScript SDKs, a clean-room Python SDK, and a webhook signature verifier helper
-- [ ] Expanded `herald` CLI (the operations the dashboard can do, from a terminal)
+- [ ] SMTP AUTH LOGIN/CRAM-MD5/XOAUTH2 (Microsoft 365 and Google Workspace) plus submission AUTH LOGIN (provider-side shipped #337; submission listener remains PLAIN-only)
+- [ ] SendGrid Basic Auth hardening for the event webhook, and a Generic Inbound Webhook Mapper source (SendGrid inbound Basic Auth shipped #337; generic mapper pending)
+- [ ] IMAP folder/move/delete actions, live MX authentication checks (SPF/DKIM/DMARC/ARC), and an optional rspamd hook; ACME for the MX listener (live MX auth + rspamd shipped #340; IMAP folder/move/delete and ACME pending)
+- [x] herald-mcp v1.1 (35 scoped tools over the public API, #334)
+- [x] Full-coverage Go and TypeScript SDKs, a clean-room Python SDK, and a webhook signature verifier helper (all three SDKs verify Standard Webhooks signatures, #334)
+- [x] Expanded `herald` CLI (the operations the dashboard can do, from a terminal) (#334)
 - [ ] `/resend/*` parity wave 2 (the remaining Resend surfaces worth mirroring)
-- [ ] Push payload options, plus ntfy and Gotify senders
-- [ ] Telnyx SMS sender
-- [ ] Native alert channels (Slack, Discord, Teams, Telegram) alongside email and webhook alerts
+- [x] Push payload options, plus ntfy and Gotify senders (hints #339; ntfy/Gotify wired #346)
+- [x] Telnyx SMS sender (#346)
+- [x] Native alert channels (Slack, Discord, Teams, Telegram) alongside email and webhook alerts (#337)
 
 #### v1.2 - Cloud Mail APIs, Modern Pull and High-Volume Direct Delivery
 
 Additive `/v1` work. New cloud pull APIs and high-volume direct delivery;
 still one binary and one Postgres database by default.
 
-- [ ] Microsoft Graph mail (SendMail outbound, delta-query inbound pull)
-- [ ] Gmail API (send outbound, history-based inbound pull)
-- [ ] JMAP pull source (modern mailbox pull alongside IMAP)
-- [ ] Azure Communication Services and MailerSend email adapters
-- [ ] Plivo and Sinch SMS senders
-- [ ] Source-IP binding and SOCKS5/HTTP proxy support for outbound delivery
+- [ ] Microsoft Graph mail (SendMail outbound, delta-query inbound pull) (outbound send shipped #344; inbound delta pull pending)
+- [ ] Gmail API (send outbound, history-based inbound pull) (outbound send shipped #344; inbound history pull pending)
+- [x] JMAP pull source (modern mailbox pull alongside IMAP) (#345)
+- [x] Azure Communication Services and MailerSend email adapters (send-side wired #344)
+- [ ] Plivo and Sinch SMS senders (Plivo shipped #344; Sinch pending)
+- [x] Source-IP binding and SOCKS5/HTTP proxy support for outbound delivery (`direct` adapter #339; `HERALD_DIRECT_PROXY_URL`/`HERALD_DIRECT_LOCAL_ADDR` env wiring #346)
 - [ ] IP pools and automated warm-up schedules for direct delivery
-- [ ] Outbound MTA-STS enforcement for `direct`, and ARF complaint parsing through an inbound source
+- [x] Outbound MTA-STS enforcement for `direct`, and ARF complaint parsing through an inbound source (MTA-STS enforce #339; ARF routing #346)
 - [ ] Optional MJML pre-compile for templates
 - [ ] Terraform provider and an n8n node
 - [ ] Optional chat channel (Telegram, WhatsApp, Slack, Discord), gated by demand - built only if a real deployment asks
@@ -674,7 +674,9 @@ from docs/load-testing.md still applies). Earlier noisy-window runs
 (#298, #310) are recorded in [docs/load-testing.md](docs/load-testing.md).
 The checkbox above stays unticked until the send-accept and outbound
 targets pass reliably (not just on a single rep) under the same
-constraint; closing that gap with margin is v1.1 work.
+constraint; closing that gap with margin is v1.1 work. v1.1 landed the bounded claim (#341) and batch outcome writes
+(#337) aimed at the two misses; the constrained re-run that decides
+§7.4 is still owed.
 
 ### 7.5 Developer experience
 
