@@ -315,6 +315,22 @@ pass syncs at most a bounded number of sources concurrently. There
 is no JMAP push (EventSource) watcher: like the IMAP poll interval,
 new mail lands within one poll interval.
 
+### `webhook`: generic JSON webhook mapper (v1.2)
+
+A `webhook` source turns arbitrary JSON posts into inbound mail:
+`POST /v1/inbound/webhook/{token}` (the source's `ins_...` token)
+with a JSON object body, mapped by the sealed `mapper_json`
+config — dotted field paths for `from`, `to`, `cc`, `subject`,
+`text`, `html`, `message_id` and passthrough `headers`, or a
+`raw` passthrough field carrying the full RFC822 message
+(recipients then derive from its headers, extended by any mapped
+to/cc). Mapped messages commit through the shared accept path
+before the `202`; mapping problems answer `400` with the field
+named, store failures `503` for pusher retries. Header values
+have CR/LF stripped. When no `message_id` is mapped, one is
+derived deterministically from the mapped content so retries
+dedupe.
+
 ### `gmail`: mailbox pull over the Gmail API (v1.2)
 
 A `gmail` source syncs a Gmail mailbox through the same
