@@ -128,8 +128,9 @@ func (s *Store) BootstrapUser(ctx context.Context, name, email, passwordHash, ow
 // passwordHash is an unusable random hash minted by the API layer (the
 // column is NOT NULL): the account signs in through the issuer, not a
 // local password, until an operator-set password replaces it. ErrExists
-// means the verified email already has an account; the caller re-reads it
-// and links the sign-in there instead of duplicating the user.
+// means the verified email already has an account; the caller must fail
+// closed (unauthenticated email linking is forbidden — see BindOIDCIdentity
+// callers) instead of duplicating or silently re-routing the user.
 func (s *Store) CreateOIDCUser(ctx context.Context, name, email, passwordHash string) (User, error) {
 	u := User{ID: id.New("usr"), Name: strings.TrimSpace(name), Email: strings.ToLower(strings.TrimSpace(email)), PasswordHash: passwordHash}
 	err := s.db.QueryRow(ctx, `
@@ -169,8 +170,8 @@ func scanOIDCIdentity(row pgx.Row) (OIDCIdentity, error) {
 }
 
 // UserByOIDCIdentity resolves a bound (issuer, subject) pair to its user.
-// ErrNotFound means the pair was never bound; the caller may then fall
-// back to verified-email linking (which binds the pair on that login).
+// ErrNotFound means the pair was never bound; the caller may bind it only
+// through an explicit authenticated link flow, never by email alone.
 func (s *Store) UserByOIDCIdentity(ctx context.Context, issuer, subject string) (User, error) {
 	u, err := scanUser(s.db.QueryRow(ctx, `
 		SELECT u.id, u.name, u.email, u.password_hash, u.created_at FROM users u
@@ -218,22 +219,54 @@ func (s *Store) BindOIDCIdentity(ctx context.Context, userID, issuer, subject, e
 	if errors.Is(err, pgx.ErrNoRows) {
 		return OIDCIdentity{}, ErrExists
 	}
+	if isUniqueViolation(err) {
+		return OIDCIdentity{}, ErrExists
+	}
 	if err != nil {
 		return OIDCIdentity{}, fmt.Errorf("bind oidc identity: %w", err)
 	}
 	return o, nil
 }
 
-// SyncMembershipRole upserts a user's role in one project (the opt-in
-// OIDC group-to-role sync writes through here for projects the user
-// already belongs to).
+// SyncMembershipRole updates a user's role in one project (the opt-in
+// OIDC group-to-role sync writes through here). Update-only: it never
+// re-inserts a membership, so a concurrently revoked membership is not
+// resurrected (ErrNotFound). ErrLastOwner when the sync would demote the
+// project's sole owner.
 func (s *Store) SyncMembershipRole(ctx context.Context, projectID, userID, role string) error {
-	_, err := s.db.Exec(ctx, `
-		INSERT INTO project_memberships (project_id, user_id, role)
-		VALUES ($1, $2, $3)
-		ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role`, projectID, userID, role)
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
+		return fmt.Errorf("begin sync membership role: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockMembers(ctx, tx, projectID); err != nil {
+		return err
+	}
+	var current string
+	err = tx.QueryRow(ctx, `SELECT role FROM project_memberships WHERE project_id = $1 AND user_id = $2`, projectID, userID).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read member role: %w", err)
+	}
+	if current == role {
+		return nil
+	}
+	if current == "owner" && role != "owner" {
+		owners, err := countOwnersTx(ctx, tx, projectID)
+		if err != nil {
+			return err
+		}
+		if owners <= 1 {
+			return ErrLastOwner
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE project_memberships SET role = $3 WHERE project_id = $1 AND user_id = $2`, projectID, userID, role); err != nil {
 		return fmt.Errorf("sync membership role: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit sync membership role: %w", err)
 	}
 	return nil
 }

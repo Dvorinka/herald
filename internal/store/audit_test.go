@@ -110,6 +110,56 @@ func TestAuditChainTamperAndDeletionDetected(t *testing.T) {
 	}
 }
 
+func TestAuditChainHashCoversActorNameSeqAndBoundaries(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := store.New(pool)
+	p, _, _, err := s.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := s.AppendAuditRecord(ctx, store.AuditRecordInput{
+		ProjectID: &p.ID, ActorType: "user", ActorID: "usr_1", ActorName: "Alice", ActorIP: "203.0.113.1",
+		Action: "thing.done", ResourceType: "thing", ResourceID: "r1",
+		Details: json.RawMessage(`{"k":"v"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.VerifyAuditChain(ctx); err != nil {
+		t.Fatalf("verify clean: %v", err)
+	}
+	tamper := func(name, sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s tamper: %v", name, err)
+		}
+		if _, err := s.VerifyAuditChain(ctx); err == nil {
+			t.Fatalf("%s tamper verified clean", name)
+		}
+	}
+	restore := func(name, sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s restore: %v", name, err)
+		}
+		if _, err := s.VerifyAuditChain(ctx); err != nil {
+			t.Fatalf("%s restore does not verify: %v", name, err)
+		}
+	}
+	// actor_name is hashed.
+	tamper("actor_name", `UPDATE audit_records SET actor_name = 'Mallory' WHERE id = $1`, rec.ID)
+	restore("actor_name", `UPDATE audit_records SET actor_name = 'Alice' WHERE id = $1`, rec.ID)
+	// seq is hashed (pre-allocated before the hash is taken).
+	tamper("seq", `UPDATE audit_records SET seq = seq + 1000 WHERE id = $1`, rec.ID)
+	restore("seq", `UPDATE audit_records SET seq = $2 WHERE id = $1`, rec.ID, rec.Seq)
+	// Shifting a byte across the actor_type/actor_id boundary changes
+	// the canonical form: "use"+"rusr_1" concatenates to the original
+	// "user"+"usr_1", but the JSON boundaries differ.
+	tamper("boundary", `UPDATE audit_records SET actor_type = 'use', actor_id = 'rusr_1' WHERE id = $1`, rec.ID)
+	restore("boundary", `UPDATE audit_records SET actor_type = 'user', actor_id = 'usr_1' WHERE id = $1`, rec.ID)
+}
+
 func TestAuditRecordsSurviveProjectDeletionAndIsolateProjects(t *testing.T) {
 	ctx := context.Background()
 	s := store.New(testdb.New(t))

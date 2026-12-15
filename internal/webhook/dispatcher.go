@@ -197,10 +197,28 @@ func (d *Dispatcher) deliverOne(ctx context.Context, delivery store.WebhookDeliv
 		deliverErr = err
 	} else {
 		bodyStr := delivery.RequestBody
-		if len(endpoint.InboundInclude) > 0 {
+		// contact.* bodies are reloaded immediately before signing and
+		// posting: a GDPR erasure may have redacted the queued body
+		// after this delivery was claimed, and the claimed copy would
+		// dispatch the plaintext address. Fail closed (no POST) when
+		// the reload fails, including a vanished delivery row.
+		if strings.HasPrefix(delivery.EventType, "contact.") {
+			fresh, rerr := d.store.WebhookDeliveryRequestBody(ctx, delivery.ID)
+			if rerr != nil {
+				deliverErr = rerr
+			} else {
+				bodyStr = fresh
+				delivery.RequestBody = fresh
+			}
+		}
+		if deliverErr == nil && len(endpoint.InboundInclude) > 0 {
 			bodyStr = d.enrichInboundBody(ctx, delivery, endpoint)
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.URL, bytes.NewReader([]byte(bodyStr)))
+		var req *http.Request
+		var err error
+		if deliverErr == nil {
+			req, err = http.NewRequestWithContext(ctx, http.MethodPost, endpoint.URL, bytes.NewReader([]byte(bodyStr)))
+		}
 		if err != nil {
 			deliverErr = err
 		} else {

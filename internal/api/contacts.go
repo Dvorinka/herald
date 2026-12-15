@@ -309,7 +309,7 @@ func (h *handlers) registerContactRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/contacts", need(apikey.ContactsWrite), h.createContact)
 	v1.POST("/contacts/import", need(apikey.ContactsWrite), h.importContacts)
 	v1.GET("/contacts/:id", need(apikey.ContactsRead), h.getContact)
-	v1.GET("/contacts/:id/export", need(apikey.ContactsRead), h.exportContact)
+	v1.GET("/contacts/:id/export", need(apikey.ContactsRead), need(apikey.EmailsRead), h.exportContact)
 	v1.POST("/contacts/:id/erase", need(apikey.ContactsWrite), h.eraseContact)
 	v1.GET("/contacts/:id/timeline", need(apikey.ContactsRead), h.getContactTimeline)
 	v1.PATCH("/contacts/:id", need(apikey.ContactsWrite), h.updateContact)

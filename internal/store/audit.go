@@ -219,21 +219,46 @@ func auditRecordHash(r AuditRecord) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := sha256.New()
-	h.Write(r.PrevHash)
-	for _, s := range []string{r.ID, strVal(r.OrganizationID), strVal(r.ProjectID), r.ActorType, r.ActorID, r.ActorIP, r.Action, r.ResourceType, r.ResourceID} {
-		h.Write([]byte(s))
+	// Canonical struct covering EVERY exported field except record_hash:
+	// JSON encoding gives unambiguous field boundaries (a byte shifted
+	// across an adjacent field changes the marshaled form).
+	canonical := struct {
+		Seq            int64           `json:"seq"`
+		ID             string          `json:"id"`
+		OrganizationID *string         `json:"organization_id"`
+		ProjectID      *string         `json:"project_id"`
+		ActorType      string          `json:"actor_type"`
+		ActorID        string          `json:"actor_id"`
+		ActorName      string          `json:"actor_name"`
+		ActorIP        string          `json:"actor_ip"`
+		Action         string          `json:"action"`
+		ResourceType   string          `json:"resource_type"`
+		ResourceID     string          `json:"resource_id"`
+		Details        json.RawMessage `json:"details"`
+		PrevHash       string          `json:"prev_hash"`
+		CreatedAt      string          `json:"created_at"`
+	}{
+		Seq:            r.Seq,
+		ID:             r.ID,
+		OrganizationID: r.OrganizationID,
+		ProjectID:      r.ProjectID,
+		ActorType:      r.ActorType,
+		ActorID:        r.ActorID,
+		ActorName:      r.ActorName,
+		ActorIP:        r.ActorIP,
+		Action:         r.Action,
+		ResourceType:   r.ResourceType,
+		ResourceID:     r.ResourceID,
+		Details:        details,
+		PrevHash:       hex.EncodeToString(r.PrevHash),
+		CreatedAt:      r.CreatedAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano),
 	}
-	h.Write(details)
-	h.Write([]byte(r.CreatedAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)))
-	return h.Sum(nil), nil
-}
-
-func strVal(p *string) string {
-	if p == nil {
-		return ""
+	raw, err := json.Marshal(canonical)
+	if err != nil {
+		return nil, fmt.Errorf("audit record hash: %w", err)
 	}
-	return *p
+	sum := sha256.Sum256(raw)
+	return sum[:], nil
 }
 
 func appendAuditTx(ctx context.Context, q pgx.Tx, in AuditRecordInput) (AuditRecord, error) {
@@ -261,15 +286,18 @@ func appendAuditTx(ctx context.Context, q pgx.Tx, in AuditRecordInput) (AuditRec
 		rec.CreatedAt = time.Now()
 	}
 	rec.CreatedAt = rec.CreatedAt.UTC().Truncate(time.Microsecond)
+	// Pre-allocate seq so the hash covers it: the record hash commits to
+	// its position in the chain, not just to insertion order.
+	if err := q.QueryRow(ctx, `SELECT nextval(pg_get_serial_sequence('audit_records', 'seq'))`).Scan(&rec.Seq); err != nil {
+		return AuditRecord{}, fmt.Errorf("allocate audit seq: %w", err)
+	}
 	rec.RecordHash, err = auditRecordHash(rec)
 	if err != nil {
 		return AuditRecord{}, err
 	}
-	err = q.QueryRow(ctx, `
-		INSERT INTO audit_records (id, organization_id, project_id, actor_type, actor_id, actor_name, actor_ip, action, resource_type, resource_id, details, prev_hash, record_hash, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-		RETURNING seq`, rec.ID, rec.OrganizationID, rec.ProjectID, rec.ActorType, rec.ActorID, rec.ActorName, rec.ActorIP, rec.Action, rec.ResourceType, rec.ResourceID, details, rec.PrevHash, rec.RecordHash, rec.CreatedAt).Scan(&rec.Seq)
-	if err != nil {
+	if _, err := q.Exec(ctx, `
+		INSERT INTO audit_records (seq, id, organization_id, project_id, actor_type, actor_id, actor_name, actor_ip, action, resource_type, resource_id, details, prev_hash, record_hash, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, rec.Seq, rec.ID, rec.OrganizationID, rec.ProjectID, rec.ActorType, rec.ActorID, rec.ActorName, rec.ActorIP, rec.Action, rec.ResourceType, rec.ResourceID, details, rec.PrevHash, rec.RecordHash, rec.CreatedAt); err != nil {
 		return AuditRecord{}, fmt.Errorf("append audit record: %w", err)
 	}
 	return rec, nil
@@ -358,6 +386,19 @@ type AuditRecordFilter struct {
 // chain order, so an export reads genesis-to-head), scoped strictly by
 // project (and organization when given).
 func (s *Store) ListAuditRecords(ctx context.Context, f AuditRecordFilter) ([]AuditRecord, string, error) {
+	return s.listAuditRecords(ctx, f, false)
+}
+
+// ListInstanceAuditRecords pages the whole durable chain oldest-first.
+// ProjectID is optional: "" returns every record, including
+// instance-scoped rows (project_id IS NULL, e.g. oidc.login) and rows
+// whose project was deleted (project.deleted). The cursor is checked
+// against the active filters across audit_records.
+func (s *Store) ListInstanceAuditRecords(ctx context.Context, f AuditRecordFilter) ([]AuditRecord, string, error) {
+	return s.listAuditRecords(ctx, f, true)
+}
+
+func (s *Store) listAuditRecords(ctx context.Context, f AuditRecordFilter, instance bool) ([]AuditRecord, string, error) {
 	limit := f.Limit
 	if limit <= 0 {
 		limit = 200
@@ -365,8 +406,12 @@ func (s *Store) ListAuditRecords(ctx context.Context, f AuditRecordFilter) ([]Au
 	if limit > 1000 {
 		limit = 1000
 	}
-	where := "project_id = $1"
-	args := []any{f.ProjectID}
+	where := "1 = 1"
+	var args []any
+	if !instance || f.ProjectID != "" {
+		args = append(args, f.ProjectID)
+		where += fmt.Sprintf(" AND project_id = $%d", len(args))
+	}
 	if f.OrganizationID != "" {
 		args = append(args, f.OrganizationID)
 		where += fmt.Sprintf(" AND organization_id = $%d", len(args))
@@ -388,14 +433,14 @@ func (s *Store) ListAuditRecords(ctx context.Context, f AuditRecordFilter) ([]Au
 		if err != nil || seq <= 0 {
 			return nil, "", ErrInvalidCursor
 		}
+		args = append(args, seq)
 		var exists bool
-		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM audit_records WHERE project_id = $1 AND seq = $2)`, f.ProjectID, seq).Scan(&exists); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM audit_records WHERE `+where+fmt.Sprintf(` AND seq = $%d)`, len(args)), args...).Scan(&exists); err != nil {
 			return nil, "", err
 		}
 		if !exists {
 			return nil, "", ErrInvalidCursor
 		}
-		args = append(args, seq)
 		where += fmt.Sprintf(" AND seq > $%d", len(args))
 	}
 	args = append(args, limit+1)

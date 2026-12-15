@@ -413,3 +413,42 @@ func TestContactExportAndErasure(t *testing.T) {
 		t.Fatalf("re-erase result: %+v err=%v", again, err)
 	}
 }
+
+func TestContactExportRequiresBothScopes(t *testing.T) {
+	ctx := context.Background()
+	d := deps(testdb.New(t))
+	proj, _, key, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+	rec := jsonRequest(t, r, "POST", "/v1/contacts", key, map[string]any{"email_address": "ada@example.com"}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	var ada contactBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &ada); err != nil {
+		t.Fatal(err)
+	}
+	_, contactsOnly, err := d.Store.CreateAPIKey(ctx, proj.ID, "contacts-only", []apikey.Scope{apikey.ContactsRead}, apikey.Live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, emailsOnly, err := d.Store.CreateAPIKey(ctx, proj.ID, "emails-only", []apikey.Scope{apikey.EmailsRead}, apikey.Live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, both, err := d.Store.CreateAPIKey(ctx, proj.ID, "both", []apikey.Scope{apikey.ContactsRead, apikey.EmailsRead}, apikey.Live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := jsonRequest(t, r, "GET", "/v1/contacts/"+ada.ID+"/export", contactsOnly, nil, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("contacts:read-only export: %d want 403", rec.Code)
+	}
+	if rec := jsonRequest(t, r, "GET", "/v1/contacts/"+ada.ID+"/export", emailsOnly, nil, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("emails:read-only export: %d want 403", rec.Code)
+	}
+	if rec := jsonRequest(t, r, "GET", "/v1/contacts/"+ada.ID+"/export", both, nil, nil); rec.Code != http.StatusOK {
+		t.Fatalf("contacts:read+emails:read export: %d %s want 200", rec.Code, rec.Body)
+	}
+}

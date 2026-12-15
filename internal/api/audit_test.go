@@ -558,3 +558,67 @@ func TestAuditLogExportJSONLCSVAndIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestInstanceAuditLogExportOperatorToken(t *testing.T) {
+	ctx := context.Background()
+	d := deps(testdb.New(t))
+	proj, _, _, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Instance-scoped record (no project) and a real deleted-project
+	// record: neither is reachable from the project-scoped export.
+	if _, err := d.Store.AppendAuditRecord(ctx, store.AuditRecordInput{
+		ActorType: "user", ActorID: "usr_1", ActorName: "Sam", Action: "oidc.login",
+		ResourceType: "user", ResourceID: "usr_1", Details: json.RawMessage(`{"issuer":"https://issuer.example"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Store.DeleteProject(ctx, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	_ = proj
+	r := New(d)
+
+	orig := operatorTokenEnv
+	t.Cleanup(func() { operatorTokenEnv = orig })
+
+	hdr := func(tok string) map[string]string {
+		if tok == "" {
+			return nil
+		}
+		return map[string]string{"X-Herald-Operator-Token": tok}
+	}
+	// Unconfigured operator token: the route does not exist.
+	operatorTokenEnv = func() string { return "" }
+	if rec, eb := do(t, r, "GET", "/v1/instance/audit-log/export", hdr("anything")); rec.Code != http.StatusNotFound || eb.Error.Code != "not_found" {
+		t.Fatalf("unconfigured operator export: %d %q want 404 not_found", rec.Code, eb.Error.Code)
+	}
+	// Configured: missing and wrong tokens are 403.
+	operatorTokenEnv = func() string { return "op-secret" }
+	for _, tok := range []string{"", "wrong"} {
+		if rec, eb := do(t, r, "GET", "/v1/instance/audit-log/export", hdr(tok)); rec.Code != http.StatusForbidden || eb.Error.Code != "invalid_operator_token" {
+			t.Fatalf("operator export token %q: %d %q want 403 invalid_operator_token", tok, rec.Code, eb.Error.Code)
+		}
+	}
+	// Correct token: JSONL export carries both the instance-scoped
+	// oidc.login and the deleted-project project.deleted records.
+	rec, _ := do(t, r, "GET", "/v1/instance/audit-log/export", hdr("op-secret"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("operator export jsonl: %d %s", rec.Code, rec.Body)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"oidc.login"`) || !strings.Contains(body, `"project.deleted"`) {
+		t.Fatalf("operator jsonl missing records: %q", body)
+	}
+	// CSV with the correct token carries both too.
+	rec, _ = do(t, r, "GET", "/v1/instance/audit-log/export?format=csv", hdr("op-secret"))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "oidc.login") || !strings.Contains(rec.Body.String(), "project.deleted") {
+		t.Fatalf("operator export csv: %d %q", rec.Code, rec.Body.String())
+	}
+	// Action filter narrows to the instance-scoped record.
+	rec, _ = do(t, r, "GET", "/v1/instance/audit-log/export?action=oidc.login", hdr("op-secret"))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "oidc.login") || strings.Contains(rec.Body.String(), "project.deleted") {
+		t.Fatalf("operator export action filter: %d %q", rec.Code, rec.Body.String())
+	}
+}

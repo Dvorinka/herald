@@ -12,7 +12,8 @@ CREATE TABLE user_oidc_identities (
     email         text,
     created_at    timestamptz NOT NULL DEFAULT now(),
     last_login_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (issuer, subject)
+    UNIQUE (issuer, subject),
+    UNIQUE (user_id, issuer)
 );
 
 CREATE TABLE audit_records (

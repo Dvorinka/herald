@@ -73,7 +73,7 @@ export interface paths {
         };
         /**
          * Start SSO sign-in at the configured OIDC issuer
-         * @description Starts the OIDC authorization-code flow with PKCE (S256): herald redirects the browser to the issuer's authorization endpoint with a fresh `state`, `nonce`, and PKCE challenge, kept in short-lived HttpOnly cookies (`herald_oidc_state`, `herald_oidc_nonce`, `herald_oidc_verifier`, 10 minutes). The optional `next` query keeps a same-origin post-sign-in destination (the dashboard validates it the same way as the login form's `next`). When SSO is not configured this answers `404 not_found` and sets no cookies.
+         * @description Starts the OIDC authorization-code flow with PKCE (S256): herald redirects the browser to the issuer's authorization endpoint with a fresh `state`, `nonce`, and PKCE challenge, kept in short-lived HttpOnly cookies (`herald_oidc_state`, `herald_oidc_nonce`, `herald_oidc_verifier`, 10 minutes). The optional `next` query keeps a same-origin post-sign-in destination (the dashboard validates it the same way as the login form's `next`). With `link=true` the caller must already hold a valid dashboard session: herald plants an HttpOnly `herald_oidc_link_user` cookie naming that user, and the callback binds the issuer subject to it after re-checking the session — the only way an existing account can be linked (email alone never links). Unauthenticated `link=true` answers `401 unauthorized`. When SSO is not configured this answers `404 not_found` and sets no cookies.
          */
         get: operations["startOIDCLogin"];
         put?: never;
@@ -93,7 +93,7 @@ export interface paths {
         };
         /**
          * Finish SSO sign-in and start the dashboard session
-         * @description The issuer redirects the browser back here with `code` and `state`. Herald exchanges the code (with the PKCE verifier), verifies the returned ID token against the issuer's JWKS (RS256 signature, issuer, audience, expiry, and the `nonce` from login), and only then starts a session with the same `herald_session` / `herald_csrf` cookies as `POST /v1/auth/login`. Account linking matches on the token's verified email (`email_verified` must be true): an existing user with that email signs in as themselves; otherwise a new user is created from the profile claims (name when present). An unverified or missing email never links or creates an account. Every failure — expired or mismatched state, bad signature, wrong issuer or audience, unverified email — fails closed with a redirect to `/login?error=oidc_failed` and no session; the reason is logged server-side, never put in the redirect. When SSO is not configured this answers `404 not_found`. The flow is browser-only: it sets cookies and redirects, it does not return JSON on success.
+         * @description The issuer redirects the browser back here with `code` and `state`. Herald exchanges the code (with the PKCE verifier), verifies the returned ID token against the issuer's JWKS (RS256 signature, issuer, audience, expiry, and the `nonce` from login), and only then starts a session with the same `herald_session` / `herald_csrf` cookies as `POST /v1/auth/login`. Identity is the bound `(issuer, subject)` pair, never the email: a bound subject signs in as the account it was first bound to, even if the IdP later reassigns its email. An unbound subject binds only via the authenticated link flow (`GET /v1/auth/oidc/login?link=1`, whose `herald_oidc_link_user` cookie is re-checked against the live session here); otherwise a new user is created from the profile claims (name when present), failing closed when the verified email already belongs to an unlinked account — email alone never links an account, so a reassigned email cannot take one over. `email_verified` must be true, and an unverified or missing email never links or creates an account. Every failure — expired or mismatched state, bad signature, wrong issuer or audience, unverified email — fails closed with a redirect to `/login?error=oidc_failed` and no session; the reason is logged server-side, never put in the redirect. When SSO is not configured this answers `404 not_found`. The flow is browser-only: it sets cookies and redirects, it does not return JSON on success.
          */
         get: operations["finishOIDCLogin"];
         put?: never;
@@ -890,6 +890,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/instance/audit-log/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export the whole durable hash-chained audit trail, oldest first (operator only)
+         * @description Streams the entire durable `audit_records` chain oldest first, including instance-scoped records with no project (for example `oidc.login`) and records whose project was deleted (for example `project.deleted`). `format=jsonl` (default, `application/x-ndjson`) writes one JSON object per line; `format=csv` writes `text/csv` with a header row, neutralizing spreadsheet formula injection. Optional `project_id`, `organization_id`, `action`, `from`, `to` filters and `cursor`/`limit` paging (1–1000, default 200); `X-Next-Cursor` is set when more rows exist. Guarded by the operator token: send `X-Herald-Operator-Token` matching the instance's `HERALD_OPERATOR_TOKEN`. When no operator token is configured this route does not exist (`404 not_found`); a missing or wrong token answers `403 invalid_operator_token`. Neither an API key nor a dashboard session authorizes this route.
+         */
+        get: operations["exportInstanceAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/events/stream": {
         parameters: {
             query?: never;
@@ -1462,7 +1482,7 @@ export interface paths {
         };
         /**
          * GDPR data export for one contact
-         * @description Everything herald holds about this contact, strictly within the caller's project: the contact record and properties, topic subscriptions, contact-scoped events, and recent sent-email metadata addressed to the contact (subject, status, timestamps, recipient kind — never bodies). A contact id from another project answers `404 not_found`, like every other contact read.
+         * @description Everything herald holds about this contact, strictly within the caller's project: the contact record and properties, topic subscriptions, contact-scoped events, and recent sent-email metadata addressed to the contact (subject, status, timestamps, recipient kind — never bodies). A contact id from another project answers `404 not_found`, like every other contact read. Requires BOTH the `contacts:read` and `emails:read` scopes (the export includes sent-email metadata, so a contacts-only key is refused with `403 forbidden`).
          */
         get: operations["exportContact"];
         put?: never;
@@ -6683,6 +6703,8 @@ export interface operations {
             query?: {
                 /** @description Same-origin path to land on after sign-in; anything off-origin or pointing back at an auth page falls back to `/`. */
                 next?: string;
+                /** @description Bind the issuer subject to the currently signed-in user (`?link=1`); requires a valid active session, otherwise `401 unauthorized`. */
+                link?: boolean;
             };
             header?: never;
             path?: never;
@@ -6697,6 +6719,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Linking (`link=true`) was requested without a valid dashboard session (`unauthorized`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
             };
             /** @description SSO is not configured on this instance (`not_found`) */
             404: {
@@ -8374,7 +8405,7 @@ export interface operations {
         parameters: {
             query?: {
                 format?: "jsonl" | "csv";
-                /** @description Only records with this exact action (for example `oidc.login` or `project.deleted`). */
+                /** @description Only records with this exact action (for example `apikey.created`, `contact.erased`, or `member.removed`). */
                 action?: string;
                 /** @description Only records at or after this RFC 3339 timestamp. */
                 from?: string;
@@ -8403,6 +8434,65 @@ export interface operations {
                 content: {
                     "application/x-ndjson": components["schemas"]["AuditRecord"];
                     "text/csv": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    exportInstanceAuditLog: {
+        parameters: {
+            query?: {
+                format?: "jsonl" | "csv";
+                /** @description Only records for this project; omit for every record including instance-scoped and deleted-project ones. */
+                project_id?: string;
+                organization_id?: string;
+                /** @description Only records with this exact action (for example `oidc.login` or `project.deleted`). */
+                action?: string;
+                /** @description Only records at or after this RFC 3339 timestamp. */
+                from?: string;
+                /** @description Only records at or before this RFC 3339 timestamp. */
+                to?: string;
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: number;
+            };
+            header?: {
+                /** @description Operator token (`HERALD_OPERATOR_TOKEN`); missing or wrong answers `403 invalid_operator_token`. */
+                "X-Herald-Operator-Token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK, oldest first, one record per line or CSV row */
+            200: {
+                headers: {
+                    /** @description Cursor for the next page, set when more rows exist. */
+                    "X-Next-Cursor"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": components["schemas"]["AuditRecord"];
+                    "text/csv": string;
+                };
+            };
+            /** @description Missing or wrong operator token (`invalid_operator_token`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No operator token is configured on this instance (`not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             default: components["responses"]["Error"];

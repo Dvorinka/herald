@@ -2,10 +2,13 @@ package api
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -145,34 +148,35 @@ func auditRecordJSON(r store.AuditRecord) map[string]any {
 	}
 }
 
-// exportAuditLog streams the durable hash-chained records for this
-// project, oldest first, as JSONL (default) or CSV. Same admin scope as
-// the audit log read; X-Next-Cursor carries the page cursor when more
-// rows exist.
-func (h *handlers) exportAuditLog(c *gin.Context) {
+// parseAuditExportFilter reads the shared export query params (format
+// is returned separately). It writes the error response itself and
+// reports false when the request is invalid.
+func parseAuditExportFilter(c *gin.Context, f *store.AuditRecordFilter) (string, bool) {
 	format := c.Query("format")
 	if format == "" {
 		format = "jsonl"
 	}
 	if format != "jsonl" && format != "csv" {
 		fail(c, http.StatusBadRequest, "invalid_filter", "format must be jsonl or csv.")
-		return
+		return "", false
 	}
 	limit := 200
 	if raw := c.Query("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 || n > 1000 {
 			fail(c, http.StatusBadRequest, "invalid_filter", "limit must be between 1 and 1000.")
-			return
+			return "", false
 		}
 		limit = n
 	}
-	f := store.AuditRecordFilter{ProjectID: keyOf(c).ProjectID, Action: c.Query("action"), Cursor: c.Query("cursor"), Limit: limit}
+	f.Limit = limit
+	f.Action = c.Query("action")
+	f.Cursor = c.Query("cursor")
 	if raw := c.Query("from"); raw != "" {
 		from, err := time.Parse(time.RFC3339Nano, raw)
 		if err != nil {
 			fail(c, http.StatusBadRequest, "invalid_filter", "from must be an RFC 3339 timestamp.")
-			return
+			return "", false
 		}
 		f.From = from
 	}
@@ -180,23 +184,20 @@ func (h *handlers) exportAuditLog(c *gin.Context) {
 		to, err := time.Parse(time.RFC3339Nano, raw)
 		if err != nil {
 			fail(c, http.StatusBadRequest, "invalid_filter", "to must be an RFC 3339 timestamp.")
-			return
+			return "", false
 		}
 		f.To = to
 	}
 	if !f.From.IsZero() && !f.To.IsZero() && f.From.After(f.To) {
 		fail(c, http.StatusBadRequest, "invalid_filter", "from must not be after to.")
-		return
+		return "", false
 	}
-	records, next, err := h.store.ListAuditRecords(c.Request.Context(), f)
-	if errors.Is(err, store.ErrInvalidCursor) {
-		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
-		return
-	}
-	if err != nil {
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not export the audit log. Try again shortly.")
-		return
-	}
+	return format, true
+}
+
+// writeAuditRecordsExport renders one audit export page as JSONL
+// (default) or CSV, shared by the project-scoped and operator exports.
+func writeAuditRecordsExport(c *gin.Context, records []store.AuditRecord, next, format string) {
 	if next != "" {
 		c.Header("X-Next-Cursor", next)
 	}
@@ -229,6 +230,74 @@ func (h *handlers) exportAuditLog(c *gin.Context) {
 	}
 	c.Header("Content-Disposition", `attachment; filename="audit-log.jsonl"`)
 	c.Data(http.StatusOK, "application/x-ndjson", buf.Bytes())
+}
+
+// operatorTokenEnv reads the operator token for the instance audit
+// export. A package var so tests can stub it without env mutation.
+var operatorTokenEnv = func() string { return os.Getenv("HERALD_OPERATOR_TOKEN") }
+
+// exportInstanceAuditLog streams the whole durable chain — including
+// instance-scoped records (oidc.login, project_id NULL) and records of
+// deleted projects — guarded by the operator token
+// (HERALD_OPERATOR_TOKEN, X-Herald-Operator-Token header). Unconfigured
+// is 404 (the route does not exist without a token); a missing or wrong
+// token is 403. It is deliberately not on the API-key/session group:
+// the operator token is the only credential.
+func (h *handlers) exportInstanceAuditLog(c *gin.Context) {
+	expected := operatorTokenEnv()
+	if expected == "" {
+		fail(c, http.StatusNotFound, "not_found", "This route does not exist on this instance.")
+		return
+	}
+	provided := c.GetHeader("X-Herald-Operator-Token")
+	expSum := sha256.Sum256([]byte(expected))
+	provSum := sha256.Sum256([]byte(provided))
+	if subtle.ConstantTimeCompare(expSum[:], provSum[:]) != 1 {
+		fail(c, http.StatusForbidden, "invalid_operator_token", "This operator token is not valid.")
+		return
+	}
+	f := store.AuditRecordFilter{ProjectID: c.Query("project_id"), OrganizationID: c.Query("organization_id")}
+	format, ok := parseAuditExportFilter(c, &f)
+	if !ok {
+		return
+	}
+	records, next, err := h.store.ListInstanceAuditRecords(c.Request.Context(), f)
+	if errors.Is(err, store.ErrInvalidCursor) {
+		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not export the audit log. Try again shortly.")
+		return
+	}
+	writeAuditRecordsExport(c, records, next, format)
+}
+
+func (h *handlers) registerOperatorAuditRoutes(r *gin.Engine) {
+	r.GET("/v1/instance/audit-log/export", h.exportInstanceAuditLog)
+}
+
+// exportAuditLog streams the durable hash-chained records for this
+// project, oldest first, as JSONL (default) or CSV. Same admin scope as
+// the audit log read; X-Next-Cursor carries the page cursor when more
+// rows exist. Strictly project-scoped: instance-scoped and
+// deleted-project records are available only from the operator export.
+func (h *handlers) exportAuditLog(c *gin.Context) {
+	f := store.AuditRecordFilter{ProjectID: keyOf(c).ProjectID}
+	format, ok := parseAuditExportFilter(c, &f)
+	if !ok {
+		return
+	}
+	records, next, err := h.store.ListAuditRecords(c.Request.Context(), f)
+	if errors.Is(err, store.ErrInvalidCursor) {
+		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not export the audit log. Try again shortly.")
+		return
+	}
+	writeAuditRecordsExport(c, records, next, format)
 }
 
 func strOrEmpty(p *string) string {

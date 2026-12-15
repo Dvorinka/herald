@@ -454,9 +454,19 @@ func (s *Store) EraseContact(ctx context.Context, projectID, contactID string, p
 	var bounced, complained bool
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (SELECT 1 FROM emails e JOIN email_recipients r ON r.email_id = e.id
-			WHERE e.project_id = $1 AND lower(r.address) = lower($2) AND e.status = 'bounced'),
+			WHERE e.project_id = $1 AND lower(r.address) = lower($2)
+			  AND (r.status = 'bounced' OR EXISTS (
+			    SELECT 1 FROM events ev WHERE ev.project_id = e.project_id
+			      AND ev.type = 'email.bounced' AND ev.subject_type = 'email'
+			      AND ev.subject_id = e.id
+			      AND lower(ev.data->>'recipient') = lower($2)))),
 		       EXISTS (SELECT 1 FROM emails e JOIN email_recipients r ON r.email_id = e.id
-			WHERE e.project_id = $1 AND lower(r.address) = lower($2) AND e.status = 'complained')`,
+			WHERE e.project_id = $1 AND lower(r.address) = lower($2)
+			  AND (r.status = 'complained' OR EXISTS (
+			    SELECT 1 FROM events ev WHERE ev.project_id = e.project_id
+			      AND ev.type = 'email.complained' AND ev.subject_type = 'email'
+			      AND ev.subject_id = e.id
+			      AND lower(ev.data->>'recipient') = lower($2))))`,
 		projectID, c.EmailAddress).Scan(&bounced, &complained); err != nil {
 		return EraseResult{}, fmt.Errorf("read contact email outcomes: %w", err)
 	}
@@ -532,6 +542,80 @@ func (s *Store) EraseContact(ctx context.Context, projectID, contactID string, p
 		}
 		if changed {
 			redacted++
+		}
+	}
+
+	// Redact the address out of every queued webhook delivery for those
+	// events too: request_body is a fan-out copy of the event data, and
+	// a pending/claimed contact.* delivery would otherwise dispatch the
+	// plaintext address after erasure. The dispatcher also reloads the
+	// body before posting (see WebhookDeliveryRequestBody), so a claimed
+	// delivery cannot win the race with its stale copy.
+	if len(evs) > 0 {
+		evIDs := make([]string, 0, len(evs))
+		for _, r := range evs {
+			evIDs = append(evIDs, r.id)
+		}
+		drows, err := tx.Query(ctx, `
+			SELECT id, request_body FROM webhook_deliveries
+			WHERE project_id = $1 AND event_id = ANY($2) FOR UPDATE`, projectID, evIDs)
+		if err != nil {
+			return EraseResult{}, fmt.Errorf("read contact webhook deliveries for redaction: %w", err)
+		}
+		type delRow struct {
+			id   string
+			body string
+		}
+		var dels []delRow
+		for drows.Next() {
+			var d delRow
+			if err := drows.Scan(&d.id, &d.body); err != nil {
+				drows.Close()
+				return EraseResult{}, fmt.Errorf("scan webhook delivery for redaction: %w", err)
+			}
+			dels = append(dels, d)
+		}
+		if err := drows.Err(); err != nil {
+			drows.Close()
+			return EraseResult{}, err
+		}
+		drows.Close()
+		for _, d := range dels {
+			var body map[string]any
+			if err := json.Unmarshal([]byte(d.body), &body); err != nil {
+				return EraseResult{}, fmt.Errorf("redact webhook delivery %s: %w", d.id, err)
+			}
+			changed := false
+			if _, ok := body["email_address"]; ok {
+				delete(body, "email_address")
+				body["email_sha256"] = sum
+				changed = true
+			}
+			if dataObj, ok := body["data"].(map[string]any); ok {
+				if _, ok := dataObj["email_address"]; ok {
+					delete(dataObj, "email_address")
+					dataObj["email_sha256"] = sum
+					changed = true
+				}
+				if fields, ok := dataObj["fields"].(map[string]any); ok {
+					if _, ok := fields["email_address"]; ok {
+						delete(fields, "email_address")
+						fields["email_sha256"] = sum
+						dataObj["email_sha256"] = sum
+						changed = true
+					}
+				}
+			}
+			if !changed {
+				continue
+			}
+			raw, err := json.Marshal(body)
+			if err != nil {
+				return EraseResult{}, fmt.Errorf("redact webhook delivery %s: %w", d.id, err)
+			}
+			if _, err := tx.Exec(ctx, `UPDATE webhook_deliveries SET request_body = $2, updated_at = now() WHERE id = $1`, d.id, string(raw)); err != nil {
+				return EraseResult{}, fmt.Errorf("redact webhook delivery %s: %w", d.id, err)
+			}
 		}
 	}
 
