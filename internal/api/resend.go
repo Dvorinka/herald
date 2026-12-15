@@ -574,7 +574,7 @@ func (r resendCreateDomainRequest) unsupported() *requestError {
 		return unsupportedOption("tls enforced is not supported; herald uses opportunistic TLS.")
 	}
 	if r.TrackingSubdomain != nil && *r.TrackingSubdomain != "" {
-		return unsupportedOption("tracking_subdomain is not supported; herald does not track in v0.2.")
+		return unsupportedOption("tracking_subdomain is not supported; herald tracks on the sending domain itself, with no separate tracking subdomain.")
 	}
 	return nil
 }

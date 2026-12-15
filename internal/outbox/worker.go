@@ -27,6 +27,15 @@ import (
 	"github.com/Dvorinka/herald/internal/store"
 )
 
+// ProviderObserver receives one outcome per provider handoff attempt
+// so the API's Prometheus registry can count attempts and send
+// durations without outbox importing the api package. Outcomes are
+// "sent", "transient_error", "permanent_error" and "suppressed" (a
+// recipient suppressed between attempts, never handed off).
+type ProviderObserver interface {
+	ObserveProviderAttempt(providerName, outcome string, d time.Duration)
+}
+
 type Worker struct {
 	store        *store.Store
 	provider     provider.Provider
@@ -39,6 +48,7 @@ type Worker struct {
 	health       *providerHealth
 	tracer       trace.Tracer
 	concurrency  int
+	observer     ProviderObserver
 }
 
 // defaultDeliveryConcurrency bounds how many claimed emails one worker
@@ -76,6 +86,12 @@ func WithDeliveryConcurrency(n int) WorkerOption {
 		}
 		w.concurrency = n
 	}
+}
+
+// WithMetricsObserver wires the Prometheus provider-attempt observer
+// (see ProviderObserver). Nil leaves attempts uncounted.
+func WithMetricsObserver(o ProviderObserver) WorkerOption {
+	return func(w *Worker) { w.observer = o }
 }
 
 // WithTracerProvider traces each claimed email's send (see ProcessOnce).
@@ -723,9 +739,14 @@ func (w *Worker) send(ctx context.Context, e store.Email) (store.SendOutcome, er
 	inChain := len(candidates) > 1
 	var raw []byte
 	built := false
+	tracked := false
 	var lastName string
 	var lastErr error
 	lastRetryable := false
+	alreadySuppressed := map[string]bool{}
+	for _, s := range oc.SuppressedRecipients {
+		alreadySuppressed[s.Address] = true
+	}
 	for i, cand := range candidates {
 		if cand.err != nil {
 			lastName, lastErr, lastRetryable = cand.name, cand.err, false
@@ -739,6 +760,52 @@ func (w *Worker) send(ctx context.Context, e store.Email) (store.SendOutcome, er
 			lastName, lastErr, lastRetryable = cand.name, cause, true
 			oc.Events = append(oc.Events, failoverEvent(e, cand, i, "skipped_cooldown", "Provider skipped: degraded after consecutive transient failures and cooling down; trying the next provider in the chain.", cause))
 			continue
+		}
+		// Per-attempt suppression recheck: a recipient suppressed after
+		// the pre-loop check (e.g. by a bounce on attempt 1, or an
+		// operator block while attempt 1 was in flight) must never be
+		// handed to the next provider in the chain.
+		if i > 0 {
+			remaining := append(append(append([]string{}, to...), cc...), bcc...)
+			hits2, err := w.store.SuppressedAddresses(ctx, e.ProjectID, remaining)
+			if err != nil {
+				return store.SendOutcome{}, err
+			}
+			var fresh []string
+			for addr := range hits2 {
+				if !alreadySuppressed[addr] {
+					fresh = append(fresh, addr)
+				}
+			}
+			if len(fresh) > 0 {
+				sort.Strings(fresh)
+				for _, addr := range fresh {
+					alreadySuppressed[addr] = true
+					oc.SuppressedRecipients = append(oc.SuppressedRecipients, store.SuppressedRecipientWrite{Address: addr, Reason: hits2[addr].Reason})
+				}
+				kept := make([]store.Recipient, 0, len(e.Recipients))
+				for _, r := range e.Recipients {
+					if _, blocked := hits2[r.Address]; !blocked {
+						kept = append(kept, r)
+					}
+				}
+				e.Recipients = kept
+				to = recipientAddrs(e.Recipients, "to")
+				cc = recipientAddrs(e.Recipients, "cc")
+				bcc = recipientAddrs(e.Recipients, "bcc")
+				if len(to)+len(cc)+len(bcc) == 0 {
+					if w.observer != nil {
+						w.observer.ObserveProviderAttempt(cand.name, "suppressed", 0)
+					}
+					return terminal("suppressed", "Every recipient is on the suppression list; the next provider was never called", "", nil, nil, nil)
+				}
+				// Rebuild the MIME (and, below, the DKIM signature) for
+				// the narrowed recipient list. A forwarded RawMIME copy
+				// stays byte-for-byte; only its envelope narrows.
+				if e.RawMIME == nil {
+					built = false
+				}
+			}
 		}
 		suppressionData := map[string]any{
 			"detail":   fmt.Sprintf("Suppression check passed before provider handoff attempt %d", e.Attempts),
@@ -760,7 +827,10 @@ func (w *Worker) send(ctx context.Context, e store.Email) (store.SendOutcome, er
 			if e.RawMIME != nil {
 				raw = e.RawMIME
 			} else {
-				e = w.applyTracking(ctx, e)
+				if !tracked {
+					e = w.applyTracking(ctx, e)
+					tracked = true
+				}
 				raw, err = provider.BuildMIME(e, to, cc)
 				if err != nil {
 					return failed(err.Error(), "invalid_message")
@@ -775,7 +845,17 @@ func (w *Worker) send(ctx context.Context, e store.Email) (store.SendOutcome, er
 		if err != nil {
 			return failed("The domain signing key could not be used.", "dkim_error")
 		}
+		sendStart := time.Now()
 		providerMessageID, sendErr := cand.provider.Send(ctx, provider.Message{ID: e.ID, From: envelopeFrom, To: to, CC: cc, BCC: bcc, Raw: signed})
+		if w.observer != nil {
+			outcome := "permanent_error"
+			if sendErr == nil {
+				outcome = "sent"
+			} else if provider.IsTransient(sendErr) {
+				outcome = "transient_error"
+			}
+			w.observer.ObserveProviderAttempt(cand.name, outcome, time.Since(sendStart))
+		}
 		if sendErr == nil {
 			w.health.recordSuccess(cand.id)
 			if cand.id != "" {

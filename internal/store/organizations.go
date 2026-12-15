@@ -91,26 +91,126 @@ func (s *Store) ListOrganizationMembers(ctx context.Context, userID, orgID strin
 	return out, rows.Err()
 }
 
-// AddOrganizationMember adds an existing user (found by email) to an org.
-// Caller must be owner/admin; granting owner is owner-only, enforced in SQL role check by handler via OrgRole.
-func (s *Store) AddOrganizationMember(ctx context.Context, orgID, targetUserID, role string) error {
-	err := s.db.QueryRow(ctx, `INSERT INTO organization_memberships (organization_id, user_id, role) VALUES ($1,$2,$3) ON CONFLICT (organization_id,user_id) DO UPDATE SET role = EXCLUDED.role RETURNING true`, orgID, targetUserID, role).Scan(new(bool))
-	if isUniqueViolation(err) {
-		return ErrExists
+// lockOrgMembers locks the organization row first (serializing against
+// concurrent inserts under Read Committed) and then locks every membership
+// row of the org so role changes and removals are one atomic decision.
+func lockOrgMembers(ctx context.Context, tx pgx.Tx, orgID string) (map[string]string, error) {
+	var lockedID string
+	if err := tx.QueryRow(ctx, `SELECT id FROM organizations WHERE id = $1 FOR UPDATE`, orgID).Scan(&lockedID); errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, fmt.Errorf("lock organization: %w", err)
 	}
+	rows, err := tx.Query(ctx, `SELECT user_id, role FROM organization_memberships WHERE organization_id = $1 FOR UPDATE`, orgID)
 	if err != nil {
+		return nil, fmt.Errorf("lock organization members: %w", err)
+	}
+	defer rows.Close()
+	roles := map[string]string{}
+	for rows.Next() {
+		var uid, role string
+		if err := rows.Scan(&uid, &role); err != nil {
+			return nil, err
+		}
+		roles[uid] = role
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return roles, nil
+}
+
+func orgOwnerCount(roles map[string]string) int {
+	n := 0
+	for _, r := range roles {
+		if r == "owner" {
+			n++
+		}
+	}
+	return n
+}
+
+// AddOrganizationMember adds or re-roles an existing user in an org.
+// Caller must be owner/admin; granting owner and demoting an owner are
+// owner-only; demoting the last remaining owner is ErrLastOwner. The
+// whole decision runs under a FOR UPDATE lock on the org's memberships.
+func (s *Store) AddOrganizationMember(ctx context.Context, orgID, callerUserID, _ string, targetUserID, role string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin add organization member: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	roles, err := lockOrgMembers(ctx, tx, orgID)
+	if err != nil {
+		return err
+	}
+	caller, ok := roles[callerUserID]
+	if !ok {
+		return ErrOrgForbidden
+	}
+	if caller != "owner" && caller != "admin" {
+		return ErrOrgForbidden
+	}
+	if role == "owner" && caller != "owner" {
+		return ErrOrgForbidden
+	}
+	if current, exists := roles[targetUserID]; exists && current == "owner" && role != "owner" {
+		if caller != "owner" {
+			return ErrOrgForbidden
+		}
+		if orgOwnerCount(roles) <= 1 {
+			return ErrLastOwner
+		}
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO organization_memberships (organization_id, user_id, role) VALUES ($1,$2,$3) ON CONFLICT (organization_id,user_id) DO UPDATE SET role = EXCLUDED.role`, orgID, targetUserID, role); err != nil {
+		if isUniqueViolation(err) {
+			return ErrExists
+		}
 		return fmt.Errorf("add organization member: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit add organization member: %w", err)
 	}
 	return nil
 }
 
-func (s *Store) RemoveOrganizationMember(ctx context.Context, orgID, targetUserID string) error {
-	ct, err := s.db.Exec(ctx, `DELETE FROM organization_memberships WHERE organization_id=$1 AND user_id=$2`, orgID, targetUserID)
+// RemoveOrganizationMember removes a user from an org under the same
+// membership lock as AddOrganizationMember. Only owners may remove an
+// owner, and the last remaining owner can never be removed.
+func (s *Store) RemoveOrganizationMember(ctx context.Context, orgID, callerUserID, _ string, targetUserID string) error {
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
+		return fmt.Errorf("begin remove organization member: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	roles, err := lockOrgMembers(ctx, tx, orgID)
+	if err != nil {
+		return err
+	}
+	caller, ok := roles[callerUserID]
+	if !ok {
+		return ErrOrgForbidden
+	}
+	if caller != "owner" && caller != "admin" {
+		return ErrOrgForbidden
+	}
+	current, exists := roles[targetUserID]
+	if !exists {
+		return ErrNotFound
+	}
+	if current == "owner" {
+		if caller != "owner" {
+			return ErrOrgForbidden
+		}
+		if orgOwnerCount(roles) <= 1 {
+			return ErrLastOwner
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM organization_memberships WHERE organization_id=$1 AND user_id=$2`, orgID, targetUserID); err != nil {
 		return fmt.Errorf("remove organization member: %w", err)
 	}
-	if ct.RowsAffected() == 0 {
-		return ErrNotFound
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit remove organization member: %w", err)
 	}
 	return nil
 }
@@ -121,9 +221,11 @@ func (s *Store) CountOrganizationOwners(ctx context.Context, orgID string) (int,
 }
 
 // AssignProjectToOrganization groups a project the user belongs to into an
-// org the user belongs to. ErrNotFound when either side is foreign/unknown.
+// org the user belongs to. Both memberships must be owner/admin: a mere
+// project viewer/developer or org member cannot group projects.
+// ErrNotFound when either side is foreign/unknown or under-privileged.
 func (s *Store) AssignProjectToOrganization(ctx context.Context, userID, orgID, projectID string) error {
-	ct, err := s.db.Exec(ctx, `UPDATE projects p SET organization_id = $3 WHERE p.id = $1 AND EXISTS (SELECT 1 FROM project_memberships m WHERE m.project_id = p.id AND m.user_id = $2) AND EXISTS (SELECT 1 FROM organization_memberships om WHERE om.organization_id = $3 AND om.user_id = $2)`, projectID, userID, orgID)
+	ct, err := s.db.Exec(ctx, `UPDATE projects p SET organization_id = $3 WHERE p.id = $1 AND (p.organization_id IS NULL OR p.organization_id = $3) AND EXISTS (SELECT 1 FROM project_memberships m WHERE m.project_id = p.id AND m.user_id = $2 AND m.role IN ('owner', 'admin')) AND EXISTS (SELECT 1 FROM organization_memberships om WHERE om.organization_id = $3 AND om.user_id = $2 AND om.role IN ('owner', 'admin'))`, projectID, userID, orgID)
 	if err != nil {
 		return fmt.Errorf("assign project: %w", err)
 	}
@@ -134,7 +236,7 @@ func (s *Store) AssignProjectToOrganization(ctx context.Context, userID, orgID, 
 }
 
 func (s *Store) UnassignProjectFromOrganization(ctx context.Context, userID, orgID, projectID string) error {
-	ct, err := s.db.Exec(ctx, `UPDATE projects p SET organization_id = NULL WHERE p.id = $1 AND p.organization_id = $3 AND EXISTS (SELECT 1 FROM project_memberships m WHERE m.project_id = p.id AND m.user_id = $2)`, projectID, userID, orgID)
+	ct, err := s.db.Exec(ctx, `UPDATE projects p SET organization_id = NULL WHERE p.id = $1 AND p.organization_id = $3 AND EXISTS (SELECT 1 FROM project_memberships m WHERE m.project_id = p.id AND m.user_id = $2 AND m.role IN ('owner', 'admin')) AND EXISTS (SELECT 1 FROM organization_memberships om WHERE om.organization_id = $3 AND om.user_id = $2 AND om.role IN ('owner', 'admin'))`, projectID, userID, orgID)
 	if err != nil {
 		return fmt.Errorf("unassign project: %w", err)
 	}

@@ -91,23 +91,24 @@ type Bounce struct {
 }
 
 type CreateEmailInput struct {
-	ProjectID      string
-	Mode           string // "test" for a test-mode send; anything else is live
-	Sender         string
-	Subject        string
-	HTML           *string
-	Text           *string
-	ReplyTo        *string
-	Headers        map[string]string
-	Tags           map[string]string
-	To             []string
-	CC             []string
-	BCC            []string
-	ScheduledAt    *time.Time
-	Attachments    []Attachment
-	IdempotencyKey string
-	BodyHash       []byte
-	Dropped        map[string]Suppression
+	ProjectID            string
+	Mode                 string // "test" for a test-mode send; anything else is live
+	Sender               string
+	Subject              string
+	HTML                 *string
+	Text                 *string
+	ReplyTo              *string
+	Headers              map[string]string
+	Tags                 map[string]string
+	To                   []string
+	CC                   []string
+	BCC                  []string
+	ScheduledAt          *time.Time
+	Attachments          []Attachment
+	IdempotencyKey       string
+	IdempotencyTransport string // "http" (default) or "smtp"
+	BodyHash             []byte
+	Dropped              map[string]Suppression
 	// Template snapshot: the rendered content above already carries the
 	// result; these record where it came from. No FK by design.
 	TemplateID      *string
@@ -252,19 +253,31 @@ func (s *Store) emailByIDTx(ctx context.Context, tx pgx.Tx, projectID, emailID s
 	return e, nil
 }
 
-func (s *Store) idempotentEmailTx(ctx context.Context, tx pgx.Tx, projectID, key string, bodyHash []byte) (Email, bool, error) {
+func idempotencyNamespace(transport, mode string) (string, string) {
+	if transport != "smtp" {
+		transport = "http"
+	}
+	if mode != "test" {
+		mode = "live"
+	}
+	return transport, mode
+}
+
+func (s *Store) idempotentEmailTx(ctx context.Context, tx pgx.Tx, projectID, transport, mode, key string, bodyHash []byte) (Email, bool, error) {
+	transport, mode = idempotencyNamespace(transport, mode)
 	// Single-key expiry only: an expired row for this key is deleted so
 	// the key is re-usable below, while the retention sweep (through the
 	// expires_at index) clears the rest. The old project-wide DELETE made
 	// every keyed send pay for other keys' garbage.
-	if _, err := tx.Exec(ctx, `DELETE FROM idempotency_keys WHERE project_id = $1 AND key = $2 AND expires_at <= now()`, projectID, key); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM idempotency_keys WHERE project_id = $1 AND transport = $2 AND mode = $3 AND key = $4 AND expires_at <= now()`, projectID, transport, mode, key); err != nil {
 		return Email{}, false, fmt.Errorf("sweep idempotency keys: %w", err)
 	}
 	var priorID string
 	var priorHash []byte
 	err := tx.QueryRow(ctx, `
 		SELECT email_id, body_hash FROM idempotency_keys
-		WHERE project_id = $1 AND key = $2`, projectID, key,
+		WHERE project_id = $1 AND transport = $2 AND mode = $3 AND key = $4`,
+		projectID, transport, mode, key,
 	).Scan(&priorID, &priorHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Email{}, false, nil
@@ -289,14 +302,20 @@ func (s *Store) idempotentEmailTx(ctx context.Context, tx pgx.Tx, projectID, key
 // BEGIN/DELETE/COMMIT per pre-check removes a committing transaction from
 // every keyed send's accept path.
 func (s *Store) FindIdempotentEmail(ctx context.Context, projectID, key string, bodyHash []byte) (Email, bool, error) {
+	return s.FindIdempotentEmailScoped(ctx, projectID, "http", "live", key, bodyHash)
+}
+
+func (s *Store) FindIdempotentEmailScoped(ctx context.Context, projectID, transport, mode, key string, bodyHash []byte) (Email, bool, error) {
 	if key == "" {
 		return Email{}, false, nil
 	}
+	transport, mode = idempotencyNamespace(transport, mode)
 	var priorID string
 	var priorHash []byte
 	err := s.db.QueryRow(ctx, `
 		SELECT email_id, body_hash FROM idempotency_keys
-		WHERE project_id = $1 AND key = $2 AND expires_at > now()`, projectID, key,
+		WHERE project_id = $1 AND transport = $2 AND mode = $3 AND key = $4 AND expires_at > now()`,
+		projectID, transport, mode, key,
 	).Scan(&priorID, &priorHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Email{}, false, nil
@@ -327,8 +346,9 @@ var errIdempotencyRace = errors.New("idempotency key race")
 // recipients, first events and idempotency key. It never commits; the
 // caller owns the transaction (and any savepoints).
 func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInput) (Email, bool, error) {
+	transport, mode := idempotencyNamespace(in.IdempotencyTransport, in.Mode)
 	if in.IdempotencyKey != "" {
-		existing, found, err := s.idempotentEmailTx(ctx, tx, in.ProjectID, in.IdempotencyKey, in.BodyHash)
+		existing, found, err := s.idempotentEmailTx(ctx, tx, in.ProjectID, transport, mode, in.IdempotencyKey, in.BodyHash)
 		if err != nil {
 			return Email{}, false, err
 		}
@@ -337,10 +357,6 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 		}
 	}
 
-	mode := "live"
-	if in.Mode == "test" {
-		mode = "test"
-	}
 	status := "queued"
 	if mode == "test" {
 		status = "test"
@@ -490,8 +506,9 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 
 	if in.IdempotencyKey != "" {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO idempotency_keys (project_id, key, body_hash, email_id, expires_at)
-			VALUES ($1, $2, $3, $4, now() + interval '24 hours')`, in.ProjectID, in.IdempotencyKey, in.BodyHash, e.ID); err != nil {
+			INSERT INTO idempotency_keys (project_id, transport, mode, key, body_hash, email_id, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6, now() + interval '24 hours')`,
+			in.ProjectID, transport, mode, in.IdempotencyKey, in.BodyHash, e.ID); err != nil {
 			if !isUniqueViolation(err) {
 				return Email{}, false, fmt.Errorf("store idempotency key: %w", err)
 			}
@@ -517,11 +534,13 @@ func (s *Store) CreateEmail(ctx context.Context, in CreateEmailInput) (Email, bo
 	e, duplicate, err := s.createEmailTx(ctx, tx, in)
 	if errors.Is(err, errIdempotencyRace) {
 		_ = tx.Rollback(ctx)
+		transport, mode := idempotencyNamespace(in.IdempotencyTransport, in.Mode)
 		var priorID string
 		var priorHash []byte
 		qerr := s.db.QueryRow(ctx, `
 			SELECT email_id, body_hash FROM idempotency_keys
-			WHERE project_id = $1 AND key = $2`, in.ProjectID, in.IdempotencyKey,
+			WHERE project_id = $1 AND transport = $2 AND mode = $3 AND key = $4`,
+			in.ProjectID, transport, mode, in.IdempotencyKey,
 		).Scan(&priorID, &priorHash)
 		if qerr != nil {
 			return Email{}, false, fmt.Errorf("read racing idempotency key: %w", qerr)
@@ -588,7 +607,8 @@ func (s *Store) CreateEmailsBatch(ctx context.Context, inputs []CreateEmailInput
 			if rerr := rollbackItem(); rerr != nil {
 				return nil, rerr
 			}
-			prior, found, rerr := s.idempotentEmailTx(ctx, tx, in.ProjectID, in.IdempotencyKey, in.BodyHash)
+			transport, mode := idempotencyNamespace(in.IdempotencyTransport, in.Mode)
+			prior, found, rerr := s.idempotentEmailTx(ctx, tx, in.ProjectID, transport, mode, in.IdempotencyKey, in.BodyHash)
 			if errors.Is(rerr, ErrIdempotencyConflict) {
 				results[i] = CreatedEmail{Err: rerr}
 				continue

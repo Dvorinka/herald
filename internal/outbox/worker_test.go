@@ -14,6 +14,7 @@ import (
 	"math"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,6 +34,35 @@ type smtpSink struct {
 	rcpt            chan string
 	rejectData      string
 	rejectRecipient string
+	// onDataReject, when set, runs in the sink goroutine after DATA is
+	// received and before the rejectData response is written, so a test
+	// can change the world (e.g. insert a suppression) deterministically
+	// between the provider's transient error and the next attempt. It is
+	// a shared pointer because the serving goroutine captured its own
+	// copy of this struct at construction.
+	onDataReject *sinkDataHook
+}
+
+// sinkDataHook is the mutex-guarded callback above: tests arm it after
+// the sink is already serving, and the sink goroutine reads it per DATA.
+type sinkDataHook struct {
+	mu sync.Mutex
+	fn func()
+}
+
+func (h *sinkDataHook) set(fn func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.fn = fn
+}
+
+func (h *sinkDataHook) run() {
+	h.mu.Lock()
+	fn := h.fn
+	h.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 func startSMTPSink(t *testing.T) smtpSink {
@@ -61,7 +91,7 @@ func startSMTPSinkWithOptions(t *testing.T, rejectData, rejectRecipient string) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	s := smtpSink{raw: make(chan string, 1), mail: make(chan string, 20), rcpt: make(chan string, 20), rejectData: rejectData, rejectRecipient: rejectRecipient}
+	s := smtpSink{raw: make(chan string, 1), mail: make(chan string, 20), rcpt: make(chan string, 20), rejectData: rejectData, rejectRecipient: rejectRecipient, onDataReject: &sinkDataHook{}}
 	fmt.Sscanf(ln.Addr().String(), "127.0.0.1:%d", &s.port)
 	s.host = "127.0.0.1"
 	go func() {
@@ -98,6 +128,9 @@ func startSMTPSinkWithOptions(t *testing.T, rejectData, rejectRecipient string) 
 						}
 					case upper == "DATA":
 						if s.rejectData != "" {
+							if s.onDataReject != nil {
+								s.onDataReject.run()
+							}
 							write("%s", s.rejectData)
 							continue
 						}

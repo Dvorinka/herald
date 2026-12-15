@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
@@ -260,6 +261,90 @@ func TestParseMessageAttachmentLimits(t *testing.T) {
 	}
 }
 
+func TestSubmissionTestKeyQueuesTestModeNeverLive(t *testing.T) {
+	f := start(t)
+	ctx := context.Background()
+	key, testKey, err := f.st.CreateAPIKey(ctx, f.project, "sandbox", []apikey.Scope{apikey.Send}, apikey.Test)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(testKey, "hk_test_") {
+		t.Fatalf("test key %q does not carry hk_test_ prefix", testKey)
+	}
+	c := dial(t, f.addr, testKey)
+	if err := c.Mail("alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Rcpt("bob@example.net"); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := c.Data()
+	msg := strings.Replace(message, "<sub-1@example.com>", "<sub-test-1@example.com>", 1)
+	if _, err := w.Write([]byte(msg)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("data: %v", err)
+	}
+	c.Quit()
+	var mode, status, apiKeyID string
+	if err := f.pool.QueryRow(ctx, `SELECT mode, status, coalesce(api_key_id,'') FROM emails WHERE project_id = $1`, f.project).Scan(&mode, &status, &apiKeyID); err != nil {
+		t.Fatal(err)
+	}
+	if mode != "test" || status != "test" {
+		t.Fatalf("hk_test_ send queued mode=%q status=%q, want test/test (never live outbox)", mode, status)
+	}
+	if apiKeyID != key.ID {
+		t.Fatalf("api_key_id=%q, want the sending key %q", apiKeyID, key.ID)
+	}
+	var live int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM emails WHERE project_id = $1 AND mode = 'live'`, f.project).Scan(&live); err != nil {
+		t.Fatal(err)
+	}
+	if live != 0 {
+		t.Fatalf("live-mode rows=%d, want 0", live)
+	}
+}
+
+func TestSubmissionRevokedKeyRejectedOnNextData(t *testing.T) {
+	f := start(t)
+	ctx := context.Background()
+	key, liveKey, err := f.st.CreateAPIKey(ctx, f.project, "mid-session", []apikey.Scope{apikey.Send}, apikey.Live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := dial(t, f.addr, liveKey)
+	if err := c.Mail("alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Rcpt("bob@example.net"); err != nil {
+		t.Fatal(err)
+	}
+	// Revoke after MAIL/RCPT but before DATA completes.
+	if err := f.st.RevokeAPIKey(ctx, f.project, key.ID, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := c.Data()
+	if err != nil {
+		t.Logf("DATA rejected at command stage: %v", err)
+	} else {
+		_, _ = w.Write([]byte(strings.Replace(message, "<sub-1@example.com>", "<sub-revoked-1@example.com>", 1)))
+		if err := w.Close(); err == nil {
+			t.Fatal("DATA with a key revoked mid-session was accepted")
+		} else {
+			t.Logf("DATA rejected: %v", err)
+		}
+	}
+	c.Close()
+	var count int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM emails WHERE project_id = $1`, f.project).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("revoked-mid-session DATA queued %d emails, want 0", count)
+	}
+}
+
 func TestSubmissionSuppressedRecipientIsDropped(t *testing.T) {
 	f := start(t)
 	ctx := context.Background()
@@ -291,5 +376,151 @@ func TestSubmissionSuppressedRecipientIsDropped(t *testing.T) {
 	}
 	if status != "suppressed" {
 		t.Fatalf("all-suppressed submission status = %q, want suppressed", status)
+	}
+}
+
+func TestSubmissionRevokedDuringOpenDataRejectedAndTestDoesNotSwallowLive(t *testing.T) {
+	f := start(t)
+	ctx := context.Background()
+
+	// 1. Key revoked after DATA starts (mid-stream) must be rejected before persistence.
+	key, liveKey, err := f.st.CreateAPIKey(ctx, f.project, "stream-revoke", []apikey.Scope{apikey.Send}, apikey.Live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := dial(t, f.addr, liveKey)
+	if err := c.Mail("alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Rcpt("bob@example.net"); err != nil {
+		t.Fatal(err)
+	}
+	w, err := c.Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	half := strings.Replace(message, "<sub-1@example.com>", "<sub-stream-revoke@example.com>", 1)
+	if _, err := w.Write([]byte(half[:len(half)/2])); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.RevokeAPIKey(ctx, f.project, key.ID, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte(half[len(half)/2:])); err != nil {
+		t.Logf("stream write after revoke: %v", err)
+	}
+	if err := w.Close(); err == nil {
+		t.Fatal("DATA whose key was revoked while streaming was accepted")
+	}
+	c.Close()
+	var count int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM emails WHERE project_id = $1`, f.project).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("emails after revoked mid-stream DATA=%d, want 0", count)
+	}
+
+	// 2. Test-mode submission with a Message-ID must not swallow a live submission with the same Message-ID.
+	_, testKey, err := f.st.CreateAPIKey(ctx, f.project, "sandbox-idem", []apikey.Scope{apikey.Send}, apikey.Test)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharedMsg := strings.Replace(message, "<sub-1@example.com>", "<shared-msg-1@example.com>", 1)
+	for _, tc := range []struct {
+		key  string
+		want string
+	}{
+		{testKey, "test"},
+		{f.sendKey, "live"},
+	} {
+		sc := dial(t, f.addr, tc.key)
+		if err := sc.Mail("alice@example.com"); err != nil {
+			t.Fatal(err)
+		}
+		if err := sc.Rcpt("bob@example.net"); err != nil {
+			t.Fatal(err)
+		}
+		dw, err := sc.Data()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dw.Write([]byte(sharedMsg)); err != nil {
+			t.Fatal(err)
+		}
+		if err := dw.Close(); err != nil {
+			t.Fatalf("%s send close: %v", tc.want, err)
+		}
+		sc.Quit()
+	}
+	var liveCount, totalCount int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE mode = 'live') FROM emails WHERE project_id = $1`, f.project).Scan(&totalCount, &liveCount); err != nil {
+		t.Fatal(err)
+	}
+	if totalCount != 2 || liveCount != 1 {
+		t.Fatalf("total=%d live=%d after test then live same Message-ID, want 2 total and 1 live", totalCount, liveCount)
+	}
+}
+
+func TestSubmissionIdempotencyIsolatedFromHTTPAndArbitraryMessageIDs(t *testing.T) {
+	f := start(t)
+	ctx := context.Background()
+	_, testKey, err := f.st.CreateAPIKey(ctx, f.project, "sandbox-iso", []apikey.Scope{apikey.Send}, apikey.Test)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sendSMTP := func(key, msgID, subj string) {
+		t.Helper()
+		c := dial(t, f.addr, key)
+		if err := c.Mail("alice@example.com"); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Rcpt("bob@example.net"); err != nil {
+			t.Fatal(err)
+		}
+		w, err := c.Data()
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := fmt.Sprintf("From: Alice <alice@example.com>\r\nTo: bob@example.net\r\nSubject: %s\r\nMessage-ID: %s\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nhello %s\r\n", subj, msgID, subj)
+		if _, err := w.Write([]byte(raw)); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatalf("smtp %s (%s) close: %v", subj, msgID, err)
+		}
+		c.Quit()
+	}
+
+	// Test SMTP Message-ID <abc> must not collide with live SMTP <test:abc> or <abc>.
+	sendSMTP(testKey, "<abc>", "smtp-test-abc")
+	sendSMTP(f.sendKey, "test:<abc>", "smtp-live-prefixed")
+	sendSMTP(f.sendKey, "<abc>", "smtp-live-abc")
+
+	// Caller-chosen HTTP keys (including matching <abc> and smtp:test:<abc>) must not collide with SMTP or between HTTP live/test.
+	text := "http body"
+	for _, item := range []struct {
+		mode, key string
+		hash      []byte
+	}{
+		{"live", "<abc>", []byte("http-live-abc")},
+		{"test", "<abc>", []byte("http-test-abc")},
+		{"live", "smtp:test:<abc>", []byte("http-live-prefixed")},
+	} {
+		if _, dup, err := f.st.CreateEmail(ctx, store.CreateEmailInput{
+			ProjectID: f.project, Mode: item.mode, Sender: "alice@example.com", Subject: item.mode + "-" + item.key,
+			Text: &text, To: []string{"bob@example.net"},
+			IdempotencyKey: item.key, IdempotencyTransport: "http", BodyHash: item.hash,
+		}); err != nil || dup {
+			t.Fatalf("http (%s,%s) create err=%v dup=%v", item.mode, item.key, err, dup)
+		}
+	}
+
+	var count int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM emails WHERE project_id = $1`, f.project).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 6 {
+		t.Fatalf("total distinct emails across namespaces = %d, want 6", count)
 	}
 }
