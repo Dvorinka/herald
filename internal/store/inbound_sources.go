@@ -80,8 +80,15 @@ type InboundSourceCredentials struct {
 	OAuthClientSecret string `json:"oauth_client_secret,omitempty"`
 	OAuthRefreshToken string `json:"oauth_refresh_token,omitempty"`
 	OAuthProvider     string `json:"oauth_provider,omitempty"`
-	APIKey            string `json:"api_key,omitempty"`
-	SigningSecret     string `json:"signing_secret,omitempty"`
+	// IMAP folder policy (imap sources only; not secrets, stored in
+	// the sealed blob like Region): Folder is the mailbox to select
+	// (empty = INBOX); after a message commits, DeleteAfter deletes
+	// it, else MoveToFolder moves it, else it is flagged \Seen.
+	Folder        string `json:"folder,omitempty"`
+	MoveToFolder  string `json:"move_to_folder,omitempty"`
+	DeleteAfter   bool   `json:"delete_after,omitempty"`
+	APIKey        string `json:"api_key,omitempty"`
+	SigningSecret string `json:"signing_secret,omitempty"`
 	// SES receipt-bucket access (ses sources only). Region is not secret
 	// but rides in the same sealed blob so one write replaces all of it.
 	AccessKeyID     string `json:"access_key_id,omitempty"`
@@ -126,6 +133,7 @@ func UnmarshalInboundSourceCredentials(plaintext []byte) (InboundSourceCredentia
 func (c InboundSourceCredentials) empty() bool {
 	return c.Password == "" && c.OAuthClientID == "" && c.OAuthClientSecret == "" &&
 		c.OAuthRefreshToken == "" && c.OAuthProvider == "" &&
+		c.Folder == "" && c.MoveToFolder == "" && !c.DeleteAfter &&
 		c.APIKey == "" && c.SigningSecret == "" &&
 		c.AccessKeyID == "" && c.SecretAccessKey == "" && c.Region == "" &&
 		c.SigningKey == "" && c.WebhookUsername == "" && c.WebhookPassword == "" && c.WebhookPublicKey == "" &&

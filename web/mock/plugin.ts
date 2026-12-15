@@ -1020,7 +1020,7 @@ function parseInboundRoute(s: ProjectStore, v: unknown, existing: S["InboundRout
   return out;
 }
 
-type InboundSourceCreds = { password?: string; oauth_client_id?: string; oauth_client_secret?: string; oauth_refresh_token?: string; oauth_provider?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string; signing_key?: string; public_key?: string; webhook_username?: string; webhook_password?: string; access_token?: string; mailbox_id?: string; account_id?: string };
+type InboundSourceCreds = { password?: string; oauth_client_id?: string; oauth_client_secret?: string; oauth_refresh_token?: string; oauth_provider?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string; signing_key?: string; public_key?: string; webhook_username?: string; webhook_password?: string; access_token?: string; mailbox_id?: string; account_id?: string; folder?: string; move_to_folder?: string; delete_after?: boolean };
 
 function inboundSourceOut(s: ProjectStore, src: S["InboundSource"]): S["InboundSource"] {
   const c = s.inboundSourceCreds.get(src.id);
@@ -1100,12 +1100,17 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
     if (kind === "push") throw new HttpError(400, "invalid_request", "A push source authenticates with its generated token; credentials do not apply.");
     if (!isObj(credsRaw)) throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
     const creds: InboundSourceCreds = {};
-    for (const k of ["password", "oauth_client_id", "oauth_client_secret", "oauth_refresh_token", "oauth_provider", "api_key", "signing_secret", "access_key_id", "secret_access_key", "region", "signing_key", "public_key", "webhook_username", "webhook_password", "access_token", "mailbox_id", "account_id"] as const) {
+    for (const k of ["password", "oauth_client_id", "oauth_client_secret", "oauth_refresh_token", "oauth_provider", "api_key", "signing_secret", "access_key_id", "secret_access_key", "region", "signing_key", "public_key", "webhook_username", "webhook_password", "access_token", "mailbox_id", "account_id", "folder", "move_to_folder"] as const) {
       const raw = field(credsRaw, k);
       if (raw === undefined) continue;
       const cap = k === "oauth_refresh_token" || k === "access_token" ? 4096 : k === "public_key" ? 1024 : 512;
       if (typeof raw !== "string" || [...raw].length > cap) throw new HttpError(400, "invalid_request", "Each credential must be at most 512 characters.");
       creds[k] = k === "oauth_provider" ? raw.trim().toLowerCase() : raw;
+    }
+    const delAfter = field(credsRaw, "delete_after");
+    if (delAfter !== undefined) {
+      if (typeof delAfter !== "boolean") throw new HttpError(400, "invalid_request", "delete_after must be a boolean.");
+      creds.delete_after = delAfter;
     }
     out.creds = creds;
   }

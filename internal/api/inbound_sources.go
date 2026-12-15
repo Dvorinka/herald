@@ -23,6 +23,9 @@ type inboundSourceCredentialsRequest struct {
 	OAuthClientSecret *string `json:"oauth_client_secret"`
 	OAuthRefreshToken *string `json:"oauth_refresh_token"`
 	OAuthProvider     *string `json:"oauth_provider"`
+	Folder            *string `json:"folder"`
+	MoveToFolder      *string `json:"move_to_folder"`
+	DeleteAfter       *bool   `json:"delete_after"`
 	APIKey            *string `json:"api_key"`
 	SigningSecret     *string `json:"signing_secret"`
 	// SES receipt-bucket access (ses sources only).
@@ -116,6 +119,8 @@ func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCred
 	// Refresh tokens (notably Microsoft's) can run well past 512 chars.
 	oauthRefresh, okOAuthRefresh := srcSecret(r.OAuthRefreshToken, 4096)
 	oauthProvider, okOAuthProvider := srcSecret(r.OAuthProvider, 512)
+	folder, okFolder := srcSecret(r.Folder, 512)
+	moveToFolder, okMoveToFolder := srcSecret(r.MoveToFolder, 512)
 	apiKey, okAPIKey := srcSecret(r.APIKey, 512)
 	signing, okSigning := srcSecret(r.SigningSecret, 512)
 	access, okAccess := srcSecret(r.AccessKeyID, 512)
@@ -128,7 +133,7 @@ func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCred
 	accessToken, okAccessToken := srcSecret(r.AccessToken, 4096)
 	mailboxID, okMailboxID := srcSecret(r.MailboxID, 253)
 	accountID, okAccountID := srcSecret(r.AccountID, 253)
-	if !okPassword || !okOAuthID || !okOAuthSecret || !okOAuthRefresh || !okOAuthProvider || !okAPIKey || !okSigning || !okAccess || !okSecret || !okRegion || !okSigningKey || !okWebhookUser || !okWebhookPass || !okPublicKey || !okAccessToken || !okMailboxID || !okAccountID {
+	if !okPassword || !okOAuthID || !okOAuthSecret || !okOAuthRefresh || !okOAuthProvider || !okFolder || !okMoveToFolder || !okAPIKey || !okSigning || !okAccess || !okSecret || !okRegion || !okSigningKey || !okWebhookUser || !okWebhookPass || !okPublicKey || !okAccessToken || !okMailboxID || !okAccountID {
 		return store.InboundSourceCredentials{}, false
 	}
 	creds := store.InboundSourceCredentials{}
@@ -146,6 +151,15 @@ func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCred
 	}
 	if oauthProvider != nil {
 		creds.OAuthProvider = strings.ToLower(strings.TrimSpace(*oauthProvider))
+	}
+	if folder != nil {
+		creds.Folder = *folder
+	}
+	if moveToFolder != nil {
+		creds.MoveToFolder = *moveToFolder
+	}
+	if r.DeleteAfter != nil {
+		creds.DeleteAfter = *r.DeleteAfter
 	}
 	if apiKey != nil {
 		creds.APIKey = *apiKey
@@ -305,7 +319,28 @@ func (r *inboundSourceCredentialsRequest) imapCredentials(current store.InboundS
 	if r.OAuthProvider != nil {
 		current.OAuthProvider = sent.OAuthProvider
 	}
+	if r.Folder != nil {
+		current.Folder = sent.Folder
+	}
+	if r.MoveToFolder != nil {
+		current.MoveToFolder = sent.MoveToFolder
+	}
+	if r.DeleteAfter != nil {
+		current.DeleteAfter = sent.DeleteAfter
+	}
 	return current, true
+}
+
+// validIMAPFolders reports whether the merged folder policy is
+// usable: names carry no line breaks or NULs, and a move target
+// differs from the polled folder.
+func validIMAPFolders(c store.InboundSourceCredentials) bool {
+	for _, f := range []string{c.Folder, c.MoveToFolder} {
+		if strings.ContainsAny(f, "\r\n\x00") {
+			return false
+		}
+	}
+	return c.Folder == "" || c.MoveToFolder == "" || c.Folder != c.MoveToFolder
 }
 
 // validJMAPCredentials reports whether merged jmap credentials can
@@ -496,6 +531,10 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 			return
 		}
 		creds, ok := req.Credentials.imapCredentials(store.InboundSourceCredentials{})
+		if !ok || !validIMAPFolders(creds) {
+			invalid("An imap source's folder and move_to_folder must not contain line breaks and must differ (each at most 512 characters).")
+			return
+		}
 		if !ok || !validIMAPCredentials(creds) {
 			invalid("An imap source needs a non-empty credentials.password, or oauth_client_id, oauth_client_secret and oauth_refresh_token (password/client fields at most 512 characters, refresh token at most 4096).")
 			return
@@ -852,6 +891,9 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 				// current values, so a host-only PATCH does not blank the
 				// password or the OAuth2 credentials.
 				creds, ok = req.Credentials.imapCredentials(h.storedCredentials(src))
+				if !ok || !validIMAPFolders(creds) {
+					return invalid("An imap source's folder and move_to_folder must not contain line breaks and must differ (each at most 512 characters).")
+				}
 				if !ok || !validIMAPCredentials(creds) {
 					return invalid("An imap source needs a non-empty credentials.password, or oauth_client_id, oauth_client_secret and oauth_refresh_token (password/client fields at most 512 characters, refresh token at most 4096).")
 				}
