@@ -224,13 +224,6 @@ func ReportAttachmentBodies(raw []byte) (bodies [][]byte, eligible bool) {
 	walk = func(header textproto.MIMEHeader, body io.Reader, depth int) {
 		mediaType, params, _ := contentTypeOf(header)
 		filename := filenameOf(header, params)
-		if isReportCandidate(mediaType, filename) || (hint && filename != "") {
-			eligible = true
-			data, _ := io.ReadAll(body)
-			decoded, _ := decodeBody(header, data)
-			bodies = append(bodies, decoded)
-			return
-		}
 		if strings.HasPrefix(mediaType, "multipart/") {
 			boundary := params["boundary"]
 			if boundary == "" || depth >= maxPartDepth {
@@ -245,6 +238,13 @@ func ReportAttachmentBodies(raw []byte) (bodies [][]byte, eligible bool) {
 				}
 				walk(p.Header, p, depth+1)
 			}
+			return
+		}
+		if isReportCandidate(mediaType, filename) || (hint && filename != "") {
+			eligible = true
+			data, _ := io.ReadAll(body)
+			decoded, _ := decodeBody(header, data)
+			bodies = append(bodies, decoded)
 			return
 		}
 		_, _ = io.Copy(io.Discard, body)

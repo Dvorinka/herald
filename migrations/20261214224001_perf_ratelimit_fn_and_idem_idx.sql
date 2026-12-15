@@ -21,16 +21,16 @@ DECLARE
     max_wait_us double precision := 0;
     w          double precision;
 BEGIN
-    -- Create any missing buckets first, in the fixed caller order
-    -- (key, then project), so the FOR UPDATE locks below are always
-    -- taken in that same order and concurrent replicas cannot deadlock.
+    -- Create any missing bucket and lock it immediately, in the fixed
+    -- caller order (key, then project), so FOR UPDATE locks are always
+    -- taken in that same order and concurrent replicas — including
+    -- pre-upgrade ones using the old interleaved insert/lock order —
+    -- cannot deadlock.
     FOR i IN 1 .. n LOOP
         INSERT INTO rate_limit_buckets (subject, tokens, updated_at)
         VALUES (p_subjects[i], p_per_mins[i], clock_timestamp())
         ON CONFLICT (subject) DO NOTHING;
-    END LOOP;
 
-    FOR i IN 1 .. n LOOP
         SELECT b.tokens, b.updated_at, clock_timestamp()
           INTO toks, upd, db_now
           FROM rate_limit_buckets b

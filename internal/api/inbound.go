@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -148,17 +147,12 @@ func (h *handlers) acceptInboundRaw(c *gin.Context, projectID, source string) {
 	var recipients []string
 	ct := c.ContentType()
 	if ct == "message/rfc822" {
-		// Preallocate to the declared length (capped at limit+1 so the
-		// overflow probe below still trips): ReadAll's grow-by-doubling
-		// copied a near-limit body several times over.
-		capacity := int64(0)
-		if c.Request.ContentLength > 0 {
-			capacity = min(c.Request.ContentLength, h.inboundMaxBytes+1)
+		if c.Request.ContentLength > h.inboundMaxBytes {
+			fail(c, http.StatusRequestEntityTooLarge, "message_too_large", "The inbound message is over the configured size limit.")
+			return
 		}
-		var buf bytes.Buffer
-		buf.Grow(int(capacity))
-		_, err := buf.ReadFrom(io.LimitReader(c.Request.Body, h.inboundMaxBytes+1))
-		raw = buf.Bytes()
+		var err error
+		raw, err = io.ReadAll(io.LimitReader(c.Request.Body, h.inboundMaxBytes+1))
 		if err != nil {
 			fail(c, http.StatusBadRequest, "invalid_body", "The raw message could not be read.")
 			return
