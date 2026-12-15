@@ -224,7 +224,11 @@ func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, fa
 		if k.RateLimitProjectPerMinute != nil {
 			eff.ProjectPerMinute = *k.RateLimitProjectPerMinute
 		}
-		if eff.Enabled() && !enforceSessionRateLimit(c, log, st, eff, failFn, keyOf(c).ProjectID, "user:"+u.ID) {
+		bucketKey := "user:" + u.ID
+		if k.ProjectID != "" {
+			bucketKey = "session:" + k.ProjectID + ":" + u.ID
+		}
+		if eff.Enabled() && !enforceSessionRateLimit(c, log, st, eff, failFn, k.ProjectID, bucketKey) {
 			return
 		}
 		c.Next()

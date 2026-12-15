@@ -173,6 +173,44 @@ func TestSessionRateLimitHonoursZeroProjectOverride(t *testing.T) {
 	}
 }
 
+func TestSessionRateLimitIsolatedPerProject(t *testing.T) {
+	pool := testdb.New(t)
+	d := deps(pool)
+	d.RateLimitKeyPerMinute = 10
+	d.RateLimitProjectPerMinute = 100
+	h := New(d)
+	cookie, csrf := bootstrapSessionProject(t, d, h, "proj-a")
+	u, err := d.Store.UserByEmail(context.Background(), "sam@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projB, _, _, err := d.Store.CreateProject(context.Background(), "proj-b", "Proj B", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Store.AddMembership(context.Background(), projB.ID, u.ID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	setSessionProjectOverrides(t, d, "proj-a", intPtr(1), intPtr(100))
+	setSessionProjectOverrides(t, d, "proj-b", intPtr(100), intPtr(100))
+
+	hdrA := map[string]string{"Herald-Project": "proj-a"}
+	hdrB := map[string]string{"Herald-Project": "proj-b"}
+	if rec, _, _ := doSession(t, h, "GET", "/v1/emails", cookie, csrf, hdrA); rec.Code != http.StatusOK {
+		t.Fatalf("proj-a 1st: %d, want 200", rec.Code)
+	}
+	if rec, _, eb := doSession(t, h, "GET", "/v1/emails", cookie, csrf, hdrA); rec.Code != http.StatusTooManyRequests || eb.Error.Code != "rate_limited" {
+		t.Fatalf("proj-a 2nd: %d code=%q, want 429 rate_limited", rec.Code, eb.Error.Code)
+	}
+	if rec, _, _ := doSession(t, h, "GET", "/v1/emails", cookie, csrf, hdrB); rec.Code != http.StatusOK {
+		t.Fatalf("proj-b: %d, want 200", rec.Code)
+	}
+	// Requesting proj-b with limit 100 must never refill proj-a's exhausted session bucket.
+	if rec, _, eb := doSession(t, h, "GET", "/v1/emails", cookie, csrf, hdrA); rec.Code != http.StatusTooManyRequests || eb.Error.Code != "rate_limited" {
+		t.Fatalf("proj-a after proj-b: %d code=%q, want 429 rate_limited", rec.Code, eb.Error.Code)
+	}
+}
+
 func TestRateLimitDisabledByZero(t *testing.T) {
 	pool := testdb.New(t)
 	d := deps(pool) // zero rates in the shared test deps: no buckets exist

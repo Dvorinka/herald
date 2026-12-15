@@ -330,8 +330,8 @@ func (e *spfEval) ipIn(value, cidr string, v6 bool) (bool, bool) {
 		bits = 128
 	}
 	if cidr != "" {
-		n, err := parseCIDRLen(cidr)
-		if err != nil || n < 0 || n > bits {
+		n, err := parseCIDRLen(cidr, bits)
+		if err != nil {
 			return false, false
 		}
 		bits = n
@@ -339,16 +339,31 @@ func (e *spfEval) ipIn(value, cidr string, v6 bool) (bool, bool) {
 	return netip.PrefixFrom(addr, bits).Masked().Contains(e.ip), true
 }
 
-func parseCIDRLen(s string) (int, error) {
+func parseCIDRLen(s string, max int) (int, error) {
+	if s == "" {
+		return 0, fmt.Errorf("empty cidr length")
+	}
+	// RFC 7208 §5.6 allows only "0" or non-zero leading digits (no "00" or "024").
+	if len(s) > 1 && s[0] == '0' {
+		return 0, fmt.Errorf("leading zero in cidr length %q", s)
+	}
+	maxDigits := 2
+	if max >= 100 {
+		maxDigits = 3
+	}
+	if len(s) > maxDigits {
+		return 0, fmt.Errorf("cidr length %q out of range", s)
+	}
 	n := 0
-	for _, c := range s {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
 		if c < '0' || c > '9' {
 			return 0, fmt.Errorf("invalid cidr length %q", s)
 		}
 		n = n*10 + int(c-'0')
 	}
-	if s == "" {
-		return 0, fmt.Errorf("empty cidr length")
+	if n < 0 || n > max {
+		return 0, fmt.Errorf("cidr length %q out of range", s)
 	}
 	return n, nil
 }
@@ -375,8 +390,8 @@ func parseDualCIDR(spec string) (v4Bits, v6Bits int, ok bool) {
 		if v6Part == "" || strings.Contains(v6Part, "/") {
 			return 0, 0, false
 		}
-		n, err := parseCIDRLen(v6Part)
-		if err != nil || n < 0 || n > 128 {
+		n, err := parseCIDRLen(v6Part, 128)
+		if err != nil {
 			return 0, 0, false
 		}
 		return 32, n, true
@@ -387,12 +402,12 @@ func parseDualCIDR(spec string) (v4Bits, v6Bits int, ok bool) {
 			strings.Contains(parts[0], "/") || strings.Contains(parts[1], "/") {
 			return 0, 0, false
 		}
-		v4n, err := parseCIDRLen(parts[0])
-		if err != nil || v4n < 0 || v4n > 32 {
+		v4n, err := parseCIDRLen(parts[0], 32)
+		if err != nil {
 			return 0, 0, false
 		}
-		v6n, err := parseCIDRLen(parts[1])
-		if err != nil || v6n < 0 || v6n > 128 {
+		v6n, err := parseCIDRLen(parts[1], 128)
+		if err != nil {
 			return 0, 0, false
 		}
 		return v4n, v6n, true
@@ -400,8 +415,8 @@ func parseDualCIDR(spec string) (v4Bits, v6Bits int, ok bool) {
 	if strings.Contains(rest, "/") {
 		return 0, 0, false
 	}
-	n, err := parseCIDRLen(rest)
-	if err != nil || n < 0 || n > 32 {
+	n, err := parseCIDRLen(rest, 32)
+	if err != nil {
 		return 0, 0, false
 	}
 	return n, 128, true
