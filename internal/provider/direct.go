@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Dvorinka/herald/internal/netguard"
@@ -48,6 +49,12 @@ type DirectConfig struct {
 	// LocalAddr binds outbound connections to a source address
 	// ("203.0.113.5" or "203.0.113.5:0"). Empty leaves the OS choice.
 	LocalAddr string
+	// LocalAddrs is an IP pool: connections round-robin across the
+	// listed source addresses (each accepted in the same forms as
+	// LocalAddr). When non-empty it takes precedence over LocalAddr.
+	// This is the binding half of IP-pool sending; automated
+	// warm-up schedules are future work (see ROADMAP).
+	LocalAddrs []string
 	// ProxyURL routes outbound MX connections through a proxy:
 	// socks5://[user:pass@]host:port (RFC 1928/1929) or
 	// http(s)://[user:pass@]host:port (HTTP CONNECT tunnel). Empty
@@ -98,6 +105,8 @@ type Direct struct {
 	mtastsMu    sync.Mutex
 	mtastsCache map[string]mtastsEntry
 	localAddr   *net.TCPAddr
+	localAddrs  []*net.TCPAddr
+	poolCounter atomic.Uint64
 	proxyURL    *url.URL
 }
 
@@ -135,14 +144,28 @@ func NewDirect(cfg DirectConfig) (*Direct, error) {
 		cfg.Resolver = net.DefaultResolver
 	}
 	d := &Direct{cfg: cfg, mtastsCache: map[string]mtastsEntry{}}
-	if cfg.LocalAddr != "" {
-		a := cfg.LocalAddr
+	parseLocal := func(v string) (*net.TCPAddr, error) {
+		a := v
 		if _, _, err := net.SplitHostPort(a); err != nil {
 			a = net.JoinHostPort(a, "0")
 		}
 		ta, err := net.ResolveTCPAddr("tcp", a)
 		if err != nil {
-			return nil, fmt.Errorf("direct local_addr %q: %w", cfg.LocalAddr, err)
+			return nil, fmt.Errorf("direct local_addr %q: %w", v, err)
+		}
+		return ta, nil
+	}
+	for _, a := range cfg.LocalAddrs {
+		ta, err := parseLocal(a)
+		if err != nil {
+			return nil, err
+		}
+		d.localAddrs = append(d.localAddrs, ta)
+	}
+	if len(d.localAddrs) == 0 && cfg.LocalAddr != "" {
+		ta, err := parseLocal(cfg.LocalAddr)
+		if err != nil {
+			return nil, err
 		}
 		d.localAddr = ta
 	}
@@ -549,7 +572,11 @@ func (d *Direct) dialMX(ctx context.Context, addr string) (net.Conn, error) {
 	if d.cfg.DialContext != nil {
 		return d.cfg.DialContext(ctx, "tcp", addr)
 	}
-	dialer := net.Dialer{Timeout: 10 * time.Second, LocalAddr: d.localAddr}
+	local := d.localAddr
+	if len(d.localAddrs) > 0 {
+		local = d.localAddrs[(d.poolCounter.Add(1)-1)%uint64(len(d.localAddrs))]
+	}
+	dialer := net.Dialer{Timeout: 10 * time.Second, LocalAddr: local}
 	if d.proxyURL != nil {
 		return dialViaProxy(ctx, dialer, d.proxyURL, addr)
 	}

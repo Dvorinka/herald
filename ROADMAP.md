@@ -566,9 +566,9 @@ still one binary and one Postgres database by default.
 - [x] Gmail API (send outbound, history-based inbound pull) (outbound #344; inbound history pull loop)
 - [x] JMAP pull source (modern mailbox pull alongside IMAP) (#345)
 - [x] Azure Communication Services and MailerSend email adapters (send-side wired #344)
-- [ ] Plivo and Sinch SMS senders (Plivo shipped #344; Sinch pending)
+- [ ] Plivo and Sinch SMS senders (Plivo shipped #344; Sinch pending: its SMS API is end-of-sale for new integrations, Conversation API is the replacement)
 - [x] Source-IP binding and SOCKS5/HTTP proxy support for outbound delivery (`direct` adapter #339; `HERALD_DIRECT_PROXY_URL`/`HERALD_DIRECT_LOCAL_ADDR` env wiring #346)
-- [ ] IP pools and automated warm-up schedules for direct delivery
+- [ ] IP pools and automated warm-up schedules for direct delivery (source-IP pool binding shipped: `HERALD_DIRECT_LOCAL_ADDRS` round-robin; automated warm-up schedules pending)
 - [x] Outbound MTA-STS enforcement for `direct`, and ARF complaint parsing through an inbound source (MTA-STS enforce #339; ARF routing #346)
 - [ ] Optional MJML pre-compile for templates
 - [ ] Terraform provider and an n8n node

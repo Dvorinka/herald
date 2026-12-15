@@ -1011,3 +1011,29 @@ func TestDirectMTASTSRedirectNotFollowed(t *testing.T) {
 		})
 	}
 }
+
+func TestDirectLocalAddrPoolRoundRobin(t *testing.T) {
+	srv := startDirectFake(t, directFakeOptions{})
+	_, port, _ := net.SplitHostPort(srv.addr)
+	pnum, _ := strconv.Atoi(port)
+	res := fakeMXResolver{mx: map[string][]*net.MX{"example.com": {{Pref: 10, Host: "127.0.0.1."}}}}
+	d, err := NewDirect(DirectConfig{HELO: "mail.example.com", Resolver: res, Port: pnum, LocalAddrs: []string{"127.0.0.1", "127.0.0.2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"127.0.0.1:", "127.0.0.2:", "127.0.0.1:", "127.0.0.2:"}
+	for i, w := range want {
+		conn, err := d.dialMX(context.Background(), srv.addr)
+		if err != nil {
+			t.Fatalf("dial %d: %v", i, err)
+		}
+		if !strings.HasPrefix(conn.LocalAddr().String(), w) {
+			conn.Close()
+			t.Fatalf("dial %d local addr %q, want prefix %q (round-robin pool)", i, conn.LocalAddr().String(), w)
+		}
+		conn.Close()
+	}
+	if _, err := NewDirect(DirectConfig{LocalAddrs: []string{"127.0.0.1", "999.999.0.1"}}); err == nil {
+		t.Fatal("invalid pool entry accepted")
+	}
+}

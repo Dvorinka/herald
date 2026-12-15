@@ -246,7 +246,7 @@ func outboundProvider(cfg config) (mailprovider.Provider, error) {
 			Host: cfg.smtpHost, Port: cfg.smtpPort, Username: cfg.smtpUser, Password: cfg.smtpPass, Security: cfg.smtpSecurity,
 		})
 	case "direct":
-		return mailprovider.NewDirect(mailprovider.DirectConfig{HELO: cfg.directHELO, ProxyURL: cfg.directProxy, LocalAddr: cfg.directBind})
+		return mailprovider.NewDirect(mailprovider.DirectConfig{HELO: cfg.directHELO, ProxyURL: cfg.directProxy, LocalAddr: cfg.directBind, LocalAddrs: cfg.directBinds})
 	case "":
 		// No instance default: every sending domain must select a
 		// provider row (see /v1/providers), or sends fail permanently.
@@ -434,6 +434,7 @@ type background struct {
 	directHELO      string
 	directProxy     string
 	directBind      string
+	directBinds     []string
 	inboundMaxBytes int64
 	vapid           pushprovider.Config
 	// pushClient rides the SSRF guard for subscription endpoints.
@@ -465,7 +466,7 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 		return background{}, err
 	}
 	pushClient := guard.HTTPClient(15 * time.Second)
-	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, inboundMaxBytes: cfg.inboundMaxBytes, vapid: vapidConfigFrom(cfg), pushClient: pushClient}, nil
+	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, inboundMaxBytes: cfg.inboundMaxBytes, vapid: vapidConfigFrom(cfg), pushClient: pushClient}, nil
 }
 
 // backgroundLoops is how many background goroutines start runs:
@@ -477,7 +478,7 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 const backgroundLoops = 12
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
-	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithDirectHELO(b.directHELO), outbox.WithDirectProxy(b.directProxy), outbox.WithDirectBind(b.directBind), outbox.WithTracerProvider(b.tracerProvider), outbox.WithMetricsObserver(b.providerObserver)).Run(ctx)
+	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithDirectHELO(b.directHELO), outbox.WithDirectProxy(b.directProxy), outbox.WithDirectBind(b.directBind), outbox.WithDirectLocalAddrs(b.directBinds), outbox.WithTracerProvider(b.tracerProvider), outbox.WithMetricsObserver(b.providerObserver)).Run(ctx)
 	go webhook.NewDispatcher(b.store, log, b.secret, b.guard, webhook.WithTracerProvider(b.tracerProvider)).Run(ctx)
 	go retention.New(b.store, log).Run(ctx)
 	go broadcast.New(b.store, log, store.FanOutOptions{PublicURL: b.publicURL, TokenKey: func() []byte { k := b.secret; return k[:] }()}).Run(ctx)

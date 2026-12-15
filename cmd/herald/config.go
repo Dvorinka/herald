@@ -54,18 +54,19 @@ type config struct {
 	s3SecretKey string // HERALD_S3_SECRET_ACCESS_KEY, falls back to AWS_SECRET_ACCESS_KEY
 	s3Prefix    string // HERALD_S3_PREFIX
 
-	provider     string // HERALD_OUTBOUND_PROVIDER: ses | smtp | direct
-	sesRegion    string // HERALD_SES_REGION
-	awsAccess    string // AWS_ACCESS_KEY_ID
-	awsSecret    string // AWS_SECRET_ACCESS_KEY
-	smtpHost     string // HERALD_SMTP_HOST
-	smtpPort     int    // HERALD_SMTP_PORT, default 587
-	smtpUser     string // HERALD_SMTP_USERNAME
-	smtpPass     string // HERALD_SMTP_PASSWORD
-	smtpSecurity string // HERALD_SMTP_SECURITY: starttls | tls | none
-	directHELO   string // HERALD_DIRECT_HELO: EHLO name for direct delivery, default localhost
-	directProxy  string // HERALD_DIRECT_PROXY_URL: socks5:// or http(s):// proxy for direct delivery MX traffic
-	directBind   string // HERALD_DIRECT_LOCAL_ADDR: source IP/address to bind direct delivery dials to
+	provider     string   // HERALD_OUTBOUND_PROVIDER: ses | smtp | direct
+	sesRegion    string   // HERALD_SES_REGION
+	awsAccess    string   // AWS_ACCESS_KEY_ID
+	awsSecret    string   // AWS_SECRET_ACCESS_KEY
+	smtpHost     string   // HERALD_SMTP_HOST
+	smtpPort     int      // HERALD_SMTP_PORT, default 587
+	smtpUser     string   // HERALD_SMTP_USERNAME
+	smtpPass     string   // HERALD_SMTP_PASSWORD
+	smtpSecurity string   // HERALD_SMTP_SECURITY: starttls | tls | none
+	directHELO   string   // HERALD_DIRECT_HELO: EHLO name for direct delivery, default localhost
+	directProxy  string   // HERALD_DIRECT_PROXY_URL: socks5:// or http(s):// proxy for direct delivery MX traffic
+	directBind   string   // HERALD_DIRECT_LOCAL_ADDR: source IP/address to bind direct delivery dials to
+	directBinds  []string // HERALD_DIRECT_LOCAL_ADDRS: comma-separated source IP pool (round-robin), overrides directBind
 
 	resendAPIKey        string // RESEND_API_KEY, only for `herald import resend`
 	resendBaseURL       string // HERALD_RESEND_BASE_URL, default https://api.resend.com
@@ -131,6 +132,18 @@ func parseTrustedProxies(raw string) ([]string, error) {
 	return out, nil
 }
 
+// splitCSV splits a comma-separated env value into trimmed,
+// non-empty entries.
+func splitCSV(v string) []string {
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
 func loadConfig(getenv func(string) string) (config, error) {
 	c := config{
 		addr: getenv("HERALD_ADDR"), databaseURL: getenv("HERALD_DATABASE_URL"), secretKey: getenv("HERALD_SECRET_KEY"),
@@ -138,7 +151,8 @@ func loadConfig(getenv func(string) string) (config, error) {
 		provider:   strings.ToLower(getenv("HERALD_OUTBOUND_PROVIDER")), sesRegion: getenv("HERALD_SES_REGION"),
 		awsAccess: getenv("AWS_ACCESS_KEY_ID"), awsSecret: getenv("AWS_SECRET_ACCESS_KEY"),
 		smtpHost: getenv("HERALD_SMTP_HOST"), smtpUser: getenv("HERALD_SMTP_USERNAME"), smtpPass: getenv("HERALD_SMTP_PASSWORD"),
-		smtpSecurity: strings.ToLower(getenv("HERALD_SMTP_SECURITY")), directHELO: strings.TrimSpace(getenv("HERALD_DIRECT_HELO")), directProxy: strings.TrimSpace(getenv("HERALD_DIRECT_PROXY_URL")), directBind: strings.TrimSpace(getenv("HERALD_DIRECT_LOCAL_ADDR")), webhookPrivateAllowlist: getenv("HERALD_WEBHOOK_PRIVATE_ALLOWLIST"),
+		smtpSecurity: strings.ToLower(getenv("HERALD_SMTP_SECURITY")), directHELO: strings.TrimSpace(getenv("HERALD_DIRECT_HELO")), directProxy: strings.TrimSpace(getenv("HERALD_DIRECT_PROXY_URL")), directBind: strings.TrimSpace(getenv("HERALD_DIRECT_LOCAL_ADDR")),
+		directBinds: splitCSV(getenv("HERALD_DIRECT_LOCAL_ADDRS")), webhookPrivateAllowlist: getenv("HERALD_WEBHOOK_PRIVATE_ALLOWLIST"),
 		storage: strings.ToLower(getenv("HERALD_STORAGE")), s3Endpoint: strings.TrimRight(getenv("HERALD_S3_ENDPOINT"), "/"),
 		s3Region: getenv("HERALD_S3_REGION"), s3Bucket: getenv("HERALD_S3_BUCKET"), s3Prefix: getenv("HERALD_S3_PREFIX"),
 		s3AccessKey: getenv("HERALD_S3_ACCESS_KEY_ID"), s3SecretKey: getenv("HERALD_S3_SECRET_ACCESS_KEY"),

@@ -856,7 +856,7 @@ provider in between.
   check prints `PASS`/`WARN`/`FAIL` with operator guidance; any
   `FAIL` exits nonzero. `--json` prints a machine-readable report.
   The command is read-only and needs no database.
-- **Proxy/source binding:** instance env `HERALD_DIRECT_PROXY_URL` (a `socks5://` or `http(s)://` proxy for MX connections, stdlib tunnel) and `HERALD_DIRECT_LOCAL_ADDR` (source address to bind dials to) apply to both the instance provider and DB-configured `direct` rows.
+- **Proxy/source binding:** instance env `HERALD_DIRECT_PROXY_URL` (a `socks5://` or `http(s)://` proxy for MX connections, stdlib tunnel) and `HERALD_DIRECT_LOCAL_ADDR` (source address to bind dials to) apply to both the instance provider and DB-configured `direct` rows. `HERALD_DIRECT_LOCAL_ADDRS` instead takes a comma-separated source-IP pool that connections round-robin across (overrides the single bind); automated warm-up schedules are future work.
 - **Selecting it:** create a `direct` provider row (no credentials —
   optional `helo` only) or set `HERALD_OUTBOUND_PROVIDER=direct` with
   `HERALD_DIRECT_HELO` as the instance default, then select it on the
