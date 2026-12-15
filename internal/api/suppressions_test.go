@@ -157,6 +157,54 @@ func TestGetSuppressionByID(t *testing.T) {
 	}
 }
 
+func TestSuppressionTypeSMSParity(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	rec := jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+		"type": "sms", "address": "+14155550199", "reason": "sms opt-out",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create sms suppression: %d %s", rec.Code, rec.Body)
+	}
+	var created struct {
+		Type    string  `json:"type"`
+		Address *string `json:"address"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Type != "sms" || created.Address == nil || *created.Address != "+14155550199" {
+		t.Fatalf("sms suppression response %q err=%v", rec.Body, err)
+	}
+	rec = jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+		"address": "someone@example.com", "reason": "email block",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create email suppression: %d %s", rec.Code, rec.Body)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions?type=sms", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list type=sms: %d %s", rec.Code, rec.Body)
+	}
+	var list struct {
+		Data []struct {
+			Type    string  `json:"type"`
+			Address *string `json:"address"`
+		} `json:"data"`
+		TypeCounts map[string]int `json:"type_counts"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || len(list.Data) != 1 || list.Data[0].Type != "sms" || list.Data[0].Address == nil || *list.Data[0].Address != "+14155550199" {
+		t.Fatalf("type=sms list %q err=%v", rec.Body, err)
+	}
+	if list.TypeCounts["sms"] != 1 {
+		t.Fatalf("type_counts[sms]=%d, want 1 (%v)", list.TypeCounts["sms"], list.TypeCounts)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions?type=manual", key, nil, nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || len(list.Data) != 1 || list.Data[0].Type != "manual" {
+		t.Fatalf("type=manual must exclude sms: %q", rec.Body)
+	}
+}
+
 func TestSuppressionImportSkipsExistingAndReportsInvalid(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)

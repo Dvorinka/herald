@@ -278,3 +278,117 @@ func TestFailoverCooldownSkipsDegradedPrimary(t *testing.T) {
 		t.Fatal("secondary received no message for the skipped-primary email")
 	}
 }
+
+// suppressOnPrimaryReject arms the primary sink to insert a suppression
+// for addr after DATA arrives and before the 451 goes back: the
+// suppression lands deterministically between provider 1's transient
+// error and the handoff to provider 2. The returned channel receives
+// the insert's error (so the test goroutine synchronizes with the sink
+// goroutine instead of racing it).
+func suppressOnPrimaryReject(primary smtpSink, st **store.Store, projectID *string, addr string) chan error {
+	errc := make(chan error, 1)
+	primary.onDataReject.set(func() {
+		a := addr
+		_, err := (*st).CreateSuppression(context.Background(), *projectID, "manual", &a, nil, "blocked between attempts", nil)
+		errc <- err
+	})
+	return errc
+}
+
+func awaitSuppressionInsert(t *testing.T, errc chan error) {
+	t.Helper()
+	select {
+	case err := <-errc:
+		if err != nil && err != store.ErrExists {
+			t.Fatalf("insert mid-flight suppression: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("primary sink never attempted the mid-flight suppression insert")
+	}
+}
+
+func TestFailoverSuppressedBetweenAttemptsNeverReachesSecondary(t *testing.T) {
+	primary := startSMTPSinkWithDataResponse(t, "451 4.3.0 temporary failure")
+	secondary := startSMTPSink(t)
+	pool, st, w, projectID, _, _ := failoverSetup(t, primary, secondary)
+	ctx := context.Background()
+
+	errc := suppressOnPrimaryReject(primary, &st, &projectID, "to@example.net")
+	emailID := queueFailoverEmail(t, st, projectID, "Suppressed mid-flight")
+	processOne(t, w)
+	awaitSuppressionInsert(t, errc)
+
+	if n := len(secondary.mail) + len(secondary.rcpt) + len(secondary.raw); n != 0 {
+		t.Fatalf("secondary was called %d times for a recipient suppressed after provider 1's transient error, want 0", n)
+	}
+	got, err := st.GetEmail(ctx, projectID, emailID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "suppressed" {
+		t.Fatalf("status=%s, want suppressed (the per-attempt recheck, not the pre-loop check)", got.Status)
+	}
+	var suppressionChecks int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE subject_id = $1 AND type = 'email.suppression_checked'`, emailID).Scan(&suppressionChecks); err != nil {
+		t.Fatal(err)
+	}
+	if suppressionChecks != 1 {
+		t.Fatalf("suppression_checked events=%d, want 1 (provider 1 only; provider 2 was never handed the mail)", suppressionChecks)
+	}
+}
+
+func TestFailoverPartialSuppressionRebuildsForSecondary(t *testing.T) {
+	primary := startSMTPSinkWithDataResponse(t, "451 4.3.0 temporary failure")
+	secondary := startSMTPSink(t)
+	pool, st, w, projectID, _, _ := failoverSetup(t, primary, secondary)
+	ctx := context.Background()
+
+	errc := suppressOnPrimaryReject(primary, &st, &projectID, "drop@example.net")
+	text := "failover body"
+	e, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: "sender@example.com", Subject: "Partial suppression", Text: &text,
+		To: []string{"keep@example.net", "drop@example.net"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	processOne(t, w)
+	awaitSuppressionInsert(t, errc)
+
+	got, err := st.GetEmail(ctx, projectID, e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "sent" {
+		t.Fatalf("status=%s last_error=%v, want sent via secondary to the surviving recipient", got.Status, got.LastError)
+	}
+	// Envelope: exactly one RCPT reached the secondary, the kept one.
+	var rcpts []string
+	for i := 0; i < len(secondary.rcpt); i++ {
+		rcpts = append(rcpts, <-secondary.rcpt)
+	}
+	if len(rcpts) != 1 || !strings.Contains(rcpts[0], "keep@example.net") {
+		t.Fatalf("secondary RCPTs=%q, want only keep@example.net", rcpts)
+	}
+	select {
+	case raw := <-secondary.raw:
+		if strings.Contains(raw, "drop@example.net") {
+			t.Fatalf("rebuilt MIME still names the suppressed recipient:\n%s", raw)
+		}
+		if !strings.Contains(raw, "To: keep@example.net") {
+			t.Fatalf("rebuilt MIME To header does not hold only the surviving recipient:\n%s", raw)
+		}
+		if !strings.Contains(raw, "DKIM-Signature:") {
+			t.Fatalf("secondary message is not DKIM-signed (signing must run on the rebuilt MIME):\n%s", raw)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("secondary received no message")
+	}
+	var suppressedRecipients int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM email_recipients WHERE email_id = $1 AND status = 'suppressed' AND lower(address) = 'drop@example.net'`, e.ID).Scan(&suppressedRecipients); err != nil {
+		t.Fatal(err)
+	}
+	if suppressedRecipients != 1 {
+		t.Fatalf("suppressed recipient rows=%d, want 1 (drop@example.net)", suppressedRecipients)
+	}
+}

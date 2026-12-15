@@ -95,6 +95,10 @@ type Deps struct {
 	// PushHTTPClient overrides the client FCM/APNs sender probes use;
 	// tests inject a fake. Nil means the adapters' default client.
 	PushHTTPClient *http.Client
+	// Metrics, when non-nil, is the registry behind /metrics; cmd/herald
+	// shares one with the outbox worker's provider observer so attempts
+	// made outside HTTP still appear. Nil builds a fresh registry.
+	Metrics *Metrics
 }
 
 type handlers struct {
@@ -132,7 +136,11 @@ func New(d Deps) *gin.Engine {
 		panic(err) // cmd validates operator config; an invalid Deps value is a programmer error
 	}
 	r.HandleMethodNotAllowed = true
-	m := newMetrics()
+	m := d.Metrics
+	if m == nil {
+		m = newMetrics()
+	}
+	m.setStore(d.Store)
 	mw := []gin.HandlerFunc{requestID()}
 	if d.TracerProvider != nil {
 		mw = append(mw, traceMiddleware(d.TracerProvider))

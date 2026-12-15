@@ -370,6 +370,10 @@ type background struct {
 	// tracerProvider is nil unless tracing is configured (see
 	// setupTracing); the workers treat nil as their no-op tracer.
 	tracerProvider trace.TracerProvider
+	// providerObserver is the /metrics registry's provider-attempt sink
+	// for the outbox worker; nil (worker-only mode) leaves attempts
+	// uncounted.
+	providerObserver outbox.ProviderObserver
 }
 
 func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
@@ -394,13 +398,14 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 }
 
 // backgroundLoops is how many background goroutines start runs:
-// outbox, webhook dispatcher, retention sweeper, broadcast fan-out,
-// the threshold alert evaluator, the daily domain health checker and
-// the IMAP mailbox poller. The instance health endpoint reports it.
+// outbox drain, webhook dispatcher, retention sweeper, broadcast
+// fan-out, the threshold alert evaluator, the daily domain health
+// checker, the IMAP mailbox poller, the SMS worker and the push
+// worker. The instance health endpoint reports it.
 const backgroundLoops = 9
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
-	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithDirectHELO(b.directHELO), outbox.WithTracerProvider(b.tracerProvider)).Run(ctx)
+	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithDirectHELO(b.directHELO), outbox.WithTracerProvider(b.tracerProvider), outbox.WithMetricsObserver(b.providerObserver)).Run(ctx)
 	go webhook.NewDispatcher(b.store, log, b.secret, b.guard, webhook.WithTracerProvider(b.tracerProvider)).Run(ctx)
 	go retention.New(b.store, log).Run(ctx)
 	go broadcast.New(b.store, log, store.FanOutOptions{PublicURL: b.publicURL, TokenKey: func() []byte { k := b.secret; return k[:] }()}).Run(ctx)
@@ -437,7 +442,7 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 		log.Warn("no instance outbound provider configured (HERALD_OUTBOUND_PROVIDER); domains must select a provider row")
 	}
 	b.start(ctx, log)
-	log.Info("worker running", "jobs", "outbox + webhook dispatcher + retention sweeper + alerts + domain health + imap poller", "http", "disabled")
+	log.Info("worker running", "jobs", "outbox + webhook dispatcher + retention sweeper + broadcast fan-out + alerts + domain health + imap poller + sms worker + push worker", "http", "disabled")
 	<-ctx.Done()
 	log.Info("worker shutting down")
 	return nil
@@ -451,6 +456,8 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		return err
 	}
 	b.tracerProvider = tp
+	metricsReg := api.NewMetrics()
+	b.providerObserver = metricsReg
 	if noWorker {
 		log.Info("API only (--no-worker): background workers are off; run `herald worker` separately")
 	} else {
@@ -489,7 +496,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: backgroundLoops, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg)}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: backgroundLoops, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

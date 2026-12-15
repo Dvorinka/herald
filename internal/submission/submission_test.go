@@ -260,6 +260,90 @@ func TestParseMessageAttachmentLimits(t *testing.T) {
 	}
 }
 
+func TestSubmissionTestKeyQueuesTestModeNeverLive(t *testing.T) {
+	f := start(t)
+	ctx := context.Background()
+	key, testKey, err := f.st.CreateAPIKey(ctx, f.project, "sandbox", []apikey.Scope{apikey.Send}, apikey.Test)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(testKey, "hk_test_") {
+		t.Fatalf("test key %q does not carry hk_test_ prefix", testKey)
+	}
+	c := dial(t, f.addr, testKey)
+	if err := c.Mail("alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Rcpt("bob@example.net"); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := c.Data()
+	msg := strings.Replace(message, "<sub-1@example.com>", "<sub-test-1@example.com>", 1)
+	if _, err := w.Write([]byte(msg)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("data: %v", err)
+	}
+	c.Quit()
+	var mode, status, apiKeyID string
+	if err := f.pool.QueryRow(ctx, `SELECT mode, status, coalesce(api_key_id,'') FROM emails WHERE project_id = $1`, f.project).Scan(&mode, &status, &apiKeyID); err != nil {
+		t.Fatal(err)
+	}
+	if mode != "test" || status != "test" {
+		t.Fatalf("hk_test_ send queued mode=%q status=%q, want test/test (never live outbox)", mode, status)
+	}
+	if apiKeyID != key.ID {
+		t.Fatalf("api_key_id=%q, want the sending key %q", apiKeyID, key.ID)
+	}
+	var live int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM emails WHERE project_id = $1 AND mode = 'live'`, f.project).Scan(&live); err != nil {
+		t.Fatal(err)
+	}
+	if live != 0 {
+		t.Fatalf("live-mode rows=%d, want 0", live)
+	}
+}
+
+func TestSubmissionRevokedKeyRejectedOnNextData(t *testing.T) {
+	f := start(t)
+	ctx := context.Background()
+	key, liveKey, err := f.st.CreateAPIKey(ctx, f.project, "mid-session", []apikey.Scope{apikey.Send}, apikey.Live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := dial(t, f.addr, liveKey)
+	if err := c.Mail("alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Rcpt("bob@example.net"); err != nil {
+		t.Fatal(err)
+	}
+	// Revoke after MAIL/RCPT but before DATA completes.
+	if err := f.st.RevokeAPIKey(ctx, f.project, key.ID, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := c.Data()
+	if err != nil {
+		t.Logf("DATA rejected at command stage: %v", err)
+	} else {
+		_, _ = w.Write([]byte(strings.Replace(message, "<sub-1@example.com>", "<sub-revoked-1@example.com>", 1)))
+		if err := w.Close(); err == nil {
+			t.Fatal("DATA with a key revoked mid-session was accepted")
+		} else {
+			t.Logf("DATA rejected: %v", err)
+		}
+	}
+	c.Close()
+	var count int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM emails WHERE project_id = $1`, f.project).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("revoked-mid-session DATA queued %d emails, want 0", count)
+	}
+}
+
 func TestSubmissionSuppressedRecipientIsDropped(t *testing.T) {
 	f := start(t)
 	ctx := context.Background()

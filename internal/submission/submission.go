@@ -118,6 +118,9 @@ func smtpError(code int, enhanced [3]int, msg string) error {
 type session struct {
 	b         *backend
 	projectID string
+	apiKeyID  string
+	mode      string
+	keyHash   []byte
 	from      string
 	rcpts     []string
 }
@@ -148,6 +151,9 @@ func (s *session) Auth(mech string) (sasl.Server, error) {
 			return errors.New("invalid credentials")
 		}
 		s.projectID = key.ProjectID
+		s.apiKeyID = key.ID
+		s.mode = key.Mode
+		s.keyHash = apikey.Hash(password)
 		return nil
 	}), nil
 }
@@ -386,6 +392,17 @@ func (s *session) Data(r io.Reader) error {
 	if s.projectID == "" {
 		return gosmtp.ErrAuthRequired
 	}
+	// Re-authenticate against the stored hash so a key revoked (or no
+	// longer send-only) mid-session cannot queue further mail.
+	{
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		key, err := s.b.st.Authenticate(ctx, s.keyHash)
+		cancel()
+		if err != nil || key.ID != s.apiKeyID || !apikey.SendOnly(key.Scopes) {
+			return smtpError(535, [3]int{5, 7, 8}, "Authentication credentials were revoked or changed.")
+		}
+		s.mode = key.Mode
+	}
 	raw, err := io.ReadAll(io.LimitReader(r, s.b.maxMessage+1))
 	if err != nil {
 		return smtpError(451, [3]int{4, 3, 0}, "Temporary local problem; try again later.")
@@ -472,7 +489,7 @@ func (s *session) Data(r io.Reader) error {
 		idemKey = "smtp:" + p.messageID
 	}
 	e, _, err := s.b.st.CreateEmail(ctx, store.CreateEmailInput{
-		ProjectID: s.projectID, Sender: s.from, Subject: p.subject, Text: textPtr, HTML: htmlPtr,
+		ProjectID: s.projectID, Mode: s.mode, APIKeyID: s.apiKeyID, Sender: s.from, Subject: p.subject, Text: textPtr, HTML: htmlPtr,
 		ReplyTo: p.replyTo, Headers: p.headers, Tags: map[string]string{},
 		To: to, CC: cc, Attachments: p.attachments, IdempotencyKey: idemKey, BodyHash: bodyHash, Dropped: hits,
 	})

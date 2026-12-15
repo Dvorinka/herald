@@ -17,8 +17,12 @@ import (
 
 var suppressionDomain = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
 
+// smsAddressRe accepts E.164-ish phone numbers stored as sms suppression
+// addresses.
+var smsAddressRe = regexp.MustCompile(`^\+?[0-9][0-9 ()\-]{1,30}$`)
+
 func validSuppressionType(typ string) bool {
-	return typ == "manual" || typ == "bounce" || typ == "complaint"
+	return typ == "manual" || typ == "bounce" || typ == "complaint" || typ == "sms"
 }
 
 type createSuppressionRequest struct {
@@ -42,7 +46,7 @@ func (h *handlers) listSuppressions(c *gin.Context) {
 	}
 	typ := c.Query("type")
 	if typ != "" && !validSuppressionType(typ) {
-		fail(c, http.StatusBadRequest, "invalid_request", "type must be bounce, complaint or manual.")
+		fail(c, http.StatusBadRequest, "invalid_request", "type must be bounce, complaint, manual or sms.")
 		return
 	}
 	q := strings.TrimSpace(c.Query("q"))
@@ -118,7 +122,7 @@ func normalizeSuppressionRequest(req *createSuppressionRequest) string {
 		req.Type = "manual"
 	}
 	if !validSuppressionType(req.Type) {
-		return "type must be bounce, complaint or manual."
+		return "type must be bounce, complaint, manual or sms."
 	}
 	reason := strings.TrimSpace(req.Reason)
 	if (req.Address == nil) == (req.Domain == nil) || reason == "" {
@@ -130,13 +134,22 @@ func normalizeSuppressionRequest(req *createSuppressionRequest) string {
 		if len(v) > 320 {
 			return "address must be at most 320 characters."
 		}
-		v = strings.ToLower(v)
-		parsed, err := parseAddressList([]string{v})
-		if err != nil {
-			return "address must be a valid email address."
+		if req.Type == "sms" {
+			// SMS suppressions key on a phone number, not an email
+			// address (see store insertSMSSuppressionTx).
+			if !smsAddressRe.MatchString(v) {
+				return "address must be a phone number for sms suppressions."
+			}
+			req.Address = &v
+		} else {
+			v = strings.ToLower(v)
+			parsed, err := parseAddressList([]string{v})
+			if err != nil {
+				return "address must be a valid email address."
+			}
+			v = parsed[0]
+			req.Address = &v
 		}
-		v = parsed[0]
-		req.Address = &v
 	}
 	if req.Domain != nil {
 		v := strings.ToLower(strings.TrimSpace(*req.Domain))
