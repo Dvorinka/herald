@@ -841,3 +841,63 @@ func TestDirectHTTPConnectProxyDelivery(t *testing.T) {
 		t.Fatalf("send via HTTP CONNECT proxy: %v", err)
 	}
 }
+
+func TestDirectHTTPConnectProxyCoalescedGreeting(t *testing.T) {
+	srv := startDirectFake(t, directFakeOptions{})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+				br := bufio.NewReader(c)
+				line, err := br.ReadString('\n')
+				if err != nil || !strings.HasPrefix(line, "CONNECT ") {
+					return
+				}
+				for {
+					l, err := br.ReadString('\n')
+					if err != nil || l == "\r\n" || l == "\n" {
+						break
+					}
+				}
+				up, err := net.Dial("tcp", srv.addr)
+				if err != nil {
+					return
+				}
+				defer up.Close()
+				_ = up.SetDeadline(time.Now().Add(10 * time.Second))
+				var greet [256]byte
+				n, err := up.Read(greet[:])
+				if err != nil {
+					return
+				}
+				combined := append([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"), greet[:n]...)
+				if _, err := c.Write(combined); err != nil {
+					return
+				}
+				pipeConns(c, up)
+				time.Sleep(50 * time.Millisecond)
+			}(c)
+		}
+	}()
+
+	_, port, _ := net.SplitHostPort(srv.addr)
+	pnum, _ := strconv.Atoi(port)
+	res := fakeMXResolver{mx: map[string][]*net.MX{"example.com": {{Pref: 10, Host: "mx1.example.com."}}}}
+	d, err := NewDirect(DirectConfig{HELO: "mail.example.com", Resolver: res, Port: pnum, ProxyURL: "http://" + ln.Addr().String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Send(context.Background(), directMessage()); err != nil {
+		t.Fatalf("send via HTTP CONNECT proxy with coalesced greeting: %v", err)
+	}
+}

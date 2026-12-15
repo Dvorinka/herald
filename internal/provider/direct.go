@@ -607,7 +607,7 @@ func dialViaProxy(ctx context.Context, dialer net.Dialer, proxy *url.URL, addr s
 			return fail(fmt.Errorf("proxy CONNECT %s: HTTP %d", addr, resp.StatusCode))
 		}
 		if br.Buffered() > 0 {
-			return fail(fmt.Errorf("proxy CONNECT %s: unexpected buffered bytes", addr))
+			return &bufferedConn{Conn: conn, r: br}, nil
 		}
 		return conn, nil
 	}
@@ -706,6 +706,18 @@ func dialViaProxy(ctx context.Context, dialer net.Dialer, proxy *url.URL, addr s
 		return fail(err)
 	}
 	return conn, nil
+}
+
+// bufferedConn drains unread bytes from a bufio.Reader (for example, an
+// upstream server-speaks-first SMTP greeting coalesced with an HTTP CONNECT
+// 200 response) before reading directly from the underlying net.Conn.
+type bufferedConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (b *bufferedConn) Read(p []byte) (int, error) {
+	return b.r.Read(p)
 }
 
 // --- MTA-STS (RFC 8461) ---
