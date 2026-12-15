@@ -1,17 +1,25 @@
 package provider
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"net/textproto"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/Dvorinka/herald/internal/netguard"
 )
 
 // MXResolver is the subset of net.Resolver direct delivery needs. Tests
@@ -37,8 +45,34 @@ type DirectConfig struct {
 	// DialContext dials MX hosts. Default is a net.Dialer with a 10s
 	// timeout. Tests inject a mapping dialer.
 	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+	// LocalAddr binds outbound connections to a source address
+	// ("203.0.113.5" or "203.0.113.5:0"). Empty leaves the OS choice.
+	LocalAddr string
+	// ProxyURL routes outbound MX connections through a proxy:
+	// socks5://[user:pass@]host:port (RFC 1928/1929) or
+	// http(s)://[user:pass@]host:port (HTTP CONNECT tunnel). Empty
+	// dials directly. Stdlib-only, so no new dependencies.
+	ProxyURL string
+	// MTASTSClient fetches MTA-STS policies. Nil uses a netguard-guarded
+	// client (MTA-STS policy hosts are public by definition).
+	MTASTSClient *http.Client
+	// MTASTSBaseURL overrides the policy fetch base (tests): the fetch
+	// URL becomes "<base>/.well-known/mta-sts.txt". Empty fetches
+	// https://mta-sts.<domain>/.well-known/mta-sts.txt.
+	MTASTSBaseURL string
+	// MTASTSResolver supplies TXT lookups for _mta-sts.<domain>. Nil
+	// uses Resolver when it implements LookupTXT (the default system
+	// resolver does). A resolver without TXT support yields no
+	// policy, so delivery stays opportunistic and backwards
+	// compatible — and never surprises with real-DNS TXT lookups.
+	MTASTSResolver TXTResolver
 
 	rootCAs *x509.CertPool
+}
+
+// TXTResolver is the optional DNS capability MTA-STS discovery needs.
+type TXTResolver interface {
+	LookupTXT(ctx context.Context, name string) ([]string, error)
 }
 
 // Direct delivers mail itself: per recipient domain it resolves MX
@@ -60,7 +94,27 @@ type DirectConfig struct {
 // a follow-up if volume ever needs one.
 type Direct struct {
 	cfg DirectConfig
+
+	mtastsMu    sync.Mutex
+	mtastsCache map[string]mtastsEntry
+	localAddr   *net.TCPAddr
+	proxyURL    *url.URL
 }
+
+type mtastsEntry struct {
+	policy    *mtastsPolicy // nil policy = no policy published (cached negative)
+	expiresAt time.Time
+}
+
+// mtastsPolicy is a parsed RFC 8461 policy file.
+type mtastsPolicy struct {
+	mode   string // enforce | testing | none
+	mx     []string
+	maxAge time.Duration
+}
+
+// maxMTACache bounds cached MTA-STS policies per adapter.
+const maxMTACache = 256
 
 // NewDirect builds the adapter. A direct provider needs no credentials:
 // any host that can reach port 25 with matching reverse DNS may use it.
@@ -80,7 +134,26 @@ func NewDirect(cfg DirectConfig) (*Direct, error) {
 	if cfg.Resolver == nil {
 		cfg.Resolver = net.DefaultResolver
 	}
-	return &Direct{cfg: cfg}, nil
+	d := &Direct{cfg: cfg, mtastsCache: map[string]mtastsEntry{}}
+	if cfg.LocalAddr != "" {
+		a := cfg.LocalAddr
+		if _, _, err := net.SplitHostPort(a); err != nil {
+			a = net.JoinHostPort(a, "0")
+		}
+		ta, err := net.ResolveTCPAddr("tcp", a)
+		if err != nil {
+			return nil, fmt.Errorf("direct local_addr %q: %w", cfg.LocalAddr, err)
+		}
+		d.localAddr = ta
+	}
+	if cfg.ProxyURL != "" {
+		u, err := url.Parse(cfg.ProxyURL)
+		if err != nil || (u.Scheme != "socks5" && u.Scheme != "socks5h" && u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return nil, fmt.Errorf("direct proxy_url %q must be a socks5:// or http(s):// URL with a host", cfg.ProxyURL)
+		}
+		d.proxyURL = u
+	}
+	return d, nil
 }
 
 func (d *Direct) Name() string { return "direct" }
@@ -133,7 +206,7 @@ func (d *Direct) TestConnection(ctx context.Context) error {
 	}
 	var lastErr error
 	for _, t := range targets {
-		c, err := d.connect(ctx, t)
+		c, err := d.connect(ctx, t, false)
 		if err != nil {
 			lastErr = err
 			continue
@@ -225,9 +298,23 @@ func (d *Direct) deliver(ctx context.Context, msg Message, domain string, rcpts 
 	if err != nil {
 		return "", err
 	}
+	policy := d.mtastsPolicyFor(ctx, domain)
+	enforce := policy != nil && policy.mode == "enforce"
+	if enforce {
+		var kept []mxTarget
+		for _, t := range targets {
+			if mxMatchesPolicy(t.host, policy) {
+				kept = append(kept, t)
+			}
+		}
+		if len(kept) == 0 {
+			return "", Transient(fmt.Errorf("direct: MTA-STS enforce policy for %s allows only %v; no MX host matches", domain, policy.mx))
+		}
+		targets = kept
+	}
 	var lastErr error
 	for _, t := range targets {
-		id, err := d.attempt(ctx, t, msg, rcpts)
+		id, err := d.attempt(ctx, t, msg, rcpts, enforce)
 		if err == nil {
 			return id, nil
 		}
@@ -244,8 +331,8 @@ func (d *Direct) deliver(ctx context.Context, msg Message, domain string, rcpts 
 	return "", Transient(fmt.Errorf("direct delivery to %s: %w", domain, lastErr))
 }
 
-func (d *Direct) attempt(ctx context.Context, t mxTarget, msg Message, rcpts []string) (string, error) {
-	c, err := d.connect(ctx, t)
+func (d *Direct) attempt(ctx context.Context, t mxTarget, msg Message, rcpts []string, enforceTLS bool) (string, error) {
+	c, err := d.connect(ctx, t, enforceTLS)
 	if err != nil {
 		return "", err
 	}
@@ -273,14 +360,9 @@ type directConn struct {
 // used only when the server does not advertise STARTTLS; a failed TLS
 // handshake after the server offered it is transient, never a silent
 // plaintext fallback.
-func (d *Direct) connect(ctx context.Context, t mxTarget) (*directConn, error) {
+func (d *Direct) connect(ctx context.Context, t mxTarget, enforceTLS bool) (*directConn, error) {
 	addr := net.JoinHostPort(t.host, strconv.Itoa(d.cfg.Port))
-	dial := d.cfg.DialContext
-	if dial == nil {
-		dialer := net.Dialer{Timeout: 10 * time.Second}
-		dial = dialer.DialContext
-	}
-	raw, err := dial(ctx, "tcp", addr)
+	raw, err := d.dialMX(ctx, addr)
 	if err != nil {
 		return nil, Transient(fmt.Errorf("direct: connect %s: %w", addr, err))
 	}
@@ -294,6 +376,10 @@ func (d *Direct) connect(ctx context.Context, t mxTarget) (*directConn, error) {
 	if code == 0 {
 		c.close()
 		return nil, Transient(fmt.Errorf("direct: EHLO to %s failed", t.host))
+	}
+	if enforceTLS && (code >= 500 || !hasExtension(ext, "STARTTLS")) {
+		c.close()
+		return nil, Transient(fmt.Errorf("direct: MTA-STS enforce requires STARTTLS but %s does not advertise it", t.host))
 	}
 	noTLS := false
 	if code >= 500 {
@@ -455,6 +541,392 @@ func (c *directConn) data(raw []byte) (string, error) {
 		return "", classifySMTP(code, msg)
 	}
 	return acceptanceID(msg), nil
+}
+
+// dialMX dials one MX address honouring an injected dialer, a
+// configured proxy, or the default dialer (with LocalAddr binding).
+func (d *Direct) dialMX(ctx context.Context, addr string) (net.Conn, error) {
+	if d.cfg.DialContext != nil {
+		return d.cfg.DialContext(ctx, "tcp", addr)
+	}
+	dialer := net.Dialer{Timeout: 10 * time.Second, LocalAddr: d.localAddr}
+	if d.proxyURL != nil {
+		return dialViaProxy(ctx, dialer, d.proxyURL, addr)
+	}
+	return dialer.DialContext(ctx, "tcp", addr)
+}
+
+// dialViaProxy opens a tunnel to addr through a SOCKS5 (RFC 1928) or
+// HTTP CONNECT proxy using only the stdlib, so go.mod stays untouched.
+func dialViaProxy(ctx context.Context, dialer net.Dialer, proxy *url.URL, addr string) (net.Conn, error) {
+	proxyAddr := proxy.Host
+	if _, _, err := net.SplitHostPort(proxyAddr); err != nil {
+		def := "1080"
+		if proxy.Scheme == "http" || proxy.Scheme == "https" {
+			def = "80"
+			if proxy.Scheme == "https" {
+				def = "443"
+			}
+		}
+		proxyAddr = net.JoinHostPort(proxyAddr, def)
+	}
+	conn, err := dialer.DialContext(ctx, "tcp", proxyAddr)
+	if err != nil {
+		return nil, err
+	}
+	fail := func(err error) (net.Conn, error) { _ = conn.Close(); return nil, err }
+	if proxy.Scheme == "https" {
+		host, _, _ := net.SplitHostPort(proxyAddr)
+		tconn := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
+		if err := tconn.HandshakeContext(ctx); err != nil {
+			return fail(err)
+		}
+		conn = tconn
+	}
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	defer func() { _ = conn.SetDeadline(time.Time{}) }()
+	if proxy.Scheme == "http" || proxy.Scheme == "https" {
+		var b strings.Builder
+		fmt.Fprintf(&b, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n", addr, addr)
+		if proxy.User != nil {
+			pw, _ := proxy.User.Password()
+			cred := base64.StdEncoding.EncodeToString([]byte(proxy.User.Username() + ":" + pw))
+			fmt.Fprintf(&b, "Proxy-Authorization: Basic %s\r\n", cred)
+		}
+		b.WriteString("\r\n")
+		if _, err := io.WriteString(conn, b.String()); err != nil {
+			return fail(err)
+		}
+		br := bufio.NewReader(conn)
+		resp, err := http.ReadResponse(br, &http.Request{Method: "CONNECT"})
+		if err != nil {
+			return fail(fmt.Errorf("proxy CONNECT: %w", err))
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			return fail(fmt.Errorf("proxy CONNECT %s: HTTP %d", addr, resp.StatusCode))
+		}
+		if br.Buffered() > 0 {
+			return &bufferedConn{Conn: conn, r: br}, nil
+		}
+		return conn, nil
+	}
+	// SOCKS5 (RFC 1928): greeting, optional RFC 1929 auth, CONNECT.
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fail(err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		return fail(err)
+	}
+	methods := []byte{0x05, 0x01, 0x00}
+	if proxy.User != nil {
+		methods = []byte{0x05, 0x02, 0x00, 0x02}
+	}
+	if _, err := conn.Write(methods); err != nil {
+		return fail(err)
+	}
+	var sel [2]byte
+	if _, err := io.ReadFull(conn, sel[:]); err != nil {
+		return fail(err)
+	}
+	if sel[0] != 0x05 {
+		return fail(fmt.Errorf("proxy %s: bad SOCKS version %d", proxy.Host, sel[0]))
+	}
+	if sel[1] == 0x02 {
+		if proxy.User == nil {
+			return fail(fmt.Errorf("proxy %s requires auth", proxy.Host))
+		}
+		pw, _ := proxy.User.Password()
+		uname, passwd := proxy.User.Username(), pw
+		if len(uname) > 255 || len(passwd) > 255 {
+			return fail(fmt.Errorf("proxy %s: credentials too long", proxy.Host))
+		}
+		msg := []byte{0x01, byte(len(uname))}
+		msg = append(msg, uname...)
+		msg = append(msg, byte(len(passwd)))
+		msg = append(msg, passwd...)
+		if _, err := conn.Write(msg); err != nil {
+			return fail(err)
+		}
+		var st [2]byte
+		if _, err := io.ReadFull(conn, st[:]); err != nil {
+			return fail(err)
+		}
+		if st[1] != 0x00 {
+			return fail(fmt.Errorf("proxy %s: auth rejected", proxy.Host))
+		}
+	} else if sel[1] != 0x00 {
+		return fail(fmt.Errorf("proxy %s: no acceptable auth method %d", proxy.Host, sel[1]))
+	}
+	req := []byte{0x05, 0x01, 0x00}
+	if ip := net.ParseIP(host); ip != nil {
+		if v4 := ip.To4(); v4 != nil {
+			req = append(req, 0x01)
+			req = append(req, v4...)
+		} else {
+			req = append(req, 0x04)
+			req = append(req, ip.To16()...)
+		}
+	} else {
+		if len(host) > 255 {
+			return fail(fmt.Errorf("proxy %s: hostname too long", proxy.Host))
+		}
+		req = append(req, 0x03, byte(len(host)))
+		req = append(req, host...)
+	}
+	req = append(req, byte(port>>8), byte(port))
+	if _, err := conn.Write(req); err != nil {
+		return fail(err)
+	}
+	head := make([]byte, 4)
+	if _, err := io.ReadFull(conn, head); err != nil {
+		return fail(err)
+	}
+	if head[1] != 0x00 {
+		return fail(fmt.Errorf("proxy CONNECT %s: SOCKS reply %d", addr, head[1]))
+	}
+	skip := 0
+	switch head[3] {
+	case 0x01:
+		skip = 4
+	case 0x04:
+		skip = 16
+	case 0x03:
+		var lb [1]byte
+		if _, err := io.ReadFull(conn, lb[:]); err != nil {
+			return fail(err)
+		}
+		skip = int(lb[0])
+	default:
+		return fail(fmt.Errorf("proxy %s: bad reply address type %d", proxy.Host, head[3]))
+	}
+	if _, err := io.CopyN(io.Discard, conn, int64(skip+2)); err != nil {
+		return fail(err)
+	}
+	return conn, nil
+}
+
+// bufferedConn drains unread bytes from a bufio.Reader (for example, an
+// upstream server-speaks-first SMTP greeting coalesced with an HTTP CONNECT
+// 200 response) before reading directly from the underlying net.Conn.
+type bufferedConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (b *bufferedConn) Read(p []byte) (int, error) {
+	return b.r.Read(p)
+}
+
+// --- MTA-STS (RFC 8461) ---
+
+type noTXTResolver struct{}
+
+func (noTXTResolver) LookupTXT(_ context.Context, name string) ([]string, error) {
+	return nil, &net.DNSError{Err: "no TXT resolver configured", Name: name, IsNotFound: true}
+}
+
+func (d *Direct) txtResolver() TXTResolver {
+	if d.cfg.MTASTSResolver != nil {
+		return d.cfg.MTASTSResolver
+	}
+	if r, ok := d.cfg.Resolver.(TXTResolver); ok {
+		return r
+	}
+	// An injected MX resolver without TXT support opts out of
+	// MTA-STS discovery (no surprise real-DNS lookups in tests or
+	// embedded use); set MTASTSResolver to enable it.
+	return noTXTResolver{}
+}
+
+func (d *Direct) mtastsPolicyFor(ctx context.Context, domain string) *mtastsPolicy {
+	domain = strings.ToLower(strings.TrimSpace(domain))
+	now := time.Now()
+	d.mtastsMu.Lock()
+	if d.mtastsCache == nil {
+		d.mtastsCache = map[string]mtastsEntry{}
+	}
+	if e, ok := d.mtastsCache[domain]; ok && now.Before(e.expiresAt) {
+		p := e.policy
+		d.mtastsMu.Unlock()
+		return p
+	}
+	d.mtastsMu.Unlock()
+	policy := d.fetchMTASSPolicy(ctx, domain)
+	if policy != nil && policy.maxAge == 0 {
+		// Apply to this delivery, but never cache: drop any stale
+		// entry so the next send re-fetches instead of honouring a
+		// positive-duration cache entry.
+		d.mtastsMu.Lock()
+		if d.mtastsCache != nil {
+			delete(d.mtastsCache, domain)
+		}
+		d.mtastsMu.Unlock()
+		return policy
+	}
+	ttl := time.Hour // negative-cache TTL when nothing is published
+	if policy != nil {
+		ttl = policy.maxAge
+	}
+	d.cacheMTASSPolicy(domain, policy, now.Add(ttl))
+	return policy
+}
+
+func (d *Direct) cacheMTASSPolicy(domain string, policy *mtastsPolicy, expiresAt time.Time) {
+	d.mtastsMu.Lock()
+	defer d.mtastsMu.Unlock()
+	if d.mtastsCache == nil {
+		d.mtastsCache = map[string]mtastsEntry{}
+	}
+	if _, exists := d.mtastsCache[domain]; !exists && len(d.mtastsCache) >= maxMTACache {
+		now := time.Now()
+		for k, e := range d.mtastsCache {
+			if now.After(e.expiresAt) {
+				delete(d.mtastsCache, k)
+			}
+		}
+		for k := range d.mtastsCache { // still full: evict one arbitrary entry
+			delete(d.mtastsCache, k)
+			break
+		}
+	}
+	d.mtastsCache[domain] = mtastsEntry{policy: policy, expiresAt: expiresAt}
+}
+
+// fetchMTASSPolicy discovers and fetches the policy for domain. Any
+// discovery/fetch failure yields nil (no policy): MTA-STS governs only
+// domains that publish one, and a transient policy outage must not
+// hard-fail otherwise-opportunistic delivery. Enforce-mode policies
+// that were fetched successfully are cached and honoured.
+func (d *Direct) fetchMTASSPolicy(ctx context.Context, domain string) *mtastsPolicy {
+	txts, err := d.txtResolver().LookupTXT(ctx, "_mta-sts."+domain)
+	if err != nil {
+		return nil
+	}
+	var id string
+	for _, txt := range txts {
+		kv := parseSemicolonKV(txt)
+		if kv["v"] == "STSv1" && kv["id"] != "" {
+			id = kv["id"]
+			break
+		}
+	}
+	if id == "" {
+		return nil
+	}
+	fetchURL := "https://mta-sts." + domain + "/.well-known/mta-sts.txt"
+	if d.cfg.MTASTSBaseURL != "" {
+		fetchURL = strings.TrimRight(d.cfg.MTASTSBaseURL, "/") + "/.well-known/mta-sts.txt"
+	}
+	baseClient := d.cfg.MTASTSClient
+	if baseClient == nil {
+		baseClient = netguard.NewDefault().HTTPClient(10 * time.Second)
+	}
+	cloned := *baseClient
+	cloned.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	client := &cloned
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, fetchURL, nil)
+	if err != nil {
+		return nil
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return nil
+	}
+	return parseMTASSPolicy(string(body))
+}
+
+func parseSemicolonKV(s string) map[string]string {
+	out := map[string]string{}
+	for _, part := range strings.Split(s, ";") {
+		k, v, ok := strings.Cut(part, "=")
+		if !ok {
+			continue
+		}
+		out[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
+	}
+	return out
+}
+
+func parseMTASSPolicy(body string) *mtastsPolicy {
+	p := &mtastsPolicy{}
+	seenVersion := false
+	seenMaxAge := false
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		k, v = strings.ToLower(strings.TrimSpace(k)), strings.TrimSpace(v)
+		switch k {
+		case "version":
+			if v != "STSv1" {
+				return nil
+			}
+			seenVersion = true
+		case "mode":
+			p.mode = strings.ToLower(v)
+		case "mx":
+			if v != "" {
+				p.mx = append(p.mx, strings.ToLower(strings.TrimSuffix(v, ".")))
+			}
+		case "max_age":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				return nil
+			}
+			seenMaxAge = true
+			p.maxAge = time.Duration(n) * time.Second
+		}
+	}
+	if !seenVersion || (p.mode != "enforce" && p.mode != "testing" && p.mode != "none") || !seenMaxAge {
+		return nil
+	}
+	// mode: none may legitimately publish no mx patterns; enforce and
+	// testing must name at least one (RFC 8461 §3.2).
+	if p.mode != "none" && len(p.mx) == 0 {
+		return nil
+	}
+	return p
+}
+
+// mxMatchesPolicy reports whether host matches any policy mx pattern.
+// A "*.example.com" pattern matches a host with exactly one label
+// left of example.com (RFC 8461 §3.3); a bare pattern must match exactly.
+func mxMatchesPolicy(host string, p *mtastsPolicy) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, pat := range p.mx {
+		if strings.HasPrefix(pat, "*.") {
+			suffix := pat[1:] // ".example.com"
+			if strings.HasSuffix(host, suffix) {
+				prefix := strings.TrimSuffix(host, suffix)
+				if len(prefix) > 0 && !strings.Contains(prefix, ".") {
+					return true
+				}
+			}
+			continue
+		}
+		if host == pat {
+			return true
+		}
+	}
+	return false
 }
 
 var _ Tester = (*Direct)(nil)
