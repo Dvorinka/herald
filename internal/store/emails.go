@@ -1295,15 +1295,20 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 				AND lower(d2.name) = lower(split_part(regexp_replace(e2.sender, '^.*@', ''), '>', 1))
 			LEFT JOIN projects pr2 ON pr2.id = e2.project_id
 			LEFT JOIN providers p2 ON p2.id = coalesce(d2.provider_id, pr2.default_provider_id)
-			LEFT JOIN providers pc2 ON pc2.id = d2.provider_chain[1]
 			WHERE e2.status = 'sending' AND e2.updated_at >= now() - interval '2 minutes'
-			  AND CASE WHEN coalesce(cardinality(d2.provider_chain), 0) > 0 THEN coalesce(pc2.type, '') ELSE coalesce(p2.type, $1) END = 'direct'
+			  AND CASE WHEN coalesce(cardinality(d2.provider_chain), 0) > 0
+			           THEN EXISTS (SELECT 1 FROM providers pc2 WHERE pc2.id = ANY(d2.provider_chain) AND pc2.type = 'direct')
+			           ELSE coalesce(p2.type, $1) = 'direct'
+			      END
 		),
 		due AS MATERIALIZED (
 			SELECT e.id, e.status AS prior_status, e.project_id,
 				coalesce(pv.id, '') AS provider_id, coalesce(pv.type, '') AS provider_type,
 				(e.tags ? 'broadcast') AS broadcast,
-				CASE WHEN coalesce(cardinality(d.provider_chain), 0) > 0 THEN coalesce(pc.type, '') ELSE coalesce(pv.type, $1) END AS eff_type,
+				CASE WHEN coalesce(cardinality(d.provider_chain), 0) > 0
+				     THEN CASE WHEN EXISTS (SELECT 1 FROM providers pc WHERE pc.id = ANY(d.provider_chain) AND pc.type = 'direct') THEN 'direct' ELSE '' END
+				     ELSE coalesce(pv.type, $1)
+				END AS eff_type,
 				e.next_attempt_at, e.created_at,
 				coalesce((SELECT array_agg(DISTINCT lower(regexp_replace(split_part(r.address, '@', 2), '[^a-zA-Z0-9.-].*$', '')))
 					FROM email_recipients r WHERE r.email_id = e.id), ARRAY[]::text[]) AS dest_domains,
@@ -1319,7 +1324,6 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 				AND lower(d.name) = lower(split_part(regexp_replace(e.sender, '^.*@', ''), '>', 1))
 			LEFT JOIN projects pr ON pr.id = e.project_id
 			LEFT JOIN providers pv ON pv.id = coalesce(d.provider_id, pr.default_provider_id)
-			LEFT JOIN providers pc ON pc.id = d.provider_chain[1]
 			WHERE e.mode = 'live' AND e.status IN ('queued', 'scheduled', 'sending')
 			  AND ((e.status = 'queued' AND e.next_attempt_at <= now())
 			   OR (e.status = 'scheduled' AND e.scheduled_at <= now())

@@ -739,7 +739,7 @@ func (w *Worker) send(ctx context.Context, e store.Email) (store.SendOutcome, er
 	if e.FastPathClaim {
 		for _, cand := range candidates {
 			if cand.name == "direct" {
-				return store.SendOutcome{EmailID: e.ID, RequeueForDirect: true}, nil
+				return store.SendOutcome{EmailID: e.ID, RequeueForDirect: true, ExpectedAttempts: e.Attempts}, nil
 			}
 		}
 	}

@@ -488,3 +488,57 @@ func TestClaimEmailsFastPathStampAndDirectFallbackAppliesCap(t *testing.T) {
 		t.Fatalf("capped claim returned %v, want nothing claimable", batchIDs(batch))
 	}
 }
+
+// A domain whose failover provider_chain places a direct provider at
+// position 2 (fallback behind SMTP) must still apply the direct
+// per-destination cap in ClaimEmails, both for picks and for in-flight
+// counting in sending_dest.
+func TestClaimEmailsDirectCapAppliesWhenDirectIsFallbackInProviderChain(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := store.New(pool)
+	p, _, _, err := s.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	smtpType := "smtp"
+	smtpHost := "127.0.0.1"
+	smtpPort := 2525
+	smtpSec := "none"
+	smtpRow, err := s.CreateProvider(ctx, store.Provider{
+		ProjectID: p.ID, Name: "smtp", Type: smtpType, Host: &smtpHost, Port: &smtpPort, Security: &smtpSec,
+		CredentialsEncrypted: []byte("{}"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	directRow, err := s.CreateProvider(ctx, store.Provider{
+		ProjectID: p.ID, Name: "direct", Type: "direct", CredentialsEncrypted: []byte("{}"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dom, err := s.CreateDomain(ctx, p.ID, "example.com", &smtpType, &smtpRow.ID, nil, []byte("test-key"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Primary is SMTP, direct is fallback at index 2.
+	if _, err := pool.Exec(ctx, `UPDATE domains SET provider_chain = $1 WHERE id = $2`, []string{smtpRow.ID, directRow.ID}, dom.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	seq := 0
+	alphas := seedDirectClaimEmails(t, ctx, pool, s, p.ID, &seq, "alpha.test", 5)
+	batch := claimBatch(t, ctx, s, "smtp", 5)
+	if len(batch) != store.DirectPerDestinationConcurrency {
+		t.Fatalf("claimed %d (%v), want capped %d for fallback direct chain", len(batch), batchIDs(batch), store.DirectPerDestinationConcurrency)
+	}
+	for i := 0; i < store.DirectPerDestinationConcurrency; i++ {
+		if batch[i].ID != alphas[i].ID {
+			t.Fatalf("pick %d = %s, want %s", i, batch[i].ID, alphas[i].ID)
+		}
+	}
+	if next := claimBatch(t, ctx, s, "smtp", 5); len(next) != 0 {
+		t.Fatalf("follow-up claim under saturated fallback chain returned %v, want nothing", batchIDs(next))
+	}
+}

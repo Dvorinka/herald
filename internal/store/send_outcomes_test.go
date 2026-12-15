@@ -263,7 +263,7 @@ func TestCommitSendOutcomesRequeueForDirectRestoresQueuedWithoutAttempt(t *testi
 		t.Fatalf("claimed attempts=%d fastPath=%v, want 1/true (fast path, no direct rows)", e.Attempts, e.FastPathClaim)
 	}
 
-	oc := store.SendOutcome{EmailID: e.ID, RequeueForDirect: true}
+	oc := store.SendOutcome{EmailID: e.ID, RequeueForDirect: true, ExpectedAttempts: e.Attempts}
 	if err := s.CommitSendOutcomes(ctx, []store.SendOutcome{oc}); err != nil {
 		t.Fatal(err)
 	}
@@ -313,6 +313,49 @@ func TestCommitSendOutcomesRequeueForDirectRestoresQueuedWithoutAttempt(t *testi
 	}
 	if len(reclaimed) != 1 || reclaimed[0].ID != e.ID || reclaimed[0].Attempts != 1 {
 		t.Fatalf("reclaim after requeue = %+v, want %s at attempt 1", reclaimed, e.ID)
+	}
+}
+
+// A stale RequeueForDirect outcome carrying attempt 1 must not reset a
+// newer replica's active claim (attempt 2, still status='sending').
+func TestCommitSendOutcomesStaleRequeueForDirectDoesNotResetNewerClaim(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := store.New(pool)
+	p, _, _, err := s.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed1 := seedClaimed(t, ctx, s, p.ID, 1)
+	if claimed1[0].Attempts != 1 {
+		t.Fatalf("first claim attempts = %d, want 1", claimed1[0].Attempts)
+	}
+	// Lease expires while worker 1 stalls; worker 2 reclaims as attempt 2.
+	if _, err := pool.Exec(ctx, `UPDATE emails SET updated_at = now() - interval '3 minutes' WHERE id = $1`, claimed1[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	claimed2, err := s.ClaimEmails(ctx, "fake", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claimed2) != 1 || claimed2[0].ID != claimed1[0].ID || claimed2[0].Attempts != 2 {
+		t.Fatalf("reclaim = %+v, want %s at attempt 2", claimed2, claimed1[0].ID)
+	}
+
+	stale := store.SendOutcome{
+		EmailID:          claimed1[0].ID,
+		RequeueForDirect: true,
+		ExpectedAttempts: claimed1[0].Attempts,
+	}
+	if err := s.CommitSendOutcomes(ctx, []store.SendOutcome{stale}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetEmail(ctx, p.ID, claimed1[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "sending" || got.Attempts != 2 {
+		t.Fatalf("stale requeue altered newer claim: status=%s attempts=%d, want sending/2", got.Status, got.Attempts)
 	}
 }
 

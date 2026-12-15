@@ -83,8 +83,12 @@ type SendOutcome struct {
 	// terminal transition, an error, or a consumed attempt (the
 	// claim's attempts increment is undone), so the next
 	// direct-aware claim enforces the per-destination caps. It
-	// carries no HasTerminal/status and writes no event.
+	// carries no HasTerminal/status and writes no event. When
+	// ExpectedAttempts > 0, it only resets the claim that matches
+	// that attempts generation so a stale worker cannot reset a
+	// newer replica's reclaim.
 	RequeueForDirect bool
+	ExpectedAttempts int
 }
 
 // CommitSendOutcomes applies a whole delivery batch's outcomes in one
@@ -120,10 +124,18 @@ func (s *Store) CommitSendOutcomes(ctx context.Context, outcomes []SendOutcome) 
 	defer tx.Rollback(ctx) //nolint:errcheck
 	for _, oc := range outcomes {
 		if oc.RequeueForDirect {
-			if _, err := tx.Exec(ctx, `
-				UPDATE emails SET status = 'queued', next_attempt_at = now(), attempts = GREATEST(attempts - 1, 0), updated_at = now()
-				WHERE id = $1 AND status = 'sending'`, oc.EmailID); err != nil {
-				return fmt.Errorf("requeue email for direct claim: %w", err)
+			if oc.ExpectedAttempts > 0 {
+				if _, err := tx.Exec(ctx, `
+					UPDATE emails SET status = 'queued', next_attempt_at = now(), attempts = GREATEST(attempts - 1, 0), updated_at = now()
+					WHERE id = $1 AND status = 'sending' AND attempts = $2`, oc.EmailID, oc.ExpectedAttempts); err != nil {
+					return fmt.Errorf("requeue email for direct claim: %w", err)
+				}
+			} else {
+				if _, err := tx.Exec(ctx, `
+					UPDATE emails SET status = 'queued', next_attempt_at = now(), attempts = GREATEST(attempts - 1, 0), updated_at = now()
+					WHERE id = $1 AND status = 'sending'`, oc.EmailID); err != nil {
+					return fmt.Errorf("requeue email for direct claim: %w", err)
+				}
 			}
 			continue
 		}
