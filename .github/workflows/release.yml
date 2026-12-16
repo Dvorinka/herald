@@ -86,8 +86,28 @@ jobs:
           registry: docker.io
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # Compile gate: a failed build must fail the job even when the
+      # registry pushes below are unavailable/non-fatal. Single-arch
+      # and discarded; the real pushes rebuild from this cache.
+      - uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
+        id: build-check
+        with:
+          context: .
+          platforms: linux/amd64
+          push: false
+          build-args: VERSION=${{ github.ref_name }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # The GHCR package may deny the workflow token (existing
+      # package not linked to this repo: `permission_denied:
+      # read_package` on push; fix in the package's "Manage actions
+      # access" settings, or flip visibility public). That must not
+      # fail the release — binaries already published and Docker Hub
+      # remains the production mirror — so this push is non-fatal
+      # and warns when it produces no digest.
       - uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
         id: build-ghcr
+        continue-on-error: true
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -109,23 +129,33 @@ jobs:
           build-args: VERSION=${{ github.ref_name }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Warn when no image was pushed
+        if: steps.build-ghcr.outputs.digest == '' && steps.build-dockerhub.outputs.digest == ''
+        run: |
+          echo "::warning title=Release image not pushed::Neither GHCR nor Docker Hub produced a digest. GHCR push is denied while the package ACL excludes this workflow (fix: package settings, Manage actions access), and Docker Hub needs DOCKERHUB_USERNAME/DOCKERHUB_TOKEN secrets. Binaries and source SBOM are unaffected; production uses the Docker Hub mirror (see docs/deploy.md)."
       - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
-        if: steps.build-ghcr.outputs.digest != ''
+        if: steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != ''
       - name: Sign image (keyless)
-        if: steps.build-ghcr.outputs.digest != ''
-        run: cosign sign --yes ghcr.io/${{ github.repository }}@${{ steps.build-ghcr.outputs.digest }}
+        if: steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != ''
+        env:
+          GHCR_DIGEST: ${{ steps.build-ghcr.outputs.digest }}
+          DOCKERHUB_DIGEST: ${{ steps.build-dockerhub.outputs.digest }}
+        run: |
+          if [ -n "$GHCR_DIGEST" ]; then ref="ghcr.io/${{ github.repository }}@$GHCR_DIGEST"; else ref="docker.io/tdv0rak/herald@$DOCKERHUB_DIGEST"; fi
+          echo "IMAGE_REF=$ref" >> "$GITHUB_ENV"
+          cosign sign --yes "$ref"
       - name: Generate CycloneDX SBOM (image)
-        if: steps.build-ghcr.outputs.digest != ''
+        if: steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != ''
         uses: anchore/sbom-action@aa0e114b2e19480f157109b9922bda359bd98b90 # v0.20.8
         with:
-          image: ghcr.io/${{ github.repository }}@${{ steps.build-ghcr.outputs.digest }}
+          image: ${{ env.IMAGE_REF }}
           format: cyclonedx-json
           output-file: herald-image-${{ github.ref_name }}.cdx.json
       - name: Attest image SBOM (keyless Cosign)
-        if: steps.build-ghcr.outputs.digest != ''
-        run: cosign attest --yes --predicate herald-image-${{ github.ref_name }}.cdx.json --type cyclonedx ghcr.io/${{ github.repository }}@${{ steps.build-ghcr.outputs.digest }}
+        if: steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != ''
+        run: cosign attest --yes --predicate herald-image-${{ github.ref_name }}.cdx.json --type cyclonedx "$IMAGE_REF"
       - name: Upload image SBOM to the release
-        if: steps.build-ghcr.outputs.digest != ''
+        if: steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "${{ github.ref_name }}" "herald-image-${{ github.ref_name }}.cdx.json" --clobber
