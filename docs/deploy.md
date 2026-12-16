@@ -188,7 +188,13 @@ curl https://herald-app.tdvorak.dev/readyz   # {"status":"ready"}
 
 Making the GHCR package public (GitHub → Packages → `herald` →
 Package settings → Change visibility) removes the mirror step; until
-then this README-local mirror is the production path. Note
+then this README-local mirror is the production path. The same
+settings screen (Manage actions access) is also where this
+repository needs access for the release workflow's own GHCR push —
+without it the push is denied (`permission_denied: read_package`),
+and the release workflow warns and skips image signing instead of
+failing the release. Adding `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN`
+repo secrets enables the automatic Docker Hub dual-push. Note
 `herald.tdvorak.dev` is a different thing: the static project site on
 Runway, not this API deployment.
 
