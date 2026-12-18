@@ -1,5 +1,5 @@
 import { Copy, Plus } from "lucide-react";
-import { lazy, Suspense, useState, type FormEvent } from "react";
+import { lazy, Suspense, useState, type FormEvent, type ReactNode } from "react";
 import { createBrowserRouter, Navigate, useRouteError } from "react-router";
 import { toast } from "sonner";
 
@@ -46,6 +46,9 @@ const PushMessages = lazy(() => import("@/routes/push"));
 const PushMessageDetail = lazy(() => import("@/routes/push-message"));
 const PushSubscriptions = lazy(() => import("@/routes/push-subscriptions"));
 const PushSenders = lazy(() => import("@/routes/push-senders"));
+// The first-run shell (step rail + brand) for Home's no-project state:
+// lazy like the login/bootstrap screens that own it today.
+const AuthShell = lazy(() => import("@/components/auth-shell").then((m) => ({ default: m.AuthShell })));
 const Setup = lazy(() => import("@/routes/setup"));
 const Login = lazy(() => import("@/routes/login"));
 const Bootstrap = lazy(() => import("@/routes/bootstrap"));
@@ -71,12 +74,34 @@ function Home() {
   if (me.isError) return <div className="mx-auto max-w-xl p-10"><ErrorState error={me.error} retry={() => void me.refetch()} /></div>;
   const first = me.data?.projects[0];
   if (!me.data) return <div className="p-10"><Loading /></div>;
+  // Step two of the same five-step journey bootstrap opened (routes/bootstrap.tsx):
+  // the owner account exists, the project does not yet.
+  const steps = [
+    { t: t("Create the owner account") },
+    { t: t("Name your project") },
+    { t: t("Add a sending domain") },
+    { t: t("Publish its DNS records") },
+    { t: t("Send a test email") },
+  ];
+  const shell = (children: ReactNode) => (
+    <Suspense fallback={<div className="p-10"><Loading /></div>}>
+      <AuthShell
+        title={t("Set up herald")}
+        sub={t("Name your project: step two from an empty instance to your first delivered email.")}
+        steps={steps}
+        current={1}
+      >
+        {children}
+      </AuthShell>
+    </Suspense>
+  );
   // The one-time key wins over the redirect below: creating the project
   // invalidates /v1/me, so `first` appears before the user has copied it.
   if (firstKey) {
-    return (
-      <div className="mx-auto max-w-xl p-10">
-        <section className="card" data-testid="first-key" aria-label={t("First API key")}>
+    return shell(
+      <>
+        <h1>{t("Create your first project")}</h1>
+        <section className="card mt-10 max-w-md" data-testid="first-key" aria-label={t("First API key")}>
           <div className="eyebrow-st"><span className="pill">{t("shown once")}</span></div>
           <h2 className="mt-2">{t("First key for the new project")}</h2>
           <p className="text-sm text-fg-muted">{t("Copy it now. herald stores only its hash, so it cannot be shown again.")}</p>
@@ -93,7 +118,7 @@ function Home() {
             <Button variant="secondary" size="sm" onClick={() => setFirstKey(null)}>{t("Done")}</Button>
           </div>
         </section>
-      </div>
+      </>,
     );
   }
   if (!first) {
@@ -117,16 +142,16 @@ function Home() {
         },
       );
     };
-    return (
-      <div className="mx-auto max-w-xl p-10">
-        <h1 className="text-2xl font-semibold">{t("Create your first project")}</h1>
-        <p className="mt-2 text-fg-muted">{t("This account has no projects yet.")} {t("Create the first project below; it starts with one admin API key.")}</p>
-        <form onSubmit={submit} className="mt-6 grid gap-4" data-testid="first-project-form">
-            <div className="grid gap-1.5">
+    return shell(
+      <>
+        <h1>{t("Create your first project")}</h1>
+        <p className="lead">{t("This account has no projects yet.")} {t("Create the first project below; it starts with one admin API key.")}</p>
+        <form onSubmit={submit} className="mt-10 grid max-w-md gap-5" data-testid="first-project-form" noValidate>
+            <div className="grid gap-2">
               <Label htmlFor="first-project-name">{t("Name")}</Label>
               <Input id="first-project-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Northwind" autoComplete="off" data-testid="first-project-name" />
             </div>
-            <div className="grid gap-1.5">
+            <div className="grid gap-2">
               <Label htmlFor="first-project-slug">{t("Slug")}</Label>
               <Input
                 id="first-project-slug"
@@ -159,7 +184,7 @@ function Home() {
               </Button>
             </div>
         </form>
-      </div>
+      </>,
     );
   }
   return <Navigate to={`/p/${first.slug}/overview`} replace />;
