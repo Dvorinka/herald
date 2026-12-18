@@ -53,12 +53,19 @@ func TestMeCreatedAt(t *testing.T) {
 		t.Fatalf("user.created_at not RFC3339: %q", userCreated)
 	}
 	projects, ok := got["projects"].([]any)
-	if !ok || len(projects) != 1 {
+	if !ok {
 		t.Fatalf("projects shape: %v", got["projects"])
 	}
-	proj, ok := projects[0].(map[string]any)
-	if !ok {
-		t.Fatalf("project shape: %v", projects[0])
+	var proj map[string]any
+	for _, item := range projects {
+		candidate, _ := item.(map[string]any)
+		if candidate["slug"] == "acme" {
+			proj = candidate
+			break
+		}
+	}
+	if proj == nil {
+		t.Fatalf("acme project missing: %v", projects)
 	}
 	projCreated, ok := proj["created_at"].(string)
 	if !ok || projCreated == "" {

@@ -239,9 +239,15 @@ func TestMembersInvitesEndToEnd(t *testing.T) {
 	if rec.Code != http.StatusOK || len(dataList(t, got)) != 1 {
 		t.Fatalf("members after removal: %d %s", rec.Code, rec.Body)
 	}
-	rec, _, _ = doSession(t, r, "GET", "/v1/members", devSession, devCSRF, nil)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("removed member still reads members: %d %s", rec.Code, rec.Body)
+	// The removed member receives a separate personal workspace instead of a
+	// dead end; naming the old project explicitly still must not reopen it.
+	rec, got, _ = doSession(t, r, "GET", "/v1/members", devSession, devCSRF, nil)
+	if rec.Code != http.StatusOK || len(dataList(t, got)) != 1 {
+		t.Fatalf("removed member personal workspace members: %d %s", rec.Code, rec.Body)
+	}
+	rec, _, eb = doSession(t, r, "GET", "/v1/members", devSession, devCSRF, map[string]string{"Herald-Project": "acme"})
+	if rec.Code != http.StatusNotFound || eb.Error.Code != "project_not_found" {
+		t.Fatalf("removed member still reads old project members: %d %s", rec.Code, rec.Body)
 	}
 	var removedEvents int
 	if err := d.DB.QueryRow(ctx, `SELECT count(*) FROM events WHERE type = 'member.removed'`).Scan(&removedEvents); err != nil || removedEvents != 1 {
@@ -293,7 +299,15 @@ func TestInviteAcceptExistingAccount(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("accept as existing user: %d %s", rec.Code, rec.Body)
 	}
-	if projects, _ := me["projects"].([]any); len(projects) != 1 || projects[0].(map[string]any)["slug"] != "acme" {
+	projects, _ := me["projects"].([]any)
+	roles := map[string]string{}
+	for _, item := range projects {
+		project, _ := item.(map[string]any)
+		slug, _ := project["slug"].(string)
+		role, _ := project["role"].(string)
+		roles[slug] = role
+	}
+	if len(projects) != 2 || roles["acme"] != "viewer" || roles["second-user"] != "owner" {
 		t.Fatalf("joined me projects: %v", me["projects"])
 	}
 

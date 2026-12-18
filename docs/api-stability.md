@@ -34,8 +34,14 @@ Within v1 herald will not, for an existing `/v1` operation:
 - tighten validation so a request that was valid becomes invalid.
 
 Fixing a bug so the server does what the spec already says is not a breaking
-change. A semantic change that users could depend on *not* happening goes
-through deprecation (below) and lands only in the next major version.
+change. Fixing a tenant-boundary security failure is also a bug fix, even when
+the vulnerable behavior was observable or documented: herald may tighten
+authorization so a credential or session no longer crosses into another
+project. Those corrections are exceptional, are never a substitute for the
+deprecation path on ordinary semantic changes, and are called out as breaking
+security hardening in the release notes. Every other semantic change that
+users could depend on *not* happening goes through deprecation (below) and
+lands only in the next major version.
 
 ### Enum values: additive, with caution
 

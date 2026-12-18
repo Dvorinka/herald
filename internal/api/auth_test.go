@@ -102,7 +102,8 @@ const (
 )
 
 func TestBootstrapLoginMeLogout(t *testing.T) {
-	r := New(deps(testdb.New(t)))
+	pool := testdb.New(t)
+	r := New(deps(pool))
 
 	boot, me, eb := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, nil)
 	if boot.Code != http.StatusCreated || eb.Error.Code != "" {
@@ -120,8 +121,17 @@ func TestBootstrapLoginMeLogout(t *testing.T) {
 	if user["email"] != "sam@example.com" {
 		t.Fatalf("bootstrap user: %v", user)
 	}
-	if projects, _ := me["projects"].([]any); len(projects) != 0 {
+	projects, _ := me["projects"].([]any)
+	if len(projects) != 1 {
 		t.Fatalf("bootstrap projects: %v", me["projects"])
+	}
+	personal, _ := projects[0].(map[string]any)
+	if personal["slug"] != "sam-ortiz" || personal["name"] != "Sam Ortiz's project" || personal["role"] != "owner" {
+		t.Fatalf("bootstrap personal project: %v", personal)
+	}
+	var keys int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM api_keys WHERE project_id = $1`, personal["id"]).Scan(&keys); err != nil || keys != 0 {
+		t.Fatalf("personal project api keys=%d err=%v, want 0", keys, err)
 	}
 
 	if rec, got, _ := doSession(t, r, "GET", "/v1/me", cookie, csrf, nil); rec.Code != http.StatusOK || got["user"].(map[string]any)["id"] != user["id"] {
@@ -229,6 +239,10 @@ func TestBootstrapWithProjectsNeedsAdminKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, projectAdminKey, err := d.Store.CreateAPIKey(ctx, proj.ID, "project admin", []apikey.Scope{apikey.ProjectsAdmin}, apikey.Live)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if rec, _, eb := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, nil); rec.Code != http.StatusUnauthorized || eb.Error.Code != "unauthorized" {
 		t.Fatalf("bootstrap without key: %d %s", rec.Code, rec.Body)
@@ -238,6 +252,12 @@ func TestBootstrapWithProjectsNeedsAdminKey(t *testing.T) {
 	}
 	if rec, _, eb := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, map[string]string{"Authorization": "Bearer " + readerKey}); rec.Code != http.StatusForbidden || eb.Error.Code != "forbidden" {
 		t.Fatalf("bootstrap with non-admin key: %d %s", rec.Code, rec.Body)
+	}
+	// Project lifecycle administration is intentionally narrower than the
+	// bootstrap trust decision: only the legacy full-admin bundle may create
+	// the first dashboard owner of an existing project.
+	if rec, _, eb := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, map[string]string{"Authorization": "Bearer " + projectAdminKey}); rec.Code != http.StatusForbidden || eb.Error.Code != "forbidden" {
+		t.Fatalf("bootstrap with projects-only admin key: %d %s", rec.Code, rec.Body)
 	}
 
 	boot, me, eb := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, map[string]string{"Authorization": "Bearer " + adminKey})

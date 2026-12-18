@@ -1,24 +1,53 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 
+	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/testdb"
 )
 
 func TestProjectLifecycle(t *testing.T) {
 	d := deps(testdb.New(t))
-	adminToken := projectAndKey(t, d)
+	proj, _, adminToken, err := d.Store.CreateProject(context.Background(), "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, granularToken, err := d.Store.CreateAPIKey(context.Background(), proj.ID, "lifecycle", []apikey.Scope{apikey.ProjectsAdmin}, apikey.Live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, readerToken, err := d.Store.CreateAPIKey(context.Background(), proj.ID, "reader", []apikey.Scope{apikey.Read}, apikey.Live)
+	if err != nil {
+		t.Fatal(err)
+	}
 	r := New(d)
 
-	// Non-admin scope is rejected by need(admin).
+	// A project admin key sees its own project, not every tenant on the instance.
 	rec := jsonRequest(t, r, "GET", "/v1/projects", adminToken, nil, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list projects: %d %s", rec.Code, bodyForLog(rec))
+	}
+	var listed struct {
+		Data []struct {
+			Slug string `json:"slug"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listed); err != nil || len(listed.Data) != 1 || listed.Data[0].Slug != "acme" {
+		t.Fatalf("initial project list: %s err=%v", rec.Body.String(), err)
+	}
+	// The granular project-lifecycle scope is sufficient on its own; it does
+	// not need the legacy full-admin bundle.
+	rec = jsonRequest(t, r, "GET", "/v1/projects/acme", granularToken, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("granular projects key reads its project: %d %s", rec.Code, bodyForLog(rec))
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/projects/acme", readerToken, nil, nil)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("reader key reaches project administration: %d %s", rec.Code, bodyForLog(rec))
 	}
 
 	rec = jsonRequest(t, r, "POST", "/v1/projects", adminToken, map[string]any{
@@ -60,45 +89,97 @@ func TestProjectLifecycle(t *testing.T) {
 		t.Fatalf("duplicate slug: %d %s", rec.Code, bodyForLog(rec))
 	}
 
-	// Get + rename.
-	rec = jsonRequest(t, r, "GET", "/v1/projects/second-app", adminToken, nil, nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("get project: %d", rec.Code)
+	// The creating project's key is still confined to its own project. The
+	// newly minted second-app key is the credential that may administer it.
+	for _, method := range []string{"GET", "PATCH", "DELETE"} {
+		var body any
+		if method == "PATCH" {
+			body = map[string]any{"name": "Renamed"}
+		}
+		rec = jsonRequest(t, r, method, "/v1/projects/second-app", adminToken, body, nil)
+		if rec.Code != http.StatusNotFound || apiKeyErrorCode(t, rec) != "not_found" {
+			t.Fatalf("%s foreign project with acme key: %d %s", method, rec.Code, bodyForLog(rec))
+		}
 	}
-	rec = jsonRequest(t, r, "PATCH", "/v1/projects/second-app", adminToken, map[string]any{"name": "Renamed"}, nil)
+	rec = jsonRequest(t, r, "GET", "/v1/projects/second-app", secondToken, nil, nil)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("rename project: %d %s", rec.Code, bodyForLog(rec))
+		t.Fatalf("get project with its own key: %d", rec.Code)
+	}
+	rec = jsonRequest(t, r, "PATCH", "/v1/projects/second-app", secondToken, map[string]any{"name": "Renamed"}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rename project with its own key: %d %s", rec.Code, bodyForLog(rec))
 	}
 	rec = jsonRequest(t, r, "GET", "/v1/projects/nope", adminToken, nil, nil)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown project: %d", rec.Code)
 	}
 
-	// Deleting your own project is refused; deleting the other works and its key dies.
-	var listed struct {
-		Data []struct {
-			Slug string `json:"slug"`
-		} `json:"data"`
-	}
-	ownSlug := ""
-	if rec2 := jsonRequest(t, r, "GET", "/v1/projects", adminToken, nil, nil); json.Unmarshal(rec2.Body.Bytes(), &listed) == nil {
-		for _, pr := range listed.Data {
-			if pr.Slug != "second-app" {
-				ownSlug = pr.Slug
-			}
-		}
-	}
-	rec = jsonRequest(t, r, "DELETE", "/v1/projects/"+ownSlug, adminToken, nil, nil)
-	if rec.Code != http.StatusBadRequest || apiKeyErrorCode(t, rec) != "cannot_delete_current_project" {
-		t.Fatalf("delete own: %d %s", rec.Code, bodyForLog(rec))
-	}
-	rec = jsonRequest(t, r, "DELETE", "/v1/projects/second-app", adminToken, nil, nil)
+	// A project key may explicitly delete its own project; the cascade then
+	// revokes that key in the same transaction.
+	rec = jsonRequest(t, r, "DELETE", "/v1/projects/second-app", secondToken, nil, nil)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("delete project: %d %s", rec.Code, bodyForLog(rec))
 	}
 	rec = jsonRequest(t, r, "GET", "/v1/projects", secondToken, nil, nil)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("deleted project's key still works: %d", rec.Code)
+	}
+}
+
+// Project routes authorize the target membership, not merely the workspace
+// the session happens to act from: owner in one project must not parlay that
+// scope into writes inside another project where the same account is only a
+// viewer.
+func TestSessionProjectOperationsRequireTargetAdminRole(t *testing.T) {
+	d := deps(testdb.New(t))
+	r := New(d)
+	ctx := context.Background()
+
+	proj, _, adminKey, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot, me, _ := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody,
+		map[string]string{"Authorization": "Bearer " + adminKey})
+	if boot.Code != http.StatusCreated {
+		t.Fatalf("bootstrap: %d %s", boot.Code, bodyForLog(boot))
+	}
+	cookie, csrf := sessionCookie(t, boot), csrfCookie(t, boot)
+	userID := me["user"].(map[string]any)["id"].(string)
+	shared, _, _, err := d.Store.CreateProject(ctx, "shared", "Shared", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Store.AddMembership(ctx, shared.ID, userID, "viewer"); err != nil {
+		t.Fatal(err)
+	}
+
+	header := map[string]string{"Herald-Project": "acme"}
+	rec, listed, _ := doSession(t, r, "GET", "/v1/projects", cookie, csrf, header)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list administered projects: %d %s", rec.Code, rec.Body)
+	}
+	for _, item := range listed["data"].([]any) {
+		if item.(map[string]any)["slug"] == "shared" {
+			t.Fatalf("project list includes a viewer membership: %v", listed["data"])
+		}
+	}
+	rec, _, _ = doSession(t, r, "GET", "/v1/projects/acme", cookie, csrf, header)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("owner reads own project: %d %s", rec.Code, rec.Body)
+	}
+	for _, method := range []string{"GET", "PATCH", "DELETE"} {
+		body := ""
+		if method == "PATCH" {
+			body = `{"name":"Taken over"}`
+		}
+		rec, _, eb := doSessionJSON(t, r, method, "/v1/projects/shared", cookie, csrf, body, header)
+		if rec.Code != http.StatusForbidden || eb.Error.Code != "forbidden" {
+			t.Fatalf("%s viewer-member project through owner workspace: %d %s", method, rec.Code, rec.Body)
+		}
+	}
+	if proj.ID == shared.ID {
+		t.Fatal("test setup reused the project id")
 	}
 }
 
@@ -211,73 +292,123 @@ func TestProjectDefaultProvider(t *testing.T) {
 	}
 }
 
-// The first-run bootstrap owner has no project membership. Creating the
-// first project from the dashboard session must work, make the creator
-// its owner, and unlock the project-scoped routes; until then only
-// project creation is open to that session.
-func TestProjectlessSessionCreatesFirstProject(t *testing.T) {
-	r := New(deps(testdb.New(t)))
-	boot, _, _ := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, nil)
+// A session whose membership disappeared after sign-in is provisioned a
+// fresh personal workspace on its next project-scoped request. The old project
+// stays closed to it, and the implicit workspace starts without an API key.
+func TestSessionWithoutMembershipProvisionsPersonalProject(t *testing.T) {
+	pool := testdb.New(t)
+	d := deps(pool)
+	r := New(d)
+	ctx := context.Background()
+
+	proj, _, adminKey, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot, me, _ := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody,
+		map[string]string{"Authorization": "Bearer " + adminKey})
 	if boot.Code != http.StatusCreated {
 		t.Fatalf("bootstrap: %d %s", boot.Code, bodyForLog(boot))
 	}
 	cookie, csrf := sessionCookie(t, boot), csrfCookie(t, boot)
-	do := func(method, path, body string, extra map[string]string) *httptest.ResponseRecorder {
-		t.Helper()
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		if body != "" {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		req.AddCookie(&http.Cookie{Name: "herald_session", Value: cookie})
-		req.AddCookie(&http.Cookie{Name: "herald_csrf", Value: csrf})
-		req.Header.Set("X-Herald-CSRF", csrf)
-		for k, v := range extra {
-			req.Header.Set(k, v)
-		}
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
-		return rec
-	}
-
-	if rec := do("GET", "/v1/projects", "", nil); rec.Code != http.StatusForbidden {
-		t.Fatalf("projectless list projects: %d %s, want 403", rec.Code, bodyForLog(rec))
-	} else if apiKeyErrorCode(t, rec) != "forbidden" {
-		t.Fatalf("projectless list projects code: %s", bodyForLog(rec))
-	}
-	if rec := do("GET", "/v1/emails", "", nil); rec.Code != http.StatusForbidden {
-		t.Fatalf("projectless list emails: %d %s, want 403", rec.Code, bodyForLog(rec))
-	}
-	if rec := do("GET", "/v1/members", "", nil); rec.Code != http.StatusForbidden {
-		t.Fatalf("projectless list members: %d %s, want 403", rec.Code, bodyForLog(rec))
-	}
-
-	rec := do("POST", "/v1/projects", `{"slug":"first-app","name":"First App"}`, nil)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("create first project: %d %s", rec.Code, bodyForLog(rec))
-	}
-	var created struct {
-		Project struct {
-			Slug string `json:"slug"`
-		} `json:"project"`
-		APIKey struct {
-			Key string `json:"key"`
-		} `json:"api_key"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+	userID := me["user"].(map[string]any)["id"].(string)
+	if _, err := d.DB.Exec(ctx, `DELETE FROM project_memberships WHERE user_id = $1`, userID); err != nil {
 		t.Fatal(err)
 	}
-	if created.Project.Slug != "first-app" || !generatedKeyShape.MatchString(created.APIKey.Key) {
-		t.Fatalf("bad create response: %+v", created)
+
+	// No Herald-Project header: the only workspace is the personal one this
+	// request provisions, so the ordinary project route resolves instead of
+	// stranding the session on a 403.
+	if rec, _, eb := doSession(t, r, "GET", "/v1/emails", cookie, csrf, nil); rec.Code != http.StatusOK || eb.Error.Code != "" {
+		t.Fatalf("project route provisions personal workspace: %d %s", rec.Code, rec.Body)
+	}
+	rec, got, _ := doSession(t, r, "GET", "/v1/me", cookie, csrf, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("me after provisioning: %d %s", rec.Code, rec.Body)
+	}
+	projects, _ := got["projects"].([]any)
+	if len(projects) != 1 {
+		t.Fatalf("projects after provisioning: %v", got["projects"])
+	}
+	personal, _ := projects[0].(map[string]any)
+	if personal["slug"] != "sam-ortiz" || personal["role"] != "owner" || personal["id"] == proj.ID {
+		t.Fatalf("personal project after provisioning: %v", personal)
+	}
+	var keys int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM api_keys WHERE project_id = $1`, personal["id"]).Scan(&keys); err != nil || keys != 0 {
+		t.Fatalf("personal project api keys=%d err=%v, want 0", keys, err)
 	}
 
-	// The creator is now the project's owner and project routes resolve.
-	if rec := do("GET", "/v1/me", "", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"slug":"first-app"`) || !strings.Contains(rec.Body.String(), `"role":"owner"`) {
-		t.Fatalf("me after create: %d %s", rec.Code, bodyForLog(rec))
+	// Instance-wide project operations are narrowed to the session's own
+	// memberships: the removed project is neither listed nor mutable through
+	// the personal workspace's owner scope.
+	rec, listed, _ := doSession(t, r, "GET", "/v1/projects", cookie, csrf, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list projects after provisioning: %d %s", rec.Code, rec.Body)
 	}
-	if rec := do("GET", "/v1/projects", "", map[string]string{"Herald-Project": "first-app"}); rec.Code != http.StatusOK {
-		t.Fatalf("list projects after create: %d %s", rec.Code, bodyForLog(rec))
+	list, _ := listed["data"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["slug"] != "sam-ortiz" {
+		t.Fatalf("session project list exposes foreign projects: %v", listed["data"])
 	}
-	if rec := do("GET", "/v1/emails", "", map[string]string{"Herald-Project": "first-app"}); rec.Code != http.StatusOK {
-		t.Fatalf("list emails after create: %d %s", rec.Code, bodyForLog(rec))
+	for _, method := range []string{"GET", "PATCH", "DELETE"} {
+		body := ""
+		if method == "PATCH" {
+			body = `{"name":"Taken over"}`
+		}
+		rec, _, eb := doSessionJSON(t, r, method, "/v1/projects/acme", cookie, csrf, body, nil)
+		if rec.Code != http.StatusNotFound || eb.Error.Code != "not_found" {
+			t.Fatalf("%s removed project through instance route: %d %s", method, rec.Code, rec.Body)
+		}
+	}
+
+	// Naming the removed project explicitly must not reopen it.
+	if rec, _, eb := doSession(t, r, "GET", "/v1/emails", cookie, csrf, map[string]string{"Herald-Project": "acme"}); rec.Code != http.StatusNotFound || eb.Error.Code != "project_not_found" {
+		t.Fatalf("removed project still opens: %d %s", rec.Code, rec.Body)
+	}
+
+	// Explicit creation remains available for an additional project, with its
+	// first key returned once and the session creator as owner.
+	rec, created, eb := doSessionJSON(t, r, "POST", "/v1/projects", cookie, csrf, `{"slug":"first-app","name":"First App"}`, nil)
+	if rec.Code != http.StatusCreated || eb.Error.Code != "" {
+		t.Fatalf("session creates additional project: %d %s", rec.Code, rec.Body)
+	}
+	project, _ := created["project"].(map[string]any)
+	apiKey, _ := created["api_key"].(map[string]any)
+	plain, _ := apiKey["key"].(string)
+	if project["slug"] != "first-app" || !generatedKeyShape.MatchString(plain) {
+		t.Fatalf("bad session project create response: %v", created)
+	}
+	rec, listed, _ = doSession(t, r, "GET", "/v1/projects", cookie, csrf, map[string]string{"Herald-Project": "sam-ortiz"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list projects after explicit create: %d %s", rec.Code, rec.Body)
+	}
+	list, _ = listed["data"].([]any)
+	if len(list) != 2 {
+		t.Fatalf("session project list after explicit create: %v", listed["data"])
+	}
+	for _, item := range list {
+		slug, _ := item.(map[string]any)["slug"].(string)
+		if slug != "sam-ortiz" && slug != "first-app" {
+			t.Fatalf("session project list exposes foreign project: %v", listed["data"])
+		}
+	}
+
+	// The selected project is protected from deletion under the session's own
+	// feet; selecting another member workspace makes the explicit delete legal.
+	rec, _, eb = doSessionJSON(t, r, "DELETE", "/v1/projects/first-app", cookie, csrf, "", map[string]string{"Herald-Project": "first-app"})
+	if rec.Code != http.StatusBadRequest || eb.Error.Code != "cannot_delete_current_project" {
+		t.Fatalf("delete selected project: %d %s", rec.Code, rec.Body)
+	}
+	rec, _, eb = doSessionJSON(t, r, "DELETE", "/v1/projects/first-app", cookie, csrf, "", map[string]string{"Herald-Project": "sam-ortiz"})
+	if rec.Code != http.StatusNoContent || eb.Error.Code != "" {
+		t.Fatalf("delete project after switching workspace: %d %s", rec.Code, rec.Body)
+	}
+	rec, listed, _ = doSession(t, r, "GET", "/v1/projects", cookie, csrf, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list projects after delete: %d %s", rec.Code, rec.Body)
+	}
+	list, _ = listed["data"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["slug"] != "sam-ortiz" {
+		t.Fatalf("session project list after delete: %v", listed["data"])
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,9 +44,17 @@ type fakeIssuer struct {
 	lastForm   url.Values
 }
 
+var testOIDCSigningKey = sync.OnceValues(func() (*rsa.PrivateKey, error) {
+	return rsa.GenerateKey(rand.Reader, 2048)
+})
+
+var testOIDCBadSigningKey = sync.OnceValues(func() (*rsa.PrivateKey, error) {
+	return rsa.GenerateKey(rand.Reader, 2048)
+})
+
 func newFakeIssuer(t *testing.T) *fakeIssuer {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := testOIDCSigningKey()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +131,7 @@ func (f *fakeIssuer) mint(t *testing.T, claims map[string]any) string {
 	sum := sha256.Sum256([]byte(input))
 	signKey := f.key
 	if !f.signOK {
-		other, err := rsa.GenerateKey(rand.Reader, 2048)
+		other, err := testOIDCBadSigningKey()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -291,6 +300,10 @@ func TestOIDCCallbackCreatesUserAndSession(t *testing.T) {
 	user, _ := me["user"].(map[string]any)
 	if user["email"] != "new@example.com" || user["name"] != "New Person" {
 		t.Fatalf("oidc user: %v", user)
+	}
+	projects, _ := me["projects"].([]any)
+	if len(projects) != 1 || projects[0].(map[string]any)["slug"] != "new-person" || projects[0].(map[string]any)["role"] != "owner" {
+		t.Fatalf("oidc personal project: %v", me["projects"])
 	}
 	// The created account has no usable local password.
 	stored, err := d.Store.UserByEmail(context.Background(), "new@example.com")

@@ -28,7 +28,7 @@ func projectRateLimitsJSON(l store.ProjectRateLimits) gin.H {
 }
 
 func (h *handlers) getProjectRateLimits(c *gin.Context) {
-	if refuseProjectless(c) {
+	if !callerCanAdministerProject(c, c.Param("slug")) {
 		return
 	}
 	limits, err := h.store.GetProjectRateLimits(c.Request.Context(), c.Param("slug"))
@@ -44,7 +44,7 @@ func (h *handlers) getProjectRateLimits(c *gin.Context) {
 }
 
 func (h *handlers) setProjectRateLimits(c *gin.Context) {
-	if refuseProjectless(c) {
+	if !callerCanAdministerProject(c, c.Param("slug")) {
 		return
 	}
 	var req projectRateLimitsRequest

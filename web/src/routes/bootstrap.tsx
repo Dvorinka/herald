@@ -33,7 +33,7 @@ export default function Bootstrap() {
   // Step one of the same five-step journey the setup wizard continues.
   const steps = [
     { t: t("Create the owner account") },
-    { t: t("Name your project") },
+    { t: t("Open your project") },
     { t: t("Add a sending domain") },
     { t: t("Publish its DNS records") },
     { t: t("Send a test email") },
@@ -80,7 +80,7 @@ export default function Bootstrap() {
   return (
     <AuthShell title={t("Set up herald")} sub={t("Create the owner account: step one from an empty instance to your first delivered email.")} steps={steps} current={0}>
       <h1>{t("Create the owner account")}</h1>
-      <p className="lead">{t("This is the first account on the instance, and its owner. herald stores only an Argon2id hash of the password. Afterwards, set up continues with a domain and a test email.")}</p>
+      <p className="lead">{t("This is the first account on the instance, and its owner. herald stores only an Argon2id hash of the password. Your personal project is created with the account; you can rename it later. Afterwards, set up continues with a domain and a test email.")}</p>
       <form className="mt-10 grid max-w-md gap-5" onSubmit={(e) => void submit(e)} noValidate>
         <div className="grid gap-2">
           <Label htmlFor="bootstrap-name">{t("Your name")}</Label>
@@ -123,7 +123,7 @@ export default function Bootstrap() {
           <Label htmlFor="bootstrap-admin-key">{t("Admin API key (optional)")}</Label>
           <Input id="bootstrap-admin-key" type="password" value={adminKey} onChange={(e) => setAdminKey(e.target.value)} autoComplete="off" spellCheck={false} aria-describedby="bootstrap-admin-key-hint" placeholder="hk_…" data-testid="bootstrap-admin-key" />
           <p id="bootstrap-admin-key-hint" className="text-sm text-fg-muted">
-            {t("Only when this instance already has a project (for example after ")}<code>herald init</code>{t("): paste that project's admin API key and you become its owner. On a fresh instance, leave this blank.")}
+            {t("Only when this instance already has a project (for example after ")}<code>herald init</code>{t("): paste a project API key with the legacy admin scope and you become its owner. On a fresh instance, leave this blank.")}
           </p>
         </div>
         <div className="grid gap-2">
@@ -144,7 +144,7 @@ export default function Bootstrap() {
         <Button type="submit" variant="primary" size="lg" disabled={bootstrap.isPending} data-testid="bootstrap-submit">
           {bootstrap.isPending ? t("Creating the account") : t("Create the owner account")}
         </Button>
-        <p className="text-sm text-fg-muted">{t("Next: name your project, add a domain, send a test email.")}</p>
+        <p className="text-sm text-fg-muted">{t("Next: open your project, add a domain, send a test email.")}</p>
       </form>
     </AuthShell>
   );

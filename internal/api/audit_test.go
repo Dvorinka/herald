@@ -321,6 +321,7 @@ func TestAuditLogSessionMutationsScopeFiltersAndIsolation(t *testing.T) {
 	inviteReq.AddCookie(&http.Cookie{Name: "herald_session", Value: session})
 	inviteReq.AddCookie(&http.Cookie{Name: "herald_csrf", Value: csrf})
 	inviteReq.Header.Set("X-Herald-CSRF", csrf)
+	inviteReq.Header.Set("Herald-Project", "acme")
 	inviteReq.Header.Set("X-Forwarded-For", "198.51.100.77")
 	inviteRec := httptest.NewRecorder()
 	r.ServeHTTP(inviteRec, inviteReq)
@@ -339,11 +340,11 @@ func TestAuditLogSessionMutationsScopeFiltersAndIsolation(t *testing.T) {
 
 	// Revoke the invite, create a key as the session, change a member's
 	// role and remove them — all actor_user rows.
-	rec, _, _ := doSessionJSON(t, r, "DELETE", "/v1/invites/"+inv.ID, session, csrf, "", nil)
+	rec, _, _ := doSessionJSON(t, r, "DELETE", "/v1/invites/"+inv.ID, session, csrf, "", map[string]string{"Herald-Project": "acme"})
 	mustStatus(t, rec, http.StatusNoContent, "revoke invite")
 	assertAuditUserActor(t, onlyAudit(t, r, adminPlain, "member.invite_revoked"), ownerID, "Sam Ortiz", "192.0.2.1")
 
-	rec, _, _ = doSessionJSON(t, r, "POST", "/v1/api-keys", session, csrf, `{"name":"session key","scopes":["send"]}`, nil)
+	rec, _, _ = doSessionJSON(t, r, "POST", "/v1/api-keys", session, csrf, `{"name":"session key","scopes":["send"]}`, map[string]string{"Herald-Project": "acme"})
 	mustStatus(t, rec, http.StatusCreated, "session creates api key")
 	e = onlyAuditQuery(t, r, adminPlain, "type=apikey.created&actor_type=user")
 	assertAuditUserActor(t, e, ownerID, "Sam Ortiz", "192.0.2.1")
@@ -352,14 +353,14 @@ func TestAuditLogSessionMutationsScopeFiltersAndIsolation(t *testing.T) {
 	if err := d.Store.AddMembership(ctx, acme.ID, devID, "developer"); err != nil {
 		t.Fatal(err)
 	}
-	rec, _, _ = doSessionJSON(t, r, "PATCH", "/v1/members/"+devID, session, csrf, `{"role":"admin"}`, nil)
+	rec, _, _ = doSessionJSON(t, r, "PATCH", "/v1/members/"+devID, session, csrf, `{"role":"admin"}`, map[string]string{"Herald-Project": "acme"})
 	mustStatus(t, rec, http.StatusOK, "change member role")
 	e = onlyAudit(t, r, adminPlain, "member.role_changed")
 	assertAuditUserActor(t, e, ownerID, "Sam Ortiz", "192.0.2.1")
 	if e.Data["to_role"] != "admin" || e.Data["from_role"] != "developer" {
 		t.Errorf("role_changed data: %v", e.Data)
 	}
-	rec, _, _ = doSessionJSON(t, r, "DELETE", "/v1/members/"+devID, session, csrf, "", nil)
+	rec, _, _ = doSessionJSON(t, r, "DELETE", "/v1/members/"+devID, session, csrf, "", map[string]string{"Herald-Project": "acme"})
 	mustStatus(t, rec, http.StatusNoContent, "remove member")
 	assertAuditUserActor(t, onlyAudit(t, r, adminPlain, "member.removed"), ownerID, "Sam Ortiz", "192.0.2.1")
 
@@ -381,7 +382,7 @@ func TestAuditLogSessionMutationsScopeFiltersAndIsolation(t *testing.T) {
 	if rec := jsonRequest(t, r, "GET", "/v1/audit-log", sendPlain, nil, nil); rec.Code != http.StatusForbidden {
 		t.Errorf("send key audit read: %d, want 403", rec.Code)
 	}
-	rec, _, _ = doSessionJSON(t, r, "GET", "/v1/audit-log?limit=1", session, csrf, "", nil)
+	rec, _, _ = doSessionJSON(t, r, "GET", "/v1/audit-log?limit=1", session, csrf, "", map[string]string{"Herald-Project": "acme"})
 	mustStatus(t, rec, http.StatusOK, "session audit read")
 
 	// Filters.

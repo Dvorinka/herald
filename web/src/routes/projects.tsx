@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { getLocale, t, useLocale } from "@/lib/i18n";
 import { projectOrgIndex } from "@/lib/organizations";
-import { useProject } from "@/lib/project";
+import { slugifyProjectName, useProject } from "@/lib/project";
 
 type Project = Schemas["ProjectRecord"];
 
@@ -23,10 +23,11 @@ export function slugValid(slug: string): boolean {
   return SLUG_SHAPE.test(slug);
 }
 
-/** The backend refuses both; the screen disables the button and says why. */
-export function deleteBlock(slug: string, currentSlug: string, total: number): string | null {
-  if (slug === currentSlug) return t("This is the project you are in. Use a key from another project to delete it.");
-  if (total <= 1) return t("The instance's last project cannot be deleted.");
+/** The backend refuses both footguns. Only the current-project case is
+ *  knowable here: the list is tenancy-filtered, so its length is not the
+ *  instance's project count; the backend still rejects the true last project. */
+export function deleteBlock(slug: string, currentSlug: string): string | null {
+  if (slug === currentSlug) return t("This is the project you are in. Switch to another project to delete it.");
   return null;
 }
 
@@ -38,7 +39,7 @@ export function confirmMatches(typed: string, name: string): boolean {
 const created = (iso: string) =>
   new Date(iso).toLocaleDateString(getLocale() === "cs" ? "cs-CZ" : "en-GB", { day: "numeric", month: "short", year: "numeric" });
 
-function Row({ p, current, total, orgName }: { p: Project; current: string; total: number; orgName?: string }) {
+function Row({ p, current, orgName }: { p: Project; current: string; orgName?: string }) {
   useLocale();
   const rename = useRenameProject();
   const del = useDeleteProject();
@@ -46,7 +47,7 @@ function Row({ p, current, total, orgName }: { p: Project; current: string; tota
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const blocked = deleteBlock(p.slug, current, total);
+  const blocked = deleteBlock(p.slug, current);
 
   const save = (e: FormEvent) => {
     e.preventDefault();
@@ -166,10 +167,24 @@ export default function Projects() {
   const create = useCreateProject();
   const [slug, setSlug] = useState("");
   const [name, setName] = useState("");
+  const [slugTouched, setSlugTouched] = useState(false);
   const [firstKey, setFirstKey] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const slugOk = slug === "" || slugValid(slug);
+  const onName = (value: string) => {
+    setName(value);
+    if (!slugTouched) setSlug(slugifyProjectName(value));
+  };
+  const onSlug = (value: string) => {
+    if (value === "") {
+      setSlugTouched(false);
+      setSlug(slugifyProjectName(name));
+    } else {
+      setSlugTouched(true);
+      setSlug(value);
+    }
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!slugValid(slug) || name.trim() === "") return;
@@ -180,6 +195,7 @@ export default function Projects() {
           setFirstKey(d.api_key.key);
           setSlug("");
           setName("");
+          setSlugTouched(false);
           setCopied(false);
         },
         onError: (err) => toast.error(t("Could not create the project"), { description: err.message }),
@@ -195,7 +211,7 @@ export default function Projects() {
     <>
       <PageHead
         title={t("Projects")}
-        sub={t("Every project on this instance. An admin key manages them; each project has its own domains, keys, mail and suppressions.")}
+        sub={t("Projects you can administer. Each project has its own domains, keys, mail and suppressions.")}
         actions={<CurlButton path="/v1/projects" />}
       />
       {firstKey && (
@@ -221,9 +237,9 @@ export default function Projects() {
       )}
       <div data-testid="projects-list" className="grid gap-3">
         {list.length === 0 ? (
-          <Empty title={t("No projects yet")}>{t("Create the first project below; it starts with one admin API key.")}</Empty>
+          <Empty title={t("No projects yet")}>{t("Create a project below; it starts with one admin API key.")}</Empty>
         ) : (
-          list.map((p) => <Row key={p.slug} p={p} current={current} total={list.length} orgName={orgIndex.get(p.id)?.orgName} />)
+          list.map((p) => <Row key={p.slug} p={p} current={current} orgName={orgIndex.get(p.id)?.orgName} />)
         )}
       </div>
       <section className="section" aria-label={t("New project")}>
@@ -231,14 +247,14 @@ export default function Projects() {
         <form onSubmit={submit} className="card grid gap-3">
           <div className="grid gap-1.5">
             <label htmlFor="project-name">{t("Name")}</label>
-            <Input id="project-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Northwind" className="max-w-md" />
+            <Input id="project-name" value={name} onChange={(e) => onName(e.target.value)} placeholder="Northwind" className="max-w-md" />
           </div>
           <div className="grid gap-1.5">
             <label htmlFor="project-slug">{t("Slug")}</label>
             <Input
               id="project-slug"
               value={slug}
-              onChange={(e) => setSlug(e.target.value)}
+              onChange={(e) => onSlug(e.target.value)}
               placeholder="northwind"
               autoComplete="off"
               spellCheck={false}

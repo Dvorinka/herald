@@ -11,6 +11,7 @@ import type { Connect, Plugin } from "vite";
 import type { components } from "../src/api/schema";
 
 import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/contacts.ts";
+import { slugifyProjectName } from "../src/lib/project.ts";
 
 import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, evaluateInboundRoutes, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, PUSH_VAPID_PUBLIC_KEY, reprocess, segmentMatches, segmentOut, SES_PROVIDER_ID, settle, SMTP_PROVIDER_ID, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, tlsrptReports, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 import type { SmsSender } from "../src/lib/sms.ts";
@@ -104,9 +105,19 @@ function smsInboundKeyword(body: string): SmsInboundKeyword {
 
 function storeFor(req: IncomingMessage): ProjectStore {
   const slug = req.headers["herald-project"];
-  const s = typeof slug === "string" ? stores.get(slug) : stores.values().next().value;
-  if (!s) throw new HttpError(404, "project_not_found", `There is no project called ${String(slug)}.`);
-  return s;
+  if (typeof slug === "string") {
+    const s = stores.get(slug);
+    if (!s || !canOpenProject(req, slug)) throw new HttpError(404, "project_not_found", `There is no project called ${slug} that you can open.`);
+    return s;
+  }
+  const personal = personalProjectFor(req);
+  const openable = personal
+    ? [...personalSessionSlugs(personal)].map((slug) => stores.get(slug)).filter((store): store is ProjectStore => store !== undefined)
+    : me.projects.map((project) => stores.get(project.slug)).filter((store): store is ProjectStore => store !== undefined);
+  // SAFETY: the length check just proved index 0 exists.
+  if (openable.length === 1) return openable[0]!;
+  if (openable.length === 0) throw new HttpError(404, "project_not_found", "There is no project that you can open.");
+  throw new HttpError(400, "project_required", "Send Herald-Project with the project slug.");
 }
 
 /** The herald_mock_state=out fixture: no signed-in user, as on the login branch's mock. */
@@ -1464,8 +1475,79 @@ function preferencesUpdate(body: unknown, myPreferences: S["Preferences"]): S["P
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const validRate = (v: unknown) => v === undefined || (typeof v === "number" && v > 0 && v <= 1);
-/** The signed-in user the auth endpoints return, with the fixture projects attached. */
-const authMe = (user: S["Me"]["user"]): S["Me"] => ({ user, projects: [...stores.values()].map((s) => s.project) });
+/** The signed-in user the auth endpoints return, with the projects this browser session can open. */
+const authMe = (user: S["Me"]["user"], req: IncomingMessage): S["Me"] => ({ user, projects: projectsForSession(req) });
+
+// Personal projects are per-browser-session in the mock, even though their
+// stores necessarily live in the dev server's one process. The cookie keeps
+// a bootstrap e2e context in its own fresh-instance world instead of leaking
+// the project into every parallel fixture session.
+function ensurePersonalProject(name: string): ProjectStore {
+  // The server caps the implicit base at 48 so numeric suffixes stay inside
+  // the API's 63-character slug rule, and the display name at 120 runes.
+  const base = (slugifyProjectName(name) || "personal").slice(0, 48).replace(/-+$/g, "");
+  const suffix = "'s project";
+  const keep = Math.max(0, 120 - [...suffix].length);
+  const trimmed = name.trim();
+  const projectName = trimmed === "" ? "Personal project" : [...trimmed].slice(0, keep).join("").trimEnd() + suffix;
+  for (let i = 1; i <= 20; i++) {
+    const slug = i === 1 ? base : `${base}-${i}`;
+    if (stores.has(slug)) continue;
+    return addProject(slug, projectName, { member: false, role: "owner" });
+  }
+  throw new HttpError(503, "unavailable", "Could not provision the personal project.");
+}
+
+function personalProjectFor(req: IncomingMessage): ProjectStore | undefined {
+  const slug = cookieValue(req, "herald_mock_personal");
+  return slug === undefined ? undefined : stores.get(slug);
+}
+
+// Projects explicitly created inside a personal-project session belong to
+// that session's fresh-instance world too, without becoming part of the
+// default fixture every other browser context sees.
+const personalExtraProjects = new Map<string, Set<string>>();
+function personalSessionSlugs(personal: ProjectStore): Set<string> {
+  const out = new Set([personal.project.slug]);
+  for (const slug of personalExtraProjects.get(personal.project.slug) ?? []) {
+    if (stores.has(slug)) out.add(slug);
+  }
+  return out;
+}
+
+function projectsForSession(req: IncomingMessage): S["Project"][] {
+  const personal = personalProjectFor(req);
+  if (!personal) return me.projects;
+  return [...personalSessionSlugs(personal)].map((slug) => stores.get(slug)?.project).filter((p) => p !== undefined);
+}
+
+function canOpenProject(req: IncomingMessage, slug: string): boolean {
+  const personal = personalProjectFor(req);
+  if (personal) return personalSessionSlugs(personal).has(slug);
+  return me.projects.some((p) => p.slug === slug);
+}
+
+function canAdminProject(req: IncomingMessage, slug: string): boolean {
+  const personal = personalProjectFor(req);
+  if (personal) return personalSessionSlugs(personal).has(slug);
+  const role = me.projects.find((p) => p.slug === slug)?.role;
+  return role === "owner" || role === "admin";
+}
+
+function assertProjectAdmin(req: IncomingMessage, slug: string) {
+  if (!canOpenProject(req, slug)) throw new HttpError(404, "not_found", "There is no project with that slug.");
+  if (!canAdminProject(req, slug)) throw new HttpError(403, "forbidden", "Your membership in that project does not have the admin role.");
+}
+
+function requireCurrentProjectAdmin(req: IncomingMessage): ProjectStore {
+  const current = storeFor(req);
+  if (!canAdminProject(req, current.project.slug)) throw new HttpError(403, "forbidden", "This API key does not have the projects:admin scope.");
+  return current;
+}
+
+function personalCookie(slug: string) {
+  return `herald_mock_personal=${slug}; Path=/; SameSite=Lax`;
+}
 
 type Route = [
   method: string,
@@ -1637,9 +1719,6 @@ const orgMember = (email: string, role: MockOrg["role"]): MockOrg["members"][num
   return { ...u, role, joined_at: seedStamp };
 };
 // Seeded organization grouping both fixture projects (mirrors the real API's detail shape).
-/** Slugs created under the herald_mock_state=no-projects fixture (see /v1/me). */
-const noProjectCreations = new Set<string>();
-
 const mockOrgs: MockOrg[] = [
   {
     id: "org_SeedAcmeOrg1",
@@ -1659,10 +1738,15 @@ const routes: Route[] = [
     if (state === "bootstrap") throw new HttpError(401, "bootstrap_required", "This instance has no users yet; create the first account.");
     if (state === "out" || state === "totpout") throw new HttpError(401, "unauthorized", "Sign in to continue.");
     if (state === "totp") return [200, { ...me, user: { ...me.user, totp_enabled: true } }];
-    // Signed in but a member of nothing yet (the fresh bootstrap owner):
-    // only projects created under this state show up.
-    if (state === "no-projects") return [200, { ...me, projects: me.projects.filter((p) => noProjectCreations.has(p.slug)) }];
-    return [200, me];
+    // A signed-in account is never tenantless: the first read provisions its
+    // personal project, like the server, and the session carries it onwards.
+    if (state === "no-projects") {
+      const personal = ensurePersonalProject(me.user.name);
+      return [200, { ...me, projects: [personal.project] }, undefined, {
+        "set-cookie": [personalCookie(personal.project.slug), "herald_mock_state=; Path=/; Max-Age=0"],
+      }];
+    }
+    return [200, { ...me, projects: projectsForSession(req) }];
   }],
   ["POST", /^\/v1\/auth\/bootstrap$/, async (_m, req) => {
     // Mirrors the server's optional bootstrap token: only when the fixture
@@ -1684,7 +1768,10 @@ const routes: Route[] = [
       throw new HttpError(400, "invalid_request", "name, a valid email and a password of 12 to 1024 characters are required.");
     }
     // The upgrade-guard admin key (Authorization header) is not checked by the mock.
-    return [201, authMe({ id: "usr_7Hq2", name, email, created_at: "2026-05-20T12:00:00Z", totp_enabled: false }), undefined, sessionHeaders()] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+    const personal = ensurePersonalProject(name);
+    const headers = sessionHeaders();
+    headers["set-cookie"].push(personalCookie(personal.project.slug));
+    return [201, { user: { id: "usr_7Hq2", name, email, created_at: "2026-05-20T12:00:00Z", totp_enabled: false }, projects: [personal.project] } satisfies S["Me"], undefined, headers] satisfies [number, unknown, string?, Record<string, string | string[]>?];
   }],
   ["POST", /^\/v1\/auth\/login$/, async (_m, req) => {
     const v = await readJson(req);
@@ -1703,9 +1790,9 @@ const routes: Route[] = [
     if (mockTotpAccount(req)) {
       const code = field(v, "totp_code");
       if (typeof code !== "string" || !mockTotpCodeOK(code)) throw new HttpError(401, "invalid_credentials", "That email or password is not right.");
-      return [200, authMe({ ...me.user, email, totp_enabled: true }), undefined, mockTotpStateHeaders(true)] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+      return [200, authMe({ ...me.user, email, totp_enabled: true }, req), undefined, mockTotpStateHeaders(true)] satisfies [number, unknown, string?, Record<string, string | string[]>?];
     }
-    return [200, authMe({ ...me.user, email }), undefined, sessionHeaders()] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+    return [200, authMe({ ...me.user, email }, req), undefined, sessionHeaders()] satisfies [number, unknown, string?, Record<string, string | string[]>?];
   }],
   // SSO mirrors the server's shape: config answers enabled only under the
   // herald_mock_oidc=1 fixture cookie (disabled by default, like an
@@ -2106,14 +2193,18 @@ const routes: Route[] = [
     s.tracking = { ...s.tracking, tracking_domain_status: "verified", tracking_domain_checked_at: new Date().toISOString() };
     return [200, s.tracking];
   }],
-  ["GET", /^\/v1\/projects\/([\w-]+)$/, ([, slug = ""], _req) => {
+  ["GET", /^\/v1\/projects\/([\w-]+)$/, ([, slug = ""], req) => {
+    requireCurrentProjectAdmin(req);
     const s = stores.get(slug);
     if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
-    return [200, s.record];
+    assertProjectAdmin(req, slug);
+    return [200, projectRecord(s)];
   }],
   ["PATCH", /^\/v1\/projects\/([\w-]+)$/, async ([, slug = ""], req) => {
+    requireCurrentProjectAdmin(req);
     const s = stores.get(slug);
     if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    assertProjectAdmin(req, slug);
     const body = await readJson(req);
     if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid project JSON.");
     const name = field(body, "name");
@@ -2158,7 +2249,7 @@ const routes: Route[] = [
       s.record.brand_name = nextBrandName;
       s.project.brand_name = nextBrandName;
     }
-    return [200, s.record];
+    return [200, projectRecord(s)];
   }],
   ["GET", /^\/v1\/settings\/alert-thresholds$/, (_m, req) => [200, storeFor(req).thresholds]],
   ["PATCH", /^\/v1\/settings\/alert-thresholds$/, async (_m, req) => {
@@ -2195,14 +2286,18 @@ const routes: Route[] = [
     if (nextWebhook !== undefined) s.thresholds.alert_webhook_url = nextWebhook;
     return [200, s.thresholds];
   }],
-  ["GET", /^\/v1\/projects\/([\w-]+)\/rate-limits$/, ([, slug = ""], _req) => {
+  ["GET", /^\/v1\/projects\/([\w-]+)\/rate-limits$/, ([, slug = ""], req) => {
+    requireCurrentProjectAdmin(req);
     const s = stores.get(slug);
     if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    assertProjectAdmin(req, slug);
     return [200, s.rateLimits];
   }],
   ["PUT", /^\/v1\/projects\/([\w-]+)\/rate-limits$/, async ([, slug = ""], req) => {
+    requireCurrentProjectAdmin(req);
     const s = stores.get(slug);
     if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    assertProjectAdmin(req, slug);
     const body = await readJson(req);
     if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid rate-limit JSON.");
     const override = (k: string): number | null => {
@@ -2690,10 +2785,10 @@ const routes: Route[] = [
     if (kind === "sns") {
       const cfgObj = field(v, "config");
       const credsObj = field(v, "credentials");
-      // Non-string config/credential values read as a sentinel that fails the checks below, like the server's typed decode.
+      // The server's typed config decode drops a wrong-typed field to its zero value.
       const cfgStr = (k: string) => {
         const raw = isObj(cfgObj) ? field(cfgObj, k) : undefined;
-        return raw === undefined ? "" : typeof raw === "string" ? raw : " bad";
+        return typeof raw === "string" ? raw : "";
       };
       const credStr = (k: string) => {
         const raw = isObj(credsObj) ? field(credsObj, k) : undefined;
@@ -4263,8 +4358,12 @@ const routes: Route[] = [
       .map(({ id: eid, status: st, mode, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id: eid, status: st, mode, from, to, subject, tags, created_at, last_event_at }));
     return [200, page(list, url)];
   }],
-  ["GET", /^\/v1\/projects$/, () => [200, { data: [...stores.values()].map(projectRecord) }]],
+  ["GET", /^\/v1\/projects$/, (_m, req) => {
+    requireCurrentProjectAdmin(req);
+    return [200, { data: [...stores.values()].filter((s) => canAdminProject(req, s.project.slug)).map(projectRecord) }];
+  }],
   ["POST", /^\/v1\/projects$/, async (_m, req) => {
+    requireCurrentProjectAdmin(req);
     const body = await readJson(req);
     if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid project JSON.");
     const slug = field(body, "slug");
@@ -4276,8 +4375,13 @@ const routes: Route[] = [
       throw new HttpError(400, "invalid_request", "slug must be lowercase letters, digits and hyphens, and name is required.");
     }
     if (stores.has(slug)) throw new HttpError(409, "already_exists", "A project with that slug already exists.");
-    const s = addProject(slug, name.trim());
-    if (cookieValue(req, "herald_mock_state") === "no-projects") noProjectCreations.add(slug);
+    const personal = personalProjectFor(req);
+    const s = addProject(slug, name.trim(), { member: personal === undefined });
+    if (personal) {
+      const extra = personalExtraProjects.get(personal.project.slug) ?? new Set<string>();
+      extra.add(slug);
+      personalExtraProjects.set(personal.project.slug, extra);
+    }
     const plain = `hk_live_${newId("")}`;
     const apiKey: S["CreateApiKeyResponse"] = {
       id: newId("key_"),
@@ -4293,58 +4397,12 @@ const routes: Route[] = [
     };
     return [201, { project: projectRecord(s), api_key: apiKey }];
   }],
-  ["GET", /^\/v1\/projects\/([\w-]+)$/, ([, slug = ""]) => {
-    const s = stores.get(slug);
-    if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
-    return [200, projectRecord(s)];
-  }],
-  ["PATCH", /^\/v1\/projects\/([\w-]+)$/, async ([, slug = ""], req) => {
-    const s = stores.get(slug);
-    if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
-    const body = await readJson(req);
-    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid project JSON.");
-    const name = field(body, "name");
-    const hasBrandColor = "brand_color" in body;
-    const hasBrandName = "brand_name" in body;
-    if (name === undefined && !hasBrandColor && !hasBrandName) throw new HttpError(400, "invalid_request", "Provide name and/or default_provider_id and/or brand_color and/or brand_name.");
-    if (name !== undefined && (typeof name !== "string" || name.trim() === "" || [...name].length > 120)) {
-      throw new HttpError(400, "invalid_request", "name must be a non-empty string of at most 120 characters.");
-    }
-    let nextBrandColor: string | null | undefined;
-    if (hasBrandColor) {
-      const v = field(body, "brand_color");
-      if (v === null) nextBrandColor = null;
-      else if (typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v)) nextBrandColor = v;
-      else throw new HttpError(400, "invalid_request", "brand_color must be a #rrggbb hex color or null.");
-    }
-    let nextBrandName: string | null | undefined;
-    if (hasBrandName) {
-      const v = field(body, "brand_name");
-      if (v === null) nextBrandName = null;
-      else if (typeof v === "string" && [...v].length <= 120) nextBrandName = v.trim() === "" ? null : v.trim();
-      else throw new HttpError(400, "invalid_request", "brand_name must be a string of at most 120 characters or null.");
-    }
-    if (typeof name === "string") {
-      s.project.name = name.trim();
-      s.record.name = name.trim();
-    }
-    if (nextBrandColor !== undefined) {
-      s.record.brand_color = nextBrandColor;
-      s.project.brand_color = nextBrandColor;
-    }
-    if (nextBrandName !== undefined) {
-      s.record.brand_name = nextBrandName;
-      s.project.brand_name = nextBrandName;
-    }
-    const mine = me.projects.find((p) => p.slug === slug);
-    if (mine) mine.name = s.project.name;
-    return [200, projectRecord(s)];
-  }],
   ["DELETE", /^\/v1\/projects\/([\w-]+)$/, ([, slug = ""], req) => {
-    const current = storeFor(req).project.slug;
-    if (slug === current) throw new HttpError(400, "cannot_delete_current_project", "Use a key from another project to delete this one.");
-    if (stores.size <= 1) throw new HttpError(400, "cannot_delete_last_project", "The instance's last project cannot be deleted.");
+    const current = requireCurrentProjectAdmin(req).project.slug;
     if (!stores.has(slug)) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    assertProjectAdmin(req, slug);
+    if (slug === current) throw new HttpError(400, "cannot_delete_current_project", "Switch to another project before deleting this one.");
+    if (stores.size <= 1) throw new HttpError(400, "cannot_delete_last_project", "The instance's last project cannot be deleted.");
     removeProject(slug);
     return [204, "", "text/plain"];
   }],

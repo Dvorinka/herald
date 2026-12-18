@@ -46,36 +46,63 @@ func projectJSON(p store.Project) gin.H {
 		"brand_name": p.BrandName, "created_at": p.CreatedAt}
 }
 
+func membershipsOf(c *gin.Context) []store.Membership {
+	v, _ := c.Get(ctxMemberships)
+	memberships, _ := v.([]store.Membership)
+	return memberships
+}
+
+// callerCanAdministerProject applies tenancy after the projects:admin scope check:
+// dashboard callers reach only projects they administer, and an API key
+// reaches only the project it belongs to. Without this second layer any
+// personal workspace owner could mint a key, then rename or delete somebody
+// else's project; checking the target membership also stops an owner in one
+// project from writing another project where they are only a viewer.
+func callerCanAdministerProject(c *gin.Context, slug string) bool {
+	if userOf(c).ID != "" {
+		for _, m := range membershipsOf(c) {
+			if m.ProjectSlug == slug {
+				if m.Role != "owner" && m.Role != "admin" {
+					fail(c, http.StatusForbidden, "forbidden", "Your membership in that project does not have the admin role.")
+					return false
+				}
+				return true
+			}
+		}
+	} else if keyOf(c).ProjectSlug == slug {
+		return true
+	}
+	fail(c, http.StatusNotFound, "not_found", "There is no project with that slug.")
+	return false
+}
+
 func validProjectName(name string) bool {
 	return strings.TrimSpace(name) != "" && utf8.RuneCountInString(name) <= 120
 }
 
-// projectless reports a dashboard session with no project membership
-// (see resolveSessionProject). Such a principal may create its first
-// project, but the instance-wide project operations - listing, reading,
-// renaming or deleting other projects - are refused: it is a member of
-// none.
-func projectless(c *gin.Context) bool {
-	return userOf(c).ID != "" && keyOf(c).ProjectID == ""
-}
-
-func refuseProjectless(c *gin.Context) bool {
-	if !projectless(c) {
-		return false
-	}
-	fail(c, http.StatusForbidden, "forbidden", "Create a project first; this account is not a member of any project yet.")
-	return true
-}
-
 func (h *handlers) listProjects(c *gin.Context) {
-	if refuseProjectless(c) {
-		return
-	}
 	projects, err := h.store.ListProjects(c.Request.Context())
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list projects. Try again shortly.")
 		return
 	}
+	allowed := map[string]bool{}
+	if userOf(c).ID != "" {
+		for _, m := range membershipsOf(c) {
+			if m.Role == "owner" || m.Role == "admin" {
+				allowed[m.ProjectID] = true
+			}
+		}
+	} else {
+		allowed[keyOf(c).ProjectID] = true
+	}
+	visible := projects[:0]
+	for _, p := range projects {
+		if allowed[p.ID] {
+			visible = append(visible, p)
+		}
+	}
+	projects = visible
 	data := []gin.H{}
 	for _, p := range projects {
 		data = append(data, projectJSON(p))
@@ -119,7 +146,7 @@ func (h *handlers) createProject(c *gin.Context) {
 }
 
 func (h *handlers) getProject(c *gin.Context) {
-	if refuseProjectless(c) {
+	if !callerCanAdministerProject(c, c.Param("slug")) {
 		return
 	}
 	p, err := h.store.GetProject(c.Request.Context(), c.Param("slug"))
@@ -206,7 +233,7 @@ func decodeUpdateProject(c *gin.Context) (updateProjectRequest, bool) {
 }
 
 func (h *handlers) updateProject(c *gin.Context) {
-	if refuseProjectless(c) {
+	if !callerCanAdministerProject(c, c.Param("slug")) {
 		return
 	}
 	req, ok := decodeUpdateProject(c)
@@ -264,12 +291,16 @@ func (h *handlers) updateProject(c *gin.Context) {
 }
 
 func (h *handlers) deleteProject(c *gin.Context) {
-	if refuseProjectless(c) {
+	if !callerCanAdministerProject(c, c.Param("slug")) {
 		return
 	}
 	slug := c.Param("slug")
-	if slug == keyOf(c).ProjectSlug {
-		fail(c, http.StatusBadRequest, "cannot_delete_current_project", "Use a key from another project to delete this one.")
+	// The current-project guard is a dashboard footgun rail. A project-scoped
+	// API key cannot use a different project's credential, so it is allowed
+	// to delete its own project explicitly; the cascade revokes that key as
+	// part of the same transaction.
+	if userOf(c).ID != "" && slug == keyOf(c).ProjectSlug {
+		fail(c, http.StatusBadRequest, "cannot_delete_current_project", "Switch to another project before deleting this one.")
 		return
 	}
 	n, err := h.store.CountProjects(c.Request.Context())

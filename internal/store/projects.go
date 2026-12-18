@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/id"
@@ -117,6 +121,163 @@ func (s *Store) createProject(ctx context.Context, slug, name string, scopes []a
 	return p, k, key, nil
 }
 
+// personalProjectName names the workspace herald provisions implicitly. It
+// stays within the API's 120-rune project-name limit even for the longest
+// allowed user name.
+func personalProjectName(userName string) string {
+	const suffix = "'s project"
+	name := strings.TrimSpace(userName)
+	if name == "" {
+		return "Personal project"
+	}
+	if utf8.RuneCountInString(name)+utf8.RuneCountInString(suffix) <= 120 {
+		return name + suffix
+	}
+	keep := 120 - utf8.RuneCountInString(suffix)
+	runes := []rune(name)
+	return strings.TrimSpace(string(runes[:keep])) + suffix
+}
+
+// personalSlugBase mirrors the dashboard's slug derivation closely enough
+// for the implicit workspace: lowercase ASCII letters and digits, accents
+// decomposed away, everything else collapsed to single hyphens. The base is
+// capped so numeric or random uniqueness suffixes stay inside the API's
+// 63-character slug rule.
+func personalSlugBase(name string) string {
+	var b strings.Builder
+	dashed := false
+	for _, r := range norm.NFD.String(strings.ToLower(name)) {
+		if unicode.Is(unicode.Mn, r) {
+			continue
+		}
+		ascii := r >= 'a' && r <= 'z' || r >= '0' && r <= '9'
+		if ascii {
+			b.WriteRune(r)
+			dashed = false
+		} else if b.Len() > 0 && !dashed {
+			b.WriteByte('-')
+			dashed = true
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if len(out) > 48 {
+		out = strings.Trim(out[:48], "-")
+	}
+	if out == "" {
+		return "personal"
+	}
+	return out
+}
+
+func personalSlugCandidates(userName, projectID string) []string {
+	base := personalSlugBase(userName)
+	out := make([]string, 0, 21)
+	out = append(out, base)
+	for i := 2; i <= 20; i++ {
+		out = append(out, fmt.Sprintf("%s-%d", base, i))
+	}
+	suffix := strings.ToLower(strings.TrimPrefix(projectID, "prj_"))
+	if len(suffix) > 8 {
+		suffix = suffix[len(suffix)-8:]
+	}
+	return append(out, base+"-"+suffix)
+}
+
+// EnsurePersonalProject returns the user's memberships, provisioning a
+// personal project first when the account has none. Dashboard users are never
+// tenantless: without this, removal from a project (or a first-run bootstrap
+// on an empty instance) leaves an otherwise valid account unable to open any
+// project screen. The implicit project deliberately gets no API key; creating
+// one remains an explicit, copy-once action. The per-user advisory lock makes
+// concurrent session reads idempotent.
+func (s *Store) EnsurePersonalProject(ctx context.Context, u User, actor EventActor) ([]Membership, error) {
+	memberships, err := s.ProjectsForUser(ctx, u.ID)
+	if err != nil || len(memberships) > 0 {
+		return memberships, err
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		var memberships []Membership
+		memberships, err = s.ensurePersonalProjectOnce(ctx, u, actor)
+		if !errors.Is(err, ErrExists) {
+			return memberships, err
+		}
+	}
+	return nil, fmt.Errorf("ensure personal project: %w", err)
+}
+
+func (s *Store) ensurePersonalProjectOnce(ctx context.Context, u User, actor EventActor) ([]Membership, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin personal project: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('herald.personal-project:' || $1, 0))`, u.ID); err != nil {
+		return nil, fmt.Errorf("lock personal project: %w", err)
+	}
+	memberships, err := projectsForUser(ctx, tx, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(memberships) > 0 {
+		return memberships, nil
+	}
+
+	p := Project{ID: id.New("prj"), Name: personalProjectName(u.Name)}
+	candidates := personalSlugCandidates(u.Name, p.ID)
+	rows, err := tx.Query(ctx, `SELECT slug FROM projects WHERE slug = ANY($1)`, candidates)
+	if err != nil {
+		return nil, fmt.Errorf("check personal project slugs: %w", err)
+	}
+	taken := map[string]bool{}
+	for rows.Next() {
+		var slug string
+		if err := rows.Scan(&slug); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan personal project slug: %w", err)
+		}
+		taken[slug] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("check personal project slugs: %w", err)
+	}
+	for _, candidate := range candidates {
+		if !taken[candidate] {
+			p.Slug = candidate
+			break
+		}
+	}
+	if p.Slug == "" {
+		return nil, fmt.Errorf("ensure personal project: no available slug")
+	}
+
+	if _, err := tx.Exec(ctx, `INSERT INTO projects (id, slug, name) VALUES ($1, $2, $3)`, p.ID, p.Slug, p.Name); err != nil {
+		if isUniqueViolation(err) {
+			return nil, fmt.Errorf("project %s: %w", p.Slug, ErrExists)
+		}
+		return nil, fmt.Errorf("create personal project: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO project_memberships (project_id, user_id, role) VALUES ($1, $2, 'owner')`, p.ID, u.ID); err != nil {
+		if isUniqueViolation(err) {
+			return nil, fmt.Errorf("personal project membership: %w", ErrExists)
+		}
+		return nil, fmt.Errorf("grant personal project ownership: %w", err)
+	}
+	if _, err := insertEventActorTx(ctx, tx, p.ID, "project.created", "project", p.ID, map[string]any{
+		"slug": p.Slug, "name": p.Name,
+	}, actor); err != nil {
+		return nil, err
+	}
+	memberships, err = projectsForUser(ctx, tx, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit personal project: %w", err)
+	}
+	return memberships, nil
+}
+
 func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	rows, err := s.db.Query(ctx, `SELECT `+projectColumns+` FROM projects ORDER BY created_at, slug`)
 	if err != nil {
@@ -192,8 +353,7 @@ func (s *Store) ProjectDefaultProviderID(ctx context.Context, projectID string) 
 // project.deleted record is appended to the hash-chained audit trail —
 // audit_records has no cascading FK, so that record (and the chain it
 // hangs from) survives the project it describes. It refuses to delete
-// nothing itself: `herald init` remains the only way to start from zero
-// (callers guard the last project, as before).
+// nothing itself; callers guard the instance's last project.
 func (s *Store) DeleteProject(ctx context.Context, slug string) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {

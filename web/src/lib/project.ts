@@ -22,7 +22,7 @@ export function projectSlugValid(slug: string): boolean {
 export function slugifyProjectName(name: string): string {
   const flat = name
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
   return flat
     .replace(/[^a-z0-9]+/g, "-")
