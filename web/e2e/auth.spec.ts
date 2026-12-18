@@ -28,17 +28,26 @@ test("first run: no users gates to bootstrap, and creating the owner lands on th
   await expect(page.getByTestId("hero-figure")).toBeVisible();
 });
 
-test("signed in with no projects: the landing page creates the first project", async ({ page }) => {
+test("signed in with no projects: slug autogenerates, skipping shows the dashboard, creating works from there", async ({ page }) => {
   await mockAuth(page, "no-projects");
   await page.goto("/");
   await expect(page.getByTestId("first-project-form")).toBeVisible();
   await page.getByTestId("first-project-name").fill("First App");
-  await page.getByTestId("first-project-slug").fill("first-app");
+  // The slug autogenerates from the name until edited by hand.
+  await expect(page.getByTestId("first-project-slug")).toHaveValue("first-app");
+  // Creating is offered, never forced: skipping lands on the visible
+  // projectless dashboard, which carries the same form.
+  await page.getByTestId("skip-first-project").click();
+  await expect(page).toHaveURL("/dashboard");
+  await expect(page.getByTestId("projectless-home")).toBeVisible();
+  await expect(page.getByTestId("first-project-form")).toBeVisible();
+  await page.getByTestId("first-project-name").fill("Invico");
+  await expect(page.getByTestId("first-project-slug")).toHaveValue("invico");
   await page.getByTestId("create-first-project").click();
   await expect(page.getByTestId("first-key")).toBeVisible();
   await expect(page.getByTestId("first-key")).toContainText("hk_live_");
   await page.getByTestId("first-key").getByRole("button", { name: "Done" }).click();
-  await expect(page).toHaveURL("/p/first-app/overview");
+  await expect(page).toHaveURL("/p/invico/overview");
 });
 
 test("bootstrap rejects a short password before sending", async ({ page }) => {
