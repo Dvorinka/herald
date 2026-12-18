@@ -28,6 +28,9 @@ func projectRateLimitsJSON(l store.ProjectRateLimits) gin.H {
 }
 
 func (h *handlers) getProjectRateLimits(c *gin.Context) {
+	if refuseProjectless(c) {
+		return
+	}
 	limits, err := h.store.GetProjectRateLimits(c.Request.Context(), c.Param("slug"))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no project with that slug.")
@@ -41,6 +44,9 @@ func (h *handlers) getProjectRateLimits(c *gin.Context) {
 }
 
 func (h *handlers) setProjectRateLimits(c *gin.Context) {
+	if refuseProjectless(c) {
+		return
+	}
 	var req projectRateLimitsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid rate-limit JSON.")

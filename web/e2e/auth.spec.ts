@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 const P = "/p/acme-billing";
 
 /** The mock's auth state rides in a cookie, so parallel workers stay isolated. */
-async function mockAuth(page: Page, value: "bootstrap" | "out") {
+async function mockAuth(page: Page, value: "bootstrap" | "out" | "no-projects") {
   const base = test.info().project.use.baseURL;
   if (!base) throw new Error("no baseURL in the dashboard project config");
   await page.context().addCookies([{ name: "herald_mock_state", value, url: base }]);
@@ -26,6 +26,19 @@ test("first run: no users gates to bootstrap, and creating the owner lands on th
   await page.getByTestId("bootstrap-submit").click();
   await expect(page).toHaveURL(`${P}/overview`);
   await expect(page.getByTestId("hero-figure")).toBeVisible();
+});
+
+test("signed in with no projects: the landing page creates the first project", async ({ page }) => {
+  await mockAuth(page, "no-projects");
+  await page.goto("/");
+  await expect(page.getByTestId("first-project-form")).toBeVisible();
+  await page.getByTestId("first-project-name").fill("First App");
+  await page.getByTestId("first-project-slug").fill("first-app");
+  await page.getByTestId("create-first-project").click();
+  await expect(page.getByTestId("first-key")).toBeVisible();
+  await expect(page.getByTestId("first-key")).toContainText("hk_live_");
+  await page.getByTestId("first-key").getByRole("button", { name: "Done" }).click();
+  await expect(page).toHaveURL("/p/first-app/overview");
 });
 
 test("bootstrap rejects a short password before sending", async ({ page }) => {

@@ -1637,6 +1637,9 @@ const orgMember = (email: string, role: MockOrg["role"]): MockOrg["members"][num
   return { ...u, role, joined_at: seedStamp };
 };
 // Seeded organization grouping both fixture projects (mirrors the real API's detail shape).
+/** Slugs created under the herald_mock_state=no-projects fixture (see /v1/me). */
+const noProjectCreations = new Set<string>();
+
 const mockOrgs: MockOrg[] = [
   {
     id: "org_SeedAcmeOrg1",
@@ -1656,6 +1659,9 @@ const routes: Route[] = [
     if (state === "bootstrap") throw new HttpError(401, "bootstrap_required", "This instance has no users yet; create the first account.");
     if (state === "out" || state === "totpout") throw new HttpError(401, "unauthorized", "Sign in to continue.");
     if (state === "totp") return [200, { ...me, user: { ...me.user, totp_enabled: true } }];
+    // Signed in but a member of nothing yet (the fresh bootstrap owner):
+    // only projects created under this state show up.
+    if (state === "no-projects") return [200, { ...me, projects: me.projects.filter((p) => noProjectCreations.has(p.slug)) }];
     return [200, me];
   }],
   ["POST", /^\/v1\/auth\/bootstrap$/, async (_m, req) => {
@@ -4271,6 +4277,7 @@ const routes: Route[] = [
     }
     if (stores.has(slug)) throw new HttpError(409, "already_exists", "A project with that slug already exists.");
     const s = addProject(slug, name.trim());
+    if (cookieValue(req, "herald_mock_state") === "no-projects") noProjectCreations.add(slug);
     const plain = `hk_live_${newId("")}`;
     const apiKey: S["CreateApiKeyResponse"] = {
       id: newId("key_"),

@@ -445,8 +445,26 @@ func resolveSessionProject(c *gin.Context, st *store.Store, sess store.Session, 
 		}
 	} else {
 		if len(projects) == 0 {
-			fail(c, http.StatusForbidden, "forbidden", "This user is not a member of any project.")
-			return false
+			// A signed-in user with no project yet (the first-run bootstrap
+			// owner on a fresh instance, or a new SSO account) may create
+			// its first project: that one POST gets a projectless principal
+			// carrying only projects:admin, and creating makes the creator
+			// the owner. Every other route keeps the refusal below - a
+			// removed member must not gain an empty-project principal that
+			// handlers reading keyOf(c).ProjectID would happily serve.
+			// Without this the dashboard is a dead end: no project can be
+			// opened and none created.
+			if c.Request.Method != http.MethodPost || c.Request.URL.Path != "/v1/projects" {
+				fail(c, http.StatusForbidden, "forbidden", "This user is not a member of any project.")
+				return false
+			}
+			c.Set(ctxKey, store.APIKey{
+				ID: "session:" + sess.ID, Name: "dashboard session",
+				Scopes: []string{string(apikey.ProjectsAdmin)},
+			})
+			c.Set(ctxSession, sess)
+			c.Set(ctxUser, u)
+			return true
 		}
 		if len(projects) > 1 {
 			fail(c, http.StatusBadRequest, "project_required", "Send Herald-Project with the project slug.")
