@@ -3740,7 +3740,7 @@ export interface paths {
         put?: never;
         /**
          * Create a project with its first API key
-         * @description Requires the `admin` scope. The first key's plaintext is returned only here; only its hash is stored. A duplicate slug is `409 already_exists`.
+         * @description Requires the `admin` scope, or a dashboard session. A session creator becomes the new project's owner; a signed-in account with no project membership yet (for example the first-run bootstrap owner) may create its first project this way, but projectless sessions are refused the other instance-wide project operations until they are a member. The first key's plaintext is returned only here; only its hash is stored. A duplicate slug is `409 already_exists`.
          */
         post: operations["createProject"];
         delete?: never;

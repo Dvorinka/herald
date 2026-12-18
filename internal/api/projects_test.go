@@ -3,6 +3,8 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Dvorinka/herald/internal/testdb"
@@ -206,5 +208,76 @@ func TestProjectDefaultProvider(t *testing.T) {
 	rec = jsonRequest(t, r, "DELETE", "/v1/providers/"+provider.ID, adminToken, nil, nil)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("delete cleared provider: %d %s", rec.Code, bodyForLog(rec))
+	}
+}
+
+// The first-run bootstrap owner has no project membership. Creating the
+// first project from the dashboard session must work, make the creator
+// its owner, and unlock the project-scoped routes; until then only
+// project creation is open to that session.
+func TestProjectlessSessionCreatesFirstProject(t *testing.T) {
+	r := New(deps(testdb.New(t)))
+	boot, _, _ := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, nil)
+	if boot.Code != http.StatusCreated {
+		t.Fatalf("bootstrap: %d %s", boot.Code, bodyForLog(boot))
+	}
+	cookie, csrf := sessionCookie(t, boot), csrfCookie(t, boot)
+	do := func(method, path, body string, extra map[string]string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.AddCookie(&http.Cookie{Name: "herald_session", Value: cookie})
+		req.AddCookie(&http.Cookie{Name: "herald_csrf", Value: csrf})
+		req.Header.Set("X-Herald-CSRF", csrf)
+		for k, v := range extra {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := do("GET", "/v1/projects", "", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("projectless list projects: %d %s, want 403", rec.Code, bodyForLog(rec))
+	} else if apiKeyErrorCode(t, rec) != "forbidden" {
+		t.Fatalf("projectless list projects code: %s", bodyForLog(rec))
+	}
+	if rec := do("GET", "/v1/emails", "", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("projectless list emails: %d %s, want 403", rec.Code, bodyForLog(rec))
+	}
+	if rec := do("GET", "/v1/members", "", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("projectless list members: %d %s, want 403", rec.Code, bodyForLog(rec))
+	}
+
+	rec := do("POST", "/v1/projects", `{"slug":"first-app","name":"First App"}`, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create first project: %d %s", rec.Code, bodyForLog(rec))
+	}
+	var created struct {
+		Project struct {
+			Slug string `json:"slug"`
+		} `json:"project"`
+		APIKey struct {
+			Key string `json:"key"`
+		} `json:"api_key"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Project.Slug != "first-app" || !generatedKeyShape.MatchString(created.APIKey.Key) {
+		t.Fatalf("bad create response: %+v", created)
+	}
+
+	// The creator is now the project's owner and project routes resolve.
+	if rec := do("GET", "/v1/me", "", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"slug":"first-app"`) || !strings.Contains(rec.Body.String(), `"role":"owner"`) {
+		t.Fatalf("me after create: %d %s", rec.Code, bodyForLog(rec))
+	}
+	if rec := do("GET", "/v1/projects", "", map[string]string{"Herald-Project": "first-app"}); rec.Code != http.StatusOK {
+		t.Fatalf("list projects after create: %d %s", rec.Code, bodyForLog(rec))
+	}
+	if rec := do("GET", "/v1/emails", "", map[string]string{"Herald-Project": "first-app"}); rec.Code != http.StatusOK {
+		t.Fatalf("list emails after create: %d %s", rec.Code, bodyForLog(rec))
 	}
 }

@@ -60,6 +60,18 @@ func (s *Store) ProjectByID(ctx context.Context, projectID string) (Project, err
 // only its hash is stored. The optional actor records project.created in
 // the same transaction.
 func (s *Store) CreateProject(ctx context.Context, slug, name string, scopes []apikey.Scope, actors ...EventActor) (Project, APIKey, string, error) {
+	return s.createProject(ctx, slug, name, scopes, "", actors...)
+}
+
+// CreateProjectWithOwner is CreateProject plus an owner membership for the
+// dashboard user who created it, in the same transaction. Without it a
+// session-created project is unreachable in the dashboard: the creator is
+// not a member, so session auth resolves no project for it.
+func (s *Store) CreateProjectWithOwner(ctx context.Context, slug, name string, scopes []apikey.Scope, ownerUserID string, actors ...EventActor) (Project, APIKey, string, error) {
+	return s.createProject(ctx, slug, name, scopes, ownerUserID, actors...)
+}
+
+func (s *Store) createProject(ctx context.Context, slug, name string, scopes []apikey.Scope, ownerUserID string, actors ...EventActor) (Project, APIKey, string, error) {
 	key, prefix, hash := apikey.New(apikey.Live)
 	p := Project{ID: id.New("prj"), Slug: slug, Name: name}
 	k := APIKey{ID: id.New("key"), ProjectID: p.ID, ProjectSlug: slug, Name: "First key", Prefix: prefix, Mode: string(apikey.Live)}
@@ -86,6 +98,13 @@ func (s *Store) CreateProject(ctx context.Context, slug, name string, scopes []a
 		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 		k.ID, p.ID, k.Name, k.Prefix, hash, k.Scopes, k.Mode); err != nil {
 		return Project{}, APIKey{}, "", fmt.Errorf("create first api key: %w", err)
+	}
+	if ownerUserID != "" {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO project_memberships (project_id, user_id, role)
+			VALUES ($1, $2, 'owner')`, p.ID, ownerUserID); err != nil {
+			return Project{}, APIKey{}, "", fmt.Errorf("grant creator owner membership: %w", err)
+		}
 	}
 	if _, err := insertEventActorTx(ctx, tx, p.ID, "project.created", "project", p.ID, map[string]any{
 		"slug": p.Slug, "name": p.Name,

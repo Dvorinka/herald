@@ -50,7 +50,27 @@ func validProjectName(name string) bool {
 	return strings.TrimSpace(name) != "" && utf8.RuneCountInString(name) <= 120
 }
 
+// projectless reports a dashboard session with no project membership
+// (see resolveSessionProject). Such a principal may create its first
+// project, but the instance-wide project operations - listing, reading,
+// renaming or deleting other projects - are refused: it is a member of
+// none.
+func projectless(c *gin.Context) bool {
+	return userOf(c).ID != "" && keyOf(c).ProjectID == ""
+}
+
+func refuseProjectless(c *gin.Context) bool {
+	if !projectless(c) {
+		return false
+	}
+	fail(c, http.StatusForbidden, "forbidden", "Create a project first; this account is not a member of any project yet.")
+	return true
+}
+
 func (h *handlers) listProjects(c *gin.Context) {
+	if refuseProjectless(c) {
+		return
+	}
 	projects, err := h.store.ListProjects(c.Request.Context())
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list projects. Try again shortly.")
@@ -82,7 +102,9 @@ func (h *handlers) createProject(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", "slug must be lowercase letters, digits and hyphens, and name is required.")
 		return
 	}
-	p, k, plain, err := h.store.CreateProject(c.Request.Context(), req.Slug, strings.TrimSpace(req.Name), scopes, actorOf(c))
+	// A dashboard session creator becomes the new project's owner; an API
+	// key creator (userOf empty) gets no membership, as before.
+	p, k, plain, err := h.store.CreateProjectWithOwner(c.Request.Context(), req.Slug, strings.TrimSpace(req.Name), scopes, userOf(c).ID, actorOf(c))
 	if errors.Is(err, store.ErrExists) {
 		fail(c, http.StatusConflict, "already_exists", "A project with that slug already exists.")
 		return
@@ -97,6 +119,9 @@ func (h *handlers) createProject(c *gin.Context) {
 }
 
 func (h *handlers) getProject(c *gin.Context) {
+	if refuseProjectless(c) {
+		return
+	}
 	p, err := h.store.GetProject(c.Request.Context(), c.Param("slug"))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no project with that slug.")
@@ -181,6 +206,9 @@ func decodeUpdateProject(c *gin.Context) (updateProjectRequest, bool) {
 }
 
 func (h *handlers) updateProject(c *gin.Context) {
+	if refuseProjectless(c) {
+		return
+	}
 	req, ok := decodeUpdateProject(c)
 	if !ok {
 		return
@@ -236,6 +264,9 @@ func (h *handlers) updateProject(c *gin.Context) {
 }
 
 func (h *handlers) deleteProject(c *gin.Context) {
+	if refuseProjectless(c) {
+		return
+	}
 	slug := c.Param("slug")
 	if slug == keyOf(c).ProjectSlug {
 		fail(c, http.StatusBadRequest, "cannot_delete_current_project", "Use a key from another project to delete this one.")
