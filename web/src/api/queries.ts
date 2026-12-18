@@ -160,9 +160,10 @@ function isAuthError(v: unknown): { code: string; message: string } | undefined 
 }
 
 export function useHealth() {
+  const p = useProject();
   return useQuery({
-    queryKey: ["health"],
-    queryFn: () => unwrap(api.GET("/v1/instance/health")),
+    queryKey: [p, "health"],
+    queryFn: () => unwrap(api.GET("/v1/instance/health", { params: { header: scoped(p) } })),
     refetchInterval: 30_000,
   });
 }
@@ -1128,19 +1129,21 @@ export function useVerifyTrackingDomain() {
 
 /** The project's stored rate-limit overrides (admin scope); Settings edits them. No retries: a 403 for non-admins should show at once. */
 export function useProjectRateLimits(slug: string) {
+  const p = useProject();
   return useQuery({
-    queryKey: ["project-rate-limits", slug],
-    queryFn: () => unwrap(api.GET("/v1/projects/{slug}/rate-limits", { params: { path: { slug } } })),
+    queryKey: [p, "project-rate-limits", slug],
+    queryFn: () => unwrap(api.GET("/v1/projects/{slug}/rate-limits", { params: { path: { slug }, header: scoped(p) } })),
     retry: false,
   });
 }
 
 export function useSetProjectRateLimits(slug: string) {
   const qc = useQueryClient();
+  const p = useProject();
   return useMutation({
     mutationFn: (body: Schemas["ProjectRateLimitsUpdate"]) =>
-      unwrap(api.PUT("/v1/projects/{slug}/rate-limits", { params: { path: { slug } }, body })),
-    onSuccess: (data) => qc.setQueryData(["project-rate-limits", slug], data),
+      unwrap(api.PUT("/v1/projects/{slug}/rate-limits", { params: { path: { slug }, header: scoped(p) }, body })),
+    onSuccess: (data) => qc.setQueryData([p, "project-rate-limits", slug], data),
   });
 }
 
@@ -1328,14 +1331,15 @@ export function useProjects() {
   const p = useProject();
   return useQuery({
     queryKey: [p, "projects"],
-    queryFn: () => unwrap(api.GET("/v1/projects")),
+    queryFn: () => unwrap(api.GET("/v1/projects", { params: { header: scoped(p) } })),
   });
 }
 
 export function useCreateProject() {
   const qc = useQueryClient();
+  const p = useProject();
   return useMutation({
-    mutationFn: (body: Schemas["CreateProjectRequest"]) => unwrap(api.POST("/v1/projects", { body })),
+    mutationFn: (body: Schemas["CreateProjectRequest"]) => unwrap(api.POST("/v1/projects", { params: { header: scoped(p) }, body })),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["me"] });
       void qc.invalidateQueries({ predicate: (q) => q.queryKey[1] === "projects" });
@@ -1345,9 +1349,10 @@ export function useCreateProject() {
 
 export function useRenameProject() {
   const qc = useQueryClient();
+  const p = useProject();
   return useMutation({
     mutationFn: ({ slug, name }: { slug: string; name: string }) =>
-      unwrap(api.PATCH("/v1/projects/{slug}", { params: { path: { slug } }, body: { name } })),
+      unwrap(api.PATCH("/v1/projects/{slug}", { params: { path: { slug }, header: scoped(p) }, body: { name } })),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["me"] });
       void qc.invalidateQueries({ predicate: (q) => q.queryKey[1] === "projects" });
@@ -1357,10 +1362,11 @@ export function useRenameProject() {
 
 export function useDeleteProject() {
   const qc = useQueryClient();
+  const p = useProject();
   return useMutation({
     // 204 has no body, so unwrap (which expects data) does not fit here.
     mutationFn: async (slug: string) => {
-      const { error, response } = await api.DELETE("/v1/projects/{slug}", { params: { path: { slug } } });
+      const { error, response } = await api.DELETE("/v1/projects/{slug}", { params: { path: { slug }, header: scoped(p) } });
       if (error !== undefined || !response.ok) {
         // SAFETY: error is the spec's default Error body when present; absent on a bare non-2xx.
         const e = error as Schemas["Error"] | undefined;
@@ -1724,14 +1730,13 @@ function csrf(): string {
   }
   return "";
 }
-// Members and invites are session calls: their spec declares no
-// Herald-Project parameter, so the project scope rides the request
-// headers and the CSRF cookie echoes in the typed header parameter.
+// Members and invites are session calls: the project scope rides the typed
+// Herald-Project parameter and the CSRF cookie echoes beside it.
 export function useMembers() {
   const p = useProject();
   return useQuery({
     queryKey: [p, "members"],
-    queryFn: () => unwrap(api.GET("/v1/members", { headers: scoped(p) })),
+    queryFn: () => unwrap(api.GET("/v1/members", { params: { header: scoped(p) } })),
   });
 }
 
@@ -1739,7 +1744,7 @@ export function useInvites() {
   const p = useProject();
   return useQuery({
     queryKey: [p, "invites"],
-    queryFn: () => unwrap(api.GET("/v1/invites", { headers: scoped(p) })),
+    queryFn: () => unwrap(api.GET("/v1/invites", { params: { header: scoped(p) } })),
   });
 }
 
@@ -1748,7 +1753,7 @@ export function useCreateInvite() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: Schemas["CreateInviteRequest"]) =>
-      unwrap(api.POST("/v1/invites", { params: { header: { "X-Herald-CSRF": csrf() } }, headers: scoped(p), body })),
+      unwrap(api.POST("/v1/invites", { params: { header: { ...scoped(p), "X-Herald-CSRF": csrf() } }, body })),
     onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "invites"] }),
   });
 }
@@ -1758,7 +1763,7 @@ export function useUpdateMemberRole() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (arg: { id: string; role: Schemas["Member"]["role"] }) =>
-      unwrap(api.PATCH("/v1/members/{userId}", { params: { header: { "X-Herald-CSRF": csrf() }, path: { userId: arg.id } }, headers: scoped(p), body: { role: arg.role } })),
+      unwrap(api.PATCH("/v1/members/{userId}", { params: { header: { ...scoped(p), "X-Herald-CSRF": csrf() }, path: { userId: arg.id } }, body: { role: arg.role } })),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: [p, "members"] });
       void qc.invalidateQueries({ queryKey: ["me"] });
@@ -1771,7 +1776,7 @@ export function useRemoveMember() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => {
-      const res = await api.DELETE("/v1/members/{userId}", { params: { header: { "X-Herald-CSRF": csrf() }, path: { userId: id } }, headers: scoped(p) });
+      const res = await api.DELETE("/v1/members/{userId}", { params: { header: { ...scoped(p), "X-Herald-CSRF": csrf() }, path: { userId: id } } });
       if (res.error !== undefined || !res.response.ok) {
         // SAFETY: a failed DELETE returns the spec's Error body or no body; both shapes are handled below.
         const e = res.error as Schemas["Error"] | undefined;
@@ -1790,7 +1795,7 @@ export function useRevokeInvite() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => {
-      const res = await api.DELETE("/v1/invites/{id}", { params: { header: { "X-Herald-CSRF": csrf() }, path: { id } }, headers: scoped(p) });
+      const res = await api.DELETE("/v1/invites/{id}", { params: { header: { ...scoped(p), "X-Herald-CSRF": csrf() }, path: { id } } });
       if (res.error !== undefined || !res.response.ok) {
         // SAFETY: a failed DELETE returns the spec's Error body or no body; both shapes are handled below.
         const e = res.error as Schemas["Error"] | undefined;
@@ -1819,19 +1824,21 @@ export function useAcceptInvite() {
 
 /** The project record by slug (admin scope); Settings reads the current default provider from it. No retries: a 403 for non-admins should show at once. */
 export function useProjectRecord(slug: string) {
+  const p = useProject();
   return useQuery({
-    queryKey: ["project-record", slug],
-    queryFn: () => unwrap(api.GET("/v1/projects/{slug}", { params: { path: { slug } } })),
+    queryKey: [p, "project-record", slug],
+    queryFn: () => unwrap(api.GET("/v1/projects/{slug}", { params: { path: { slug }, header: scoped(p) } })),
     retry: false,
   });
 }
 
 export function useSetProjectDefaultProvider(slug: string) {
   const qc = useQueryClient();
+  const p = useProject();
   return useMutation({
     mutationFn: (defaultProviderId: string | null) =>
-      unwrap(api.PATCH("/v1/projects/{slug}", { params: { path: { slug } }, body: { default_provider_id: defaultProviderId } })),
-    onSuccess: (data) => qc.setQueryData(["project-record", slug], data),
+      unwrap(api.PATCH("/v1/projects/{slug}", { params: { path: { slug }, header: scoped(p) }, body: { default_provider_id: defaultProviderId } })),
+    onSuccess: (data) => qc.setQueryData([p, "project-record", slug], data),
   });
 }
 

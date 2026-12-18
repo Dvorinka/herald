@@ -40,7 +40,7 @@ For the host path or a real provider:
 cp .env.example .env        # then fill HERALD_SECRET_KEY and one outbound transport
 just db                     # Postgres in Docker
 just migrate                # goose up
-just init acme "Acme Inc"   # first project; prints its admin API key once
+just init acme "Acme Inc"   # first project; prints its legacy `admin` API key once
 just dev                    # API on :8080 (HERALD_ADDR)
 curl localhost:8080/readyz  # {"status":"ready"}
 ```
@@ -126,7 +126,7 @@ ignored unless the direct peer is in `HERALD_TRUSTED_PROXIES` (comma-separated
 reverse-proxy IPs or CIDRs); that keeps login-attempt IP throttling from being
 spoofed on directly exposed instances. Keys are stored as SHA-256 only
 and shown once; scopes are `send`, `read`, `inbound` and `admin` (admin
-passes every check). `herald init` makes the first project and an admin key.
+passes every scope check). For API-first setup, `herald init` makes a project and an admin key; dashboard bootstrap otherwise provisions the first account's personal project automatically.
 Dashboard users sign in with `POST /v1/auth/bootstrap` (first account only)
 and `POST /v1/auth/login`; passwords are Argon2id hashes, sessions and their
 CSRF tokens are stored as SHA-256 hashes only, login is throttled per IP and
@@ -136,7 +136,7 @@ project. Mutating session-authenticated calls must send the `herald_csrf`
 cookie's value in `X-Herald-CSRF`. When TLS terminates at a reverse proxy,
 set `HERALD_SECURE_COOKIES=true` so those cookies are marked `Secure` even
 though herald's own listener is plain HTTP. On an upgraded instance that already has
-projects, bootstrap requires one of their admin API keys and makes the first
+projects, bootstrap requires one of their legacy `admin` API keys and makes the first
 user that project's owner; `GET /v1/me` answers `401 bootstrap_required`
 while the instance has no users.
 

@@ -15,7 +15,7 @@ export interface paths {
         put?: never;
         /**
          * Create the first owner account
-         * @description Creates the first dashboard user and starts their session. This is the only user-creating call that can run without a session, and it works only while the instance has no users; afterwards it returns `409 bootstrap_complete`. On a fresh instance with no projects it needs no credential. When a v0.1 CLI-bootstrapped project already exists, the call must also carry that project's admin API key as `Authorization: Bearer hk_...`; the first user becomes its owner. This keeps deploying the v0.2 upgrade on a public instance from handing an existing project to whoever reaches the setup form first. On success herald sets the `herald_session` cookie (`HttpOnly`, `SameSite=Lax`, `Secure` when served over HTTPS) and the `herald_csrf` cookie (`SameSite=Strict`, `Secure` when served over HTTPS). Mutating session-authenticated calls send the CSRF cookie's value back in `X-Herald-CSRF`.
+         * @description Creates the first dashboard user and starts their session. This is the only user-creating call that can run without a session, and it works only while the instance has no users; afterwards it returns `409 bootstrap_complete`. On a fresh instance with no projects it needs no credential, and herald provisions the account's personal project automatically. When a v0.1 CLI-bootstrapped project already exists, the call must also carry that project's legacy `admin` API key as `Authorization: Bearer hk_...`; the first user becomes its owner. This keeps deploying the v0.2 upgrade on a public instance from handing an existing project to whoever reaches the setup form first. On success herald sets the `herald_session` cookie (`HttpOnly`, `SameSite=Lax`, `Secure` when served over HTTPS) and the `herald_csrf` cookie (`SameSite=Strict`, `Secure` when served over HTTPS). Mutating session-authenticated calls send the CSRF cookie's value back in `X-Herald-CSRF`.
          */
         post: operations["bootstrapAuth"];
         delete?: never;
@@ -133,7 +133,7 @@ export interface paths {
         };
         /**
          * The signed-in user and the projects they can open
-         * @description Returns the current session's user and every project their memberships let them open. Without a valid session this is `401 unauthorized`, except on an instance that has no users yet, where it is `401 bootstrap_required` so first-run setup knows to offer the bootstrap form instead of the login form.
+         * @description Returns the current session's user and every project their memberships let them open. A signed-in account is never tenantless: when it has no memberships, herald first provisions a personal project owned by that account, without an initial API key, and includes it in this response. It is an ordinary project that the account can rename and manage under Projects. Without a valid session this is `401 unauthorized`, except on an instance that has no users yet, where it is `401 bootstrap_required` so first-run setup knows to offer the bootstrap form instead of the login form.
          */
         get: operations["getMe"];
         put?: never;
@@ -3710,12 +3710,12 @@ export interface paths {
         };
         /**
          * One project's rate-limit overrides
-         * @description Requires the `admin` scope. Returns the project's stored overrides: `null` means the instance default from `HERALD_RATE_LIMIT_KEY_PER_MINUTE` or `HERALD_RATE_LIMIT_PROJECT_PER_MINUTE` applies; `0` disables that bucket for the project; a positive value replaces the instance default.
+         * @description Requires `projects:admin` or legacy `admin`; a session carries those scopes only while acting from an owner/admin membership. API keys may read only their own project, and dashboard sessions only a project where the account is an owner or admin. Returns the project's stored overrides: `null` means the instance default from `HERALD_RATE_LIMIT_KEY_PER_MINUTE` or `HERALD_RATE_LIMIT_PROJECT_PER_MINUTE` applies; `0` disables that bucket for the project; a positive value replaces the instance default.
          */
         get: operations["getProjectRateLimits"];
         /**
          * Replace a project's rate-limit overrides
-         * @description Requires the `admin` scope. Full replace: an absent or `null` field clears that override back to the instance default, `0` disables that bucket for the project, and a positive value sets it. Takes effect on the next request; tokens already spent stay spent.
+         * @description Requires `projects:admin` or legacy `admin`; a session carries those scopes only while acting from an owner/admin membership. API keys may change only their own project, and dashboard sessions only a project where the account is an owner or admin. Full replace: an absent or `null` field clears that override back to the instance default, `0` disables that bucket for the project, and a positive value sets it. Takes effect on the next request; tokens already spent stay spent.
          */
         put: operations["setProjectRateLimits"];
         post?: never;
@@ -3733,14 +3733,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Every project on this instance
-         * @description Requires the `admin` scope. An admin key manages instance projects; other keys see only their own project through their scoped routes.
+         * Projects this caller can administer
+         * @description Requires `projects:admin` or legacy `admin`; a session carries those scopes only while acting from an owner/admin membership. An API key receives only the project it belongs to; a dashboard session receives only projects where the signed-in account is an owner or admin. Project credentials are scoped credentials even on these instance-shaped routes, so one tenant's key cannot enumerate or mutate another tenant.
          */
         get: operations["listProjects"];
         put?: never;
         /**
          * Create a project with its first API key
-         * @description Requires the `admin` scope, or a dashboard session. A session creator becomes the new project's owner; a signed-in account with no project membership yet (for example the first-run bootstrap owner) may create its first project this way, but projectless sessions are refused the other instance-wide project operations until they are a member. The first key's plaintext is returned only here; only its hash is stored. A duplicate slug is `409 already_exists`.
+         * @description Requires `projects:admin` or legacy `admin`; a session carries those scopes only while acting from an owner/admin membership. A session creator becomes the new project's owner. Signed-in accounts never need this for their first workspace because session authentication provisions a personal project automatically when the account has no membership. The first key's plaintext is returned only here; only its hash is stored. That key administers the new project, not other projects. A duplicate slug is `409 already_exists`.
          */
         post: operations["createProject"];
         delete?: never;
@@ -3758,21 +3758,21 @@ export interface paths {
         };
         /**
          * One project by slug
-         * @description Requires the `admin` scope.
+         * @description Requires `projects:admin` or legacy `admin`; a session carries those scopes only while acting from an owner/admin membership. An API key may read only its own project, and a dashboard session only a project where the account is an owner or admin; otherwise the project is indistinguishable from a missing one.
          */
         get: operations["getProject"];
         put?: never;
         post?: never;
         /**
          * Delete a project and everything in it
-         * @description Requires the `admin` scope. Cascade-deletes the project's keys, domains, emails, events and suppressions. The caller's own project (`400 cannot_delete_current_project`) and the instance's last project (`400 cannot_delete_last_project`) are refused; unknown slugs are `404`.
+         * @description Requires `projects:admin` or legacy `admin`; a session carries those scopes only while acting from an owner/admin membership. An API key may delete only its own project, and a dashboard session only a project where the account is an owner or admin. Cascade-deletes the project's keys, domains, emails, events and suppressions. A dashboard session cannot delete its currently selected project (`400 cannot_delete_current_project`); an API key may delete its own project explicitly, revoking itself in the same cascade. The instance's last project (`400 cannot_delete_last_project`) is refused; unknown or inaccessible slugs are `404`.
          */
         delete: operations["deleteProject"];
         options?: never;
         head?: never;
         /**
          * Update a project
-         * @description Requires the `admin` scope. Renames the project and/or sets its default provider: `default_provider_id` names a provider row in this project (resolution step 3 in ROADMAP §4.3, after the sending domain's own selection and before the instance env provider), and explicit `null` clears it back to the instance provider. An id that names no provider in this project is `400 invalid_provider_id`. It also sets the hosted-page branding (v0.3): `brand_color` is a `#rrggbb` accent color and `brand_name` the sender display name shown on the preference center and unsubscribe pages; explicit `null` clears either one. At least one of `name`, `default_provider_id`, `brand_color` or `brand_name` must be present.
+         * @description Requires `projects:admin` or legacy `admin`; a session carries those scopes only while acting from an owner/admin membership. An API key may update only its own project, and a dashboard session only a project where the account is an owner or admin. Renames the project and/or sets its default provider: `default_provider_id` names a provider row in this project (resolution step 3 in ROADMAP §4.3, after the sending domain's own selection and before the instance env provider), and explicit `null` clears it back to the instance provider. An id that names no provider in this project is `400 invalid_provider_id`. It also sets the hosted-page branding (v0.3): `brand_color` is a `#rrggbb` accent color and `brand_name` the sender display name shown on the preference center and unsubscribe pages; explicit `null` clears either one. At least one of `name`, `default_provider_id`, `brand_color` or `brand_name` must be present.
          */
         patch: operations["updateProject"];
         trace?: never;
@@ -5118,7 +5118,7 @@ export interface components {
             name: string;
             prefix: string;
             mode: components["schemas"]["Mode"];
-            /** @description Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained `<resource>:<action>` scopes (v1.0). Legacy bundles keep their original rights exactly: `admin` passes every check, `read` passes every `:read` check, `send` passes `emails:send`, `templates:send` and `events:send`, and `inbound` passes `inbound:write` (inbound reads stay gated by `read`, as before v1.0). A key holding only granular scopes gets exactly those actions. There are no wildcards; unknown scope strings are rejected with `400 invalid_request`. */
+            /** @description Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained `<resource>:<action>` scopes (v1.0). Legacy bundles keep their original rights exactly: `admin` passes every scope check, `read` passes every `:read` check, `send` passes `emails:send`, `templates:send` and `events:send`, and `inbound` passes `inbound:write` (inbound reads stay gated by `read`, as before v1.0). A key holding only granular scopes gets exactly those actions. There are no wildcards; unknown scope strings are rejected with `400 invalid_request`. */
             scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin" | "push:read" | "push:send" | "push:write")[];
             /** Format: date-time */
             created_at: string;
@@ -5139,7 +5139,7 @@ export interface components {
         };
         CreateApiKeyRequest: {
             name: string;
-            /** @description Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained `<resource>:<action>` scopes (v1.0). Legacy bundles keep their original rights exactly: `admin` passes every check, `read` passes every `:read` check, `send` passes `emails:send`, `templates:send` and `events:send`, and `inbound` passes `inbound:write` (inbound reads stay gated by `read`, as before v1.0). A key holding only granular scopes gets exactly those actions. There are no wildcards; unknown scope strings are rejected with `400 invalid_request`. */
+            /** @description Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained `<resource>:<action>` scopes (v1.0). Legacy bundles keep their original rights exactly: `admin` passes every scope check, `read` passes every `:read` check, `send` passes `emails:send`, `templates:send` and `events:send`, and `inbound` passes `inbound:write` (inbound reads stay gated by `read`, as before v1.0). A key holding only granular scopes gets exactly those actions. There are no wildcards; unknown scope strings are rejected with `400 invalid_request`. */
             scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin" | "push:read" | "push:send" | "push:write")[];
             /**
              * @description `test` mints a test-mode key (`hk_test_...`); omitted or `live` mints a live key.
@@ -6704,7 +6704,7 @@ export interface components {
         };
     };
     parameters: {
-        /** @description Project slug, for sessions that can open several projects. */
+        /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
         Project: string;
         /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
         CSRF: string;
@@ -6752,7 +6752,7 @@ export interface operations {
                     "application/json": components["schemas"]["Me"];
                 };
             };
-            /** @description Existing projects are present but the admin API key is absent or invalid */
+            /** @description Existing projects are present but the legacy `admin` API key is absent or invalid */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -6761,7 +6761,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The supplied API key is not an admin key for an existing project (`forbidden`), or the bootstrap token is missing or invalid when one is configured (`invalid_bootstrap_token`) */
+            /** @description The supplied API key is not a legacy `admin` key for an existing project (`forbidden`), or the bootstrap token is missing or invalid when one is configured (`invalid_bootstrap_token`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7633,7 +7633,10 @@ export interface operations {
     listMembers: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -7664,6 +7667,8 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
                 /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
                 "X-Herald-CSRF": components["parameters"]["CSRF"];
             };
@@ -7725,6 +7730,8 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
                 /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
                 "X-Herald-CSRF": components["parameters"]["CSRF"];
             };
@@ -7791,7 +7798,10 @@ export interface operations {
     listInvites: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -7822,6 +7832,8 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
                 /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
                 "X-Herald-CSRF": components["parameters"]["CSRF"];
             };
@@ -7877,6 +7889,8 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
                 /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
                 "X-Herald-CSRF": components["parameters"]["CSRF"];
             };
@@ -7988,7 +8002,10 @@ export interface operations {
     getInstanceHealth: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -8018,7 +8035,7 @@ export interface operations {
                 group_by?: "domain" | "tag" | "provider" | "template" | "topic";
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -8045,7 +8062,7 @@ export interface operations {
                 to?: string;
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -8079,7 +8096,7 @@ export interface operations {
                 to?: string;
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -8112,7 +8129,7 @@ export interface operations {
                 to?: string;
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -8146,7 +8163,7 @@ export interface operations {
                 to?: string;
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -8173,7 +8190,7 @@ export interface operations {
                 q: string;
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -8234,7 +8251,7 @@ export interface operations {
                 mode?: components["schemas"]["Mode"];
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -8258,7 +8275,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
                 /** @description Unique per project for 24 hours. The comparison uses the canonical effective payload, not raw JSON bytes: recipient order, recipient-address case and duplicate recipient entries do not matter; omitted and empty `cc`, `bcc`, `headers` or `tags` are equivalent; empty `html`, `text` or `reply_to` is the same as omitted. The same effective payload returns the original email with `200` and the same id. A changed effective payload returns `409 idempotency_conflict`. */
                 "Idempotency-Key"?: string;
@@ -8306,7 +8323,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -8343,7 +8360,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -8369,7 +8386,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -8397,7 +8414,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -8421,7 +8438,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -8456,7 +8473,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -8498,7 +8515,7 @@ export interface operations {
                 type?: string;
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -8522,7 +8539,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -8564,7 +8581,7 @@ export interface operations {
                 to?: string;
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -8599,7 +8616,7 @@ export interface operations {
                 limit?: number;
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -8691,7 +8708,7 @@ export interface operations {
                 after?: string;
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -8715,7 +8732,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -8741,7 +8758,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -8765,7 +8782,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -8797,7 +8814,7 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -8823,7 +8840,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -8849,7 +8866,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -8873,7 +8890,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -8903,7 +8920,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -9165,7 +9182,7 @@ export interface operations {
                 before?: string;
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -9189,7 +9206,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
                 "X-Herald-Rcpt-To"?: string;
             };
@@ -9219,7 +9236,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -9247,7 +9264,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -9273,7 +9290,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -9308,7 +9325,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -9345,7 +9362,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -9371,7 +9388,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -9395,7 +9412,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -9423,7 +9440,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -9449,7 +9466,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -9473,7 +9490,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -9497,7 +9514,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -9525,7 +9542,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -9553,7 +9570,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -9579,7 +9596,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -9603,7 +9620,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -9642,7 +9659,7 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -9667,7 +9684,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -9695,7 +9712,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -9723,7 +9740,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -9749,7 +9766,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -9780,7 +9797,7 @@ export interface operations {
                 format?: "json" | "csv";
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -9805,7 +9822,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -9833,7 +9850,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -9862,7 +9879,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -9888,7 +9905,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -9912,7 +9929,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -9942,7 +9959,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -9968,7 +9985,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -9998,7 +10015,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -10022,7 +10039,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -10050,7 +10067,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10076,7 +10093,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10100,7 +10117,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10134,7 +10151,7 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10160,7 +10177,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10186,7 +10203,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10217,7 +10234,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10246,7 +10263,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -10270,7 +10287,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -10298,7 +10315,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -10326,7 +10343,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10352,7 +10369,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10376,7 +10393,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10410,7 +10427,7 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10436,7 +10453,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -10460,7 +10477,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -10488,7 +10505,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10514,7 +10531,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10540,7 +10557,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10566,7 +10583,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10592,7 +10609,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10618,7 +10635,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -10642,7 +10659,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -10670,7 +10687,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10696,7 +10713,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10720,7 +10737,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10754,7 +10771,7 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10780,7 +10797,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -10804,7 +10821,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -10832,7 +10849,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -10856,7 +10873,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -10880,7 +10897,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -10908,7 +10925,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10932,7 +10949,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -10961,7 +10978,10 @@ export interface operations {
     listSMSSenders: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -10982,7 +11002,10 @@ export interface operations {
     createSMSSender: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -11007,7 +11030,10 @@ export interface operations {
     getSMSSender: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -11030,7 +11056,10 @@ export interface operations {
     deleteSMSSender: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -11051,7 +11080,10 @@ export interface operations {
     updateSMSSender: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -11078,7 +11110,10 @@ export interface operations {
     rotateSMSSenderToken: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -11101,7 +11136,10 @@ export interface operations {
     testSMSSender: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -11131,7 +11169,10 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
             };
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -11153,6 +11194,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
                 /** @description Dedupe key; takes precedence over the body's idempotency_key. */
                 "Idempotency-Key"?: string;
             };
@@ -11180,7 +11223,10 @@ export interface operations {
     getSMSMessage: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -11203,7 +11249,10 @@ export interface operations {
     cancelSMSMessage: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -11315,7 +11364,10 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
             };
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -11336,7 +11388,10 @@ export interface operations {
     getSMSInbound: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -11422,6 +11477,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
                 /** @description Dedupe key for a repeated resend; replays return the resend message. */
                 "Idempotency-Key"?: string;
             };
@@ -11525,7 +11582,10 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
             };
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -11546,7 +11606,10 @@ export interface operations {
     createPushSubscription: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -11571,7 +11634,10 @@ export interface operations {
     getPushSubscription: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -11594,7 +11660,10 @@ export interface operations {
     deletePushSubscription: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -11615,7 +11684,10 @@ export interface operations {
     getPushVapidPublicKey: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -11643,7 +11715,10 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
             };
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -11665,6 +11740,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
                 /** @description Dedupe key; takes precedence over the body's idempotency_key. */
                 "Idempotency-Key"?: string;
             };
@@ -11692,7 +11769,10 @@ export interface operations {
     getPushMessage: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -11715,7 +11795,10 @@ export interface operations {
     cancelPushMessage: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -11738,7 +11821,10 @@ export interface operations {
     listPushSenders: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -11759,7 +11845,10 @@ export interface operations {
     createPushSender: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -11784,7 +11873,10 @@ export interface operations {
     getPushSender: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -11807,7 +11899,10 @@ export interface operations {
     deletePushSender: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -11828,7 +11923,10 @@ export interface operations {
     updatePushSender: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -11855,7 +11953,10 @@ export interface operations {
     testPushSender: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -11879,7 +11980,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -11903,7 +12004,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -11931,7 +12032,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -11957,7 +12058,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -11981,7 +12082,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -12011,7 +12112,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -12035,7 +12136,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -12299,7 +12400,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -12445,7 +12546,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -12471,7 +12572,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -12497,7 +12598,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -12527,7 +12628,7 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -12553,7 +12654,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -12577,7 +12678,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -12605,7 +12706,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -12631,7 +12732,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -12655,7 +12756,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -12685,7 +12786,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -12711,7 +12812,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -12741,7 +12842,7 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -12767,7 +12868,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -12806,7 +12907,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -12832,7 +12933,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -12858,7 +12959,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -12882,7 +12983,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -12910,7 +13011,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -13452,7 +13553,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -13476,7 +13577,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -13513,7 +13614,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -13539,7 +13640,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -13563,7 +13664,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -13597,7 +13698,7 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
             };
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -13623,7 +13724,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -13653,7 +13754,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -13683,7 +13784,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -13709,7 +13810,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path: {
@@ -13738,7 +13839,10 @@ export interface operations {
     listProjects: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -13759,7 +13863,10 @@ export interface operations {
     createProject: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -13784,7 +13891,10 @@ export interface operations {
     getProject: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 slug: components["parameters"]["ProjectSlug"];
             };
@@ -13807,7 +13917,10 @@ export interface operations {
     deleteProject: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 slug: components["parameters"]["ProjectSlug"];
             };
@@ -13828,7 +13941,10 @@ export interface operations {
     updateProject: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
             path: {
                 slug: components["parameters"]["ProjectSlug"];
             };
@@ -13856,7 +13972,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -13880,7 +13996,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -13908,7 +14024,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;
@@ -13932,7 +14048,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Project slug, for sessions that can open several projects. */
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
             };
             path?: never;

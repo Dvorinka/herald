@@ -9,7 +9,12 @@ secrets plumbing differ. All of them share these steps:
    32-byte key: `openssl rand -base64 32`.
 3. Run migrations once before serving: `herald migrate up`
    (the Compose stack below does this automatically).
-4. Create the first project and API key: `herald init <slug>`.
+4. Choose the first workspace path. Dashboard-first needs no CLI step: the
+   first account's personal project is provisioned automatically when the
+   account signs in. API-first setup instead creates the first project and
+   API key with `herald init <slug>`; if that project exists before the first
+   dashboard account, bootstrap requires its legacy `admin` key so a public
+   deployment cannot be claimed by a stranger.
 5. Set the instance-default outbound delivery via `HERALD_OUTBOUND_PROVIDER=ses|smtp|direct` and the
    provider credentials from `.env.example` - or add provider rows over
    `POST /v1/providers` (encrypted, per-project) after first login.
@@ -36,7 +41,9 @@ and accept a version pin (`HERALD_VERSION=vX.Y.Z`, or `--version vX.Y.Z`).
 Asset naming and the Windows-build note: [packaging.md](packaging.md).
 The installer installs only the binary — Postgres is still required
 (provision it per step 1 above, or use the Compose stack below) — then run
-`herald migrate up` and `herald init <slug>` as in the shared steps.
+`herald migrate up` as in the shared steps, then either open the dashboard
+for the automatic first workspace or run `herald init <slug>` for API-first
+setup.
 
 ## Docker Compose (single VM)
 

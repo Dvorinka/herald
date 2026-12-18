@@ -15,13 +15,14 @@ import (
 	"strings"
 )
 
-// Scope limits what a key may do. Admin allows everything.
+// Scope limits what a key may do. Admin passes every scope check; resource
+// tenancy is enforced separately by the route handlers.
 //
 // Two vocabularies share the type (v1.0, additive per docs/api-stability.md):
 // the legacy bundles send/read/inbound/admin, and fine-grained
 // resource-scoped permissions of the form <resource>:<action>. A key may
 // hold any mix. Legacy bundles keep exactly their pre-v1.0 rights: admin
-// passes every check, read passes every :read check, send passes the
+// passes every scope check, read passes every :read check, send passes the
 // send actions (emails:send, templates:send, events:send), and inbound
 // passes inbound:write (ingest). Inbound reads were gated by read before
 // v1.0 and stay that way — the inbound bundle alone still cannot read.

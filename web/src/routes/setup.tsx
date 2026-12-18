@@ -282,7 +282,7 @@ function SetupFlow() {
   const projectName = me.data?.projects.find((p) => p.slug === project)?.name;
   const steps: Step[] = [
     { t: t("Create the owner account"), d: me.data?.user.email },
-    { t: t("Name your project"), d: projectName },
+    { t: t("Open your project"), d: projectName },
     { t: t("Add a sending domain"), d: records.data?.domain.name },
     { t: t("Publish its DNS records"), d: records.data ? t("{found} of {required} found", { found: records.data.domain.records_found, required: records.data.domain.records_required }) : undefined },
     { t: t("Send a test email") },

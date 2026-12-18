@@ -53,7 +53,9 @@ header (whole seconds until a token is available). A rejected request
 consumes nothing from either bucket.
 
 A project may override either size without an instance restart. Both calls
-require the `admin` scope; an unknown slug is `404 not_found`:
+require `projects:admin` or legacy `admin`; API keys are confined to their
+own project and sessions to target projects they administer, with an unknown
+or inaccessible slug indistinguishable as `404 not_found`:
 
 - `GET /v1/projects/{slug}/rate-limits` — the project's stored overrides.
   Each field is `null` when no override is stored (the instance default
@@ -75,15 +77,22 @@ The session contract in `api/openapi.yaml` has three operations:
 plus the TOTP enrollment, password and session operations described below.
 Bootstrap is the only user-creating call that can run without a session, and
 only while the instance has no users. A fresh instance with no projects needs no
-credential. When a v0.1 deployment already has a project, the call must carry
-that project's admin API key as `Authorization: Bearer hk_...`; the first user
+credential; herald provisions the first account's personal project automatically.
+When a v0.1 deployment already has a project, the call must carry
+that project's legacy `admin` API key as `Authorization: Bearer hk_...`; the first user
 then becomes its owner. That keeps a public upgrade deployment from handing the
 existing project to whoever reaches the setup form first. On an instance with
 no users, `GET /v1/me` answers `401 bootstrap_required` rather than the
 ordinary `401 unauthorized`, so the first-run UI knows to offer account
 creation instead of login.
 
-`GET /v1/me` carries the stored `created_at` on the user and on each project, plus each membership's stored `joined_at` (`project_memberships.created_at`).
+A signed-in account is never tenantless. When `GET /v1/me` finds no project
+memberships, herald provisions a personal project owned by that account before
+answering: the dashboard always has a workspace, and the project is an ordinary
+one that can be renamed and managed under Projects. The implicit project starts
+without an API key; creating a key remains an explicit copy-once action. `GET
+/v1/me` carries the stored `created_at` on the user and on each project, plus
+each membership's stored `joined_at` (`project_memberships.created_at`).
 
 Successful bootstrap and login responses return the `GET /v1/me` shape and set
 two cookies: `herald_session` (`HttpOnly`, `SameSite=Lax`) and `herald_csrf`
@@ -746,7 +755,7 @@ The dashboard Settings screen is built on these reads plus project info from
 `GET /v1/me` and the retention windows above: the Project tab is read-only,
 the Retention tab reads and patches `GET`/`PATCH /v1/settings/retention`
 (`admin` scope), the Rate limits tab reads and replaces the per-project
-overrides with `GET`/`PUT /v1/projects/{slug}/rate-limits` (`admin` scope;
+overrides with `GET`/`PUT /v1/projects/{slug}/rate-limits` (`projects:admin` or legacy `admin`;
 an empty field is the instance default, `0` disables that bucket, and
 non-admin roles see a note instead of the form), and the Audit tab pages
 `GET /v1/audit-log` (`admin` scope) newest first with action-type and actor
@@ -1235,7 +1244,7 @@ Keys are per-project bearer tokens. The plaintext is shown once — in the
 create response or the `herald init` output — and herald stores only its
 SHA-256 hash. Scopes are the 4 legacy bundles (`send`, `read`, `inbound`,
 `admin`) plus 41 granular `<resource>:<action>` scopes (45 total; the spec's
-scope enum is the list, and legacy `admin` passes every check). The mail
+scope enum is the list, and legacy `admin` passes every scope check). The mail
 legacy bundles never imply `sms:*` or `push:*` - only `admin` or the exact
 granular scope passes those. Key management requires `admin`.
 
@@ -1456,32 +1465,56 @@ and an `email.canceled` event. Any other status returns
 
 ## Projects
 
-Projects are instance-level; an `admin` key in any project manages them.
-Scoped keys see only their own project through their routes. The dashboard's
-Projects screen (sidebar, Instance) is this API as a page: create (first key
-shown once), rename, open, and delete with the protections below.
+Project credentials stay project-scoped even on the instance-shaped project
+routes. An API key can read, change or delete only its own project; a
+dashboard session can manage only projects where the account is an owner or
+admin. That tenancy rule is what keeps ownership of a personal workspace
+from becoming control over somebody else's project. A signed-in account
+normally never needs project creation for its first workspace because
+`GET /v1/me` provisions the personal project automatically; explicit
+creation is for additional projects. A session with several memberships
+sends `Herald-Project` on these routes for the workspace it is acting from;
+omitting it there is `400 project_required`, while a single membership is
+selected automatically. API keys need no such header because the key already
+names its project. The two project-missing
+404s are deliberate: `project_not_found` means the
+`Herald-Project` selection itself is not openable, while `not_found` on
+`/v1/projects/:slug` means that target slug is missing or not administerable.
+The dashboard's Projects screen (sidebar, Instance) is this API as a page:
+create (first key shown once), rename, open, and delete with the protections
+below.
 
-- `GET /v1/projects` — every project (`id`, `slug`, `name`, `created_at`). Requires `admin`.
+- `GET /v1/projects` — the caller's own project for an API key; projects
+  the caller administers for a dashboard session (`id`, `slug`, `name`,
+  `created_at`). Requires `projects:admin` or legacy `admin`; a session must
+  act from an owner/admin membership.
 - `POST /v1/projects` — `{ "slug", "name", "scopes"? }` → `201` with
   `{ "project": {...}, "api_key": { ..., "key": "hk_..." } }`. The first key
   is returned once (only its hash is stored); `scopes` defaults to
   `["admin"]`. Slug must match `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`;
-  a duplicate slug is `409 already_exists`. Requires `admin`.
-- `GET /v1/projects/:slug` — one project. Requires `admin`.
+  a duplicate slug is `409 already_exists`. Requires `projects:admin` or
+  legacy `admin`; a session must act from an owner/admin membership.
+- `GET /v1/projects/:slug` — one project. Requires `projects:admin` or
+  legacy `admin`; a session must act from an owner/admin membership and have
+  that role in the target project.
 - `PATCH /v1/projects/:slug` — `{ "name"?, "default_provider_id"? }`.
   `default_provider_id` names a provider row in this project to use as the
   project default (resolution step 3: a sending domain's own `provider_id`
   wins, then the project default, then the instance env provider);
   explicit `null` clears it. An id naming no provider in this project is
   `400 invalid_provider_id`. At least one field must be present. Requires
-  `admin`. Project responses carry `default_provider_id` (`null` when
-  unset), and a provider that is a project default cannot be deleted
+  `projects:admin` or legacy `admin`; a session must act from an owner/admin
+  membership and have that role in the target project. Project responses
+  carry `default_provider_id` (`null` when unset), and a provider that is a
+  project default cannot be deleted
   (`409 provider_in_use`) until the default is cleared or changed.
 - `DELETE /v1/projects/:slug` — deletes the project and everything in it
-  (cascade) → `204`. The caller's own project is refused
-  (`400 cannot_delete_current_project`, so use a key from another project)
-  and the instance's last project cannot be deleted
-  (`400 cannot_delete_last_project`). Requires `admin`.
+  (cascade) → `204`. A dashboard session cannot delete its currently
+  selected project (`400 cannot_delete_current_project`); an API key may
+  delete only its own project, revoking itself in the same cascade. The
+  instance's last project cannot be deleted (`400 cannot_delete_last_project`).
+  Requires `projects:admin` or legacy `admin`; a session must act from an
+  owner/admin membership and have that role in the target project.
 
 
 ## SMS (v1.0)

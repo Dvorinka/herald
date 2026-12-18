@@ -1022,6 +1022,7 @@ test("create a project, rename it, then delete it", async ({ page }) => {
   await page.goto(`${P}/projects`);
   await expect(page.getByTestId("projects-list")).toContainText("acme-billing");
   await page.getByLabel("Name", { exact: true }).fill("Temp Co");
+  await expect(page.getByTestId("project-slug")).toHaveValue("temp-co");
   await page.getByTestId("project-slug").fill(slug);
   await page.getByTestId("create-project").click();
   // The first key is shown once, with its plaintext.

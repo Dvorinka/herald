@@ -303,8 +303,10 @@ call, *Set up herald* and the steps; the step on the right with a 44 px title
 and plenty of room; a footer with *Back*, *Finish later* and the primary
 action. On phones the rail becomes a slim ink header with a five-part progress
 meter.
-Steps: 1 Create your account, 2 Name your project, 3 Add a sending domain,
-4 Publish DNS records, 5 Send a test email.
+Steps: 1 Create your account, 2 Open your project, 3 Add a sending domain,
+4 Publish DNS records, 5 Send a test email. The project step is already done
+when the wizard opens: herald provisions the account's personal project with
+the account, and the operator can rename it later in Projects.
 
 **Step 4** (drawn) shows a seal with one segment per required record ("4/5"),
 *One record to go*, and the records with a copy button per value, *Copy as zone
@@ -318,9 +320,9 @@ Overview afterwards, not a wall.
 the email's live timeline inline, ending on *Delivered* or on the explanation
 of what happened.
 
-**API.** `POST /v1/projects`, `POST /v1/domains`, `GET
-/v1/domains/:id/records`, `POST /v1/domains/:id/verify`, `POST /v1/emails`,
-`GET /v1/emails/:id`.
+**API.** `GET /v1/me` (which provisions the personal project when needed),
+`POST /v1/domains`, `GET /v1/domains/:id/records`, `POST
+/v1/domains/:id/verify`, `POST /v1/emails`, `GET /v1/emails/:id`.
 
 **States.** DNS lookups failing on the instance (resolver down) are shown as
 an instance problem, not as "records not found".
@@ -740,7 +742,9 @@ deliveries it caused.
 1. The operator opens the instance URL. With no users, herald shows *Create
    the owner account* (the first-user bootstrap is the only unauthenticated
    write).
-2. **Name your project.** One field; the slug is derived and editable.
+2. **Open your project.** herald provisions the personal workspace with the
+   account; there is no required project-creation form. The operator can rename
+   it later in Projects.
 3. **Add a sending domain.** One field with the advice to use a subdomain
    (`mail.acme.test`) so the root domain's reputation is separate.
 4. **Publish DNS records.** Records with copy buttons and *Copy as zone file*.

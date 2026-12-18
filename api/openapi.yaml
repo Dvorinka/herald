@@ -59,8 +59,9 @@ paths:
         only user-creating call that can run without a session, and it works
         only while the instance has no users; afterwards it returns
         `409 bootstrap_complete`. On a fresh instance with no projects it needs
-        no credential. When a v0.1 CLI-bootstrapped project already exists, the
-        call must also carry that project's admin API key as
+        no credential, and herald provisions the account's personal project
+        automatically. When a v0.1 CLI-bootstrapped project already exists, the
+        call must also carry that project's legacy `admin` API key as
         `Authorization: Bearer hk_...`; the first user becomes its owner. This
         keeps deploying the v0.2 upgrade on a public instance from handing an
         existing project to whoever reaches the setup form first. On success
@@ -91,12 +92,12 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
         "401":
-          description: Existing projects are present but the admin API key is absent or invalid
+          description: Existing projects are present but the legacy `admin` API key is absent or invalid
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "403":
-          description: The supplied API key is not an admin key for an existing project (`forbidden`), or the bootstrap token is missing or invalid when one is configured (`invalid_bootstrap_token`)
+          description: The supplied API key is not a legacy `admin` key for an existing project (`forbidden`), or the bootstrap token is missing or invalid when one is configured (`invalid_bootstrap_token`)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -305,10 +306,14 @@ paths:
       summary: The signed-in user and the projects they can open
       description: >-
         Returns the current session's user and every project their memberships
-        let them open. Without a valid session this is `401 unauthorized`,
-        except on an instance that has no users yet, where it is
-        `401 bootstrap_required` so first-run setup knows to offer the bootstrap
-        form instead of the login form.
+        let them open. A signed-in account is never tenantless: when it has no
+        memberships, herald first provisions a personal project owned by that
+        account, without an initial API key, and includes it in this response.
+        It is an ordinary project that the account can rename and manage under
+        Projects. Without a valid session this is `401 unauthorized`, except on
+        an instance that has no users yet, where it is `401 bootstrap_required`
+        so first-run setup knows to offer the bootstrap form instead of the
+        login form.
       x-herald-since: proposed
       security:
         - session: []
@@ -816,6 +821,8 @@ paths:
         the admin scope, because membership is a property of people, not of
         machine credentials.
       x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
       security:
         - session: []
       responses:
@@ -852,6 +859,7 @@ paths:
       security:
         - session: []
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/CSRF"
       requestBody:
         required: true
@@ -900,6 +908,7 @@ paths:
       security:
         - session: []
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/CSRF"
       responses:
         "204": { description: Member removed }
@@ -935,6 +944,8 @@ paths:
         and not expired. Tokens are never returned here. Admins and owners
         only.
       x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
       security:
         - session: []
       responses:
@@ -966,6 +977,7 @@ paths:
       security:
         - session: []
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/CSRF"
       requestBody:
         required: true
@@ -1010,6 +1022,7 @@ paths:
       security:
         - session: []
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/CSRF"
       responses:
         "204": { description: Invite revoked }
@@ -1099,6 +1112,8 @@ paths:
         nothing is due. `status` follows the workers: `healthy` when all
         are running, `degraded` when some are, `down` when none are.
       x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
       responses:
         "200":
           description: OK
@@ -3894,6 +3909,8 @@ paths:
         Requires the `sms:read` scope (legacy read does NOT imply it; only
         admin or the exact scope passes). Credentials are write-only.
       x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Project"
       responses:
         "200":
           description: OK
@@ -3931,6 +3948,8 @@ paths:
         E.164 only. An alphanumeric Sender ID is one-way — there is no
         number to reply to, so inbound keyword opt-outs do not apply.
       x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Project"
       requestBody:
         required: true
         content:
@@ -3952,6 +3971,7 @@ paths:
       description: Requires the `sms:read` scope.
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
@@ -3970,6 +3990,7 @@ paths:
         (a null value removes the key).
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       requestBody:
         required: true
@@ -3993,6 +4014,7 @@ paths:
         sender; terminal history keeps no FK (sender_id is set null).
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
         "204": { description: Deleted }
@@ -4008,6 +4030,7 @@ paths:
         otherwise); the old token stops working at once.
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
@@ -4031,6 +4054,7 @@ paths:
         device heartbeat is their liveness signal.
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
@@ -4050,6 +4074,7 @@ paths:
         (E.164). Cursor/limit like the other lists.
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - { name: status, in: query, schema: { type: string, enum: [queued, sending, sent, delivered, failed, suppressed, canceled] } }
         - { name: sender_id, in: query, schema: { type: string } }
         - { name: to, in: query, schema: { type: string } }
@@ -4104,6 +4129,7 @@ paths:
         check). Resending a message copies its media_urls.
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 255 }, description: "Dedupe key; takes precedence over the body's idempotency_key." }
       requestBody:
         required: true
@@ -4126,6 +4152,7 @@ paths:
       description: Requires the `sms:read` scope.
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
@@ -4145,6 +4172,7 @@ paths:
         canceled; anything else answers 409 sms_not_cancellable.
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
@@ -4244,6 +4272,7 @@ paths:
         Cursor/limit like the other lists.
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - { name: sender_id, in: query, schema: { type: string } }
         - { name: from_number, in: query, schema: { type: string } }
         - { name: action, in: query, schema: { type: string, enum: [opt_out, opt_in, ignored] } }
@@ -4265,6 +4294,7 @@ paths:
       description: Requires the `sms:read` scope.
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
@@ -4365,6 +4395,7 @@ paths:
         sms.queued (or sms.suppressed) on the new message, actor-recorded.
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
         - { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 255 }, description: "Dedupe key for a repeated resend; replays return the resend message." }
       responses:
@@ -4501,6 +4532,7 @@ paths:
         sender's device subscriptions.
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - { name: sender_id, in: query, schema: { type: string }, description: "Only subscriptions bound to this push sender" }
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
@@ -4534,6 +4566,8 @@ paths:
         400 invalid_request; an unknown sender answers 404
         push_sender_not_found.
       x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Project"
       requestBody:
         required: true
         content:
@@ -4555,6 +4589,7 @@ paths:
       description: Requires the `push:read` scope.
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
@@ -4574,6 +4609,7 @@ paths:
         (subscription_id is set null).
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
         "204": { description: Deleted }
@@ -4593,6 +4629,8 @@ paths:
         or invalid). Herald never generates a keypair: keys must be
         stable across restarts or every browser subscription breaks.
       x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Project"
       responses:
         "200":
           description: OK
@@ -4611,6 +4649,7 @@ paths:
         subscription_id, sender_id. Cursor/limit like the other lists.
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - { name: status, in: query, schema: { type: string, enum: [queued, sending, sent, failed, canceled] } }
         - { name: subscription_id, in: query, schema: { type: string } }
         - { name: sender_id, in: query, schema: { type: string } }
@@ -4652,6 +4691,7 @@ paths:
         push.queued, push.sent, push.failed, push.subscription_gone.
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 255 }, description: "Dedupe key; takes precedence over the body's idempotency_key." }
       requestBody:
         required: true
@@ -4674,6 +4714,7 @@ paths:
       description: Requires the `push:read` scope.
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
@@ -4693,6 +4734,7 @@ paths:
         canceled; anything else answers 409 push_not_cancellable.
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
@@ -4711,6 +4753,8 @@ paths:
         Requires the `push:read` scope. Credentials are write-only and
         never returned; `credentials_set` says whether any are stored.
       x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Project"
       responses:
         "200":
           description: OK
@@ -4734,6 +4778,8 @@ paths:
         sealed and never returned. Events: push_sender.created
         (audit-catalogued).
       x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Project"
       requestBody:
         required: true
         content:
@@ -4755,6 +4801,7 @@ paths:
       description: Requires the `push:read` scope.
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
@@ -4776,6 +4823,7 @@ paths:
         push_sender.updated (audit-catalogued).
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       requestBody:
         required: true
@@ -4800,6 +4848,7 @@ paths:
         terminal history keeps no FK (sender_id is set null).
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
         "204": { description: Deleted }
@@ -4819,6 +4868,7 @@ paths:
         {id, kind, ok} on success.
       x-herald-since: v1.0
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
@@ -6666,7 +6716,11 @@ paths:
       operationId: getProjectRateLimits
       summary: One project's rate-limit overrides
       description: >-
-        Requires the `admin` scope. Returns the project's stored overrides:
+        Requires `projects:admin` or legacy `admin`; a session carries
+        those scopes only while acting from an owner/admin membership. API
+        keys may read only their own project, and dashboard sessions only a
+        project where the account is an owner or admin. Returns the
+        project's stored overrides:
         `null` means the instance default from `HERALD_RATE_LIMIT_KEY_PER_MINUTE`
         or `HERALD_RATE_LIMIT_PROJECT_PER_MINUTE` applies; `0` disables that
         bucket for the project; a positive value replaces the instance default.
@@ -6687,7 +6741,11 @@ paths:
       operationId: setProjectRateLimits
       summary: Replace a project's rate-limit overrides
       description: >-
-        Requires the `admin` scope. Full replace: an absent or `null` field
+        Requires `projects:admin` or legacy `admin`; a session carries
+        those scopes only while acting from an owner/admin membership. API
+        keys may change only their own project, and dashboard sessions only
+        a project where the account is an owner or admin. Full replace: an
+        absent or `null` field
         clears that override back to the instance default, `0` disables that
         bucket for the project, and a positive value sets it. Takes effect on
         the next request; tokens already spent stay spent.
@@ -6713,9 +6771,18 @@ paths:
     get:
       tags: [projects]
       operationId: listProjects
-      summary: Every project on this instance
-      description: Requires the `admin` scope. An admin key manages instance projects; other keys see only their own project through their scoped routes.
+      summary: Projects this caller can administer
+      description: >-
+        Requires `projects:admin` or legacy `admin`; a session carries
+        those scopes only while acting from an owner/admin membership. An
+        API key receives only the project it belongs to; a dashboard session
+        receives only projects where the signed-in account is an owner or
+        admin. Project credentials are scoped credentials even on these
+        instance-shaped routes, so one tenant's key cannot enumerate or
+        mutate another tenant.
       x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
       responses:
         "200":
           description: OK
@@ -6727,8 +6794,19 @@ paths:
       tags: [projects]
       operationId: createProject
       summary: Create a project with its first API key
-      description: Requires the `admin` scope, or a dashboard session. A session creator becomes the new project's owner; a signed-in account with no project membership yet (for example the first-run bootstrap owner) may create its first project this way, but projectless sessions are refused the other instance-wide project operations until they are a member. The first key's plaintext is returned only here; only its hash is stored. A duplicate slug is `409 already_exists`.
+      description: >-
+        Requires `projects:admin` or legacy `admin`; a session carries
+        those scopes only while acting from an owner/admin membership. A
+        session creator becomes the new project's owner. Signed-in
+        accounts never need this for their first workspace because session
+        authentication
+        provisions a personal project automatically when the account has no
+        membership. The first key's plaintext is returned only here; only
+        its hash is stored. That key administers the new project, not other
+        projects. A duplicate slug is `409 already_exists`.
       x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Project"
       requestBody:
         required: true
         content:
@@ -6747,9 +6825,16 @@ paths:
       tags: [projects]
       operationId: getProject
       summary: One project by slug
-      description: Requires the `admin` scope.
+      description: >-
+        Requires `projects:admin` or legacy `admin`; a session carries
+        those scopes only while acting from an owner/admin membership. An
+        API key may read only its own project, and a dashboard session only
+        a project where the account is an owner or admin; otherwise the
+        project is indistinguishable from a
+        missing one.
       x-herald-since: v0.2
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/ProjectSlug"
       responses:
         "200":
@@ -6763,7 +6848,11 @@ paths:
       operationId: updateProject
       summary: Update a project
       description: >-
-        Requires the `admin` scope. Renames the project and/or sets its
+        Requires `projects:admin` or legacy `admin`; a session carries
+        those scopes only while acting from an owner/admin membership. An
+        API key may update only its own project, and a dashboard session
+        only a project where the account is an owner or admin. Renames the
+        project and/or sets its
         default provider: `default_provider_id` names a provider row in
         this project (resolution step 3 in ROADMAP §4.3, after the sending
         domain's own selection and before the instance env provider), and
@@ -6776,6 +6865,7 @@ paths:
         `default_provider_id`, `brand_color` or `brand_name` must be present.
       x-herald-since: v0.2
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/ProjectSlug"
       requestBody:
         required: true
@@ -6793,9 +6883,21 @@ paths:
       tags: [projects]
       operationId: deleteProject
       summary: Delete a project and everything in it
-      description: Requires the `admin` scope. Cascade-deletes the project's keys, domains, emails, events and suppressions. The caller's own project (`400 cannot_delete_current_project`) and the instance's last project (`400 cannot_delete_last_project`) are refused; unknown slugs are `404`.
+      description: >-
+        Requires `projects:admin` or legacy `admin`; a session carries
+        those scopes only while acting from an owner/admin membership. An
+        API key may delete only its own project, and a dashboard session
+        only a project where the account is an owner or admin.
+        Cascade-deletes the project's keys, domains,
+        emails, events and suppressions. A dashboard session cannot delete
+        its currently selected project (`400 cannot_delete_current_project`);
+        an API key may delete its own project explicitly, revoking itself in
+        the same cascade. The instance's last project
+        (`400 cannot_delete_last_project`) is refused; unknown or
+        inaccessible slugs are `404`.
       x-herald-since: v0.2
       parameters:
+        - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/ProjectSlug"
       responses:
         "204": { description: Deleted }
@@ -6920,7 +7022,13 @@ components:
       name: Herald-Project
       in: header
       required: false
-      description: Project slug, for sessions that can open several projects.
+      description: >-
+        Project slug, for sessions that can open several projects. Omitting it
+        with several open projects fails as `400 project_required`; with one
+        open project, that project is selected automatically. A session naming
+        a project it cannot open fails as `404 project_not_found` before the
+        operation; an inaccessible `:slug` path parameter instead uses the
+        operation's ordinary `404 not_found`.
       schema: { type: string, pattern: "^[a-z0-9-]{1,63}$" }
     CSRF:
       name: X-Herald-CSRF
@@ -8658,7 +8766,7 @@ components:
           description: >-
             Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained
             `<resource>:<action>` scopes (v1.0). Legacy bundles keep their
-            original rights exactly: `admin` passes every check, `read` passes
+            original rights exactly: `admin` passes every scope check, `read` passes
             every `:read` check, `send` passes `emails:send`, `templates:send`
             and `events:send`, and `inbound` passes `inbound:write` (inbound
             reads stay gated by `read`, as before v1.0). A key holding only
@@ -8691,7 +8799,7 @@ components:
           description: >-
             Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained
             `<resource>:<action>` scopes (v1.0). Legacy bundles keep their
-            original rights exactly: `admin` passes every check, `read` passes
+            original rights exactly: `admin` passes every scope check, `read` passes
             every `:read` check, `send` passes `emails:send`, `templates:send`
             and `events:send`, and `inbound` passes `inbound:write` (inbound
             reads stay gated by `read`, as before v1.0). A key holding only

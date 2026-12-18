@@ -130,8 +130,8 @@ operate a tenant on — these mirror [SECURITY.md](../SECURITY.md).
   `<resource>:<action>` scopes — there is no wildcard
   (`internal/apikey/apikey.go`, `internal/api/middleware.go` `need()`).
   Legacy bundles keep their historical meaning (`admin` passes every
-  check; `read` passes every `:read` check; `send` passes the three send
-  actions), and a key may mint only scopes it effectively holds
+  scope check; `read` passes every `:read` check; `send` passes the three
+  send actions), and a key may mint only scopes it effectively holds
   (`apikey.CanGrant`, enforced in `internal/api/apikeys.go`) — an
   `apikeys:admin`-only key cannot mint a full admin key. Test-mode keys
   cannot manage keys or push inbound mail (`needLiveKey`), so a sandbox
@@ -143,8 +143,12 @@ operate a tenant on — these mirror [SECURITY.md](../SECURITY.md).
   `checkCSRF` in `internal/api/middleware.go`). Bearer-key calls are not
   ambient credentials and skip CSRF.
 - **Roles.** Session principals map conservatively: viewer = read-only,
-  developer adds send + inbound, admin/owner add everything
-  (`roleScopes`, `internal/api/middleware.go`). Organizations group
+  developer adds send + inbound, admin/owner add every project-scoped
+  capability (`roleScopes`, `internal/api/middleware.go`). Scope checks are
+  not tenancy checks: project routes additionally confine an API key to its
+  own project and a session to member projects; project-management routes
+  also require owner/admin in the target project, so a personal workspace
+  cannot mint credentials that mutate somebody else's project. Organizations group
   projects and people but **grant no project access** — project
   memberships still gate every project read
   (`internal/api/organizations.go`).
@@ -418,7 +422,7 @@ also stated in [deploy.md](deploy.md).
    (§3). Forged feedback can suppress addresses and flip statuses; forged
    inbound mail lands in the project. Configure the signing credential.
 3. **Legacy scope bundles stay broad.** Per-resource scopes shipped in
-   v1.0, but `admin` still passes every check and `read` passes every
+   v1.0, but `admin` still passes every scope check and `read` passes every
    `:read` check, and dashboard roles are coarse (viewer reads everything
    readable in the project). No per-key expiry was found in the key
    store/API — revocation is the lifecycle control.
@@ -457,7 +461,7 @@ also stated in [deploy.md](deploy.md).
     controls (revocation, password change) rather than request budgets.
 11. **Bootstrap window.** On a fresh instance with no users, whoever
     reaches the setup form first creates the first account. (Once projects
-    exist, bootstrap requires a project's admin API key.) Do not expose an
+    exist, bootstrap requires a project's legacy `admin` API key.) Do not expose an
     unbootstrapped instance to a hostile network.
 12. **No content scanning.** Herald stores and forwards mail as-is;
     antivirus/spam verdicts come from sources, not herald. Tenant systems

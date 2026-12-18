@@ -2222,11 +2222,13 @@ export const projectRecord = (s: ProjectStore): S["ProjectRecord"] => ({
 });
 
 /** Creates the store and registers the project like POST /v1/projects. */
-export function addProject(slug: string, name: string): ProjectStore {
+export function addProject(slug: string, name: string, options: { member?: boolean; role?: S["Project"]["role"] } = {}): ProjectStore {
   const created = iso(Date.now());
-  const s = emptyStore({ id: newId("prj_"), slug, name, role: "admin", domains: 0, created_at: created, joined_at: created }, created);
+  const role = options.role ?? "owner";
+  const s = emptyStore({ id: newId("prj_"), slug, name, role, domains: 0, created_at: created, joined_at: created }, created);
+  s.members = [{ id: me.user.id, name: me.user.name, email: me.user.email, role, created_at: created }];
   stores.set(slug, s);
-  me.projects.push(s.project);
+  if (options.member ?? true) me.projects.push(s.project);
   return s;
 }
 

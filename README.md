@@ -35,8 +35,10 @@ cp .env.example .env   # fill in HERALD_SECRET_KEY and provider credentials
 docker compose up -d
 ```
 
-Then create the first project and send your first email:
-[`herald init <slug>`](docs/deploy.md) → [First send](docs/first-send.md).
+Then open the dashboard and create the first account; herald provisions its
+personal project automatically. For an API-first setup, use
+[`herald init <slug>`](docs/deploy.md) instead, then follow
+[First send](docs/first-send.md).
 
 Pin a version: `HERALD_VERSION=v1.2.3` before the install script, or
 `install.sh --version v1.2.3` (see [`scripts/install.sh`](scripts/install.sh)).

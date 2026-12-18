@@ -593,7 +593,11 @@ func (s *Store) DisableTotp(ctx context.Context, userID string) error {
 // ProjectsForUser lists the projects a dashboard session can open, with the
 // caller's role and how many domains each has.
 func (s *Store) ProjectsForUser(ctx context.Context, userID string) ([]Membership, error) {
-	rows, err := s.db.Query(ctx, `
+	return projectsForUser(ctx, s.db, userID)
+}
+
+func projectsForUser(ctx context.Context, q queryer, userID string) ([]Membership, error) {
+	rows, err := q.Query(ctx, `
 		SELECT p.id, p.slug, p.name, m.role,
 		       (SELECT count(*) FROM domains d WHERE d.project_id = p.id), p.brand_color, p.brand_name, p.created_at, m.created_at,
 		       p.rate_limit_key_per_minute, p.rate_limit_project_per_minute

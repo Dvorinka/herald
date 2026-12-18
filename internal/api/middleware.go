@@ -24,10 +24,11 @@ import (
 )
 
 const (
-	ctxRequestID = "herald.request_id"
-	ctxKey       = "herald.key"
-	ctxUser      = "herald.user"
-	ctxSession   = "herald.session"
+	ctxRequestID   = "herald.request_id"
+	ctxKey         = "herald.key"
+	ctxUser        = "herald.user"
+	ctxSession     = "herald.session"
+	ctxMemberships = "herald.memberships"
 )
 
 // fail writes the error shape from api/openapi.yaml (#/components/schemas/Error)
@@ -424,13 +425,16 @@ func authenticateSessionWithLimit(log *slog.Logger, st *store.Store, bootstrapHi
 
 // resolveSessionProject turns a dashboard session into the same principal an
 // API key would produce, scoped to the project Herald-Project names (or the
-// user's only membership). Role becomes the API scopes need() checks.
+// user's only membership). Role becomes the API scopes need() checks. A
+// membershipless session first receives its personal project, so removal from
+// one project cannot strand the account outside every workspace.
 func resolveSessionProject(c *gin.Context, st *store.Store, sess store.Session, u store.User) bool {
-	projects, err := st.ProjectsForUser(c.Request.Context(), u.ID)
+	projects, err := st.EnsurePersonalProject(c.Request.Context(), u, store.EventActor{UserID: u.ID, IP: peerIP(c)})
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load your projects. Try again shortly.")
 		return false
 	}
+	c.Set(ctxMemberships, projects)
 	var m store.Membership
 	if slug := c.GetHeader("Herald-Project"); slug != "" {
 		for _, p := range projects {
@@ -445,26 +449,10 @@ func resolveSessionProject(c *gin.Context, st *store.Store, sess store.Session, 
 		}
 	} else {
 		if len(projects) == 0 {
-			// A signed-in user with no project yet (the first-run bootstrap
-			// owner on a fresh instance, or a new SSO account) may create
-			// its first project: that one POST gets a projectless principal
-			// carrying only projects:admin, and creating makes the creator
-			// the owner. Every other route keeps the refusal below - a
-			// removed member must not gain an empty-project principal that
-			// handlers reading keyOf(c).ProjectID would happily serve.
-			// Without this the dashboard is a dead end: no project can be
-			// opened and none created.
-			if c.Request.Method != http.MethodPost || c.Request.URL.Path != "/v1/projects" {
-				fail(c, http.StatusForbidden, "forbidden", "This user is not a member of any project.")
-				return false
-			}
-			c.Set(ctxKey, store.APIKey{
-				ID: "session:" + sess.ID, Name: "dashboard session",
-				Scopes: []string{string(apikey.ProjectsAdmin)},
-			})
-			c.Set(ctxSession, sess)
-			c.Set(ctxUser, u)
-			return true
+			// EnsurePersonalProject either returns a membership or an error;
+			// reaching this branch means that invariant broke.
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not provision your project. Try again shortly.")
+			return false
 		}
 		if len(projects) > 1 {
 			fail(c, http.StatusBadRequest, "project_required", "Send Herald-Project with the project slug.")
@@ -484,7 +472,7 @@ func resolveSessionProject(c *gin.Context, st *store.Store, sess store.Session, 
 
 // roleScopes maps a project membership to the API scopes need() understands.
 // It is deliberately conservative: viewer reads, developer also sends and
-// accepts inbound, admin and owner pass every check.
+// accepts inbound, admin and owner pass every project-local scope check.
 func roleScopes(role string) []string {
 	switch role {
 	case "developer":

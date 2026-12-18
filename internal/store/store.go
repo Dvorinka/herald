@@ -3,8 +3,10 @@
 package store
 
 import (
+	"context"
 	"errors"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -33,6 +35,12 @@ var (
 	// write was fenced out instead of clobbering newer credentials.
 	ErrCredConflict = errors.New("credential version conflict")
 )
+
+// queryer is satisfied by both the pool and a transaction, so one query
+// helper can run inside either.
+type queryer interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
 
 type Store struct {
 	db    *pgxpool.Pool

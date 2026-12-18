@@ -19,7 +19,7 @@ cp .env.example .env            # then set HERALD_SECRET_KEY (next line)
 openssl rand -base64 32         # paste into .env as HERALD_SECRET_KEY
 just db                         # Postgres in Docker
 just migrate                    # goose up
-just init acme "Acme Inc"       # first project; prints hk_live_... once
+just init acme "Acme Inc"       # API-first project; prints hk_live_... once
 just dev                        # API on :8080 (HERALD_ADDR)
 curl localhost:8080/readyz      # {"status":"ready"}
 ```

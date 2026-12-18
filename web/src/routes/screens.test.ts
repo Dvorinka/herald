@@ -296,10 +296,9 @@ describe("projects", () => {
     expect(slugValid("acme_shop")).toBe(false);
     expect(slugValid("")).toBe(false);
   });
-  it("blocks deleting the current project and the last one", () => {
-    expect(deleteBlock("acme-billing", "acme-billing", 3)).toContain("project you are in");
-    expect(deleteBlock("northwind", "acme-billing", 1)).toContain("last project");
-    expect(deleteBlock("northwind", "acme-billing", 2)).toBeNull();
+  it("blocks deleting the current project and leaves instance-count enforcement to the API", () => {
+    expect(deleteBlock("acme-billing", "acme-billing")).toContain("project you are in");
+    expect(deleteBlock("northwind", "acme-billing")).toBeNull();
   });
   it("requires typing the exact project name to delete it (ui.md 2.7)", () => {
     expect(confirmMatches("Temp Company", "Temp Company")).toBe(true);

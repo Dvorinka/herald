@@ -257,7 +257,7 @@ func (h *handlers) openSession(c *gin.Context, userID string) (store.Session, st
 }
 
 func (h *handlers) meFor(c *gin.Context, u store.User) (gin.H, bool) {
-	projects, err := h.store.ProjectsForUser(c.Request.Context(), u.ID)
+	projects, err := h.store.EnsurePersonalProject(c.Request.Context(), u, store.EventActor{UserID: u.ID, IP: peerIP(c)})
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load your projects. Try again shortly.")
 		return nil, false
@@ -271,13 +271,13 @@ func (h *handlers) meFor(c *gin.Context, u store.User) (gin.H, bool) {
 }
 
 // bootstrapKey enforces the upgrade guard: once the instance has projects,
-// bootstrap must carry one of their admin API keys, and the first user
+// bootstrap must carry one of their legacy admin API keys, and the first user
 // becomes that project's owner. Without the key, a public upgrade deployment
 // would hand an existing v0.1 project to whoever reaches the setup form first.
 func (h *handlers) bootstrapKey(c *gin.Context) (string, bool) {
 	token, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
 	if !ok || !apikey.Plausible(token) {
-		fail(c, http.StatusUnauthorized, "unauthorized", "This instance already has projects; send a project's admin API key as `Authorization: Bearer hk_...`.")
+		fail(c, http.StatusUnauthorized, "unauthorized", "This instance already has projects; send a project's legacy admin API key as `Authorization: Bearer hk_...`.")
 		return "", false
 	}
 	key, err := h.store.Authenticate(c.Request.Context(), apikey.Hash(token))
@@ -290,7 +290,7 @@ func (h *handlers) bootstrapKey(c *gin.Context) (string, bool) {
 		return "", false
 	}
 	if !apikey.Allows(key.Scopes, apikey.Admin) {
-		fail(c, http.StatusForbidden, "forbidden", "Bootstrap needs an admin API key for an existing project.")
+		fail(c, http.StatusForbidden, "forbidden", "Bootstrap needs a legacy admin API key for an existing project.")
 		return "", false
 	}
 	return key.ProjectID, true

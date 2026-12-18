@@ -1,9 +1,8 @@
-import { lazy, Suspense, useState, type ReactNode } from "react";
-import { createBrowserRouter, Navigate, useNavigate, useRouteError } from "react-router";
+import { lazy, Suspense } from "react";
+import { createBrowserRouter, Navigate, useRouteError } from "react-router";
 
 import { useMe } from "@/api/queries";
 import { ErrorState, Loading } from "@/components/common";
-import { FirstKeyCard, FirstProjectForm } from "@/components/first-project-form";
 import { authGate } from "@/lib/auth";
 import { t, useLocale } from "@/lib/i18n";
 import { AppShell } from "@/shell/app-shell";
@@ -42,73 +41,28 @@ const PushMessages = lazy(() => import("@/routes/push"));
 const PushMessageDetail = lazy(() => import("@/routes/push-message"));
 const PushSubscriptions = lazy(() => import("@/routes/push-subscriptions"));
 const PushSenders = lazy(() => import("@/routes/push-senders"));
-// The first-run shell (step rail + brand) for Home's no-project state:
-// lazy like the login/bootstrap screens that own it today.
-const AuthShell = lazy(() => import("@/components/auth-shell").then((m) => ({ default: m.AuthShell })));
 const Setup = lazy(() => import("@/routes/setup"));
 const Login = lazy(() => import("@/routes/login"));
 const Bootstrap = lazy(() => import("@/routes/bootstrap"));
 const InviteAccept = lazy(() => import("@/routes/invite-accept"));
-const ProjectlessHome = lazy(() => import("@/routes/projectless-home"));
 
-/** "/" opens the first project the user can see. */
+/** "/" opens the first project the user can see. The API provisions the
+ *  account's personal project when none exists, so an empty list here means
+ *  the server broke that invariant rather than a step the user must do. */
 function Home() {
   useLocale();
   const me = useMe();
-  const navigate = useNavigate();
-  const [firstKey, setFirstKey] = useState<string | null>(null);
   const gate = authGate(me.error);
   if (gate === "bootstrap") return <Navigate to="/bootstrap" replace />;
   if (gate === "login") return <Navigate to="/login" replace />;
   if (me.isError) return <div className="mx-auto max-w-xl p-10"><ErrorState error={me.error} retry={() => void me.refetch()} /></div>;
-  const first = me.data?.projects[0];
   if (!me.data) return <div className="p-10"><Loading /></div>;
-  // Step two of the same five-step journey bootstrap opened (routes/bootstrap.tsx):
-  // the owner account exists, the project does not yet.
-  const steps = [
-    { t: t("Create the owner account") },
-    { t: t("Name your project") },
-    { t: t("Add a sending domain") },
-    { t: t("Publish its DNS records") },
-    { t: t("Send a test email") },
-  ];
-  const shell = (children: ReactNode) => (
-    <Suspense fallback={<div className="p-10"><Loading /></div>}>
-      <AuthShell
-        title={t("Set up herald")}
-        sub={t("Name your project: step two from an empty instance to your first delivered email.")}
-        steps={steps}
-        current={1}
-      >
-        {children}
-      </AuthShell>
-    </Suspense>
-  );
-  // The one-time key wins over the redirect below: creating the project
-  // invalidates /v1/me, so `first` appears before the user has copied it.
-  if (firstKey) {
-    return shell(
-      <>
-        <h1>{t("Create your first project")}</h1>
-        <div className="mt-10 max-w-md">
-          <FirstKeyCard apiKey={firstKey} onDone={() => setFirstKey(null)} />
-        </div>
-      </>,
-    );
-  }
+  const first = me.data.projects[0];
   if (!first) {
-    // No membership yet (fresh bootstrap owner): the way in is creating
-    // the first project, which also makes this account its owner - but
-    // creating is offered, never forced: skipping lands on the visible
-    // projectless dashboard (/dashboard) with the same form.
-    return shell(
-      <>
-        <h1>{t("Create your first project")}</h1>
-        <p className="lead">{t("This account has no projects yet.")} {t("Create the first project below; it starts with one admin API key.")}</p>
-        <div className="mt-10 max-w-md">
-          <FirstProjectForm onCreated={setFirstKey} onSkip={() => void navigate("/dashboard")} showSignOut />
-        </div>
-      </>,
+    return (
+      <div className="mx-auto max-w-xl p-10">
+        <ErrorState error={new Error(t("The server did not provision this account's project. Try again shortly."))} retry={() => void me.refetch()} />
+      </div>
     );
   }
   return <Navigate to={`/p/${first.slug}/overview`} replace />;
@@ -137,10 +91,12 @@ function NotFound() {
 
 export const router = createBrowserRouter([
   { path: "/", element: <Home /> },
+  // /dashboard existed only for the removed projectless stopgap; keep old
+  // bookmarks moving into the provisioned workspace.
+  { path: "/dashboard", element: <Navigate to="/" replace /> },
   { path: "/login", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Login /></Suspense>, errorElement: <Crashed /> },
   { path: "/bootstrap", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Bootstrap /></Suspense>, errorElement: <Crashed /> },
   { path: "/invite", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><InviteAccept /></Suspense>, errorElement: <Crashed /> },
-  { path: "/dashboard", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><ProjectlessHome /></Suspense>, errorElement: <Crashed /> },
   { path: "/p/:project/setup", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Setup /></Suspense>, errorElement: <Crashed /> },
   {
     path: "/p/:project",
