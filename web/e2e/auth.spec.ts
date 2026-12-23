@@ -31,9 +31,48 @@ test("first run: no users gates to bootstrap, and creating the owner lands on th
 test("signed in with no projects: the personal project is provisioned and the dashboard opens", async ({ page }) => {
   await mockAuth(page, "no-projects");
   await page.goto("/");
-  await expect(page).toHaveURL("/p/sam-ortiz/overview");
+  await expect(page).toHaveURL(/\/p\/sam-ortiz(?:-\d+)?\/overview$/);
   await expect(page.getByTestId("hero-figure")).toBeVisible();
   await expect(page.getByTestId("first-project-form")).toHaveCount(0);
+});
+
+test("root-level route opens emails directly for a projectless account", async ({ page }) => {
+  await mockAuth(page, "no-projects");
+  await page.goto("/emails");
+  await expect(page).toHaveURL(/\/p\/sam-ortiz(?:-\d+)?\/emails$/);
+  await expect(page.getByText("No emails yet")).toBeVisible();
+  await expect(page.getByTestId("nav-overview")).toBeVisible();
+  await expect(page.getByTestId("nav-emails")).toBeVisible();
+  await expect(page.getByTestId("nav-domains")).toBeVisible();
+  await expect(page.getByTestId("nav-api-keys")).toBeVisible();
+  await expect(page.getByTestId("first-project-form")).toHaveCount(0);
+});
+
+test("root-level route preserves query string when resolving the workspace", async ({ page }) => {
+  await page.goto("/domains?q=mail");
+  await expect(page).toHaveURL(`${P}/domains?q=mail`);
+});
+
+test("root-level route gates signed-out callers to login and returns to that screen", async ({ page }) => {
+  await mockAuth(page, "out");
+  await page.goto("/emails");
+  await expect(page).toHaveURL(/\/login\?next=%2Femails$/);
+  await page.getByTestId("login-email").fill("sam@acme.test");
+  await page.getByTestId("login-password").fill("correct horse battery");
+  await page.getByTestId("login-submit").click();
+  await expect(page).toHaveURL(`${P}/emails`);
+});
+
+test("onboarding uses four steps with no manual project-creation step", async ({ page }) => {
+  await mockAuth(page, "bootstrap");
+  await page.goto("/bootstrap");
+  await expect(page.locator(".ob-count")).toHaveText("Step 1 of 4");
+  await expect(page.getByText("Open your project")).toHaveCount(0);
+  await mockAuth(page, "no-projects");
+  await page.goto("/setup");
+  await expect(page).toHaveURL(/\/p\/sam-ortiz(?:-\d+)?\/setup$/);
+  await expect(page.locator(".ob-count")).toHaveText("Step 2 of 4");
+  await expect(page.getByText("Open your project")).toHaveCount(0);
 });
 
 test("bootstrap rejects a short password before sending", async ({ page }) => {

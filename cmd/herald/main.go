@@ -5,7 +5,7 @@
 //	herald worker                   run only the background workers (outbox
 //	                                drain + webhook dispatcher), no HTTP listener
 //	herald migrate up|down|status   manage the database schema
-//	herald init <slug> [name]       create the first project and print its API key once
+//	herald init [slug] [name]       create a workspace/project (default: "default") and print its API key once
 //	herald config check             validate env config (no database needed)
 //	herald send --from .. --to ..   queue one email via the API (HERALD_API_URL, HERALD_API_KEY)
 //	herald events tail [--subject]  follow the event log
@@ -73,7 +73,7 @@ const usage = `usage:
   herald serve [--no-worker]      run the API (and background workers, unless --no-worker)
   herald worker                   run only the background workers
   herald migrate up|down|status   manage the database schema
-  herald init <slug> [name]       create the first project and print its API key once
+  herald init [slug] [name]       create a workspace/project (default: "default") and print its API key once
   herald storage-migrate [dry-run]          move bytea bodies (inbound raw, attachments) to the S3 store
   herald storage-migrate reverse [dry-run]  move object-backed bodies back to bytea (then delete the objects)
   herald storage-migrate forward [dry-run]  same as the plain form
@@ -669,15 +669,26 @@ func migrate(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.W
 
 var slug = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
 
-func initProject(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer, cfg config) error {
-	if len(args) < 1 || len(args) > 2 || !slug.MatchString(args[0]) {
-		return errors.New("init needs a slug of lowercase letters, digits and dashes, like `herald init acme \"Acme Inc\"`")
+func parseInitArgs(args []string) (slugVal, name string, err error) {
+	if len(args) == 0 {
+		return "default", "Default workspace", nil
 	}
-	name := args[0]
+	if len(args) > 2 || !slug.MatchString(args[0]) {
+		return "", "", errors.New("init needs an optional slug of lowercase letters, digits and dashes, like `herald init` or `herald init acme \"Acme Inc\"`")
+	}
+	name = args[0]
 	if len(args) == 2 && args[1] != "" {
 		name = args[1]
 	}
-	p, _, key, err := store.New(pool).CreateProject(ctx, args[0], name, []apikey.Scope{apikey.Admin})
+	return args[0], name, nil
+}
+
+func initProject(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer, cfg config) error {
+	slugVal, name, err := parseInitArgs(args)
+	if err != nil {
+		return err
+	}
+	p, _, key, err := store.New(pool).CreateProject(ctx, slugVal, name, []apikey.Scope{apikey.Admin})
 	if err != nil {
 		return err
 	}

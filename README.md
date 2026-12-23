@@ -7,7 +7,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![release: v1.0](https://img.shields.io/badge/release-v1.0-blue.svg)](ROADMAP.md)
+[![release: v1.3](https://img.shields.io/badge/release-v1.3-blue.svg)](ROADMAP.md)
 
 Self-hosted email, done properly. **Send** transactional and bulk mail through SES, any SMTP relay or the provider you already use. **Receive** inbound mail as raw RFC822, whichever way you route it: pushed over HTTPS with port 25 closed, or straight to herald on port 25. **Track** every delivery transition, and **notify** your app with signed webhooks. One Go binary and PostgreSQL, nothing else. See [how it fits together](docs/architecture.md).
 
@@ -36,24 +36,38 @@ docker compose up -d
 ```
 
 Then open the dashboard and create the first account; herald provisions its
-personal project automatically. For an API-first setup, use
-[`herald init <slug>`](docs/deploy.md) instead, then follow
+default workspace automatically and opens straight into Overview - no manual
+project creation required. Root-level URLs (`/overview`, `/emails`, `/domains`,
+`/api-keys`, ...) resolve directly into your active workspace. For an
+API-first setup, use [`herald init`](docs/deploy.md) (defaults to slug
+`default`, or pass `<slug> [name]`), then follow
 [First send](docs/first-send.md).
 
-Pin a version: `HERALD_VERSION=v1.2.3` before the install script, or
-`install.sh --version v1.2.3` (see [`scripts/install.sh`](scripts/install.sh)).
+Pin a version: `HERALD_VERSION=v1.3.2` before the install script, or
+`install.sh --version v1.3.2` (see [`scripts/install.sh`](scripts/install.sh)).
 
 ## Start here
 
-Herald is at v1.0: the full pipeline - send, receive, audiences, broadcasts, templates, suppressions, metrics and the dashboard (English and Czech, WCAG 2.2 AA) - is shipped and tagged on `main`. The API contract is [`api/openapi.yaml`](api/openapi.yaml). [First run](docs/development.md#first-run) gets a local instance up in a few commands — `just first-send` proves the send path against a local Mailpit sink without external credentials. [First send](docs/first-send.md) walks a new operator from an empty machine to a verified domain and a sent email using only the docs and the API. The fastest way in depends on who you are:
+Herald is at v1.3 (tagged `v1.3.2`; v1.4 remaining completion and Resend parity
+next): the full pipeline - send, receive, cloud mail pull (IMAP, JMAP, Gmail,
+Microsoft Graph), generic webhook mapper, audiences, broadcasts, templates with
+block editor, suppressions, SMS, Push, OIDC SSO, granular scopes, audit export,
+GDPR contact flows, Prometheus metrics, Helm chart, MCP server, Go/TS/Python
+SDKs, and the dashboard (English and Czech, WCAG 2.2 AA) - is shipped on
+`main`. The API contract is [`api/openapi.yaml`](api/openapi.yaml).
+[First run](docs/development.md#first-run) gets a local instance up in a few
+commands - `just first-send` proves the send path against a local Mailpit sink
+without external credentials. [First send](docs/first-send.md) walks a new
+operator from an empty machine to a verified domain and a sent email using only
+the docs and the API. The fastest way in depends on who you are:
 
 1. **Build it with an agent.** Clone the repo, open it in your coding agent, and paste:
 
    ```text
-   Read PROMPT.md and AGENTS.md in this repository and follow them. Check
-   ROADMAP.md for the current release, read the docs they reference before
-   writing code, implement the next smallest reviewable slice, and verify it
-   the way the brief specifies.
+   Read PROMPT.md and AGENTS.md in this repository and follow them. Execute
+   the next unchecked slice in PROMPT.md's ordered v1.4 queue (matching
+   ROADMAP.md), read the docs it references before writing code, keep the
+   change small and clean-room, and run every verification gate listed there.
    ```
 
 2. **Contribute as a human.** Pick anything unchecked in [ROADMAP.md](ROADMAP.md), or bring your own idea. Say hello in an issue so nobody builds the same thing twice; we answer every one. [CONTRIBUTING.md](CONTRIBUTING.md) has the two rules that matter: small diffs, and the clean-room license policy.
@@ -83,7 +97,7 @@ How mail reaches herald and how it leaves are choices, not requirements. Every t
 | v0.2 | herald as your MX on port 25; SMTP submission for apps that only speak SMTP | A local MTA (Postfix, Stalwart) through the relay path |
 | v0.4 | Provider webhooks (SES via S3, Mailgun, Postmark, SendGrid); pulling from an IMAP mailbox | |
 | v0.5 | | Provider APIs (Postmark, Mailgun, SendGrid, Brevo, Scaleway, Cloudflare, Resend, Mailjet, SparkPost, SES v2); direct delivery to the recipient's server |
-| v1.0 (plus SMS and Push) | | SMS (Twilio, SNS, Vonage, HTTP, Android) and Push (WebPush, FCM, APNs) behind the same core |
+| v1.0-v1.3 | IMAP folders/move/delete, live MX auth + rspamd + ACME; JMAP, Gmail history pull, Microsoft Graph delta pull; generic JSON webhook mapper; ARF complaints | Azure Communication Services, MailerSend, Gmail/Graph send, direct IP pool/proxy, outbound MTA-STS; SMS (Twilio, SNS, Vonage, Plivo, Telnyx, HTTP, Android) and Push (WebPush, FCM, APNs, ntfy, Gotify) behind the same core |
 
 No port 25 needed, and port 25 if you want it. The design and the reasoning are in [docs/transports.md](docs/transports.md); something missing from the table is a [Discussion](https://github.com/Dvorinka/herald/discussions) away.
 
@@ -110,7 +124,7 @@ Each screen leads with one picture of its state and keeps the raw data a click a
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/palette-dark.webp"><img src="docs/web/screens/palette-light.webp" alt="Command palette open over the emails list"></picture><br><b>Command palette</b>. Every screen and action from the keyboard, named after the API call it makes.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/setup-dark.webp"><img src="docs/web/screens/setup-light.webp" alt="Setup, step 3 of 5: add the domain you send from"></picture><br><b>Setup</b>. Five steps from an empty project to the first delivered email, each one a public API call.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/setup-dark.webp"><img src="docs/web/screens/setup-light.webp" alt="Setup, step 2 of 4: add the domain you send from"></picture><br><b>Setup</b>. Four steps from a fresh instance to the first delivered email, each one a public API call.</td>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/inbound-message-dark.webp"><img src="docs/web/screens/inbound-message-light.webp" alt="An inbound message that failed to parse, with its MIME structure and the failing part marked"></picture><br><b>Inbound message</b>. One that failed to parse is still stored byte for byte, and Reprocess replays it.</td>
   </tr>
 </table>
@@ -163,7 +177,7 @@ static host; see [docs/site/README.md](docs/site/README.md).
 - [Transports](docs/transports.md) - every way mail gets in and out, and how to add one
 - [Inbound pusher examples](examples/) - Cloudflare Email Worker (R2-first) and SES → Lambda (S3-first)
 - [Competitors](docs/competitors/README.md) - Resend, Plunk, useSend, Nightmail, Reloop and Cloudflare, and where herald differs
-- [API surface](docs/api.md) — endpoints and payload shapes, current through v1.0 (plus SMS and Push)
+- [API surface](docs/api.md) - endpoints and payload shapes, current through v1.3 (including SMS, Push, cloud pull, audit export, GDPR, and Resend webhooks)
 - [API stability](docs/api-stability.md) — the v1 guarantee: `/v1` additive-only, deprecation policy, versioning
 - [Development setup](docs/development.md) — stack, layout, testing philosophy, the dashboard
 - [Backup and restore](docs/backup.md) — what to back up (database, env/secrets, bucket), restore order, and `herald backup verify`

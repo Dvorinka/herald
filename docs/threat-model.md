@@ -24,16 +24,16 @@ operator's infrastructure; there is no phone-home telemetry
 | Component | Where | Trust note |
 |---|---|---|
 | HTTP API + embedded dashboard | `internal/api/router.go`, `web/`, `web/webui.go` | The only ingress for tenants; dashboard calls the same public `/v1` API as any client |
-| Background workers (9 loops) | `cmd/herald/main.go` (`background.start`): outbox, webhook dispatcher, retention sweeper, broadcast fan-out, alert evaluator, domain health checker, IMAP poller, SMS worker, Push worker | Same binary by default; `herald worker` + `serve --no-worker` splits them. Claims use `FOR UPDATE SKIP LOCKED` |
+| Background workers (`cmd/herald/main.go`) | `background.start`: outbox, webhook dispatcher, retention sweeper, broadcast fan-out, alert evaluator, domain health checker, IMAP/JMAP/Gmail/Graph pollers, SMS worker, Push worker | Same binary by default; `herald worker` + `serve --no-worker` splits them. Claims use `FOR UPDATE SKIP LOCKED`; mailbox pullers use renewable Postgres leases |
 | PostgreSQL | `internal/store/` | Holds *all* state: messages, queues, sessions, rate buckets, idempotency keys, audit events. Single point of failure in the reference shape (§4) |
 | Blob storage | `internal/blobstore/` (S3-compatible) or Postgres `bytea` | Raw inbound MIME and attachment bytes; Postgres keeps pointer + SHA-256 |
-| Outbound provider adapters | `internal/provider/` (ses, sesv2, smtp, direct, and HTTP APIs: postmark, mailgun, sendgrid, brevo, scaleway, cloudflare, resend, mailjet, sparkpost) | Credentials sealed at rest, write-only via API |
-| Inbound sources | HTTPS push (`internal/api/inbound.go`), herald MX on :25 (`internal/smtpd/`), provider webhooks (`internal/api/*_webhook.go`, `internal/api/provider_inbound.go`, `internal/api/ses_inbound.go`, `internal/api/sendgrid_inbound.go`), IMAP poller (`internal/imap/`) | All converge on one persist-then-acknowledge accept path |
+| Outbound provider adapters | `internal/provider/` (ses, sesv2, smtp, direct, and HTTP APIs: postmark, mailgun, sendgrid, brevo, scaleway, cloudflare, resend, mailjet, sparkpost, gmail, msgraph, acs, mailersend) | Credentials sealed at rest, write-only via API |
+| Inbound sources | HTTPS push (`internal/api/inbound.go`), herald MX on :25 (`internal/smtpd/`), provider webhooks (`internal/api/*_webhook.go`, `internal/api/provider_inbound.go`, `internal/api/ses_inbound.go`, `internal/api/sendgrid_inbound.go`, webhook mapper), pull sources (`internal/imap/`, `internal/jmppoll/`, `internal/gmailpoll/`, `internal/graphpoll/`) | All converge on one persist-then-acknowledge accept path |
 | Webhook dispatcher | `internal/webhook/dispatcher.go` | Signed POSTs to tenant endpoints, through the SSRF guard |
-| Outbound fetch guard | `internal/netguard/guard.go` | Every herald-initiated HTTP fetch that touches an operator/tenant-supplied URL: webhooks, attachment URLs, SNS certificate fetch, IMAP OAuth token exchange, alert endpoints |
-| MCP server | `cmd/herald-mcp/` | Stdio tool surface over the REST API; carries a tenant API key, adds no HTTP surface (see [mcp.md](mcp.md)) |
-| SMS channel | `internal/api/sms*.go`, SMS worker loop, Android gateway (`smsd_...` device tokens) | Device tokens are per-sender enrollment secrets, hashed like inbound source tokens; carrier/provider callbacks authenticate by sender path plus provider signature (Twilio/Vonage) where configured |
-| Push channel | `internal/api/push*.go`, Push worker loop, `internal/pushprovider/` (WebPush/VAPID, FCM, APNs) | VAPID private keys are env-only and never stored; FCM/APNs sender credentials are sealed at rest; subscription endpoints are tenant-supplied URLs fetched through the netguard client |
+| Outbound fetch guard | `internal/netguard/guard.go` | Every herald-initiated HTTP/TCP fetch touching an operator/tenant-supplied target: webhooks, attachment URLs, SNS cert fetch, IMAP/SMTP/SMS egress, OAuth token exchange, alert endpoints |
+| MCP server | `cmd/herald-mcp/` | Stdio tool surface over the REST API (35 scoped tools); carries a tenant API key, adds no HTTP surface (see [mcp.md](mcp.md)) |
+| SMS channel | `internal/api/sms*.go`, SMS worker loop, Android gateway (`smsd_...` device tokens), senders: twilio, sns, vonage, plivo, telnyx, http, android | Device tokens are per-sender enrollment secrets, hashed like inbound source tokens; carrier/provider callbacks authenticate by sender path plus provider signature (Twilio/Vonage) where configured |
+| Push channel | `internal/api/push*.go`, Push worker loop, `internal/pushprovider/` (WebPush/VAPID, FCM, APNs, ntfy, Gotify) | VAPID private keys are env-only and never stored; FCM/APNs/ntfy/Gotify sender credentials are sealed at rest; subscription endpoints are fetched through the netguard client |
 
 ### Trust boundaries
 
@@ -159,13 +159,15 @@ operate a tenant on — these mirror [SECURITY.md](../SECURITY.md).
   submission idempotency key within a project.
 - **OIDC SSO** (instance-level, env-configured): authorization-code flow
   with PKCE (S256), state + nonce in short-lived (10 min) `HttpOnly`
-  cookies, constant-time state comparison, ID-token verification, and
-  **verified-email required before any account is linked or created**
-  (`internal/api/oidc.go`, `internal/oidc/`). Partial OIDC configuration
-  or a non-HTTPS issuer (loopback exempted for dev) refuses startup
-  (`cmd/herald/config.go`). Every callback failure is one generic redirect
-  with the reason only in the server log. New OIDC users get a random,
-  unknowable password hash, so password sign-in can never match them.
+  cookies, constant-time state comparison, ID-token verification,
+  `(issuer, subject)` identity binding (`user_oidc_identities`), optional
+  group-to-role mapping, and **verified-email required before any account is
+  linked or created** (`internal/api/oidc.go`, `internal/oidc/`). Partial
+  OIDC configuration or a non-HTTPS issuer (loopback exempted for dev)
+  refuses startup (`cmd/herald/config.go`). Every callback failure is one
+  generic redirect with the reason only in the server log. New OIDC users
+  get a random, unknowable password hash, so password sign-in can never
+  match them.
 - **Passwords** are Argon2id (RFC 9106 first recommendation, parameters in
   the stored PHC string), 12–1024 characters; password change requires
   the current password and revokes other sessions
@@ -179,16 +181,15 @@ operate a tenant on — these mirror [SECURITY.md](../SECURITY.md).
 
 ### Credential sealing
 
-One instance secret (`HERALD_SECRET_KEY`, base64 32 bytes, env only,
-required to serve) seals secrets herald must read back: webhook signing
-secrets, DKIM private keys, provider credentials, inbound-source
+`HERALD_SECRET_KEY` (or the multi-key keyring `HERALD_SECRET_KEYS`, rotated
+with `herald secrets rotate`) seals secrets herald must read back: webhook
+signing secrets, DKIM private keys, provider credentials, inbound-source
 credentials (including IMAP passwords and OAuth refresh tokens), and TOTP
 secrets. Sealing is AES-256-GCM with a random nonce prepended
 (`internal/secret/secret.go`). Provider and source credentials are
-**write-only** through the API — reads return only a `credentials_set`
+**write-only** through the API - reads return only a `credentials_set`
 boolean (`internal/api/providers.go`, `internal/api/inbound_sources.go`).
-The blast radius of this single key is an accepted risk, stated plainly in
-§4.
+The blast radius of the instance key is noted in §4.
 
 ### Rate limiting
 
@@ -198,10 +199,14 @@ The blast radius of this single key is an accepted risk, stated plainly in
   consumed; store errors fail *closed* with 503 rather than admitting
   unthrottled (`internal/store/ratelimit.go`, `internal/api/middleware.go`).
   Buckets live in Postgres, so the limit is one budget across replicas.
-  Session-authenticated calls are **not** rate limited — only key calls
-  spend tokens.
-- **Login throttle:** 30 attempts/min per client IP and 10/min per account
-  email, counted account-wide in Postgres (not per replica); invite
+  Session-authenticated calls spend from the user's (and resolved
+  project's) bucket when enabled.
+- **Unauthenticated callback rate limit:** `callbackRateLimit` caps
+  provider feedback webhooks, provider inbound, SMS callbacks, and token
+  push per client IP (`HERALD_CALLBACK_RATE_LIMIT_PER_MINUTE`, default
+  1200, 0 disables; fails closed with 503).
+- **Login throttle:** pre-bind 30 attempts/min per client IP and 10/min per
+  account email, counted account-wide in Postgres (not per replica); invite
   acceptance is IP-throttled the same way. Fail-closed on store error
   (`internal/api/auth.go`, `internal/store/loginthrottle.go`).
 
@@ -394,12 +399,15 @@ hardening beyond the login path is claimed.
 
 Admin actions are events rows carrying actor (API key id or user id) and
 actor IP, written in the same transaction as the change
-(`internal/store/events.go`); `GET /v1/audit-log` requires the
-`audit:admin` scope (or legacy admin) and is project-scoped
-(`internal/api/audit.go`). OIDC sign-ins have no project yet, so they are
-a structured log line (user id + peer IP), not an event row
-(`internal/api/oidc.go`). The log lives in the same Postgres as everything
-else — see §4.
+(`internal/store/events.go`), mirrored into durable hash-chained
+`audit_records` (`internal/store/audit.go`, surviving project deletion).
+`GET /v1/audit-log` and `GET /v1/audit-log/export` (JSONL/CSV, formula-safe)
+require `audit:admin` (or legacy admin) and are project-scoped;
+`GET /v1/instance/audit-log/export` exports the full chain under an operator
+token (`internal/api/audit.go`). OIDC sign-ins have no project yet, so they
+are a structured log line (user id + peer IP), not an event row
+(`internal/api/oidc.go`). The log still lives in Postgres - external SIEM
+shipping relies on exporting from these endpoints.
 
 ## 4. Known limitations and accepted risks
 
@@ -422,10 +430,10 @@ also stated in [deploy.md](deploy.md).
    (§3). Forged feedback can suppress addresses and flip statuses; forged
    inbound mail lands in the project. Configure the signing credential.
 3. **Legacy scope bundles stay broad.** Per-resource scopes shipped in
-   v1.0, but `admin` still passes every scope check and `read` passes every
+   v1.0, and API key expiry plus CIDR allowlists shipped in v1.3 (`#354`),
+   but `admin` still passes every scope check and `read` passes every
    `:read` check, and dashboard roles are coarse (viewer reads everything
-   readable in the project). No per-key expiry was found in the key
-   store/API — revocation is the lifecycle control.
+   readable in the project).
 4. **Raw mail is plaintext at rest.** Bodies live unencrypted in Postgres
    `bytea` or the S3 bucket; herald adds no application-level encryption.
    Database/bucket encryption, retention defaults (raw inbound 90 days,
@@ -445,20 +453,20 @@ also stated in [deploy.md](deploy.md).
    `HERALD_SECURE_COOKIES=true` behind an HTTPS proxy and session cookies
    are not `Secure`; misconfigure `HERALD_TRUSTED_PROXIES` wide and the
    login throttle becomes spoofable again.
-8. **IMAP credentials are long-lived and shared-key sealed.** Mailbox
+8. **IMAP/pull credentials are long-lived and shared-key sealed.** Mailbox
    passwords (or OAuth refresh token + client secret) sit sealed under the
-   instance key (§4.1). The poller also runs on every replica, multiplying
-   mailbox connections, and concurrent OAuth refresh-token rotation across
-   replicas is a known rough edge (`docs/deploy.md`).
+   instance keyring (§4.1). Single-owner renewable Postgres leases and fenced
+   OAuth refresh (`#336`) now prevent multi-replica double-polling and refresh
+   races; credential rotation remains the operator's responsibility.
 9. **Unauthenticated operational surface.** `/metrics`, `/openapi.json`,
-   `/healthz`, `/readyz` answer without credentials (by design — keep
-   `/metrics` private). Beyond login/invite throttling and body-size caps,
-   no general per-IP HTTP rate limit on unauthenticated callback endpoints
-   was found; the MX per-IP connection cap is per-process, so its
-   effective value multiplies by replica count.
-10. **Session-authenticated calls skip rate limiting.** Only API-key calls
-    spend bucket tokens; a stolen dashboard session is bounded by account
-    controls (revocation, password change) rather than request budgets.
+   `/healthz`, `/readyz` answer without credentials (by design - keep
+   `/metrics` private). Unauthenticated callback endpoints are now capped
+   per client IP by `HERALD_CALLBACK_RATE_LIMIT_PER_MINUTE`; the MX per-IP
+   connection cap remains per-process (effective value multiplies by replica
+   count).
+10. **Session-authenticated calls share the user/project limiter.** When
+    rate limits are enabled, dashboard sessions spend from `user:<id>` /
+    `session:<project>:<user>` buckets; setting limits to `0` disables them.
 11. **Bootstrap window.** On a fresh instance with no users, whoever
     reaches the setup form first creates the first account. (Once projects
     exist, bootstrap requires a project's legacy `admin` API key.) Do not expose an
@@ -466,20 +474,21 @@ also stated in [deploy.md](deploy.md).
 12. **No content scanning.** Herald stores and forwards mail as-is;
     antivirus/spam verdicts come from sources, not herald. Tenant systems
     consuming inbound webhooks must scan and sanitize themselves.
-13. **Audit log is not tamper-evident.** It is rows in the same
-    Postgres; a database writer can rewrite history, and deleting a
-    project cascades its log away (ROADMAP §9). There is no external or
-    append-only sink.
-14. **Process gaps found while writing this document.** No fuzz targets
-    were found (`Fuzz*` search empty) even though ROADMAP §7.1 aspires to
-    MIME/signature fuzzing in CI; CI runs gofmt/vet/tests against Postgres
-    and builds the image (`.github/workflows/ci.yml`), a HEXU scan runs on
-    push/PR/weekly schedule with SARIF + CycloneDX SBOM artifacts and
-    fail-on-critical (`.github/workflows/hexu-scan.yml`), and releases sign
-    the container image with cosign (`.github/workflows/release.yml`) —
-    but the release workflow itself has no SBOM/vulnerability-scan step:
-    the SBOM is a CI artifact, not published with the GitHub Release.
-    Treat this section as the record until those land.
+13. **Audit log is hash-chained in Postgres, not externally replicated.**
+    `audit_records` links rows by SHA-256 hash chain and survives project
+    deletion, with JSONL/CSV export endpoints for SIEM ingestion. A database
+    superuser who rewrites the whole chain remains out of scope until
+    exported off-host.
+14. **CI fuzzing and release attestation status.** Seven Go `Fuzz*` targets
+    run in CI (`FuzzParse`, `FuzzDedupeHash`, `FuzzParts`, `FuzzParseDSN`,
+    `FuzzVerifyVERP`, `FuzzSignAndVerify`, `FuzzRender` in
+    `.github/workflows/ci.yml`), HEXU scans run on push/PR/schedule
+    (`.github/workflows/hexu-scan.yml`), and releases run `govulncheck`,
+    attach a source CycloneDX SBOM, and sign/attest container images when a
+    registry digest is pushed (`.github/workflows/release.yml`). Note that
+    while the GHCR package ACL excludes the workflow token and no Docker Hub
+    secret is configured, releases publish binaries + source SBOM without a
+    pushed image digest.
 
 ## 5. Security review status and disclosure
 

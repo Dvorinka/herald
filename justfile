@@ -50,8 +50,8 @@ migrate-down:
 migration name:
     go run github.com/pressly/goose/v3/cmd/goose@v3.30.2 -dir migrations create {{name}} sql
 
-# Create the first project and print its admin API key once: just init acme "Acme Inc"
-init slug name="":
+# Create a workspace/project and print its admin API key once: just init (or just init acme "Acme Inc")
+init slug="default" name="":
     go run ./cmd/herald init {{quote(slug)}} {{quote(name)}}
 
 # Unit and integration tests (needs `just db`).

@@ -100,6 +100,11 @@ fonts and visuals are off limits.
 - **The API conventions**, so that existing integrations move by changing
   the base URL. The `/resend/*` compatibility layer and the importer are in
   v0.2 (ROADMAP §5).
+- **Workspace-first dashboard UX.** Resend opens straight into Overview,
+  Emails, Domains, and API keys without forcing manual project creation.
+  Herald adopts the same model: first sign-in auto-provisions a default
+  workspace, root URLs (`/overview`, `/emails`, `/domains`, ...) resolve
+  automatically, and multi-project tenancy stays optional underneath.
 - **Time to first email.** Resend proves that three lines of code are the
   pitch. Herald's README and landing lead with one `curl`.
 - **The setup prompt.** Herald's README already has a paste-to-agent prompt.

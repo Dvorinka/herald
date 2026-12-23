@@ -1,4 +1,4 @@
-# Herald API — current surface (v1.0)
+# Herald API - current surface (v1.3)
 
 Base URL: `https://<herald-host>/v1` · Auth: `Authorization: Bearer hk_live_...`
 (or `hk_test_...` for test-mode keys, see below)
@@ -68,7 +68,11 @@ or inaccessible slug indistinguishable as `404 not_found`:
 
 Overrides take effect on the next request; tokens already spent stay spent,
 and a bucket that was empty under the old size simply refills at the new
-rate. Dashboard sessions are not rate limited and never spend tokens.
+rate. Session-authenticated calls spend from the user's (and resolved
+project's) rate-limit bucket when enabled, and unauthenticated machine
+callbacks (provider feedback webhooks, provider inbound, SMS callbacks, and
+token push) share a per-client-IP rate limit configured by
+`HERALD_CALLBACK_RATE_LIMIT_PER_MINUTE` (default 1200, 0 disables).
 
 ## Dashboard sessions (v0.2)
 
@@ -1517,33 +1521,54 @@ below.
   owner/admin membership and have that role in the target project.
 
 
-## SMS (v1.0)
+## SMS (v1.0-v1.3)
 
 SMS is a separate channel behind the same suppression and event model:
-senders at `/v1/sms/senders` (`twilio`, `sns`, `vonage`, `http`,
-`android`), messages at `/v1/sms/messages` (send, cancel, resend),
+senders at `/v1/sms/senders` (`twilio`, `sns`, `vonage`, `plivo`, `telnyx`,
+`http`, `android`), messages at `/v1/sms/messages` (send, cancel, resend),
 inbound at `GET /v1/sms/inbound`, delivery-receipt callbacks under
 `/v1/sms-gateway/*`, and replies/MMS via `in_reply_to` / `media_urls`.
 Scopes are `sms:read` / `sms:send` / `sms:admin`. Full detail:
 [transports.md](transports.md#sms-text-messages-out-v10) and the spec
 operations under `api/openapi.yaml`.
 
-## Push (v1.0)
+## Push (v1.0-v1.3)
 
 Browser and mobile push behind the same event model: subscriptions at
 `/v1/push/subscriptions`, senders at `/v1/push/senders` (`webpush` with
-instance VAPID keys, `fcm`, `apns`), messages at `/v1/push/messages`
-(queue, read, cancel), and `GET /v1/push/vapid-public-key`. Scopes are
-`push:read` / `push:send` / `push:write`. Detail:
+instance VAPID keys, `fcm`, `apns`, `ntfy`, `gotify`), messages at
+`/v1/push/messages` (queue, read, cancel), and `GET /v1/push/vapid-public-key`.
+Scopes are `push:read` / `push:send` / `push:write`. Detail:
 [transports.md](transports.md#push-browser-and-mobile-push-v10).
 
-## Organizations (v1.0)
+## Organizations (v1.0-v1.3)
 
 Organizations group projects for agencies: `/v1/organizations` CRUD,
-members (`/v1/organizations/{orgId}/members`) and project assignment
-(`/v1/organizations/{orgId}/projects`). The spec operations in
+`PATCH /v1/organizations/{orgId}` (monthly message quota enforced at send
+acceptance), members (`/v1/organizations/{orgId}/members`), and project
+assignment (`/v1/organizations/{orgId}/projects`). The spec operations in
 `api/openapi.yaml` are the contract; shape notes live with the Projects
 section above.
+
+## v1.1-v1.3 additions (summary)
+
+All routes below are defined in `api/openapi.yaml` and enforced by
+`TestRoutesAreInTheSpec`:
+
+- **API key expiry and CIDR allowlists** - `expires_at` and `allowed_cidrs`
+  on `/v1/api-keys` (expired keys return `401`; disallowed client IPs return
+  `403 ip_not_allowed`).
+- **Durable audit log export** - `GET /v1/audit-log/export` (`audit:admin`)
+  and operator-token `GET /v1/instance/audit-log/export` stream hash-chained
+  `audit_records` as JSONL or CSV (formula-injection escaped).
+- **Contact GDPR flows** - `GET /v1/contacts/{id}/export` and GDPR erasure
+  endpoint (`DELETE /v1/contacts/{id}` / erasure options) documented in
+  `api/openapi.yaml`.
+- **Resend webhooks CRUD** - `POST/GET/PATCH/DELETE /resend/webhooks`
+  mapped onto herald webhook endpoints with Resend event-name translation.
+- **Additional inbound sources** - `jmap`, `gmail` (history pull), `graph`
+  (Microsoft Graph delta pull), and `webhook` (generic JSON mapper at
+  `POST /v1/inbound/webhook/{token}`). See [transports.md](transports.md).
 
 ## Broadcasts and triggers (v0.3)
 

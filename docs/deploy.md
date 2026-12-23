@@ -10,11 +10,12 @@ secrets plumbing differ. All of them share these steps:
 3. Run migrations once before serving: `herald migrate up`
    (the Compose stack below does this automatically).
 4. Choose the first workspace path. Dashboard-first needs no CLI step: the
-   first account's personal project is provisioned automatically when the
-   account signs in. API-first setup instead creates the first project and
-   API key with `herald init <slug>`; if that project exists before the first
-   dashboard account, bootstrap requires its legacy `admin` key so a public
-   deployment cannot be claimed by a stranger.
+   first account's default workspace is provisioned automatically when the
+   account signs in. API-first setup instead creates a workspace and API key
+   with `herald init` (defaults to slug `default`, or pass `<slug> [name]`);
+   if a project exists before the first dashboard account, bootstrap requires
+   its legacy `admin` key so a public deployment cannot be claimed by a
+   stranger.
 5. Set the instance-default outbound delivery via `HERALD_OUTBOUND_PROVIDER=ses|smtp|direct` and the
    provider credentials from `.env.example` - or add provider rows over
    `POST /v1/providers` (encrypted, per-project) after first login.
@@ -86,9 +87,11 @@ degraded mode):
   Compose `migrate` service); `/readyz` answers 503 while migrations
   are pending, so the load balancer will hold traffic until the schema
   catches up.
-- **Same `HERALD_SECRET_KEY`** — webhook secrets, DKIM keys and stored
-  provider credentials are sealed with it; a replica with a different
-  key cannot read them.
+- **Same `HERALD_SECRET_KEY` (or `HERALD_SECRET_KEYS` keyring)** - webhook
+  secrets, DKIM keys and stored provider credentials are sealed with it; a
+  replica with a different key cannot read them. Rotate keys without downtime
+  using `HERALD_SECRET_KEYS` (new key first, old keys after) and
+  `herald secrets rotate`.
 - **Same body-storage config.** The default (Postgres `bytea`) is
   shared by construction. With `HERALD_STORAGE=s3`, every replica must
   point at the same bucket/prefix with working credentials — there is
@@ -130,15 +133,10 @@ Known limitations, honestly:
   a managed HA Postgres (or your own primary/replica setup) for real
   HA — herald adds no elect-and-failover logic of its own, and `/readyz`
   fails closed when the database is unreachable.
-- **The IMAP poller runs on every replica**: each replica polls every
-  enabled mailbox and holds one IDLE watcher connection per source.
-  Ingest deduplicates (store-before-acknowledge), so no duplicate mail
-  is stored, but connection counts multiply and some IMAP servers cap
-  concurrent connections per account. OAuth2 refresh-token rotation is
-  persisted best-effort by whichever replica exchanged; concurrent
-  exchanges against a rotating provider are the known rough edge. If
-  mailbox connection limits bite, run `herald worker` for IMAP-heavy
-  projects and `serve --no-worker` for the API tier as a stopgap.
+- **Mailbox pullers (IMAP, JMAP, Gmail, Graph) use renewable Postgres
+  leases** and fenced OAuth refresh-token rotation (`#336`), so only one
+  replica polls each enabled mailbox at a time and concurrent refresh-token
+  exchanges cannot race.
 - **Provider failover health is per-process** (an in-memory cooldown
   optimization, mirrored best-effort onto the provider row) and
   **per-process metrics** are summed by the scraper across replicas.
@@ -189,7 +187,7 @@ docker tag  ghcr.io/dvorinka/herald:<tag> docker.io/tdv0rak/herald:<tag>
 docker push docker.io/tdv0rak/herald:<tag>
 DIGEST=$(docker buildx imagetools inspect docker.io/tdv0rak/herald:<tag> | awk '/^Digest:/{print $2}')
 ployz set 'herald.image=docker.io/tdv0rak/herald@'$DIGEST --project herald
-ployz deploy --project herald herald
+ployz --why 'Release deploy' deploy --yes --project herald herald
 curl https://herald-app.tdvorak.dev/readyz   # {"status":"ready"}
 ```
 

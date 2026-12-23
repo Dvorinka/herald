@@ -35,7 +35,7 @@ function Rail({ steps, current, mode }: { steps: Step[]; current: number; mode: 
       </div>
       <div className="intro">
         <h2>{t("Set up herald")}</h2>
-        <p>{t("Five steps from an empty project to your first delivered email.")}</p>
+        <p>{t("Four steps from a fresh instance to your first delivered email.")}</p>
       </div>
       <ol className="steps">
         {steps.map((s, i) => (
@@ -277,12 +277,10 @@ function SetupFlow() {
   useEffect(() => {
     document.title = "Set up herald";
   }, []);
-  const current = stage === "domain" ? 2 : stage === "dns" ? (verified ? 4 : 3) : 4;
-  const page = stage === "domain" ? 3 : stage === "dns" ? 4 : 5;
-  const projectName = me.data?.projects.find((p) => p.slug === project)?.name;
+  const current = stage === "domain" ? 1 : stage === "dns" ? (verified ? 3 : 2) : 3;
+  const page = stage === "domain" ? 2 : stage === "dns" ? 3 : 4;
   const steps: Step[] = [
     { t: t("Create the owner account"), d: me.data?.user.email },
-    { t: t("Open your project"), d: projectName },
     { t: t("Add a sending domain"), d: records.data?.domain.name },
     { t: t("Publish its DNS records"), d: records.data ? t("{found} of {required} found", { found: records.data.domain.records_found, required: records.data.domain.records_required }) : undefined },
     { t: t("Send a test email") },
@@ -300,11 +298,11 @@ function SetupFlow() {
       <main className="ob-main">
         <div className="ob-mhead">
           <Glyph className="size-8" />
-          <span>{t("Step {page} of 5", { page })}</span>
+          <span>{t("Step {page} of {total}", { page, total: steps.length })}</span>
           <span className="meter" aria-hidden="true">{steps.map((s, i) => <i key={s.t} className={i <= current ? "on" : ""} />)}</span>
         </div>
         <div className="ob-inner">
-          <div className="ob-count">{t("Step {page} of 5", { page })}</div>
+          <div className="ob-count">{t("Step {page} of {total}", { page, total: steps.length })}</div>
           <div className="mb-4 flex justify-end"><LocaleSwitcher /></div>
           {stage === "domain" && <AddDomain onAdded={(id) => go({ domain: id })} />}
           {stage === "dns" && domainId && <Records id={domainId} onBack={() => go({})} onContinue={() => go({ domain: domainId, step: "send" })} />}

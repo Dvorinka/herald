@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { createBrowserRouter, Navigate, useRouteError } from "react-router";
+import { createBrowserRouter, Navigate, useLocation, useRouteError } from "react-router";
 
 import { useMe } from "@/api/queries";
 import { ErrorState, Loading } from "@/components/common";
@@ -46,15 +46,20 @@ const Login = lazy(() => import("@/routes/login"));
 const Bootstrap = lazy(() => import("@/routes/bootstrap"));
 const InviteAccept = lazy(() => import("@/routes/invite-accept"));
 
-/** "/" opens the first project the user can see. The API provisions the
- *  account's personal project when none exists, so an empty list here means
- *  the server broke that invariant rather than a step the user must do. */
-function Home() {
+/** Resolves "/" and Resend-style root URLs (/emails, /domains, ...) into the
+ *  user's active workspace. The API provisions a personal workspace when none
+ *  exists, so an empty list here means the server broke that invariant rather
+ *  than a step the user must do. */
+function WorkspaceRedirect({ target }: { target?: string }) {
   useLocale();
   const me = useMe();
+  const location = useLocation();
   const gate = authGate(me.error);
-  if (gate === "bootstrap") return <Navigate to="/bootstrap" replace />;
-  if (gate === "login") return <Navigate to="/login" replace />;
+  const destPath = target ?? location.pathname + location.search;
+  if (gate === "bootstrap" || gate === "login") {
+    if (target === "/overview") return <Navigate to={`/${gate}`} replace />;
+    return <Navigate to={`/${gate}?next=${encodeURIComponent(destPath)}`} replace />;
+  }
   if (me.isError) return <div className="mx-auto max-w-xl p-10"><ErrorState error={me.error} retry={() => void me.refetch()} /></div>;
   if (!me.data) return <div className="p-10"><Loading /></div>;
   const first = me.data.projects[0];
@@ -65,7 +70,7 @@ function Home() {
       </div>
     );
   }
-  return <Navigate to={`/p/${first.slug}/overview`} replace />;
+  return <Navigate to={`/p/${first.slug}${destPath}`} replace />;
 }
 
 /** A render error inside a screen: say so, keep the request id, offer a reload. */
@@ -90,10 +95,50 @@ function NotFound() {
 }
 
 export const router = createBrowserRouter([
-  { path: "/", element: <Home /> },
+  { path: "/", element: <WorkspaceRedirect target="/overview" /> },
   // /dashboard existed only for the removed projectless stopgap; keep old
   // bookmarks moving into the provisioned workspace.
-  { path: "/dashboard", element: <Navigate to="/" replace /> },
+  { path: "/dashboard", element: <WorkspaceRedirect target="/overview" /> },
+  // Resend-style root-level URLs resolve into the active workspace without
+  // requiring the caller to know a /p/:project prefix.
+  ...[
+    "/overview",
+    "/analytics",
+    "/emails",
+    "/emails/*",
+    "/sandbox",
+    "/inbound",
+    "/inbound/*",
+    "/routes",
+    "/domains",
+    "/domains/*",
+    "/suppressions",
+    "/contacts",
+    "/providers",
+    "/providers/*",
+    "/api-keys",
+    "/segments",
+    "/segments/*",
+    "/broadcasts",
+    "/broadcasts/*",
+    "/triggers",
+    "/triggers/*",
+    "/webhooks",
+    "/webhooks/*",
+    "/settings",
+    "/events",
+    "/projects",
+    "/projects/*",
+    "/organizations",
+    "/organizations/*",
+    "/templates",
+    "/templates/*",
+    "/sms",
+    "/sms/*",
+    "/push",
+    "/push/*",
+    "/setup",
+  ].map((path) => ({ path, element: <WorkspaceRedirect /> })),
   { path: "/login", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Login /></Suspense>, errorElement: <Crashed /> },
   { path: "/bootstrap", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Bootstrap /></Suspense>, errorElement: <Crashed /> },
   { path: "/invite", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><InviteAccept /></Suspense>, errorElement: <Crashed /> },
