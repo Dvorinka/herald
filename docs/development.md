@@ -1,8 +1,8 @@
 # Development setup
 
-> **Status note:** herald is at v1.0.7 (tagged releases through `v1.0.0` plus the
-> v1.0.x line on `main`, with SMS, Push and the HTML block editor shipped).
-> New work follows [PROMPT.md](../PROMPT.md) and [ROADMAP.md](../ROADMAP.md); v1.1 is next.
+> **Status note:** herald is at v1.3 (`v1.3.2` tagged, plus workspace-first
+> UX on `main`). New work follows the ordered v1.4 slice queue in
+> [PROMPT.md](../PROMPT.md) and [ROADMAP.md](../ROADMAP.md).
 
 ## Prerequisites
 
@@ -40,7 +40,7 @@ For the host path or a real provider:
 cp .env.example .env        # then fill HERALD_SECRET_KEY and one outbound transport
 just db                     # Postgres in Docker
 just migrate                # goose up
-just init acme "Acme Inc"   # first project; prints its legacy `admin` API key once
+just init                   # default workspace ("default"); or `just init acme "Acme Inc"`
 just dev                    # API on :8080 (HERALD_ADDR)
 curl localhost:8080/readyz  # {"status":"ready"}
 ```
@@ -83,6 +83,9 @@ web/webui.go        embeds web/dist in the binary, served at / by internal/api
 web/mock/           dev /v1 mock (inside web/)
 sdk/go/             Go client library (independently versioned module)
 sdk/ts/             TypeScript SDK (@herald/sdk)
+sdk/python/         Python SDK (herald-sdk, stdlib only)
+deploy/helm/        Helm chart for Kubernetes
+deploy/monitoring/  Prometheus alert rules and Grafana dashboard
 android/sms-agent/  Android SMS gateway app (device-token enrollment)
 scripts/docs-build/ docs-site generator (just docs-build)
 scripts/loadtest/   load-test harness (just loadtest; see docs/load-testing.md)
@@ -106,6 +109,8 @@ just test                 # go test ./... -race, against the database in .env
 just lint                 # gofmt + go vet
 just migration add_emails # new timestamped file in migrations/
 just migrate              # goose up; just migrate-down rolls back one
+just sdk-generate         # regenerate sdk/ts/src/schema.d.ts from api/openapi.yaml
+just docs-build           # render static docs site into docs-site/dist/
 just check                # the full gate, same as CI
 ```
 
@@ -135,7 +140,10 @@ per email, and project membership roles (`owner`, `admin`, `developer`,
 project. Mutating session-authenticated calls must send the `herald_csrf`
 cookie's value in `X-Herald-CSRF`. When TLS terminates at a reverse proxy,
 set `HERALD_SECURE_COOKIES=true` so those cookies are marked `Secure` even
-though herald's own listener is plain HTTP. On an upgraded instance that already has
+though herald's own listener is plain HTTP. Session-authenticated `/v1` calls
+spend from the user/project rate-limit buckets when enabled, and
+unauthenticated provider/inbound/SMS callbacks share a per-IP rate limit
+(`HERALD_CALLBACK_RATE_LIMIT_PER_MINUTE`). On an upgraded instance that already has
 projects, bootstrap requires one of their legacy `admin` API keys and makes the first
 user that project's owner; `GET /v1/me` answers `401 bootstrap_required`
 while the instance has no users.

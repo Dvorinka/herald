@@ -87,14 +87,18 @@ the setup steps still left on the Overview item while the first-run checklist
 is unfinished (§4.1 step 4). They use the status mark of the problem and a
 number, never a red badge with no meaning.
 
-### 1.2 Project switcher
+### 1.2 Workspace-first URLs and switcher
 
-Top of the sidebar: the project's blazon (system.md §5), name, mode and a one-line summary
-("Live · 3 domains"). Opens a `DropdownMenu` with a search field (`Command`),
-the user's projects with their roles, and *Create project* for owners and
-admins. The current project is in the URL (`/p/acme-billing/emails`), so links
-pasted into chat open the right project. A project the user has no membership
-in returns a 404, not an empty screen.
+Top of the sidebar: the active workspace's blazon (system.md §5), name, mode
+and a one-line summary ("Live · 3 domains"). Opens a `DropdownMenu` with a
+search field (`Command`), the user's workspaces with their roles, and *Create
+project* for owners and admins. Root-level URLs (`/overview`, `/emails`,
+`/inbound`, `/domains`, `/api-keys`, `/webhooks`, `/settings`, ...) resolve
+automatically into the user's active workspace (Resend-style - no project setup
+required). Canonical project URLs (`/p/acme-billing/emails`) keep working so
+links pasted into chat open the right workspace when a user belongs to
+several. A project the user has no membership in returns a 404, not an empty
+screen.
 
 ### 1.3 Live and Test
 
@@ -303,12 +307,12 @@ call, *Set up herald* and the steps; the step on the right with a 44 px title
 and plenty of room; a footer with *Back*, *Finish later* and the primary
 action. On phones the rail becomes a slim ink header with a five-part progress
 meter.
-Steps: 1 Create your account, 2 Open your project, 3 Add a sending domain,
-4 Publish DNS records, 5 Send a test email. The project step is already done
-when the wizard opens: herald provisions the account's personal project with
-the account, and the operator can rename it later in Projects.
+Steps (4-step journey): 1 Create the owner account, 2 Add a sending domain,
+3 Publish its DNS records, 4 Send a test email. No manual project-creation
+step exists: herald provisions the account's default workspace automatically,
+and operators can rename it later in Projects.
 
-**Step 4** (drawn) shows a seal with one segment per required record ("4/5"),
+**Step 3** (drawn) shows a seal with one segment per required record ("4/5"),
 *One record to go*, and the records with a copy button per value, *Copy as zone
 file*, and a live check that polls every 30 s and marks each record *Found*,
 *Not found* or *Differs* (with the value found). *Continue* stays
@@ -316,7 +320,7 @@ disabled with the reason in text ("Waiting for 1 required record") and DMARC is
 marked optional. *Finish later* is always available: setup is a checklist on
 Overview afterwards, not a wall.
 
-**Step 5** sends to the operator's own address from the new domain and shows
+**Step 4** sends to the operator's own address from the new domain and shows
 the email's live timeline inline, ending on *Delivered* or on the explanation
 of what happened.
 
@@ -741,21 +745,19 @@ deliveries it caused.
 
 1. The operator opens the instance URL. With no users, herald shows *Create
    the owner account* (the first-user bootstrap is the only unauthenticated
-   write).
-2. **Open your project.** herald provisions the personal workspace with the
-   account; there is no required project-creation form. The operator can rename
-   it later in Projects.
-3. **Add a sending domain.** One field with the advice to use a subdomain
+   write). herald provisions the default workspace automatically with the
+   account; there is no project-creation screen.
+2. **Add a sending domain.** One field with the advice to use a subdomain
    (`mail.acme.test`) so the root domain's reputation is separate.
-4. **Publish DNS records.** Records with copy buttons and *Copy as zone file*.
+3. **Publish DNS records.** Records with copy buttons and *Copy as zone file*.
    herald checks every 30 s while the step is open and fills the seal; each record moves from
    *Not found* to *Found* (or *Differs* with a diff). The operator can *Finish
    later*; the Overview checklist and a sidebar counter keep the domain in
    view.
-5. **Send a test email** to their own address. The email's timeline plays
+4. **Send a test email** to their own address. The email's timeline plays
    inline: queued, sent, delivered. If it bounces or fails, the step shows the
    same explanation as the email detail and a link to it.
-6. Overview, with the checklist showing what remains (API key, webhook
+5. Overview, with the checklist showing what remains (API key, webhook
    endpoint, inbound).
 
 ### 4.2 "Why didn't this email arrive?"

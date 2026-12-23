@@ -1,6 +1,6 @@
 # First send, end to end
 
-> **Status note:** this is the operator walkthrough (written for v0.2, still accurate at v1.0; server-side resend is `POST /v1/emails/{id}/resend`). Every curl below was
+> **Status note:** this is the operator walkthrough (written for v0.2, still accurate at v1.3; server-side resend is `POST /v1/emails/{id}/resend`). Dashboard-first setup needs no CLI `init` step - the first account gets its default workspace automatically. Every curl below was
 > run against a local binary on a scratch database with a local SMTP sink; the
 > one step that cannot be executed locally is real DNS verification of a real
 > domain, and this guide says so where it happens instead of pretending.
@@ -19,7 +19,7 @@ cp .env.example .env            # then set HERALD_SECRET_KEY (next line)
 openssl rand -base64 32         # paste into .env as HERALD_SECRET_KEY
 just db                         # Postgres in Docker
 just migrate                    # goose up
-just init acme "Acme Inc"       # API-first project; prints hk_live_... once
+just init                   # optional API-first workspace ("default"); prints hk_live_... once
 just dev                        # API on :8080 (HERALD_ADDR)
 curl localhost:8080/readyz      # {"status":"ready"}
 ```

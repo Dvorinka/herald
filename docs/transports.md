@@ -147,8 +147,8 @@ directly with nothing in between.
   on them.
 - **Abuse limits:** connection caps per IP, the RFC 5321 command timeouts,
   and a limit on recipients per message. Herald does not scan for spam or
-  viruses itself. An optional rspamd hook, called over its HTTP API, is
-  unbuilt and moves to v1.1.
+  viruses itself; set `HERALD_SMTP_MX_RSPAMD_URL` to enable the optional
+  fail-open rspamd `/checkv2` hook (shipped in v1.1/v1.3).
 - **Many recipients** share one stored raw message with one envelope listing
   them all.
 
@@ -249,9 +249,10 @@ Herald logs in to an existing mailbox and takes in what arrives there.
   two connections at once, and IDLE is never load-bearing for
   correctness, only for latency.
 - **Acknowledges by** flagging only after the commit: once the raw bytes
-  are stored (including a duplicate the store already had), herald sets
-  `\Seen` with `UID STORE`. Mail stays in the mailbox; moving or
-  deleting after commit is a follow-up configuration. A failed fetch or
+  are stored (including a duplicate the store already had), herald runs the
+  configured post-commit action (delete when `credentials.delete_after` is
+  set, move when `credentials.move_to_folder` is set, else flag `\Seen` via
+  `UID STORE`). See Folder policy below. A failed fetch or
   store leaves the message unseen and the next poll retries it. The
   source's cursor holds `UIDVALIDITY:lastUID` as an informational resume
   position; the unseen search stays authoritative, so a restart never
@@ -825,10 +826,8 @@ provider in between.
   pre-ESMTP servers. `MAIL FROM` is the same recipient-bound VERP
   return path other single-recipient sends use, and the DATA is the
   shared MIME builder output, DKIM-signed by the sending domain.
-  Enforcing a recipient domain's published MTA-STS policy is a
-  follow-up: the MVP is opportunistic STARTTLS with certificate
-  verification, while MTA-STS policy *hosting* for receiving domains
-  already ships separately.
+  Outbound MTA-STS enforcement shipped in v1.2 (alongside MTA-STS policy
+  hosting for receiving domains from v0.5).
 - **Queues:** there is no separate per-destination queue table — the
   Postgres outbox is the queue, exactly as for every other provider.
   The worker claims one email at a time; the adapter groups that
@@ -879,8 +878,8 @@ provider in between.
   domain or as the project default, like any other provider. The
   provider test-connection probe speaks EHLO to the probe domain's MX
   and sends no mail.
-- IP pools and warm-up schedules for high volume stay
-  [beyond 1.0](../ROADMAP.md#beyond-10--considered-not-committed).
+- Automated warm-up schedules for high volume are planned in
+  [v1.4](../ROADMAP.md#v14---remaining-v1x-completion--resend-parity-current).
 
 ### `sms`: text messages out (v1.0)
 
@@ -1280,7 +1279,7 @@ For contributors and agents. A new transport is a small, self-contained PR.
 - `github.com/emersion/go-imap/v2` for IMAP.
 - `github.com/emersion/go-msgauth` for DKIM and DMARC.
 - `github.com/emersion/go-message` for MIME.
-- `golang.org/x/crypto/acme/autocert` is an approved library for future ACME issuance (MX ACME is planned for v1.1; today the MX listener takes certificate files).
+- `golang.org/x/crypto/acme/autocert` for MX listener ACME issuance (`HERALD_SMTP_MX_ACME=true`).
 
 These are MIT or BSD. Name any new dependency in the PR, per
 [CONTRIBUTING.md](../CONTRIBUTING.md).
@@ -1308,13 +1307,14 @@ These are MIT or BSD. Name any new dependency in the PR, per
 | DSN feedback through VERP, SES feedback over SNS | feedback | v0.2 |
 | `provider` adapters (SES S3, Mailgun, Postmark, SendGrid) | in | v0.4 |
 | `imap` source | in | v0.4 |
-| rspamd hook | in | v1.1 (unbuilt) |
-| `http:*` adapters and their event feeds, `cloudflare` | out | v0.5 |
-| `direct` delivery and `herald doctor direct` | out | v0.5 |
-| IP pools and warm-up for high volume | out | v1.2 |
-| SMS senders (Twilio, SNS, Vonage, HTTP, Android), inbound SMS, replies/MMS | out/in | v1.0 (shipped) |
-| Push senders (WebPush, FCM, APNs, ntfy, Gotify) | out | v1.0 (shipped; ntfy/Gotify v1.2) |
-| ARF complaint parsing | feedback | v1.2 (planned) |
+| rspamd hook, live MX auth, ACME | in | v1.1-v1.3 (shipped) |
+| IMAP folder/move/delete, JMAP, Gmail, Graph, webhook mapper | in | v1.2-v1.3 (shipped) |
+| `http:*` adapters and their event feeds, `cloudflare`, `gmail`, `msgraph`, `acs`, `mailersend` | out | v0.5-v1.2 (shipped) |
+| `direct` delivery, proxy/source-IP pool, outbound MTA-STS, `herald doctor direct` | out | v0.5-v1.3 (shipped) |
+| Automated warm-up schedules for `direct` | out | v1.4 (planned) |
+| SMS senders (Twilio, SNS, Vonage, Plivo, Telnyx, HTTP, Android), inbound SMS, replies/MMS | out/in | v1.0-v1.3 (shipped) |
+| Push senders (WebPush, FCM, APNs, ntfy, Gotify) | out | v1.0-v1.2 (shipped) |
+| ARF complaint parsing | feedback | v1.2 (shipped) |
 
 Something you need that is not on this list? Open a
 [Discussion](https://github.com/Dvorinka/herald/discussions) with the

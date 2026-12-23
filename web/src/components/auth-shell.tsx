@@ -47,7 +47,7 @@ export function AuthShell({ title, sub, children, steps, current = 0 }: { title:
           <Glyph className="size-8" />
           {steps ? (
             <>
-              <span>{t("Step {page} of 5", { page: current + 1 })}</span>
+              <span>{t("Step {page} of {total}", { page: current + 1, total: steps.length })}</span>
               <span className="meter" aria-hidden="true">{steps.map((s, i) => <i key={s.t} className={i <= current ? "on" : ""} />)}</span>
             </>
           ) : (
@@ -55,7 +55,7 @@ export function AuthShell({ title, sub, children, steps, current = 0 }: { title:
           )}
         </div>
         <div className="ob-inner">
-          {steps && <div className="ob-count">{t("Step {page} of 5", { page: current + 1 })}</div>}
+          {steps && <div className="ob-count">{t("Step {page} of {total}", { page: current + 1, total: steps.length })}</div>}
           <div className="mb-4 flex justify-end"><LocaleSwitcher /></div>{children}
         </div>
       </main>

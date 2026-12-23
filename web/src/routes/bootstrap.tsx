@@ -30,10 +30,9 @@ export default function Bootstrap() {
   const [showPassword, setShowPassword] = useState(false);
   const [showOptional, setShowOptional] = useState(false);
   const passwordOk = runes(password) >= 12;
-  // Step one of the same five-step journey the setup wizard continues.
+  // Step one of the same four-step journey the setup wizard continues.
   const steps = [
     { t: t("Create the owner account") },
-    { t: t("Open your project") },
     { t: t("Add a sending domain") },
     { t: t("Publish its DNS records") },
     { t: t("Send a test email") },
@@ -80,7 +79,7 @@ export default function Bootstrap() {
   return (
     <AuthShell title={t("Set up herald")} sub={t("Create the owner account: step one from an empty instance to your first delivered email.")} steps={steps} current={0}>
       <h1>{t("Create the owner account")}</h1>
-      <p className="lead">{t("This is the first account on the instance, and its owner. herald stores only an Argon2id hash of the password. Your personal project is created with the account; you can rename it later. Afterwards, set up continues with a domain and a test email.")}</p>
+      <p className="lead">{t("This is the first account on the instance, and its owner. herald stores only an Argon2id hash of the password. Your default workspace is ready immediately - no project setup needed. Afterwards, add a sending domain and send a test email.")}</p>
       <form className="mt-10 grid max-w-md gap-5" onSubmit={(e) => void submit(e)} noValidate>
         <div className="grid gap-2">
           <Label htmlFor="bootstrap-name">{t("Your name")}</Label>
@@ -144,7 +143,7 @@ export default function Bootstrap() {
         <Button type="submit" variant="primary" size="lg" disabled={bootstrap.isPending} data-testid="bootstrap-submit">
           {bootstrap.isPending ? t("Creating the account") : t("Create the owner account")}
         </Button>
-        <p className="text-sm text-fg-muted">{t("Next: open your project, add a domain, send a test email.")}</p>
+        <p className="text-sm text-fg-muted">{t("Next: open the dashboard, add a domain, send a test email.")}</p>
       </form>
     </AuthShell>
   );

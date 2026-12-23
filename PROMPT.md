@@ -1,174 +1,262 @@
 # Herald - agent operating brief
 
-You are building **herald**, an open-source, self-hosted email platform.
-This repo is `github.com/Dvorinka/herald`. This file is the operating brief;
-`AGENTS.md`, `CONTRIBUTING.md`, `ROADMAP.md`, and `docs/` are the contract.
+You are building **herald**, an open-source, self-hosted email platform
+(`github.com/Dvorinka/herald`, MIT license). This file is the execution brief
+for autonomous agents. `AGENTS.md`, `ROADMAP.md`, `api/openapi.yaml`, and
+`docs/` are the contract.
 
-## Read first
+Follow this document literally. Do not improvise scope, skip checks, or mark
+unfinished items complete.
 
-Before writing code, read in this order:
+## Current state (check git first)
 
-1. `AGENTS.md` - repo rules, map, parallel tracks, verification gates.
-2. `ROADMAP.md` - what ships in which release and what never ships.
-3. `README.md`, `docs/architecture.md`, `docs/api.md`,
-   `docs/transports.md`, and `docs/development.md`.
-4. `CONTRIBUTING.md` and `.github/PULL_REQUEST_TEMPLATE.md` before opening a PR.
-5. `api/openapi.yaml` before API or dashboard work; it is the contract.
-6. `docs/design/system.md` and `docs/design/ui.md` before dashboard or site UI.
+- Latest tagged release: **`v1.3.2`** (`v0.1` through `v1.3.2` are shipped on
+  `main`, including multi-provider email, inbound sources, audiences,
+  broadcasts, templates with block editor, SMS, Push, OIDC SSO, granular
+  scopes, API key expiry/CIDRs, org monthly quotas, hash-chained audit export,
+  GDPR contact export/erasure, `herald-mcp`, Go/TS/Python SDKs, Helm chart,
+  and Prometheus/Grafana monitoring).
+- Workspace-first (Resend-style) UX: `#372` auto-provisions a personal
+  workspace on first session read, and the post-v1.3.2 workspace-first update
+  removes the manual "Open your project" step (4-step onboarding), adds
+  root-level URLs (`/overview`, `/emails`, `/domains`, ...), and lets
+  `herald init` default to `"default"`.
+- **Active release track: `v1.4` - Remaining v1.x Completion & Resend Parity.**
 
-Do not trust this file's snapshot of progress. Check `git status`,
-`git fetch`, recent merges, open PRs, and the `ROADMAP.md` checkboxes to find
-the real next item.
+Always check `git status`, `git fetch`, recent commits, open PRs, and
+`ROADMAP.md` checkboxes before starting a slice.
 
-## Mission
+## Read first (before editing code)
 
-Herald is an email platform with a fixed core and interchangeable transports.
-Clients call a clean REST API to send mail and to receive raw RFC822 inbound
-mail. Herald owns the API, persistence, suppressions, delivery events, and
-signed outbound webhooks. How mail crosses the edge is the operator's choice.
+1. `AGENTS.md` - invariants, repo map, hard-won gotchas, verification gates.
+2. `ROADMAP.md` - release scope, v1.4 checkboxes, and what is NOT planned.
+3. `api/openapi.yaml` - machine-readable API contract (always edited first).
+4. `docs/architecture.md`, `docs/api.md`, `docs/transports.md`,
+   `docs/development.md`, `docs/api-stability.md`.
+5. `docs/design/system.md` and `docs/design/ui.md` before dashboard work.
+6. `CONTRIBUTING.md` and `.github/PULL_REQUEST_TEMPLATE.md` before opening a PR.
 
-The product exists to replace Resend for a real production app (Invico). The
-evaluation already happened; do not re-litigate provider choices. Design
-decisions live in `docs/architecture.md`, including the clean-room policy:
-**no code copied from Resend, Plunk, useSend, Reloop, or Nightmail**. API
-shapes may follow de-facto conventions; implementations must be original.
-License is MIT.
+## Non-negotiable rules
 
-## Choose the next slice
-
-Work on the current release only unless the user names another one.
-
-1. Find the first unchecked item in the current `ROADMAP.md` release that is
-   not already covered by an open PR.
-2. Prefer the smallest vertical slice that can merge on its own.
-3. If a slice spans contract, backend, dashboard, docs, or examples, split it:
-   - public API or data-model changes first (`api/openapi.yaml`, design doc if
-     needed), then backend, then dashboard/mock, then docs;
-   - keep one PR to one reviewable outcome;
-   - do not mix unrelated fixes into a feature PR.
-4. Dashboard and backend work may proceed in parallel only after the OpenAPI
-   operation they need exists.
-5. Update the `ROADMAP.md` checkbox in the PR that completes the item. Do not
-   mark a release done until its exit criteria are true.
-
-For large or ambiguous work, open an issue or Discussion first when the repo
-workflow calls for it. Otherwise make the smallest reasonable decision, note
-it in the PR description, and keep moving.
-
-## Engineering rules
-
-- **No fakes**: every shipped endpoint works end-to-end or does not exist.
-  No stub handlers, no TODO-shaped routes, no dead UI.
+- **No fakes**: every shipped route, button, and CLI command works end-to-end
+  or does not exist. No stub handlers, no TODO routes, no dead UI.
+- **Workspace-first (Resend-style)**: never add a mandatory project-creation
+  screen, modal, or onboarding step. New accounts land straight in their
+  default workspace with Overview, Emails, Domains, and API keys visible.
+  Root-level dashboard URLs (`/overview`, `/emails`, `/domains`, ...) must
+  always resolve into the active workspace. Multi-project management and
+  organizations stay optional power-user surfaces under `/projects` and
+  `/organizations`.
 - **Durability**: inbound raw MIME is persisted before 2xx. Outbound rows are
-  the outbox; a crash mid-send must not lose a queued email.
-- **Suppressions are mandatory**: check before every provider handoff.
-- **Idempotency**: `Idempotency-Key` on `POST /v1/emails` returns the same
-  email for the same key, never a duplicate send.
-- **Secrets**: env only, `.env` gitignored, never logged. DKIM private keys,
-  provider credentials, ingest tokens, and webhook secrets are write-only
-  after creation.
-- **Clean room**: original implementations only; permissive dependencies only
-  (MIT, Apache-2.0, BSD, ISC). Justify any new dependency in the PR.
-- **Small diffs**: stdlib first, no speculative abstraction, no
-  framework-itis. Delete “for later” code.
-- **Migrations are append-only** once merged. Never edit a shipped goose file;
-  add a new timestamped migration and re-stamp it if `main` moved.
-- **API first**: `api/openapi.yaml` changes before backend routes or
-  dashboard screens. The dashboard client is generated, never handwritten.
-- **Docs in the same PR**: update `docs/`, `README.md`, OpenAPI, or examples
-  when behavior, setup, or public surface changes.
+  the outbox. Never disable `synchronous_commit` or weaken durability to hit a
+  latency target.
+- **Suppressions**: checked before every provider handoff, on every channel.
+- **Idempotency**: `Idempotency-Key` honored on `POST /v1/emails` (and SMS/Push).
+- **Egress guard**: all herald-initiated fetches to tenant/operator-supplied
+  URLs go through `internal/netguard`.
+- **API stability**: `/v1` is frozen and additive-only within 1.x
+  (`docs/api-stability.md`).
+- **Clean-room & licenses**: original code only; no code copied from Resend,
+  Plunk, useSend, Reloop, or Nightmail. Dependencies must be MIT, Apache-2.0,
+  BSD, or ISC. Never add AGPL or MPL dependencies.
+- **Secrets**: env only, `.env` gitignored, never logged, write-only after
+  creation.
+- **Migrations**: append-only once merged. Every new table MUST be listed in
+  `coreTables` in `cmd/herald/backup.go`.
+- **Formatting**: zero emojis anywhere in code, UI, docs, commits, or PRs.
+  Use standard hyphens (`-`), not em dashes.
 
-## Stack
+## Strict ordered execution queue (v1.4)
 
-- Go + Gin, `slog` JSON logging, small packages, CGO-free.
-- PostgreSQL + goose embedded migrations + pgx/v5.
-- Docker Compose for dev Postgres and API.
-- `just` for tasks; `.envrc`/direnv for local config.
-- Dashboard/site: React, Vite, strict TypeScript, Tailwind, shadcn/ui on Base
-  UI, Motion. Dashboard calls only the public API; `web/mock/` exists for dev.
+Execute slices **in exact order, one PR per slice**. Finish and verify one
+slice completely before starting the next. Tick the matching checkbox in
+`ROADMAP.md` in the PR that completes it.
 
-## Current release: v1.0.7 production-grade (shipped); v1.1 next
+### S1 - Single-workspace sidebar polish
+- **Goal**: When a signed-in user has only 1 workspace and 0 organizations,
+  keep the sidebar minimal and Resend-aligned (no noisy `Instance` section
+  showing `Projects`/`Organizations` front and center; keep multi-project and
+  org access tucked inside Settings or the workspace dropdown/footer menu
+  while keeping `/projects`, `/organizations`, and their `/p/:project/*`
+  routes fully functional and reachable).
+- **Files**: `web/src/shell/sidebar.tsx`, `web/src/shell/nav.ts` (keep
+  routes registered in `web/src/router.tsx`), `web/src/lib/messages.ts` (EN +
+  CS parity), `web/e2e/auth.spec.ts` or `web/e2e/screens.spec.ts`,
+  `web/e2e/a11y.spec.ts`.
+- **Done when**: single-workspace user sees clean Overview/Mail/Audience/
+  Deliverability/Developers nav with zero dead links; multi-project or org
+  user sees the full switcher and Instance links; `just web-check` passes.
 
-v0.1-v1.0.7 are shipped on `main` (tagged through `v1.0.0` and the v1.0.x
-line; the 14-day Invico dogfood is deferred past v0.1). Since v1.0.0, SMS
-(full stack: Twilio, SNS, Vonage, HTTP and Android senders, delivery
-receipts, inbound, replies/MMS), Push (WebPush, FCM, APNs) and the HTML
-block editor with versioned blocks have shipped. Remaining roadmap items
-are the external security review and the section 7.4 load targets (see
-`docs/load-testing.md`); new work comes from the v1.1 section in
-`ROADMAP.md` ("Beyond 1.0") or explicit direction. Check `ROADMAP.md` for
-what the current release already covers before starting new work.
+### S2 - `/resend/*` email and domain updates
+- **Goal**: Add `PATCH /resend/emails/:email_id` (update `scheduled_at` on a
+  still-scheduled email; `409` otherwise) and `PATCH /resend/domains/:domain_id`
+  (update domain settings such as tracking/return path mapped onto herald's
+  domain update store call).
+- **Files**: `api/openapi.yaml` first, `internal/store/emails.go` (if reschedule
+  query needed), `internal/api/resend.go`, `internal/api/resend_test.go`,
+  `docs/api.md`, `ROADMAP.md`.
+- **Done when**: both endpoints work end-to-end against real Postgres in
+  Resend's response/error shape, `TestRoutesAreInTheSpec` passes, `just check`
+  and `just docs-build` pass.
 
-The v0.1 tracks, for reference, were implemented in this order, each as
-its own small PR or PR stack:
+### S3 - `/resend/templates` CRUD, publish, and preview
+- **Goal**: Mirror Resend's templates API (`POST`, `GET` list, `GET /:id`,
+  `PATCH /:id`, `DELETE /:id`, `POST /:id/publish` or `duplicate` where herald
+  templates map cleanly) over herald's existing `templates`/`template_versions`
+  store. Reject unsupported Resend-only fields explicitly with `422
+  unsupported_option` rather than silently dropping them.
+- **Files**: `api/openapi.yaml` first, `internal/api/resend_templates.go`,
+  `internal/api/resend_templates_test.go`, `internal/api/resend.go` (route
+  registration), `docs/api.md`, `ROADMAP.md`.
+- **Done when**: full round-trip passes against real Postgres, schemas
+  regenerated, `just check` and `just docs-build` pass.
 
-1. **Send API**: `POST /v1/emails`, `GET /v1/emails/:id`,
-   `GET /v1/emails`; persist `queued`, return 202, honor idempotency.
-2. **Outbound worker**: outbox drain loop, provider interface, `ses` and
-   `smtp` adapters, retry classification, `sent`/`failed` transitions,
-   events.
-3. **Inbound ingest**: `POST /v1/inbound`, persist raw MIME before 202, parse
-   minimal headers, emit `inbound.received`. Keep persist-then-acknowledge in
-   one reusable function.
-4. **Inbound read**: `GET /v1/inbound/:id/raw` byte-identical,
-   `GET /v1/inbound` metadata list, `POST /v1/inbound/:id/reprocess`.
-5. **Suppressions**: tables, suppression check in send path, CRUD API.
-6. **Event log and webhooks**: `events`, webhook endpoints/deliveries,
-   Standard Webhooks signatures, retry schedule, test endpoint.
-7. **Domains and keys**: domain records + DNS verify, API-key management over
-   the API once the spec has the operations.
-8. **Dogfood proof — deferred**: production dogfood (Invico first) is postponed
-   until after v0.1; it is no longer a v0.1 exit criterion in `ROADMAP.md`.
+### S4 - `/resend/audiences`, `/resend/audiences/:id/contacts`, and `/resend/contacts`
+- **Goal**: Mirror Resend's audiences and contacts CRUD over herald's existing
+  `topics`/`segments`/`contacts` tables. Map honestly (document the mapping in
+  `docs/api.md`); never invent fake storage.
+- **Files**: `api/openapi.yaml` first, `internal/api/resend_audience.go`,
+  `internal/api/resend_audience_test.go`, `internal/api/resend.go`,
+  `docs/api.md`, `ROADMAP.md`.
+- **Done when**: CRUD works end-to-end against real Postgres with tenant
+  scoping (`keyOf(c).ProjectID`), `just check` and `just docs-build` pass.
 
-Later releases add SMTP/IMAP listeners, provider APIs, direct delivery,
-dashboard screens, audience features, and deliverability tooling. Build the
-v0.1 seams so those plug in without changing the core.
+### S5 - `/resend/broadcasts` CRUD and send
+- **Goal**: Mirror Resend's broadcasts API (`POST`, `GET` list, `GET /:id`,
+  `PATCH /:id`, `DELETE /:id`, `POST /:id/send`) over herald's existing
+  `broadcasts` store and start path.
+- **Files**: `api/openapi.yaml` first, `internal/api/resend_broadcasts.go`,
+  `internal/api/resend_broadcasts_test.go`, `internal/api/resend.go`,
+  `docs/api.md`, `ROADMAP.md`.
+- **Done when**: create/list/get/update/send/delete work end-to-end against
+  real Postgres, `just check` and `just docs-build` pass.
 
-## PR style
+### S6 - `/resend/emails/receiving` and Resend conformance suite
+- **Goal**: Add `GET /resend/emails/receiving`, `GET /resend/emails/receiving/:id`,
+  `GET /resend/emails/receiving/:id/attachments`, and
+  `GET /resend/emails/receiving/:id/attachments/:attachment_id` over herald's
+  `inbound_messages` store. Then add an automated conformance test suite
+  (`internal/api/resend_conformance_test.go`) exercising every `/resend/*`
+  endpoint with Resend's documented JSON shapes and auth/error envelopes.
+- **Files**: `api/openapi.yaml` first, `internal/api/resend_receiving.go`,
+  `internal/api/resend_conformance_test.go`, `internal/api/resend.go`,
+  `docs/api.md`, `docs/migrating-from-resend.md`, `ROADMAP.md` (also tick the
+  v0.2 Resend compatibility exit criterion if every shipped shape passes).
+- **Done when**: inbound receive read + attachments + full conformance suite
+  pass in `just check`.
 
-Follow `CONTRIBUTING.md` and the PR template exactly.
+### S7 - Direct delivery automated warm-up schedules
+- **Goal**: Add opt-in per-IP / per-domain daily send-cap warm-up schedules for
+  the `direct` provider (building on `HERALD_DIRECT_LOCAL_ADDRS`).
+- **Scope**:
+  - New timestamped migration for `direct_warmup_schedules` (or matching
+    table name); add it to `coreTables` in `cmd/herald/backup.go`.
+  - Store CRUD + atomic daily-count/cap enforcement in `internal/store/`.
+  - Enforce in `internal/outbox/` so messages over the day's cap stay queued
+    until the next UTC window without failing permanently.
+  - API routes in `api/openapi.yaml` first -> `just web-generate && just
+    sdk-generate` -> handlers in `internal/api/` -> CLI commands in
+    `cmd/herald/cli.go`.
+  - Mock + dashboard UI in `web/src/routes/providers.tsx` (or domains) with
+    EN + CS keys in `web/src/lib/messages.ts`.
+- **Done when**: `just check`, `just web-check`, and `just docs-build` pass,
+  and a test proves messages past the daily cap stay queued.
 
-- Branch from `main` with `feat/short-name`, `fix/short-name`, or
-  `docs/short-name`.
-- One PR = one thing. If you find unrelated breakage, file an issue or a
-  separate PR.
-- Commit subjects are concise imperative statements. The PR title becomes the
-  squash-merge subject, so write it like a commit message.
-- Fill the test plan with what you actually ran. Unchecked boxes will be
-  asked about.
-- Complete the license-hygiene section: original or permissively licensed
-  code only, no AGPL/clause-restricted/proprietary copying.
-- Mark deliberate shortcuts in the PR notes with their upgrade path.
-- Keep the PR small enough to review. If it grows, split it before review
-  gets expensive.
+### S8 - Optional MJML pre-compile for templates
+- **Goal**: Support opt-in MJML template compilation (`format: "mjml"` or
+  equivalent additive field on template versions) without breaking plain HTML
+  or text templates.
+- **License gate**: Verify permissive license (MIT/Apache-2.0/BSD/ISC) before
+  adding any dependency; never copy AGPL/proprietary code. Prefer a clean Go
+  adapter to a permissive library or an opt-in operator-configured MJML binary/
+  service bridge (via `internal/netguard` if HTTP) if no permissive pure-Go
+  compiler exists.
+- **Scope**: `api/openapi.yaml` first, schema regen, backend compile + preview
+  + send path, dashboard toggle + preview error display (EN + CS parity),
+  tests, `docs/api.md`, `ROADMAP.md`.
+- **Done when**: plain HTML/text templates behave identically, MJML compiles
+  cleanly on preview and send, invalid MJML returns `400`, all gates pass.
 
-## Verification before “done”
+### S9 - Ecosystem integrations (two separate PRs)
+- **S9a - Terraform provider** (`integrations/terraform-provider-herald/`):
+  own `go.mod` using HashiCorp Terraform Plugin Framework (MPL? STOP - check
+  license! Use a permissive MIT/Apache-2.0/BSD-licensed SDK or check license
+  compliance and document clearly before adding). Wait: HashiCorp moved
+  `terraform-plugin-framework` to MPL-2.0; confirm license policy with the
+  maintainer before adding an MPL-2.0 module, or keep it cleanly isolated in
+  `integrations/terraform-provider-herald/` as a separate repo/module so the
+  core MIT binary is unaffected. Resources: domains, providers, api_keys,
+  webhook_endpoints, inbound_routes, templates, suppressions. Must pass
+  `go vet` and `go test` against an `httptest` mock herald server.
+- **S9b - n8n community node** (`integrations/n8n-nodes-herald/`): own
+  `package.json` (MIT), TypeScript strict build, covering Send Email, Send
+  SMS, Send Push, and Herald Webhook Trigger (with Standard Webhooks signature
+  verification). Must pass typecheck, build, and unit tests.
 
-Backend changes:
+### S10 - Performance §7.4 send-accept closure (honest measurement)
+- **Goal**: Profile `POST /v1/emails` send-accept path under
+  `just load-test-constrained` (2 vCPU / 4 GB approximation) and apply valid
+  optimizations that preserve full durability (fewer allocations, query
+  compaction, pool/index tuning - NEVER `synchronous_commit=off`, NEVER drop
+  indexes needed by list views, NEVER remove suppression/idempotency checks).
+- **Method**: Run 3 consecutive reps at `-outbox-workers 1 -list-seed 1000000`
+  on a calm host. Record raw `RESULT` lines in `docs/load-testing.md`.
+- **Honesty rule**: Tick the `ROADMAP.md` §7.4 checkbox ONLY if send-accept p99
+  < 50 ms passes reliably across the reps AND outbound/inbound/webhook/list
+  still pass (plus 10M-row list evidence or explicitly documented waiver). If
+  hardware-bound after valid optimizations, record the exact numbers and leave
+  the checkbox unticked.
 
-- `just check` clean: gofmt, vet, build, tests against real Postgres,
-  migrations up/down/up.
-- Smoke the affected path end-to-end once it exists: inbound `.eml` round-trip
-  byte-identical; send through the `smtp` adapter to a local sink.
+## DO NOT TOUCH / STOP rules
 
-Dashboard/site changes:
+Do NOT attempt any of these unless the user explicitly asks:
 
-- `just web-check` clean: generated client in sync, oxlint, types, vitest,
-  build, Playwright at desktop and phone widths in both themes.
-- For visual changes, inspect screenshots at desktop and phone sizes in light
-  and dark mode.
+1. **External / operator exit criteria** (do NOT fake-tick these checkboxes):
+   - Real-DNS walkthrough (`v0.2` exit criterion).
+   - 14-day Invico production dogfood (`v0.2` exit criterion).
+   - Invico supplier-invoice intake cut-over (`v0.4` exit criterion).
+   - External third-party security review (`v1.0` item).
+2. **Deferred / demand-gated items**:
+   - Sinch legacy SMS API (end-of-sale for new integrations).
+   - Optional chat channel (Telegram/WhatsApp/Slack/Discord) - demand-gated.
+   - Items in `ROADMAP.md` "Not planned yet" (visual workflow builder,
+     hosting IMAP mailboxes/webmail, SaaS billing, A/B testing, template
+     marketplace, automations).
+3. **v2.0 major version**: do NOT start `/v2/messages`, break `/v1`, or
+   remove deprecated surfaces without explicit user approval.
+4. **Stop when done**: once S1 through S10 are finished (and external/gated
+   items remain honestly unticked), STOP and report completion. Never invent
+   filler PRs.
 
-Docs-only changes:
+## Per-slice execution checklist (follow verbatim)
 
-- `git diff --check` clean and links/anchors still resolve.
-
-A skipped test counts as a failure. If a check cannot run, say exactly why in
-the PR instead of checking the box.
+1. Sync `main`: `git fetch origin && git checkout main && git pull --ff-only`.
+2. Branch: `git checkout -b feat/<short-name>` (or `fix/<short-name>`).
+3. Contract first (if API changes): edit `api/openapi.yaml` (add `operationId`,
+   `summary`, `x-herald-since: v1.4`), then run
+   `just web-generate && just sdk-generate`.
+4. Migration (if schema changes): run `just migration <name>`. Add every new
+   table to `coreTables` in `cmd/herald/backup.go`.
+5. Backend: implement `internal/store/`, `internal/api/`, worker/provider
+   packages, and CLI (`cmd/herald/`) with real Postgres tests (`testdb.New(t)`).
+   No fake stubs.
+6. Dashboard (if UI changes): mirror in `web/mock/plugin.ts`, build the
+   screen/component, add EVERY string to BOTH `en` and `cs` in
+   `web/src/lib/messages.ts`, add vitest + Playwright tests.
+7. Update `ROADMAP.md` checkbox and relevant `docs/*.md` files in the same PR.
+8. Verify backend: `GOTMPDIR=$PWD/.cache/go-tmp just check` (use `-timeout 25m`
+   on full `-race` runs if needed). A skipped test counts as a failure.
+9. Verify dashboard (if touched): `just web-check`.
+10. Verify docs & OpenAPI: `just docs-build`.
+11. Restore build placeholders:
+    `git checkout -- web/dist/.gitkeep docs-site/dist/.gitkeep`.
+12. Check hygiene: `git diff --check` and `git status -sb`, commit with
+    `Authored By: TDvorak <info@tdvorak.dev>`, open a PR targeting `main`
+    (never a stacked base branch) using `.github/PULL_REQUEST_TEMPLATE.md`.
 
 ## When stuck
 
-Check `ROADMAP.md` open questions, `docs/api.md` open questions, and the
-relevant design doc. Make the smallest reasonable decision, record it in the
-PR description, and do not expand scope to resolve ambiguity. If two docs
-conflict, `ROADMAP.md` wins for scope, `api/openapi.yaml` wins for API shape,
-and code wins for current behavior; update the stale doc in the same PR.
+Check `ROADMAP.md` §11 open questions and `docs/api-stability.md`. If two docs
+conflict: `ROADMAP.md` wins for scope, `api/openapi.yaml` wins for API shape,
+and code wins for current behavior - fix the stale doc in the same PR. If a
+check cannot run, state the exact reason instead of checking the box.
