@@ -10,19 +10,17 @@ unfinished items complete.
 
 ## Current state (check git first)
 
-- Latest tagged release: **`v1.3.2`** (`v0.1` through `v1.3.2` are shipped on
-  `main`, including multi-provider email, inbound sources, audiences,
-  broadcasts, templates with block editor, SMS, Push, OIDC SSO, granular
-  scopes, API key expiry/CIDRs, org monthly quotas, hash-chained audit export,
-  GDPR contact export/erasure, `herald-mcp`, Go/TS/Python SDKs, Helm chart,
-  and Prometheus/Grafana monitoring).
-- Post-v1.3.2 work on `main`: workspace-first UX, template formats + MJML
-  pre-compile, direct-delivery warm-up schedules, sandbox outcome simulator,
-  provider cost estimator, deeper analytics/API-key filter, inbound long-poll
-  and expiring agent inboxes, and the interactive landing page with a cost
-  estimator.
+- Latest tagged release: **`v1.5.0`** (after `v1.3.2`; includes the full
+  multi-provider email, inbound sources, audiences, broadcasts, templates with
+  block editor, SMS, Push, OIDC SSO, granular scopes, API key expiry/CIDRs,
+  org monthly quotas, hash-chained audit export, GDPR contact export/erasure,
+  `herald-mcp`, Go/TS/Python SDKs, Helm chart, Prometheus/Grafana monitoring,
+  workspace-first UX, template formats + MJML pre-compile, direct-delivery
+  warm-up schedules, sandbox outcome simulator, provider cost estimator,
+  deeper analytics/API-key filter, inbound long-poll and expiring agent inboxes,
+  and the interactive landing page with a cost estimator).
 - Workspace-first (Resend-style) UX: `#372` auto-provisions a personal
-  workspace on first session read, and the post-v1.3.2 workspace-first update
+  workspace on first session read, and the v1.4 workspace-first update
   removes the manual "Open your project" step (4-step onboarding), adds
   root-level URLs (`/overview`, `/emails`, `/domains`, ...), and lets
   `herald init` default to `"default"`.

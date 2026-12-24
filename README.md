@@ -7,7 +7,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![main: v1.5](https://img.shields.io/badge/main-v1.5-blue.svg)](ROADMAP.md)
+[![release: v1.5.0](https://img.shields.io/badge/release-v1.5.0-blue.svg)](ROADMAP.md)
 
 Self-hosted email, done properly. **Send** transactional and bulk mail through SES, any SMTP relay or the provider you already use. **Receive** inbound mail as raw RFC822, whichever way you route it: pushed over HTTPS with port 25 closed, or straight to herald on port 25. **Track** every delivery transition, and **notify** your app with signed webhooks. One Go binary and PostgreSQL, nothing else. See [how it fits together](docs/architecture.md).
 
@@ -43,8 +43,8 @@ API-first setup, use [`herald init`](docs/deploy.md) (defaults to slug
 `default`, or pass `<slug> [name]`), then follow
 [First send](docs/first-send.md).
 
-Pin a version: `HERALD_VERSION=v1.3.2` before the install script, or
-`install.sh --version v1.3.2` (see [`scripts/install.sh`](scripts/install.sh)).
+Pin a version: `HERALD_VERSION=v1.5.0` before the install script, or
+`install.sh --version v1.5.0` (see [`scripts/install.sh`](scripts/install.sh)).
 
 ## Start here
 
