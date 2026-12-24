@@ -725,6 +725,13 @@ constrained miss** (294/1073/1359 ms under contention; 77.7 ms in the calmer
 single rep). The checkbox stays unticked until send-accept passes reliably
 without weakening durability; closing that gap is slice S10 in v1.4.
 
+Latest re-run (2026-12-24, S10 accept-path trims, shared-host load 16-21):
+all three completed reps missed send-accept (p99 618-2940 ms, p50
+27-46 ms), and inbound, outbound and webhook also missed under that
+contention; dashboard lists passed at 1M (first/deep/status <= 11.5 ms,
+`q` p95 104-134 ms). Raw lines are in
+[docs/load-testing.md](docs/load-testing.md); the checkbox stays unticked.
+
 ### 7.5 Developer experience
 
 - OpenAPI is the contract; SDKs and docs generate from it
