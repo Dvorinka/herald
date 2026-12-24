@@ -35,7 +35,7 @@ function Crumbs() {
   const nav = ALL_NAV.find((n) => n.path === section);
   const label = nav ? tText(nav.label) : "";
   return (
-    <nav className="crumbs min-w-0" aria-label={t("Breadcrumb")}>
+    <nav className="crumbs min-w-0 hide-sm" aria-label={t("Breadcrumb")}>
       {id ? (
         <>
           <Link to={`/p/${project}/${section}`} className="hide-sm">{label}</Link>
@@ -211,7 +211,7 @@ export function AppShell() {
                 <Button variant="ghost" size="icon" aria-label={t("Search or jump to")} onClick={() => setPalette(true)}>
                   <Search />
                 </Button>
-                <Button variant="ghost" size="icon" aria-label={density === "compact" ? t("Switch to comfortable density") : t("Switch to compact density")} onClick={toggleDensity} data-testid="density-toggle">
+                <Button variant="ghost" size="icon" className="hide-sm" aria-label={density === "compact" ? t("Switch to comfortable density") : t("Switch to compact density")} onClick={toggleDensity} data-testid="density-toggle">
                   <Rows3 />
                 </Button>
                 <Button variant="ghost" size="icon" aria-label={resolved === "dark" ? t("Switch to light theme") : t("Switch to dark theme")} onClick={toggle} data-testid="theme-toggle">

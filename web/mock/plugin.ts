@@ -666,7 +666,7 @@ function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointR
   return out;
 }
 
-type ProviderCreds = { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; signing_key?: string; domain?: string; project_id?: string ; api_token?: string; account_id?: string; access_token?: string; user_id?: string; access_key?: string; sender_address?: string };
+type ProviderCreds = { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; signing_key?: string; domain?: string; project_id?: string ; api_token?: string; account_id?: string; access_token?: string; user_id?: string; access_key?: string; sender_address?: string; public_key?: string };
 
 function warmupCap(s: S["DirectWarmupSchedule"]): number {
   const today = new Date().toISOString().slice(0, 10);
@@ -754,7 +754,7 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
   const typeRaw = strField(v, "type");
   const name = nameRaw === undefined ? undefined : nameRaw.trim();
   const type = typeRaw === undefined ? undefined : typeRaw.trim().toLowerCase();
-  if (type !== undefined && type !== "ses" && type !== "smtp" && type !== "postmark" && type !== "mailgun" && type !== "brevo" && type !== "scaleway" && type !== "mailjet" && type !== "sparkpost" && type !== "gmail" && type !== "msgraph" && type !== "acs" && type !== "mailersend") throw new HttpError(400, "invalid_request", "name and a type of ses, smtp, postmark, mailgun, brevo, scaleway, mailjet, sparkpost, gmail, msgraph, acs or mailersend are required.");
+  if (type !== undefined && type !== "ses" && type !== "sesv2" && type !== "smtp" && type !== "postmark" && type !== "mailgun" && type !== "sendgrid" && type !== "brevo" && type !== "scaleway" && type !== "mailjet" && type !== "sparkpost" && type !== "gmail" && type !== "msgraph" && type !== "acs" && type !== "mailersend" && type !== "cloudflare" && type !== "resend" && type !== "direct") throw new HttpError(400, "invalid_request", "name and a type of ses, sesv2, smtp, postmark, mailgun, sendgrid, brevo, scaleway, mailjet, sparkpost, gmail, msgraph, acs, mailersend, cloudflare, resend or direct are required.");
   if (!partial && (name === undefined || name === "" || [...(name ?? "")].length > 120 || type === undefined)) {
     throw new HttpError(400, "invalid_request", "name and a type of ses or smtp are required.");
   }
@@ -764,7 +764,7 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
   const kind = existing?.type ?? type;
   const out: ParsedProvider = { creds: {} };
   if (name !== undefined) out.name = name;
-  if (type === "ses" || type === "smtp" || type === "postmark" || type === "mailgun" || type === "brevo" || type === "scaleway" || type === "mailjet" || type === "sparkpost" || type === "gmail" || type === "msgraph" || type === "acs" || type === "mailersend") out.type = type;
+  if (type === "ses" || type === "sesv2" || type === "smtp" || type === "postmark" || type === "mailgun" || type === "sendgrid" || type === "brevo" || type === "scaleway" || type === "mailjet" || type === "sparkpost" || type === "gmail" || type === "msgraph" || type === "acs" || type === "mailersend" || type === "cloudflare" || type === "resend" || type === "direct") out.type = type;
   const opt = (k: string, max: number, msg: string): string | undefined => {
     const raw = strField(v, k);
     if (raw === undefined) return undefined;
@@ -919,6 +919,40 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
     }
     if (!partial && ((accessKey ?? "").trim() === "" || (host ?? "").trim() === "")) {
       throw new HttpError(400, "invalid_request", "An acs provider needs access_key and host (the Azure Communication Services resource endpoint); sender_address is optional.");
+    }
+  } else if (kind === "sendgrid") {
+    const apiKey = opt("api_key", 512, "api_key must be at most 512 characters.");
+    const publicKey = opt("public_key", 1024, "public_key must be at most 1024 characters.");
+    if (apiKey !== undefined) out.creds.api_key = apiKey;
+    if (publicKey !== undefined) out.creds.public_key = publicKey;
+    const host = strField(v, "host");
+    if (host !== undefined) {
+      const trimmed = host.trim();
+      if ([...trimmed].length > 253 || /[ \t\r\n]/.test(trimmed)) throw new HttpError(400, "invalid_request", "host must be a SendGrid API base URL without spaces.");
+      out.host = trimmed;
+    }
+    if (!partial && (apiKey ?? "").trim() === "") {
+      throw new HttpError(400, "invalid_request", "A sendgrid provider needs api_key; public_key and host are optional.");
+    }
+  } else if (kind === "resend") {
+    const apiKey = opt("api_key", 512, "api_key must be at most 512 characters.");
+    const signingKey = opt("signing_key", 512, "signing_key must be at most 512 characters.");
+    if (apiKey !== undefined) out.creds.api_key = apiKey;
+    if (signingKey !== undefined) out.creds.signing_key = signingKey;
+    const host = strField(v, "host");
+    if (host !== undefined) {
+      const trimmed = host.trim();
+      if ([...trimmed].length > 253 || /[ \t\r\n]/.test(trimmed)) throw new HttpError(400, "invalid_request", "host must be a Resend API base URL without spaces.");
+      out.host = trimmed;
+    }
+    if (!partial && (apiKey ?? "").trim() === "") {
+      throw new HttpError(400, "invalid_request", "A resend provider needs api_key; signing_key and host are optional.");
+    }
+  } else if (kind === "direct") {
+    const helo = strField(v, "helo");
+    if (helo !== undefined) {
+      if ([...helo.trim()].length > 255) throw new HttpError(400, "invalid_request", "helo must be at most 255 characters.");
+      out.helo = helo.trim();
     }
   } else if (kind === "cloudflare") {
     const apiToken = opt("api_token", 512, "api_token must be at most 512 characters.");
@@ -3605,7 +3639,7 @@ const routes: Route[] = [
       name: parsed.name ?? "",
       type: parsed.type ?? "smtp",
       region: parsed.type === "ses" ? parsed.region ?? null : null,
-      host: parsed.type === "smtp" || parsed.type === "postmark" || parsed.type === "mailgun" || parsed.type === "brevo" || parsed.type === "scaleway" || parsed.type === "mailjet" || parsed.type === "sparkpost" ? parsed.host ?? null : null,
+      host: parsed.type === "smtp" || parsed.type === "postmark" || parsed.type === "mailgun" || parsed.type === "sendgrid" || parsed.type === "brevo" || parsed.type === "scaleway" || parsed.type === "mailjet" || parsed.type === "sparkpost" || parsed.type === "cloudflare" || parsed.type === "resend" || parsed.type === "mailersend" ? parsed.host ?? null : null,
       port: parsed.type === "smtp" ? parsed.port ?? 587 : null,
       security: parsed.type === "smtp" ? parsed.security ?? "starttls" : null,
       helo: parsed.type === "smtp" || parsed.type === "direct" ? parsed.helo ?? null : null,

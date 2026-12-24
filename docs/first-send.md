@@ -1,9 +1,16 @@
 # First send, end to end
 
-> **Status note:** this is the operator walkthrough (written for v0.2, still accurate at v1.3; server-side resend is `POST /v1/emails/{id}/resend`). Dashboard-first setup needs no CLI `init` step - the first account gets its default workspace automatically. Every curl below was
-> run against a local binary on a scratch database with a local SMTP sink; the
-> one step that cannot be executed locally is real DNS verification of a real
-> domain, and this guide says so where it happens instead of pretending.
+> **Status note:** this is the operator walkthrough (written for v0.2, still
+> accurate at v1.5; server-side resend is `POST /v1/emails/{id}/resend`).
+> Dashboard-first setup needs no CLI `init` step - the first account gets its
+> default workspace automatically. Every curl below was run against a local
+> binary on a scratch database with a local SMTP sink. On 2026-12-24 the
+> dashboard path was also executed against a live Cloudflare zone on
+> `herald-test.tdvorak.dev`: a Cloudflare Email Service provider was created
+> in the UI, the domain verified with live DNS, and a test email reached
+> `sent` via Cloudflare to a verified destination. The destination inbox was
+> not read, and a free Cloudflare account rejects unverified recipients
+> (HTTP 403 code 10208); see [What this proves, and what it does not](#what-this-proves-and-what-it-does-not).
 
 From an empty machine to a sent email, using only this guide, the dashboard,
 and the public API. You need: Docker (for Postgres), `curl`, and a domain you
@@ -56,7 +63,19 @@ curl -s localhost:8080/v1/domains/dom_.../records \
 Publish every record exactly as returned (DKIM TXT, MX, SPF TXT, DMARC TXT)
 at your DNS host. With the SES provider, DKIM is provider-managed instead:
 herald stores no key and the response's `instructions` carry the AWS-side
-steps — follow those in the SES console, then come back here.
+steps - follow those in the SES console, then come back here. With the
+Cloudflare Email Service provider, Cloudflare keeps MX, SPF and DKIM on the
+`cf-bounce.<domain>` return path; herald's records endpoint expects the SPF
+TXT at `cf-bounce.<domain>` (`v=spf1 include:_spf.mx.cloudflare.net ~all`) and
+DMARC at `_dmarc.<domain>` (`v=DMARC1; p=reject;`) and returns instructions
+for the rest. Note that a free Cloudflare plan only sends to verified
+destination addresses (the API answers HTTP 403 code 10208 otherwise);
+Workers Paid removes that restriction.
+
+The same path is available in the dashboard, with no curl: create a provider
+on **Providers** (for example Cloudflare Email Service, with its API token and
+account ID), add the domain on **Setup**, and choose that provider on the
+**Domains** screen. Publish the records shown, then click **Check now**.
 
 ## 3. Verify
 
@@ -103,8 +122,11 @@ instead of sending twice; the same key with a different body is a
 - **Webhooks** — `POST /v1/webhook-endpoints` with `events: ["email.sent"]`
   gets a signed Standard Webhooks secret, shown once
   ([docs/api.md](api.md)).
-- **A real provider** — set `HERALD_OUTBOUND_PROVIDER` (`ses` or `smtp`) per
-  [docs/transports.md](transports.md); the steps above do not change.
+- **A real provider** - create a provider in the dashboard (Cloudflare Email
+  Service, Resend, SendGrid, SES, SMTP relay and others) or set
+  `HERALD_OUTBOUND_PROVIDER` and its env per [docs/transports.md](transports.md);
+  the steps above do not change. The dashboard **Overview** / **Emails** send
+  test uses the domain's selected provider.
 - **Receiving** — push raw mail to `POST /v1/inbound`, or run herald as your
   MX ([docs/transports.md](transports.md)); stored before it is acknowledged,
   always retrievable at `GET /v1/inbound/{id}/raw`.
@@ -112,9 +134,15 @@ instead of sending twice; the same key with a different body is a
 ## What this proves, and what it does not
 
 Executed locally for this guide: boot, `init`, domain create, records read,
-send accepted, detail and event reads. Not executable locally: live DNS
-verification against a real domain (step 3, needs your zone) and delivery to
-a real mailbox (needs a real provider and a reachable recipient). The v0.2
-exit criterion "a new operator goes from zero to verified domain + sent
-email using only the docs and UI" (ROADMAP.md) stays unchecked until an
-operator completes those two steps for real.
+send accepted, detail and event reads. Executed on 2026-12-24 for the
+dashboard path: a scratch server backed by a fresh Postgres and a live
+Cloudflare zone on `herald-test.tdvorak.dev` completed bootstrap, provider
+creation, domain create, live DNS verification (SPF/DKIM/DMARC records found,
+status `verified` after selecting the Cloudflare provider), and a test send
+whose detail shows `sent` via `CLOUDFLARE` with a Cloudflare message id.
+That run reached the provider and a verified destination address; it did not
+read the destination inbox, and Cloudflare's free plan refuses unverified
+destinations (HTTP 403, code 10208). The v0.2 exit criterion "a new operator
+goes from zero to verified domain + sent email using only the docs and UI"
+(ROADMAP.md) stays unchecked until a human new-operator run and inbox
+receipt are recorded.

@@ -1645,9 +1645,10 @@ test("email arrivals wait behind the bar until clicked", async ({ page }) => {
   await expect(bar).toContainText(/new emails?/, { timeout: 15_000 });
   await expect(table).not.toContainText("arrivals probe email");
   await bar.click();
-  // No exact row count: parallel tests send mail into the same mock store.
+  // No exact row count and no bar-visibility assertion: other parallel
+  // tests send mail into the same mock store, so a concurrent arrival can
+  // legitimately keep the bar up after our probe is revealed.
   await expect(table).toContainText("arrivals probe email");
-  await expect(page.getByTestId("show-new")).toBeHidden();
 });
 
 test("an open email detail follows its timeline live", async ({ page }) => {

@@ -86,6 +86,10 @@ export function routingSummary(p: Provider): string {
   if (p.type === "gmail") return p.host ? `Gmail API (${p.host})` : "Gmail API";
   if (p.type === "msgraph") return p.host ? `Microsoft Graph (${p.host})` : "Microsoft Graph";
   if (p.type === "mailersend") return p.host ? `MailerSend API (${p.host})` : "MailerSend API";
+  if (p.type === "cloudflare") return p.host ? `Cloudflare Email Service (${p.host})` : "Cloudflare Email Service";
+  if (p.type === "resend") return p.host ? `Resend API (${p.host})` : "Resend API";
+  if (p.type === "sendgrid") return p.host ? `SendGrid API (${p.host})` : "SendGrid API";
+  if (p.type === "direct") return p.helo ? `Direct (${p.helo})` : "Direct delivery";
   if (p.type === "acs") return p.host ?? "Azure Communication Services";
   return `${p.host ?? "?"}:${p.port ?? 587} (${p.security ?? "starttls"})`;
 }
@@ -183,6 +187,26 @@ if (f.type === "sparkpost") {
       ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
     };
   }
+  if (f.type === "cloudflare") {
+    // SAFETY: port/security are required by the generated type but ignored for cloudflare by the API.
+    return {
+      name, type: "cloudflare", api_token: f.apiToken, account_id: f.accountId.trim(), port: 587, security: "starttls",
+      ...(f.webhookUsername !== "" && f.webhookPassword !== "" ? { webhook_username: f.webhookUsername, webhook_password: f.webhookPassword } : {}),
+      ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
+    };
+  }
+  if (f.type === "resend") {
+    // SAFETY: port/security are required by the generated type but ignored for resend by the API.
+    return {
+      name, type: "resend", api_key: f.apiKey, port: 587, security: "starttls",
+      ...(f.signingKey !== "" ? { signing_key: f.signingKey } : {}),
+      ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
+    };
+  }
+  if (f.type === "direct") {
+    // SAFETY: port/security are required by the generated type but ignored for direct by the API.
+    return { name, type: "direct", port: 587, security: "starttls", ...(f.helo.trim() !== "" ? { helo: f.helo.trim() } : {}) };
+  }
   return {
     name, type: "smtp", host: f.host.trim(), port: portOf(f.port) ?? 587, security: f.security,
     ...(f.username !== "" ? { username: f.username } : {}),
@@ -248,6 +272,18 @@ export function updateProviderBody(p: Provider, f: ProviderForm): Schemas["Updat
     if (f.webhookUsername !== "") out.webhook_username = f.webhookUsername;
     if (f.webhookPassword !== "") out.webhook_password = f.webhookPassword;
     if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
+  } else if (p.type === "cloudflare") {
+    if (f.apiToken !== "") out.api_token = f.apiToken;
+    if (f.accountId.trim() !== "") out.account_id = f.accountId.trim();
+    if (f.webhookUsername !== "") out.webhook_username = f.webhookUsername;
+    if (f.webhookPassword !== "") out.webhook_password = f.webhookPassword;
+    if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
+  } else if (p.type === "resend") {
+    if (f.apiKey !== "") out.api_key = f.apiKey;
+    if (f.signingKey !== "") out.signing_key = f.signingKey;
+    if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
+  } else if (p.type === "direct") {
+    if (f.helo.trim() !== "" && f.helo.trim() !== (p.helo ?? "")) out.helo = f.helo.trim();
   } else {
     if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
     const port = portOf(f.port);
@@ -436,12 +472,14 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
         ? form.apiKey.trim() !== "" && form.projectId.trim() !== ""
         : form.type === "mailjet"
         ? form.apiKey.trim() !== "" && form.signingKey.trim() !== ""
-        : form.type === "mailgun" || form.type === "brevo" || form.type === "sparkpost" || form.type === "mailersend"
+        : form.type === "mailgun" || form.type === "brevo" || form.type === "sparkpost" || form.type === "mailersend" || form.type === "sendgrid" || form.type === "resend"
         ? form.apiKey.trim() !== ""
         : form.type === "gmail" || form.type === "msgraph"
         ? form.accessToken.trim() !== ""
         : form.type === "acs"
         ? form.accessKey.trim() !== "" && form.host.trim() !== ""
+        : form.type === "cloudflare"
+        ? form.apiToken.trim() !== "" && form.accountId.trim() !== ""
         : form.type === "direct"
           ? true
           : form.host.trim() !== "" && portOf(form.port) !== undefined));
@@ -466,7 +504,25 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
           ) : (
             <div className="field">
               <span className="field-label">{t("Type")}</span>
-              <Seg label={t("Provider type")} value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "mailgun", label: "Mailgun" }, { value: "brevo", label: "Brevo" }, { value: "sparkpost", label: "SparkPost" }, { value: "scaleway", label: "Scaleway" }, { value: "mailjet", label: "Mailjet" }, { value: "gmail", label: "Gmail API" }, { value: "msgraph", label: "Microsoft Graph" }, { value: "acs", label: "Azure Communication Services" }, { value: "mailersend", label: "MailerSend" }]} />
+              <Seg wrap label={t("Provider type")} value={form.type} onChange={(type) => set({ type })} options={[
+                { value: "ses", label: "SES" },
+                { value: "sesv2", label: "SESv2" },
+                { value: "smtp", label: "SMTP" },
+                { value: "direct", label: t("Direct delivery") },
+                { value: "cloudflare", label: "Cloudflare" },
+                { value: "resend", label: "Resend" },
+                { value: "postmark", label: "Postmark" },
+                { value: "mailgun", label: "Mailgun" },
+                { value: "sendgrid", label: "SendGrid" },
+                { value: "brevo", label: "Brevo" },
+                { value: "mailjet", label: "Mailjet" },
+                { value: "sparkpost", label: "SparkPost" },
+                { value: "scaleway", label: "Scaleway" },
+                { value: "mailersend", label: "MailerSend" },
+                { value: "gmail", label: "Gmail API" },
+                { value: "msgraph", label: "Microsoft Graph" },
+                { value: "acs", label: "Azure Communication Services" },
+              ]} />
             </div>
           )}
           {form.type === "ses" || form.type === "sesv2" ? (
@@ -622,6 +678,31 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
               </Field>
               <Field id="provider-sender-address" label={t("Sender address (optional)")} help={t("Blank derives the verified ACS sender from the message From header.")}>
                 <Input id="provider-sender-address" maxLength={320} value={form.senderAddress} onChange={(e) => set({ senderAddress: e.target.value })} data-testid="provider-sender-address" />
+              </Field>
+            </>
+          ) : form.type === "cloudflare" ? (
+            <>
+              <Field id="provider-api-token" label={t("API token")} help={credHelp}>
+                <Input id="provider-api-token" type="password" required={!editing} autoComplete="new-password" value={form.apiToken} onChange={(e) => set({ apiToken: e.target.value })} data-testid="provider-api-token" />
+              </Field>
+              <Field id="provider-account-id" label={t("Account ID")} help={editing ? credHelp : t("The Cloudflare account the token belongs to.")}>
+                <Input id="provider-account-id" required={!editing} maxLength={128} value={form.accountId} onChange={(e) => set({ accountId: e.target.value })} data-testid="provider-account-id" />
+              </Field>
+              <Field id="provider-host" label={t("API base URL (optional)")} help={t("Blank uses api.cloudflare.com.")}>
+                <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.cloudflare.com/client/v4" data-testid="provider-host" />
+              </Field>
+              <Field id="provider-webhook-username" label={t("Webhook username (optional)")} help={editing ? credHelp : t("Set both fields to require HTTP Basic Auth on the Cloudflare event webhook.")}>
+                <Input id="provider-webhook-username" autoComplete="off" value={form.webhookUsername} onChange={(e) => set({ webhookUsername: e.target.value })} data-testid="provider-webhook-username" />
+              </Field>
+              <Field id="provider-webhook-password" label={t("Webhook password (optional)")} help={credHelp}>
+                <Input id="provider-webhook-password" type="password" autoComplete="new-password" value={form.webhookPassword} onChange={(e) => set({ webhookPassword: e.target.value })} data-testid="provider-webhook-password" />
+              </Field>
+            </>
+          ) : form.type === "direct" ? (
+            <>
+              <p className="text-sm text-fg-muted">{t("Direct delivery resolves each recipient domain's MX and delivers from this instance; no credentials are needed.")}</p>
+              <Field id="provider-helo" label={t("HELO name (optional)")} help={t("Blank uses HERALD_DIRECT_HELO.")}>
+                <Input id="provider-helo" maxLength={255} value={form.helo} onChange={(e) => set({ helo: e.target.value })} placeholder="mail.example.com" data-testid="provider-helo" />
               </Field>
             </>
           ) : form.type === "scaleway" ? (

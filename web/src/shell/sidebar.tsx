@@ -215,28 +215,30 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         {user && (
           <div className="me">
             <span className="avatar">{user.name.split(" ").map((s) => s[0]).join("").slice(0, 2)}</span>
-            <span className="truncate">{user.name}</span>
-            {role && <span className="role capitalize">{role}</span>}
+            <span className="min-w-0 flex-1">
+              <span className="me-name block truncate" title={user.name}>{user.name}</span>
+              {role && <span className="role block truncate capitalize">{role}</span>}
+            </span>
             <Button
               variant="ghost"
-              size="icon"
+              size="icon-sm"
               aria-label={t("Security settings")}
               title={t("Security settings")}
               data-testid="security-open"
               onClick={() => setSecurityOpen(true)}
             >
-              <KeyRound size={16} />
+              <KeyRound size={15} />
             </Button>
             <Button
               variant="ghost"
-              size="icon"
+              size="icon-sm"
               aria-label={t("Sign out")}
               title={t("Sign out")}
               data-testid="sign-out"
               disabled={logout.isPending}
               onClick={() => logout.mutate(undefined, { onSuccess: () => void navigate("/login", { replace: true }) })}
             >
-              <LogOut size={16} />
+              <LogOut size={15} />
             </Button>
           </div>
         )}

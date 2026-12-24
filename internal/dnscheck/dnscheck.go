@@ -63,15 +63,23 @@ func Records(d store.Domain, instanceProvider string) []Record {
 	case "msgraph":
 		spf = "v=spf1 include:spf.protection.outlook.com ~all"
 	}
+	spfHost := d.Name
+	dmarc := "v=DMARC1; p=quarantine; rua=mailto:postmaster@" + d.Name
+	if Provider(d, instanceProvider) == "cloudflare" {
+		// Cloudflare Email Sending puts its MX, SPF and DKIM records on the
+		// cf-bounce return-path host, not the sending domain apex.
+		spfHost = "cf-bounce." + d.Name
+		dmarc = "v=DMARC1; p=reject;"
+	}
 	records := []Record{
-		{Purpose: "SPF sender policy", Type: "TXT", Host: d.Name, Value: spf, Required: true},
+		{Purpose: "SPF sender policy", Type: "TXT", Host: spfHost, Value: spf, Required: true},
 	}
 	if !providerManagedDKIM && d.DKIMPublicKey != nil && *d.DKIMPublicKey != "" {
 		records = append(records, Record{Purpose: "DKIM key 1", Type: "TXT", Host: d.DKIMSelector + "._domainkey." + d.Name,
 			Value: "v=DKIM1; k=rsa; p=" + *d.DKIMPublicKey, Required: true})
 	}
 	return append(records, Record{Purpose: "DMARC policy", Type: "TXT", Host: "_dmarc." + d.Name,
-		Value: "v=DMARC1; p=quarantine; rua=mailto:postmaster@" + d.Name, Required: false})
+		Value: dmarc, Required: false})
 }
 
 // LookupTXT is the default resolver lookup, shared by the API handlers and

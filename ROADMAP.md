@@ -421,7 +421,7 @@ Resend swap test, 14-day Invico run on the tagged release).
 - [x] Deploy guides: Docker Compose, Railway, Fly, bare VM with systemd ([docs/deploy.md](docs/deploy.md))
 
 **Exit criteria**
-- [ ] A new operator goes from zero to verified domain + sent email using only the docs and UI (walkthrough written and locally executed: `docs/first-send.md`; real-DNS step remains)
+- [ ] A new operator goes from zero to verified domain + sent email using only the docs and UI (walkthrough written: `docs/first-send.md`; 2026-12-24 scratch walkthrough completed bootstrap -> provider -> domain verified against live DNS -> test send via Cloudflare Email Service with `sent` status; inbox receipt and a human new-operator run remain)
 - [x] An existing Resend integration works against `/resend/*` with only base URL and key changed
 - [ ] Invico runs on the tagged release for 14 days
 
@@ -510,7 +510,7 @@ Stable promises, not new surface.
 - [ ] External security review; published threat model (threat model published; external review pending - see [docs/threat-model.md](docs/threat-model.md))
 - [x] Docs site with guides, API reference from OpenAPI, recipes - [docs/site/README.md](docs/site/README.md); build with `just docs-build`
 - [x] UI accessibility (WCAG 2.2 AA) and i18n (English + Czech first)
-- [ ] Load-tested targets met (see §7.4 - outbound at 1 worker, 1M lists and send-accept p99 < 50 ms pass; 10M-row dashboard-list evidence still open)
+- [ ] Load-tested targets met (see §7.4 - all five pass in the 2026-12-24 Proxmox CT constrained 3-rep full suite; 10M lists measured: first/deep/status p95 3.9-4.1 ms pass, `q` search p95 9.2 s miss)
 
 ### v1.0.x - Multi-channel expansion (shipped)
 
@@ -611,14 +611,14 @@ slice queue and the remaining external/measurement gates.
 
 **Performance (§7.4 closure)**
 
-- [ ] Optimize `POST /v1/emails` send-accept p99 below 50 ms on 2 vCPU / 4 GB (`just load-test-constrained`) without weakening durability, and record a calm multi-rep pass + 10M-row list evidence in `docs/load-testing.md` (send-accept passes 3/3 calm reps: p99 23.7-26.1 ms; 10M-row list evidence still open)
+- [ ] Optimize `POST /v1/emails` send-accept p99 below 50 ms on 2 vCPU / 4 GB (`just load-test-constrained`) without weakening durability, and record a calm multi-rep pass + 10M-row list evidence in `docs/load-testing.md` (send-accept passes 3/3 calm reps: p99 23.7-26.1 ms, and all five targets pass 3/3 on Proxmox CT; 10M list measured with `q` search p95 9.2 s, so the item stays open on that miss)
 
 ### External / Operator Verification & Demand-Gated Items
 
 Do **not** fake-tick these items or start demand-gated work without explicit
 direction from the maintainer:
 
-- External/operator exit criteria: real-DNS walkthrough (`v0.2`), 14-day Invico production dogfood (`v0.2`), Invico supplier-invoice routing cut-over (`v0.4`), external third-party security review (`v1.0`).
+- External/operator exit criteria: real-DNS walkthrough (`v0.2`; live-DNS UI send done 2026-12-24, inbox receipt + human new-operator run pending), 14-day Invico production dogfood (`v0.2`), Invico supplier-invoice routing cut-over (`v0.4`), external third-party security review (`v1.0`).
 - Deferred / demand-gated: Sinch legacy SMS API (end-of-sale for new integrations; Conversation API is the replacement), optional chat channel (Telegram, WhatsApp, Slack, Discord - only if a named deployment asks).
 
 ### v1.5 - Competitive edge *(shipped in v1.5.0)*
@@ -744,9 +744,15 @@ preflight read + pipelined accept transaction, durability unchanged):
 send-accept **passes 3/3 calm reps on two physical cores** (p50 9.0-9.4 ms,
 p99 23.7-26.1 ms vs 50 ms, 1509-1616 accepted/s, 0 errors) in a quiet
 window; raw lines and method are in [docs/load-testing.md](docs/load-testing.md).
-The checkbox still stays unticked because the 10M-row dashboard-list
-evidence (specifically `q` search) is not yet measured and the 10M caveat
-in that document remains open.
+
+Same day on Proxmox CT 903 (2 pinned physical cores, 3 GiB Postgres + 1 GiB
+harness), a constrained 3-rep full suite **passes all five §7.4 targets**:
+send-accept p99 21.0-49.3 ms, inbound 1 MiB p99 75.0-82.3 ms, outbound at
+1 worker 602.6-632.4/s, webhook p95 0.34-1.37 s, and 1M lists all subpaths
+< 100 ms. A separate 10M-row list run on the same CT measured first page,
+deep cursor and status filter p95 3.9-4.1 ms (PASS) but `q` search p95
+9234.8 ms (MISS). The checkbox stays unticked on that 10M `q` miss; raw
+lines and host details are in [docs/load-testing.md](docs/load-testing.md).
 
 ### 7.5 Developer experience
 

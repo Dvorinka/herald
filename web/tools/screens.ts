@@ -61,7 +61,9 @@ const PHONES: Shot[] = [
 async function capture(page: Page, base: string, s: Shot, theme: string): Promise<Buffer> {
   await page.goto(`${base}${s.path}?theme=${theme}`);
   await page.getByTestId(s.ready).first().waitFor();
-  await page.waitForLoadState("networkidle");
+  // Lists hold an SSE stream open by design, so networkidle never fires.
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(400);
   await s.after?.(page);
   await page.waitForTimeout(400);
   return page.screenshot();
