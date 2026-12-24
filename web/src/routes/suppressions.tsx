@@ -505,7 +505,7 @@ export default function Suppressions() {
               {tn(rows.length, "{count} shown")}{filter || q ? t(" of {total}", { total: formatNumber(total) }) : ""}
             </span>
           </div>
-          <table className="table table-stack table-plain" aria-label={t("Suppressions")} data-testid="suppressions-table">
+          <table className="table table-stack table-plain suppressions-table" aria-label={t("Suppressions")} data-testid="suppressions-table">
             <colgroup>
               <col style={{ width: 132 }} />
               <col />

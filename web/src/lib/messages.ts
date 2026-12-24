@@ -2223,6 +2223,14 @@ export const en = {
   "Wait for mail with": "Wait for mail with",
   "No inbox addresses yet.": "No inbox addresses yet.",
   "Delete {address}": "Delete {address}",
+  "Direct delivery": "Direct delivery",
+  "API token": "API token",
+  "Account ID": "Account ID",
+  "The Cloudflare account the token belongs to.": "The Cloudflare account the token belongs to.",
+  "Blank uses api.cloudflare.com.": "Blank uses api.cloudflare.com.",
+  "Set both fields to require HTTP Basic Auth on the Cloudflare event webhook.": "Set both fields to require HTTP Basic Auth on the Cloudflare event webhook.",
+  "Direct delivery resolves each recipient domain's MX and delivers from this instance; no credentials are needed.": "Direct delivery resolves each recipient domain's MX and delivers from this instance; no credentials are needed.",
+  "Blank uses HERALD_DIRECT_HELO.": "Blank uses HERALD_DIRECT_HELO.",
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -4443,4 +4451,12 @@ export const cs: Record<MessageKey, string> = {
   "Wait for mail with": "Čekejte na poštu pomocí",
   "No inbox addresses yet.": "Zatím žádné adresy schránek.",
   "Delete {address}": "Smazat {address}",
+  "Direct delivery": "Přímé doručení",
+  "API token": "API token",
+  "Account ID": "ID účtu",
+  "The Cloudflare account the token belongs to.": "Účet Cloudflare, ke kterému token patří.",
+  "Blank uses api.cloudflare.com.": "Prázdné použije api.cloudflare.com.",
+  "Set both fields to require HTTP Basic Auth on the Cloudflare event webhook.": "Nastavte obě pole, aby webhook událostí Cloudflare vyžadoval HTTP Basic Auth.",
+  "Direct delivery resolves each recipient domain's MX and delivers from this instance; no credentials are needed.": "Přímé doručení vyhledá MX záznam domény příjemce a odešle z této instance; nejsou potřeba žádné přihlašovací údaje.",
+  "Blank uses HERALD_DIRECT_HELO.": "Prázdné použije HERALD_DIRECT_HELO.",
 };

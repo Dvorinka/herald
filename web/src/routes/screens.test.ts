@@ -221,6 +221,31 @@ describe("providers", () => {
     expect(updateProviderBody(smtp, form)).toEqual({ host: "new-relay.example.net" });
     expect(updateProviderBody(smtp, { ...form, host: smtp.host ?? "" })).toEqual({});
   });
+
+  it("exposes cloudflare, resend, sendgrid and direct create and update bodies", () => {
+    expect(createProviderBody({ ...emptyProviderForm, name: " CF ", type: "cloudflare", apiToken: "cf-token", accountId: " acct123 " })).toMatchObject({
+      name: "CF", type: "cloudflare", api_token: "cf-token", account_id: "acct123",
+    });
+    expect(createProviderBody({ ...emptyProviderForm, name: "Re", type: "resend", apiKey: "re-key", signingKey: "whsec_1" })).toMatchObject({
+      type: "resend", api_key: "re-key", signing_key: "whsec_1",
+    });
+    expect(createProviderBody({ ...emptyProviderForm, name: "SG", type: "sendgrid", apiKey: "sg-key" })).toMatchObject({
+      type: "sendgrid", api_key: "sg-key",
+    });
+    expect(createProviderBody({ ...emptyProviderForm, name: "Direct", type: "direct", helo: " mail.example.test " })).toEqual({
+      name: "Direct", type: "direct", port: 587, security: "starttls", helo: "mail.example.test",
+    });
+
+    const base = { id: "pv_x", name: "x", region: null, host: null, port: null, security: null, helo: null, credentials_set: true, created_at: "", updated_at: "" };
+    // SAFETY: test fixture supplies the generated Provider fields and only varies the discriminant used by routingSummary.
+    const cfProvider = { ...base, type: "cloudflare" as const } as Schemas["Provider"];
+    expect(updateProviderBody(cfProvider, { ...emptyProviderForm, name: "x", type: "cloudflare", apiToken: "new-token" })).toEqual({ api_token: "new-token" });
+    // SAFETY: test fixture supplies the generated Provider fields and only varies the discriminant used by routingSummary.
+    const directProvider = { ...base, type: "direct" as const } as Schemas["Provider"];
+    expect(updateProviderBody(directProvider, { ...emptyProviderForm, name: "x", type: "direct", helo: "mx.example.test" })).toEqual({ helo: "mx.example.test" });
+    expect(routingSummary({ ...cfProvider, host: null })).toBe("Cloudflare Email Service");
+    expect(routingSummary({ ...directProvider, helo: null })).toBe("Direct delivery");
+  });
 });
 
 describe("inboundSources", () => {

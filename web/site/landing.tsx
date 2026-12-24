@@ -411,11 +411,11 @@ function Close() {
       <Call bell={glyph} mode={reduce ? "still" : "listen"} wave={30} spread={0.66} clear={40} />
       <div className="wrap close-in">
         <div className="close-copy">
-          <h2 id="close-title">v1.3 is shipped. Run it yourself.</h2>
+          <h2 id="close-title">v1.5 is shipped. Run it yourself.</h2>
           <p>
-            One binary plus Postgres replaces a hosted email API: send, receive, audiences, broadcasts, SMS, push, suppression, metrics and an MCP
-            server for your agents - in English or Czech, WCAG 2.2 AA - with no telemetry and no per-message bill. The 1.x API is additive-only. Try
-            it for two weeks without losing or duplicating a message.
+            One binary plus Postgres replaces a hosted email API: send, receive, expiring agent inboxes, sandbox simulations, provider cost estimates,
+            audiences, broadcasts, SMS, push, suppression, metrics and an MCP server for your agents - in English or Czech, WCAG 2.2 AA - with no
+            telemetry and no per-message bill. The 1.x API is additive-only. Try it for two weeks without losing or duplicating a message.
           </p>
           <div className="ctas">
             <CallButton href={doc("ROADMAP.md")} onInk>
