@@ -57,6 +57,7 @@ var coreTables = []string{
 	"sms_senders", "sms_messages", "sms_inbound_messages",
 	"push_subscriptions", "push_messages", "push_senders",
 	"user_oidc_identities", "audit_records",
+	"direct_warmup_schedules", "direct_warmup_usage",
 }
 
 // backupCheck is one named PASS/FAIL line of a verify report.

@@ -15,6 +15,10 @@ type Message struct {
 	CC   []string
 	BCC  []string
 	Raw  []byte
+	// LocalAddr optionally overrides the direct adapter's configured source
+	// address for this handoff (chosen by warm-up schedules). Other providers
+	// ignore it.
+	LocalAddr string
 }
 
 type Provider interface {

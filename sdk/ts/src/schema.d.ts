@@ -2561,6 +2561,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/direct-warmup-schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List direct-delivery warm-up schedules
+         * @description Requires the `providers:read` scope. Each schedule caps direct delivery per UTC day for one source IP (`scope: "ip"`, matching `HERALD_DIRECT_LOCAL_ADDRS` / `HERALD_DIRECT_LOCAL_ADDR`) or one recipient domain (`scope: "domain"`). The daily cap ramps from `initial_cap` by `daily_increment` per day from `start_date` (UTC) up to `max_cap`; `today_used`/`today_cap` report the current UTC window.
+         */
+        get: operations["listDirectWarmupSchedules"];
+        put?: never;
+        /**
+         * Create a direct-delivery warm-up schedule
+         * @description Requires the `providers:admin` scope. `scope` must be `ip` or `domain`; `ip` targets are normalized IPv4/IPv6 addresses, `domain` targets are lower-cased hostnames. A duplicate `(scope, target)` returns `409 warmup_schedule_exists`.
+         */
+        post: operations["createDirectWarmupSchedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/direct-warmup-schedules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve one direct-delivery warm-up schedule
+         * @description Requires the `providers:read` scope. Unknown or foreign-project ids return `404 not_found`.
+         */
+        get: operations["getDirectWarmupSchedule"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a direct-delivery warm-up schedule
+         * @description Requires the `providers:admin` scope. Removes the schedule and its daily counters.
+         */
+        delete: operations["deleteDirectWarmupSchedule"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a direct-delivery warm-up schedule
+         * @description Requires the `providers:admin` scope. Partial update: omitted fields keep their values; the merged schedule must satisfy the same constraints as creation. A duplicate `(scope, target)` returns `409 warmup_schedule_exists`.
+         */
+        patch: operations["updateDirectWarmupSchedule"];
+        trace?: never;
+    };
     "/v1/providers": {
         parameters: {
             query?: never;
@@ -6389,6 +6441,56 @@ export interface components {
         };
         /** @enum {string} */
         ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "resend" | "sesv2" | "cloudflare" | "mailjet" | "sparkpost" | "gmail" | "msgraph" | "acs" | "mailersend";
+        DirectWarmupSchedule: {
+            id: string;
+            /** @enum {string} */
+            scope: "ip" | "domain";
+            target: string;
+            /** Format: date */
+            start_date: string;
+            initial_cap: number;
+            daily_increment: number;
+            max_cap: number;
+            enabled: boolean;
+            today_used: number;
+            today_cap: number;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            updated_at?: string;
+        };
+        DirectWarmupScheduleList: {
+            data: components["schemas"]["DirectWarmupSchedule"][];
+        };
+        CreateDirectWarmupScheduleRequest: {
+            /** @enum {string} */
+            scope: "ip" | "domain";
+            target: string;
+            /**
+             * Format: date
+             * @description First ramp day (UTC); defaults to today UTC.
+             */
+            start_date?: string;
+            /** @default 1 */
+            initial_cap: number;
+            /** @default 1 */
+            daily_increment: number;
+            /** @description Defaults to initial_cap when omitted. */
+            max_cap?: number;
+            /** @default true */
+            enabled: boolean;
+        };
+        UpdateDirectWarmupScheduleRequest: {
+            /** @enum {string} */
+            scope?: "ip" | "domain";
+            target?: string;
+            /** Format: date */
+            start_date?: string;
+            initial_cap?: number;
+            daily_increment?: number;
+            max_cap?: number;
+            enabled?: boolean;
+        };
         Provider: {
             /** @example pv_01JE6Z */
             id: string;
@@ -12807,6 +12909,138 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PushSenderTestResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listDirectWarmupSchedules: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectWarmupScheduleList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createDirectWarmupSchedule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateDirectWarmupScheduleRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectWarmupSchedule"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getDirectWarmupSchedule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectWarmupSchedule"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteDirectWarmupSchedule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateDirectWarmupSchedule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateDirectWarmupScheduleRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectWarmupSchedule"];
                 };
             };
             default: components["responses"]["Error"];

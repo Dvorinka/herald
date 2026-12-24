@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/mail"
 	"sort"
 	"strings"
@@ -297,6 +298,54 @@ func recipientAddrs(recs []store.Recipient, kinds ...string) []string {
 	for _, r := range recs {
 		if want[r.Kind] {
 			out = append(out, r.Address)
+		}
+	}
+	return out
+}
+
+// directWarmupDomains returns the deduplicated lower-case recipient domains.
+func directWarmupDomains(to, cc, bcc []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, rcpt := range append(append(append([]string{}, to...), cc...), bcc...) {
+		at := strings.LastIndex(rcpt, "@")
+		if at < 1 || at == len(rcpt)-1 {
+			continue
+		}
+		domain := strings.ToLower(strings.TrimSpace(rcpt[at+1:]))
+		if domain != "" && !seen[domain] {
+			seen[domain] = true
+			out = append(out, domain)
+		}
+	}
+	return out
+}
+
+// directWarmupIPs normalizes the direct source-IP pool into schedule targets.
+func directWarmupIPs(pool []string, single string) []string {
+	source := pool
+	if len(source) == 0 && single != "" {
+		source = []string{single}
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, raw := range source {
+		v := strings.TrimSpace(raw)
+		if v == "" {
+			continue
+		}
+		host := v
+		if h, _, err := net.SplitHostPort(v); err == nil {
+			host = h
+		} else {
+			host = strings.Trim(v, "[]")
+		}
+		if ip := net.ParseIP(host); ip != nil {
+			host = ip.String()
+		}
+		if host != "" && !seen[host] {
+			seen[host] = true
+			out = append(out, host)
 		}
 	}
 	return out
@@ -875,6 +924,19 @@ func (w *Worker) send(ctx context.Context, e store.Email) (store.SendOutcome, er
 			oc.Events = append(oc.Events, failoverEvent(e, cand, i, "skipped_cooldown", "Provider skipped: degraded after consecutive transient failures and cooling down; trying the next provider in the chain.", cause))
 			continue
 		}
+		localAddr := ""
+		if cand.name == "direct" {
+			domains := directWarmupDomains(to, cc, bcc)
+			ips := directWarmupIPs(w.directBinds, w.directBind)
+			allowed, deferUntil, chosenIP, err := w.store.ReserveDirectWarmup(ctx, e.ProjectID, ips, domains, time.Now().UTC())
+			if err != nil {
+				return store.SendOutcome{}, err
+			}
+			if !allowed {
+				return store.SendOutcome{EmailID: e.ID, RequeueForDirect: true, RequeueAt: &deferUntil, ExpectedAttempts: e.Attempts}, nil
+			}
+			localAddr = chosenIP
+		}
 		// Per-attempt suppression recheck: a recipient suppressed after
 		// the pre-loop check (e.g. by a bounce on attempt 1, or an
 		// operator block while attempt 1 was in flight) must never be
@@ -960,7 +1022,7 @@ func (w *Worker) send(ctx context.Context, e store.Email) (store.SendOutcome, er
 			return failed("The domain signing key could not be used.", "dkim_error")
 		}
 		sendStart := time.Now()
-		providerMessageID, sendErr := cand.provider.Send(ctx, provider.Message{ID: e.ID, From: envelopeFrom, To: to, CC: cc, BCC: bcc, Raw: signed})
+		providerMessageID, sendErr := cand.provider.Send(ctx, provider.Message{ID: e.ID, From: envelopeFrom, To: to, CC: cc, BCC: bcc, Raw: signed, LocalAddr: localAddr})
 		if w.observer != nil {
 			outcome := "permanent_error"
 			if sendErr == nil {

@@ -88,6 +88,11 @@ type SendOutcome struct {
 	// that attempts generation so a stale worker cannot reset a
 	// newer replica's reclaim.
 	RequeueForDirect bool
+	// RequeueAt, when non-nil, requeues the claimed email to 'queued' with
+	// next_attempt_at set to this instant (and the claim's attempt undone)
+	// instead of writing an error. Direct warm-up caps use it with the next
+	// UTC midnight so capped mail waits for the next window without failing.
+	RequeueAt *time.Time
 	// ExpectedAttempts fences the terminal transition on the claim
 	// generation: 0 keeps the plain status='sending' guard, >0 also
 	// requires attempts = ExpectedAttempts (the value ClaimEmails stamped
@@ -133,17 +138,21 @@ func (s *Store) CommitSendOutcomes(ctx context.Context, outcomes []SendOutcome) 
 	// outcome. A fenced-out outcome contributes nothing further.
 	applied := make([]appliedOutcome, 0, len(outcomes))
 	for _, oc := range outcomes {
-		if oc.RequeueForDirect {
+		if oc.RequeueForDirect || oc.RequeueAt != nil {
+			requeueAt := time.Now()
+			if oc.RequeueAt != nil {
+				requeueAt = *oc.RequeueAt
+			}
 			if oc.ExpectedAttempts > 0 {
 				if _, err := tx.Exec(ctx, `
-					UPDATE emails SET status = 'queued', next_attempt_at = now(), attempts = GREATEST(attempts - 1, 0), updated_at = now()
-					WHERE id = $1 AND status = 'sending' AND attempts = $2`, oc.EmailID, oc.ExpectedAttempts); err != nil {
+					UPDATE emails SET status = 'queued', next_attempt_at = $3, attempts = GREATEST(attempts - 1, 0), updated_at = now()
+					WHERE id = $1 AND status = 'sending' AND attempts = $2`, oc.EmailID, oc.ExpectedAttempts, requeueAt); err != nil {
 					return fmt.Errorf("requeue email for direct claim: %w", err)
 				}
 			} else {
 				if _, err := tx.Exec(ctx, `
-					UPDATE emails SET status = 'queued', next_attempt_at = now(), attempts = GREATEST(attempts - 1, 0), updated_at = now()
-					WHERE id = $1 AND status = 'sending'`, oc.EmailID); err != nil {
+					UPDATE emails SET status = 'queued', next_attempt_at = $2, attempts = GREATEST(attempts - 1, 0), updated_at = now()
+					WHERE id = $1 AND status = 'sending'`, oc.EmailID, requeueAt); err != nil {
 					return fmt.Errorf("requeue email for direct claim: %w", err)
 				}
 			}
