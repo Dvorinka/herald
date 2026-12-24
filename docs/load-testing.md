@@ -17,8 +17,13 @@
 > inbound/webhook to PASS and brought send/outbound close (medians
 > still miss), so the item stays unticked. On 2026-12-24, after the
 > S10 trims and the send-accept round-trip reduction (below), send-accept
-> passes 3/3 calm reps (p99 23.7-26.1 ms vs 50 ms); the item stays unticked
-> pending 10M-row dashboard-list evidence (the 10M caveat below).
+> passes 3/3 calm reps (p99 23.7-26.1 ms vs 50 ms). A constrained 3-rep
+> full-suite run on Proxmox CT 903 passed every §7.4 target including all
+> 1M list subpaths, and a separate 10M-row list run on the same CT measured
+> first-page/deep/status p95 3.9-4.1 ms (PASS) but `q` search p95
+> 9234.8 ms (MISS). The 10M target is therefore measured; the `q` search
+> miss keeps the item unticked (see [Proxmox constrained 3-rep full suite
+> and 10M list (2026-12-24)](#proxmox-constrained-3-rep-full-suite-and-10m-list-2026-12-24)).
 
 ## Run it
 
@@ -415,6 +420,13 @@ bounds break:
   re-run yet, and send-accept/outbound still miss there.)*
 
 ## The 10M caveat, honestly
+
+> **Measured 2026-12-24:** the 10M seed was subsequently run on Proxmox
+> CT 903 (see [Proxmox constrained 3-rep full suite and 10M list
+> (2026-12-24)](#proxmox-constrained-3-rep-full-suite-and-10m-list-2026-12-24)):
+> the no-`q` views pass at ~4 ms p95, and `q` search p95 is 9234.8 ms
+> (MISS). The section below is the earlier 2026-12-13 analysis that
+> preceded that measurement.
 
 The dashboard target says 10M emails; the measured seed is 1M
 (654 MB table + 375 MB indexes, ~2 minutes to seed). Seeding a
@@ -1030,6 +1042,93 @@ reps with 24-26 ms of headroom. The earlier S10 trial under heavy host load
 (load 16-21, p99 618-2940 ms) remains as weather evidence for why the
 pre-change result was not accepted. The 10M-row list evidence is still not
 measured, so the ROADMAP §7.4 checkbox is not ticked.
+
+## Proxmox constrained 3-rep full suite and 10M list (2026-12-24)
+
+**Host and method.** Proxmox VE node `nab9`, container CT 903
+(`proxmox-nab9`), Intel i9-12900H with 8 online logical CPUs exposed to
+the guest (`0,1,6,10,12-14,19`). The run pinned two distinct physical
+cores, CPU 6 and CPU 10 (`core_id` 12 and 20, not SMT siblings), via
+`--cpuset-cpus=6,10 --cpus=2`. Every rep started a fresh Postgres 16.16
+container (`--memory=3g`, port 55440) and ran the statically built
+harness in a separate container (`--memory=1g`, `GOMAXPROCS=2`, host
+network), matching the 3 GiB + 1 GiB budget. Harness flags:
+`-outbox-workers 1 -list-seed 1000000 -list-reps 20` (send 1500/16,
+inbound 200/8 × 1 MiB, webhook 200/1). Containers were removed after
+each rep; the scratch database was dropped by the harness.
+
+| Phase | Target | Rep 1 | Rep 2 | Rep 3 | Verdict |
+|---|---|---|---|---|---|
+| send-accept p99 | < 50 ms | 25.4 ms | 49.3 ms | 21.0 ms | **PASS all** |
+| inbound 1 MiB p99 | < 200 ms | 82.3 ms | 75.0 ms | 75.3 ms | **PASS all** |
+| outbound 1 worker steady | >= 100/s | 632.4/s | 632.1/s | 602.6/s | **PASS all** |
+| webhook event to first attempt p95 | < 5 s | 1332.5 ms | 1370.0 ms | 336.4 ms | **PASS all** |
+| list 1M first/deep/status p95 | < 300 ms | 3.8/4.5/3.6 ms | 5.6/5.2/5.4 ms | 4.0/3.7/3.9 ms | **PASS all** |
+| list 1M `q` search p95 | < 300 ms | 96.5 ms | 93.4 ms | 95.3 ms | **PASS all** |
+
+Raw `RESULT` lines for the three reps:
+
+```
+# Rep 1 (wall 1m1s, seeded 1M in 51.861s)
+RESULT phase=send-accept target="p99<50ms" n=1500 errors=0 p50=6.2ms p95=13.0ms p99=25.4ms max=100.7ms verdict=PASS
+RESULT phase=inbound target="1MB p99<200ms to 202" n=200 errors=0 p50=44.9ms p95=61.4ms p99=82.3ms max=96.8ms verdict=PASS
+RESULT phase=outbound target=">=100/s" queued=1525 sink=1525 workers=1 sustained=623.5/s steady=632.4/s drain=2.605s verdict=PASS
+RESULT phase=webhook target="event->first-attempt p95<5s" n=200 errors=0 p50=1191.0ms p95=1332.5ms p99=1343.6ms max=1346.2ms verdict=PASS
+RESULT phase=list-first-page target="p95<300ms at seed=1000000" n=20 errors=0 p50=3.1ms p95=3.8ms p99=4.0ms max=4.0ms verdict=PASS
+RESULT phase=list-deep-cursor target="p95<300ms at seed=1000000" n=20 errors=0 p50=3.7ms p95=4.5ms p99=4.9ms max=4.9ms verdict=PASS
+RESULT phase=list-status-sent target="p95<300ms at seed=1000000" n=20 errors=0 p50=3.4ms p95=3.6ms p99=4.0ms max=4.0ms verdict=PASS
+RESULT phase=list-search-q target="p95<300ms at seed=1000000" n=20 errors=0 p50=88.3ms p95=96.5ms p99=103.3ms max=103.3ms verdict=PASS
+SUMMARY wall=1m1s strict=false verdicts=dashboard-list<300ms=PASS inbound1MB-p99<200ms=PASS outbound>=100/s=PASS send-accept-p99<50ms=PASS webhook-p95<5s=PASS
+
+# Rep 2 (wall 1m15s, seeded 1M in 1m6.084s)
+RESULT phase=send-accept target="p99<50ms" n=1500 errors=0 p50=6.2ms p95=12.5ms p99=49.3ms max=116.3ms verdict=PASS
+RESULT phase=inbound target="1MB p99<200ms to 202" n=200 errors=0 p50=47.1ms p95=71.0ms p99=75.0ms max=92.1ms verdict=PASS
+RESULT phase=outbound target=">=100/s" queued=1525 sink=1525 workers=1 sustained=620.5/s steady=632.1/s drain=2.604s verdict=PASS
+RESULT phase=webhook target="event->first-attempt p95<5s" n=200 errors=0 p50=1202.9ms p95=1370.0ms p99=1383.6ms max=1387.3ms verdict=PASS
+RESULT phase=list-first-page target="p95<300ms at seed=1000000" n=20 errors=0 p50=4.9ms p95=5.6ms p99=6.6ms max=6.6ms verdict=PASS
+RESULT phase=list-deep-cursor target="p95<300ms at seed=1000000" n=20 errors=0 p50=5.0ms p95=5.2ms p99=6.0ms max=6.0ms verdict=PASS
+RESULT phase=list-status-sent target="p95<300ms at seed=1000000" n=20 errors=0 p50=5.1ms p95=5.4ms p99=6.3ms max=6.3ms verdict=PASS
+RESULT phase=list-search-q target="p95<300ms at seed=1000000" n=20 errors=0 p50=87.1ms p95=93.4ms p99=93.9ms max=93.9ms verdict=PASS
+SUMMARY wall=1m15s strict=false verdicts=dashboard-list<300ms=PASS inbound1MB-p99<200ms=PASS outbound>=100/s=PASS send-accept-p99<50ms=PASS webhook-p95<5s=PASS
+
+# Rep 3 (wall 1m0s, seeded 1M in 52.341s)
+RESULT phase=send-accept target="p99<50ms" n=1500 errors=0 p50=6.3ms p95=11.5ms p99=21.0ms max=114.5ms verdict=PASS
+RESULT phase=inbound target="1MB p99<200ms to 202" n=200 errors=0 p50=47.5ms p95=64.7ms p99=75.3ms max=82.3ms verdict=PASS
+RESULT phase=outbound target=">=100/s" queued=1525 sink=1525 workers=1 sustained=590.7/s steady=602.6/s drain=2.603s verdict=PASS
+RESULT phase=webhook target="event->first-attempt p95<5s" n=200 errors=0 p50=204.7ms p95=336.4ms p99=348.8ms max=351.7ms verdict=PASS
+RESULT phase=list-first-page target="p95<300ms at seed=1000000" n=20 errors=0 p50=3.3ms p95=4.0ms p99=4.2ms max=4.2ms verdict=PASS
+RESULT phase=list-deep-cursor target="p95<300ms at seed=1000000" n=20 errors=0 p50=3.3ms p95=3.7ms p99=4.1ms max=4.1ms verdict=PASS
+RESULT phase=list-status-sent target="p95<300ms at seed=1000000" n=20 errors=0 p50=3.2ms p95=3.9ms p99=4.7ms max=4.7ms verdict=PASS
+RESULT phase=list-search-q target="p95<300ms at seed=1000000" n=20 errors=0 p50=90.8ms p95=95.3ms p99=95.8ms max=95.8ms verdict=PASS
+SUMMARY wall=1m0s strict=false verdicts=dashboard-list<300ms=PASS inbound1MB-p99<200ms=PASS outbound>=100/s=PASS send-accept-p99<50ms=PASS webhook-p95<5s=PASS
+```
+
+Rep 2's send p99 (49.3 ms) is a bare pass, so the result is a pass but not
+a wide margin across every rep; the other two reps sit at 25.4 and
+21.0 ms. All other phases have comfortable margin except the 1M list
+`q` search (~95 ms vs 300 ms).
+
+**10M-row list run.** On the same CT with the same two-core / 3 GiB + 1 GiB
+shape, `-only list -list-seed 10000000 -list-reps 20` seeded 10,000,000
+emails in 10m28.952s (7697 MB `emails` total, 4907 MB indexes) and ran
+only the list phase:
+
+```
+RESULT phase=list-first-page target="p95<300ms at seed=10000000" n=20 errors=0 p50=3.3ms p95=3.9ms p99=4.0ms max=4.0ms verdict=PASS
+RESULT phase=list-deep-cursor target="p95<300ms at seed=10000000" n=20 errors=0 p50=3.5ms p95=4.1ms p99=4.3ms max=4.3ms verdict=PASS
+RESULT phase=list-status-sent target="p95<300ms at seed=10000000" n=20 errors=0 p50=3.3ms p95=3.9ms p99=4.0ms max=4.0ms verdict=PASS
+RESULT phase=list-search-q target="p95<300ms at seed=10000000" n=20 errors=0 p50=9011.6ms p95=9234.8ms p99=9403.7ms max=9403.7ms verdict=MISS
+SUMMARY wall=14m12s strict=false verdicts=dashboard-list<300ms=MISS
+```
+
+The printed `EXPLAIN ANALYZE` for the legacy `q` shape on that 10M
+database was a backward primary-key scan with a filter (`Parallel Index
+Scan Backward using emails_pkey`, 10.56 s); no search-index redesign was
+attempted in this pass. The 10M dashboard target is therefore measured:
+three of four subpaths pass at ~4 ms, and `q` search misses by ~30×.
+`§7.4` and the v1.5/S10 list item stay unticked on that miss; a future
+fix needs a search shape that stays sub-300 ms at 10M rather than the
+uniform-seed trigram/OR path.
 
 ## Limitations
 
