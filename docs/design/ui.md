@@ -462,7 +462,11 @@ counter shows failed messages.
   Message-ID and hash.
 
 **Actions.** *Reprocess* (replays from the stored bytes), *Download .eml*,
-*Copy as cURL*. Bulk *Reprocess* on a filtered list for after a parser fix.
+*Copy as cURL*, *Inbox addresses* (v1.5: lists registered addresses with
+Active/Expired status and delete, and creates an expiring random agent inbox
+address on a receiving domain with a 1 h/24 h/7 d/30 d TTL and copyable
+address plus long-poll hint). Bulk *Reprocess* on a filtered list for after a
+parser fix.
 
 **API.** `GET /v1/inbound`, `GET /v1/inbound/:id` (gap), `GET
 /v1/inbound/:id/raw`, `POST /v1/inbound/:id/reprocess` (in ROADMAP §4.4),

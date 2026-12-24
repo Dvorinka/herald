@@ -377,6 +377,41 @@ export function useClearSandbox() {
   });
 }
 
+export function useInboundAddresses() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "inbound-addresses"],
+    queryFn: () => unwrap(api.GET("/v1/inbound-addresses", { params: { header: scoped(p) } })),
+    refetchInterval: LIVE,
+  });
+}
+
+export function useCreateInboundAddress() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateInboundAddressRequest"]) =>
+      unwrap(api.POST("/v1/inbound-addresses", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-addresses"] }),
+  });
+}
+
+export function useDeleteInboundAddress() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const res = await api.DELETE("/v1/inbound-addresses/{id}", { params: { header: scoped(p), path: { id } } });
+      if (res.error !== undefined || !res.response.ok) {
+        // SAFETY: a failed DELETE returns the spec's Error body or no body; both shapes are handled below.
+        const e = res.error as Schemas["Error"] | undefined;
+        throw new ApiError(res.response.status, e?.error?.code ?? `http_${res.response.status}`, e?.error?.message ?? "The request failed.");
+      }
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-addresses"] }),
+  });
+}
+
 export function useInboundList(
   filter: {
     status?: Schemas["InboundStatus"] | undefined;

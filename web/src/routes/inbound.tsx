@@ -1,4 +1,4 @@
-import { ArrowUp, RotateCw } from "lucide-react";
+import { ArrowUp, Inbox, RotateCw } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
@@ -18,6 +18,8 @@ import { formatFacetCount } from "@/lib/format";
 import { INBOUND_QUERY_KEYS, paramsToTokens } from "@/lib/query-syntax";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
+
+import { InboundAddressesDialog } from "./inbound-addresses-dialog";
 
 type Status = Schemas["InboundStatus"];
 const FACETS: { value: Status | ""; label: string }[] = [
@@ -63,6 +65,7 @@ export default function Inbound() {
     formatFacetCount(value === "" ? Object.values(statusCounts).reduce((a, b) => a + b, 0) : (statusCounts[value] ?? 0));
   const open = (id: string) => void navigate(`/p/${project}/inbound/${id}`);
   const [confirm, setConfirm] = useState(false);
+  const [addressesOpen, setAddressesOpen] = useState(false);
   const bulk = useBulkReprocessInbound();
   const facetLabel = tText(FACETS.find((f) => f.value === status)?.label ?? "").toLowerCase();
 
@@ -159,7 +162,15 @@ export default function Inbound() {
       <PageHead
         title={t("Inbound")}
         sub={t("Every message pushed to herald. Each is stored byte for byte before the sender gets its 202.")}
-        actions={<CurlButton path={`/v1/inbound?${query.toString()}`} />}
+        actions={
+          <>
+            <CurlButton path={`/v1/inbound?${query.toString()}`} />
+            <Button variant="secondary" size="sm" onClick={() => setAddressesOpen(true)} data-testid="open-inbound-addresses">
+              <Inbox />
+              {t("Inbox addresses")}
+            </Button>
+          </>
+        }
       />
       <div className="filterbar">
         <QueryInput
@@ -217,6 +228,8 @@ export default function Inbound() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <InboundAddressesDialog open={addressesOpen} onClose={() => setAddressesOpen(false)} />
 
       {list.isError ? (
         <ErrorState error={list.error} retry={() => void list.refetch()} />
