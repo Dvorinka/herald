@@ -905,6 +905,68 @@ correct. The summary now records the phase verdict itself
 4 workers. A deciding run needs multiple reps at the §7.4
 parameters (1 worker for outbound, 10M-row lists) on a quiet host.
 
+## Three-rep constrained re-run with S10 accept-path trims (2026-12-24)
+
+Command per rep: `LOADTEST_PORT=55433 ./scripts/loadtest-constrained.sh -outbox-workers 1 -list-seed 1000000` (ports 55433/55434/55435; the default 55432 was held by an unrelated container, so the script's documented `LOADTEST_PORT` override was used; every rep started a fresh Postgres container and scratch database and the script removed its container on exit). One invocation between measured reps failed during scratch-container startup before any phase ran (connection reset, zero `RESULT` lines) and is not counted as a rep. Three completed reps are recorded below.
+
+Host: `tdub`, 16 logical CPUs / 13.5 GiB shared with other agents and local builds; load average at rep starts was 17.16, 21.22 and 16.22 (1-minute), with the progress load never below 13.5. **This was not a calm-host window**; the run is recorded honestly under heavy shared-host contention, and its tails are weather-influenced (compare the earlier #298/#315/#329 calm re-runs). The measured branch was `feat/perf-send-accept` based on the S7 tree plus the S10 commit; the later S8 template format, S9 integrations and landing page do not execute in this harness.
+
+**Changes in this pass** (semantics preserved, durability untouched):
+
+- `createEmailTx` reuses a constant `"{}"` for empty headers, tags and variables instead of running three `json.Marshal` calls plus three byte-to-string conversions per typical send.
+- `OrgQuotaExceeded` reads `monthly_message_limit` first and returns early when it is absent or zero (the default unlimited case), so the monthly `COUNT(*)` subquery only runs when a positive limit is actually configured.
+- No `synchronous_commit` change, no index drops, no suppression or idempotency check removed.
+
+Focused tests: `TestOrganizationMonthlyQuota` and `TestCreateEmailConcurrentSameIdempotencyKey` / `TestIdempotencyIsolatedAcrossTransportAndMode` pass against Postgres.
+
+| Phase | Rep 1 | Rep 4 | Rep 5 | Target | Verdict |
+|---|---|---|---|---|---|
+| send-accept p99 | 1263.1 ms | 2939.6 ms | 618.3 ms | < 50 ms | **MISS all** |
+| inbound 1 MB p99 | 410.2 ms | 544.1 ms | 720.9 ms | < 200 ms | **MISS all** (contended) |
+| outbound @ 1 worker steady | 66.4/s | 83.6/s | 48.6/s | >= 100/s | **MISS all** (contended) |
+| webhook p95 | 16239.4 ms | 5310.8 ms | 5437.8 ms | < 5 s | **MISS all** (contended) |
+| list first/deep/status p95 @1M | 5.5 / 6.2 / 5.5 ms | 5.0 / 8.6 / 7.3 ms | 5.2 / 5.8 / 4.8 ms | < 300 ms | **PASS all** |
+| list `q` p95 @1M | 122.5 ms | 104.4 ms | 108.4 ms | < 300 ms | **PASS all** |
+
+Raw `RESULT` lines:
+
+```
+# Rep 1 (16:29:16-16:42:52, load at start 17.16; seeded 1M in 11m1.842s)
+RESULT phase=send-accept target="p99<50ms" n=1500 errors=0 p50=42.2ms p95=156.1ms p99=1263.1ms max=1293.9ms verdict=MISS
+RESULT phase=inbound target="1MB p99<200ms to 202" n=200 errors=0 p50=140.4ms p95=282.9ms p99=410.2ms max=421.2ms verdict=MISS
+RESULT phase=outbound target=">=100/s" queued=1525 sink=1525 workers=1 sustained=65.1/s steady=66.4/s drain=23.469s verdict=MISS
+RESULT phase=webhook target="event->first-attempt p95<5s" n=200 errors=0 p50=5672.7ms p95=16239.4ms p99=16924.8ms max=17012.8ms verdict=MISS
+RESULT phase=list-first-page target="p95<300ms at seed=1000000" n=20 errors=0 p50=4.3ms p95=5.5ms p99=5.9ms max=5.9ms verdict=PASS
+RESULT phase=list-deep-cursor target="p95<300ms at seed=1000000" n=20 errors=0 p50=4.7ms p95=6.2ms p99=8.5ms max=8.5ms verdict=PASS
+RESULT phase=list-status-sent target="p95<300ms at seed=1000000" n=20 errors=0 p50=5.0ms p95=5.5ms p99=6.5ms max=6.5ms verdict=PASS
+RESULT phase=list-search-q target="p95<300ms at seed=1000000" n=20 errors=0 p50=109.7ms p95=122.5ms p99=133.8ms max=133.8ms verdict=PASS
+SUMMARY wall=12m39s strict=false verdicts=dashboard-list<300ms=PASS inbound1MB-p99<200ms=MISS outbound>=100/s=MISS send-accept-p99<50ms=MISS webhook-p95<5s=MISS
+
+# Rep 4 (16:44:14-16:58:35, load at start 21.22; seeded 1M in 13m4.785s)
+RESULT phase=send-accept target="p99<50ms" n=1500 errors=0 p50=45.9ms p95=122.3ms p99=2939.6ms max=3379.0ms verdict=MISS
+RESULT phase=inbound target="1MB p99<200ms to 202" n=200 errors=0 p50=156.4ms p95=241.8ms p99=544.1ms max=548.5ms verdict=MISS
+RESULT phase=outbound target=">=100/s" queued=1525 sink=1525 workers=1 sustained=84.5/s steady=83.6/s drain=18.252s verdict=MISS
+RESULT phase=webhook target="event->first-attempt p95<5s" n=200 errors=0 p50=3550.2ms p95=5310.8ms p99=5438.6ms max=5472.0ms verdict=MISS
+RESULT phase=list-first-page target="p95<300ms at seed=1000000" n=20 errors=0 p50=4.2ms p95=5.0ms p99=5.7ms max=5.7ms verdict=PASS
+RESULT phase=list-deep-cursor target="p95<300ms at seed=1000000" n=20 errors=0 p50=5.0ms p95=8.6ms p99=9.0ms max=9.0ms verdict=PASS
+RESULT phase=list-status-sent target="p95<300ms at seed=1000000" n=20 errors=0 p50=4.3ms p95=7.3ms p99=11.5ms max=11.5ms verdict=PASS
+RESULT phase=list-search-q target="p95<300ms at seed=1000000" n=20 errors=0 p50=97.5ms p95=104.4ms p99=104.7ms max=104.7ms verdict=PASS
+SUMMARY wall=13m59s strict=false verdicts=dashboard-list<300ms=PASS inbound1MB-p99<200ms=MISS outbound>=100/s=MISS send-accept-p99<50ms=MISS webhook-p95<5s=MISS
+
+# Rep 5 (16:58:40-17:16:54, load at start 16.22; seeded 1M in 16m34.361s)
+RESULT phase=send-accept target="p99<50ms" n=1500 errors=0 p50=27.5ms p95=81.0ms p99=618.3ms max=631.0ms verdict=MISS
+RESULT phase=inbound target="1MB p99<200ms to 202" n=200 errors=0 p50=91.6ms p95=471.6ms p99=720.9ms max=733.5ms verdict=MISS
+RESULT phase=outbound target=">=100/s" queued=1525 sink=1525 workers=1 sustained=48.3/s steady=48.6/s drain=31.677s verdict=MISS
+RESULT phase=webhook target="event->first-attempt p95<5s" n=200 errors=0 p50=3979.3ms p95=5437.8ms p99=5541.1ms max=5582.7ms verdict=MISS
+RESULT phase=list-first-page target="p95<300ms at seed=1000000" n=20 errors=0 p50=4.4ms p95=5.2ms p99=47.0ms max=47.0ms verdict=PASS
+RESULT phase=list-deep-cursor target="p95<300ms at seed=1000000" n=20 errors=0 p50=4.6ms p95=5.8ms p99=7.8ms max=7.8ms verdict=PASS
+RESULT phase=list-status-sent target="p95<300ms at seed=1000000" n=20 errors=0 p50=4.5ms p95=4.8ms p99=8.8ms max=8.8ms verdict=PASS
+RESULT phase=list-search-q target="p95<300ms at seed=1000000" n=20 errors=0 p50=105.2ms p95=108.4ms p99=125.2ms max=125.2ms verdict=PASS
+SUMMARY wall=17m29s strict=false verdicts=dashboard-list<300ms=PASS inbound1MB-p99<200ms=MISS outbound>=100/s=MISS send-accept-p99<50ms=MISS webhook-p95<5s=MISS
+```
+
+**Verdict: §7.4 and S10 stay unticked.** Under a calm host this accept path previously landed near the bound (p99 median 60.7 ms in the 2026-12-15 run); this heavily contended window gives p99 618-2940 ms with p50 27-46 ms, so it cannot demonstrate the required reliable `< 50 ms` p99. Inbound, outbound and webhook also missed under contention, while all dashboard list subpaths passed at the 1M seed (first/deep/status <= 11.5 ms; `q` 104-134 ms). The 10M-row list caveat stands as before: 1M is plan-supported extrapolation for the no-`q` views, not a 10M measurement, and no waiver is claimed. The S10 optimizations are safe and tested, and the raw lines above are the exact evidence for a future calm-host re-run.
+
 ## Limitations
 
 - **Bigger machine than the target spec** for the original runs:

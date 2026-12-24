@@ -394,9 +394,25 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 	if in.APIKeyID != "" {
 		e.APIKeyID = &in.APIKeyID
 	}
-	headersRaw, _ := json.Marshal(e.Headers)
-	tagsRaw, _ := json.Marshal(e.Tags)
-	varsRaw, _ := json.Marshal(e.Variables)
+	// Empty maps are the common case on the accept path; skip json.Marshal
+	// entirely for them and reuse a pre-computed "{}" string. This avoids
+	// three marshal calls plus three []byte->string conversions per send.
+	const emptyJSON = "{}"
+	headersRaw := emptyJSON
+	if len(e.Headers) > 0 {
+		b, _ := json.Marshal(e.Headers)
+		headersRaw = string(b)
+	}
+	tagsRaw := emptyJSON
+	if len(e.Tags) > 0 {
+		b, _ := json.Marshal(e.Tags)
+		tagsRaw = string(b)
+	}
+	varsRaw := emptyJSON
+	if len(e.Variables) > 0 {
+		b, _ := json.Marshal(e.Variables)
+		varsRaw = string(b)
+	}
 	// last_event_at starts at now(): this transaction's first event is
 	// always inserted below, and Postgres now() is the transaction start
 	// time, so every event row in this transaction carries exactly this
@@ -406,7 +422,7 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 		INSERT INTO emails (id, message_id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, template_id, template_version, variables, api_key_id, mode, topic_id, raw_mime, last_event_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, now())
 		RETURNING created_at, updated_at, next_attempt_at`,
-		e.ID, e.MessageID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, string(headersRaw), string(tagsRaw), e.ScheduledAt, e.TemplateID, e.TemplateVersion, string(varsRaw), e.APIKeyID, e.Mode, e.TopicID, e.RawMIME,
+		e.ID, e.MessageID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, headersRaw, tagsRaw, e.ScheduledAt, e.TemplateID, e.TemplateVersion, varsRaw, e.APIKeyID, e.Mode, e.TopicID, e.RawMIME,
 	).Scan(&e.CreatedAt, &e.UpdatedAt, &e.NextAttemptAt)
 	if err != nil {
 		return Email{}, false, fmt.Errorf("insert email: %w", err)
