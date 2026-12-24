@@ -338,6 +338,7 @@ func TestToolsList(t *testing.T) {
 		"preview_template": true, "list_contacts": true, "list_broadcasts": true,
 		"get_stats": true, "get_audit_log": true, "search": true, "list_sms": true,
 		"send_sms": true, "list_sms_inbound": true, "list_push_messages": true, "send_push": true,
+		"list_inbound_addresses": true, "get_inbound_address": true, "create_inbound_address": true, "delete_inbound_address": true,
 	}
 	wantReadOnly := map[string]bool{
 		"list_emails": true, "get_email": true, "list_inbound": true, "get_inbound": true,
@@ -347,6 +348,7 @@ func TestToolsList(t *testing.T) {
 		"list_webhook_deliveries": true, "list_templates": true, "preview_template": true,
 		"list_contacts": true, "list_broadcasts": true, "get_stats": true, "get_audit_log": true,
 		"search": true, "list_sms": true, "list_sms_inbound": true, "list_push_messages": true,
+		"list_inbound_addresses": true, "get_inbound_address": true,
 	}
 	if len(res.Tools) != len(want) {
 		t.Fatalf("got %d tools, want %d", len(res.Tools), len(want))
@@ -651,6 +653,8 @@ func TestToolsCallArgumentErrors(t *testing.T) {
 		{"add_suppression without target", `{"name":"add_suppression","arguments":{"reason":"r"}}`},
 		{"create_domain without name", `{"name":"create_domain","arguments":{}}`},
 		{"test route without recipients", `{"name":"test_inbound_route","arguments":{}}`},
+		{"create_inbound_address without target", `{"name":"create_inbound_address","arguments":{}}`},
+		{"create_inbound_address bad expires_in", `{"name":"create_inbound_address","arguments":{"domain":"in.acme.test","expires_in":0}}`},
 		{"cancel without id", `{"name":"cancel_email","arguments":{}}`},
 	}
 	for _, tc := range tests {
@@ -683,6 +687,10 @@ func TestToolsCallExpanded(t *testing.T) {
 		{"resend_email", `{"id":"em_1"}`, "POST", "/v1/emails/em_1/resend", nil, nil},
 		{"reprocess_inbound", `{"id":"in_1"}`, "POST", "/v1/inbound/in_1/reprocess", nil, nil},
 		{"list_inbound_routes", `{}`, "GET", "/v1/inbound-routes", nil, nil},
+		{"list_inbound_addresses", `{}`, "GET", "/v1/inbound-addresses", nil, nil},
+		{"get_inbound_address", `{"id":"in_a_1"}`, "GET", "/v1/inbound-addresses/in_a_1", nil, nil},
+		{"create_inbound_address", `{"domain":"in.acme.test","expires_in":3600}`, "POST", "/v1/inbound-addresses", nil, []string{`"domain":"in.acme.test"`, `"expires_in":3600`}},
+		{"delete_inbound_address", `{"id":"in_a_1"}`, "DELETE", "/v1/inbound-addresses/in_a_1", nil, nil},
 		{"test_inbound_route", `{"recipients":["a@b.co"],"subject":"hi"}`, "POST", "/v1/inbound-routes/test", nil, []string{`"recipients"`, `"subject"`}},
 		{"create_domain", `{"name":"mail.acme.test","provider":"smtp"}`, "POST", "/v1/domains", nil, []string{`"name":"mail.acme.test"`, `"provider":"smtp"`}},
 		{"get_domain_records", `{"id":"d_1"}`, "GET", "/v1/domains/d_1/records", nil, nil},

@@ -40,7 +40,7 @@ Design: `docs/design/system.md` and `docs/design/ui.md`.
 | `docs/transports.md` | Every way mail gets in and out. A new source or provider follows its checklist. |
 | `docs/competitors/` | What Resend, Plunk, useSend, Nightmail, Reloop and Cloudflare do, and what herald learns from them (ideas only). |
 | `cmd/herald/` | The binary: `serve [--no-worker]`, `worker`, `migrate up\|down\|status`, `init [slug] [name]`, `config check`, `backup verify`, `secrets rotate`, `doctor direct`, `import resend`, CLI resource commands. Env config in `cmd/herald/config.go`. |
-| `cmd/herald-mcp/` | Stdio JSON-RPC 2.0 MCP server (35 scoped tools over the public REST API). |
+| `cmd/herald-mcp/` | Stdio JSON-RPC 2.0 MCP server (39 scoped tools over the public REST API). |
 | `internal/api/` | Gin. `internal/api/router.go` registers routes; `internal/api/middleware.go` has the error shape (`fail`), request ids, access log, recovery, API-key/session auth (`authenticate`, `need(scope)`, `keyOf(c).ProjectID`). One file per feature. |
 | `internal/store/` | pgx queries, handwritten, one file per entity. `ErrNotFound`, `ErrExists`. |
 | `internal/apikey/`, `internal/id/` | Key generation, expiry/CIDR checks, hashing, 45 scopes; prefixed, time-sorted ids (`id.New("em")`). |
