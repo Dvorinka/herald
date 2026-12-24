@@ -488,7 +488,7 @@ func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bo
 			headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
 			vars["unsubscribe_url"] = unsubURL
 		}
-		out, rerr := render.Render(render.Input{Subject: tpl.Subject, HTML: tpl.HTML, Text: tpl.Text}, vars)
+		out, rerr := render.Render(render.Input{Subject: tpl.Subject, HTML: tpl.HTML, Text: tpl.Text, Format: tpl.Format}, vars)
 		if rerr != nil {
 			detail := rerr.Error()
 			if len(detail) > 300 {

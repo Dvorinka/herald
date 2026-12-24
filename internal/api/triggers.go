@@ -145,7 +145,7 @@ func (h *handlers) fireTriggers(c *gin.Context, projectID string, contact store.
 			h.log.ErrorContext(ctx, "trigger template", "error", err, "trigger", trg.ID)
 			continue
 		}
-		out, err := render.Render(render.Input{Subject: tpl.Subject, HTML: tpl.HTML, Text: tpl.Text}, vars)
+		out, err := render.Render(render.Input{Subject: tpl.Subject, HTML: tpl.HTML, Text: tpl.Text, Format: tpl.Format}, vars)
 		if err != nil {
 			h.log.WarnContext(ctx, "trigger render skipped", "trigger", trg.ID, "error", err)
 			continue

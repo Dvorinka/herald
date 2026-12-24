@@ -1468,6 +1468,7 @@ function newVersion(parts: TemplateParts, version: number): TemplateVersionRecor
   return {
     version,
     subject: parts.subject,
+    format: "html",
     html: parts.html,
     text: parts.text,
     blocks: parts.blocks,
@@ -3804,7 +3805,7 @@ const routes: Route[] = [
   }],
   ["GET", /^\/v1\/templates\/([\w-]+)\/versions$/, ([, id = ""], req) => {
     const t = find(storeFor(req).templates, id, "template");
-    return [200, { data: t.versions.map((v) => ({ version: v.version, subject: v.subject, html: v.html, text: v.text, blocks: v.blocks, variables: v.variables, created_at: v.created_at })) }];
+    return [200, { data: t.versions.map((v) => ({ version: v.version, subject: v.subject, format: v.format, html: v.html, text: v.text, blocks: v.blocks, variables: v.variables, created_at: v.created_at })) }];
   }],
   ["POST", /^\/v1\/templates\/([\w-]+)\/preview$/, async ([, id = ""], req) => {
     const s = storeFor(req);

@@ -7515,6 +7515,11 @@ export interface components {
             /** @description Current version number." */
             version: number;
             subject: string;
+            /**
+             * @description Source format of the current version; mjml compiles to HTML at preview/send time.
+             * @enum {string}
+             */
+            format: "html" | "mjml";
             /** @description Variable names the current version uses, in first-use order. */
             variables: string[];
             /** Format: date-time */
@@ -7553,6 +7558,8 @@ export interface components {
         TemplateVersion: {
             version: number;
             subject: string;
+            /** @enum {string} */
+            format: "html" | "mjml";
             html?: string | null;
             text?: string | null;
             /** @description Stored editor blocks for this version, or null. Snapshotted with the version like `html` and `subject`. */
@@ -7571,6 +7578,12 @@ export interface components {
             /** @description Unique per project; reusing a live template's name is a `409 template_exists`. */
             name: string;
             subject: string;
+            /**
+             * @description Opt-in `mjml` treats `html` as MJML source and compiles it to inline HTML at preview/send time; invalid MJML is `400 invalid_mjml`. `html` (the default) is unchanged raw HTML.
+             * @default html
+             * @enum {string}
+             */
+            format: "html" | "mjml";
             html?: string;
             text?: string;
             blocks?: components["schemas"]["TemplateBlock"][] | null;
@@ -7578,6 +7591,11 @@ export interface components {
         /** @description Omitted fields keep the current version's values; an empty `html` or `text` clears that part. For `blocks`: omitted keeps the current version's blocks, an explicit `null` (or empty array) clears them, and an array replaces them. Every successful update appends a new version — earlier versions stay readable and sendable by pinning `template_version`. Clients that replace `html` or `text` outside the block editor should send `blocks: null` so stale blocks cannot resurrect content the bodies no longer contain; the dashboard's Code mode save does exactly that, and its Blocks mode save sends both the generated bodies and the blocks. */
         UpdateTemplateRequest: {
             subject?: string;
+            /**
+             * @description Source format for the new version; omitted keeps the current version's format. Switching to `mjml` compiles the effective HTML source at preview/send time and rejects invalid MJML with `400 invalid_mjml`.
+             * @enum {string}
+             */
+            format?: "html" | "mjml";
             html?: string;
             text?: string;
             blocks?: components["schemas"]["TemplateBlock"][] | null;

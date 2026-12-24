@@ -1141,6 +1141,7 @@ export function testDelivery(store: ProjectStore, ep: S["WebhookEndpoint"]) {
 export interface TemplateVersionRecord {
   version: number;
   subject: string;
+  format: "html" | "mjml";
   html: string | null;
   text: string | null;
   blocks: S["TemplateBlock"][] | null;
@@ -1236,6 +1237,7 @@ export function templateSummary(t: TemplateRecord): S["TemplateSummary"] {
     name: t.name,
     version: cur.version,
     subject: cur.subject,
+    format: cur.format,
     variables: cur.variables,
     created_at: t.created_at,
     updated_at: cur.created_at,
@@ -1270,6 +1272,7 @@ function seedTemplates(store: ProjectStore) {
   const mk = (v: typeof invoiceV1, version: number, at: number): TemplateVersionRecord => ({
     version,
     subject: v.subject,
+    format: "html",
     html: v.html,
     text: v.text,
     blocks: null,
@@ -1291,6 +1294,7 @@ function seedTemplates(store: ProjectStore) {
         {
           version: 1,
           subject: "Welcome to Acme Billing",
+          format: "html",
           html: null,
           text: "Hi {{name}},\n\nWelcome aboard. Your workspace is ready.\n\nAcme Billing",
           blocks: null,
@@ -1307,6 +1311,7 @@ function seedTemplates(store: ProjectStore) {
         {
           version: 1,
           subject: "Reset your password",
+          format: "html",
           html: `<!doctype html><html><body style="font-family:Inter,Arial,sans-serif;color:#111;margin:0;padding:32px"><p style="margin:0 0 16px">Reset your password:</p><p style="margin:0"><a href="{{{reset_url}}}">Choose a new password</a></p></body></html>`,
           text: "Reset your password: {{reset_url}}\n\nIf you did not ask for this, ignore this email.",
           blocks: null,
@@ -1580,7 +1585,7 @@ function seedAudienceTemplates(store: ProjectStore) {
     id,
     name,
     created_at: iso(created),
-    versions: [{ version, subject, html: `<p>${subject}</p>`, text: subject, blocks: null, variables, created_at: iso(updated) }],
+    versions: [{ version, subject, format: "html", html: `<p>${subject}</p>`, text: subject, blocks: null, variables, created_at: iso(updated) }],
   });
   store.templates.push(
     rec("tp_2xK9fQ7mRw4k", "Welcome email", 2, "Welcome to Acme", ["first_name"], T0 - 200 * DAY, T0 - 30 * DAY),
