@@ -517,7 +517,7 @@ func TestToolsCallRemainingReads(t *testing.T) {
 		queryHas []string
 	}{
 		{"get_email", `{"id":"em_a/b"}`, "GET", "/v1/emails/em_a/b", nil},
-		{"list_inbound", `{"status":"received","q":"x","limit":5,"cursor":"c1"}`, "GET", "/v1/inbound", []string{"status=received", "q=x", "limit=5", "cursor=c1"}},
+		{"list_inbound", `{"status":"received","q":"x","limit":5,"cursor":"c1","wait":30}`, "GET", "/v1/inbound", []string{"status=received", "q=x", "limit=5", "cursor=c1", "wait=30"}},
 		{"get_inbound", `{"id":"in_1"}`, "GET", "/v1/inbound/in_1", nil},
 		{"list_events", `{"type":"email.*","subject_id":"em_1","limit":3}`, "GET", "/v1/events", []string{"subject_id=em_1", "limit=3"}},
 		{"list_domains", `{}`, "GET", "/v1/domains", nil},

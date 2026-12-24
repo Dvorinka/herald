@@ -623,7 +623,7 @@ until it reports none left, then `herald migrate down` works as before.
 Both directions are rerun-safe and leave a half-migrated database readable
 by either storage mode.
 
-### `GET /v1/inbound?limit=&cursor=&status=&q=&from=&domain=&to=`
+### `GET /v1/inbound?limit=&cursor=&status=&q=&from=&domain=&to=&wait=`
 
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
 `subject`, `date`, `message-id` on detail, envelope `recipients`, size) — not bodies.
@@ -635,6 +635,13 @@ parsed To header or an envelope recipient. Malformed filters return `400`
 with code `invalid_filter`. `q` is a simple substring match over sender, any
 To or Cc address, envelope recipient, subject, herald id or the RFC 5322
 Message-ID.
+
+`wait` (v1.5) is an optional long-poll hold in whole seconds from 0 to 30
+(default 0). When the filters match no message at request time, the request
+stays open until a matching message is stored or the hold expires, then
+answers `200` with the ordinary list response (an empty `data` list on
+timeout, with the same `next_cursor` and `status_counts` fields). Invalid
+`wait` values answer `400 invalid_filter`. Existing matches return at once.
 
 ### `POST /v1/inbound/:id/reprocess` and `POST /v1/inbound/reprocess`
 
@@ -902,28 +909,38 @@ when feedback ingestion ships in v0.2; v0.1 operators create other entries
 manually, using the `bounce` and `complaint` types for imported or historical
 feedback.
 
-## Inbound addresses (v0.4)
+## Inbound addresses (v0.4, expiring agent inboxes v1.5)
 
-Registered receiving addresses for a project. Three forms are stored
-lowercase:
+Registered receiving addresses for a project. Three explicit forms are
+stored lowercase:
 
 - a full address (`invoices@example.com`) — matches only itself
 - a plus-addressing base (`invoices@example.com`) — also matches tagged
   plus forms (`invoices+acme@example.com`)
 - a wildcard (`*@example.com`) — matches any address on the domain
 
-- `POST /v1/inbound-addresses` — `{ "address" }`; the domain must be a
-  receiving domain in the project, or creation answers
-  `400 invalid_request`. Display-name forms, bare domains and values over
-  320 characters are likewise rejected. A duplicate in the project answers
-  `409 inbound_address_exists`
+- `POST /v1/inbound-addresses` — send `{ "address" }` for an explicit form,
+  or `{ "domain" }` to generate a random expiring agent inbox address
+  (`agent-<20 hex>@domain`, default one-hour expiry). `address` and `domain`
+  are mutually exclusive. Any address can be given `expires_in` (whole
+  seconds, 1 to 2592000) or `expires_at` (RFC3339 in the future), but not
+  both; after that instant the address no longer matches (its row stays in
+  the list with `expired: true` until deleted or removed by the retention
+  sweep). Expired addresses can be registered again. The domain must be a
+  receiving domain in the project, or creation answers `400 invalid_request`.
+  Display-name forms, bare domains and values over 320 characters are
+  likewise rejected. A live duplicate in the project answers
+  `409 inbound_address_exists`.
 - `GET /v1/inbound-addresses` — every registered address, newest first
-- `GET /v1/inbound-addresses/:id`
+- `GET /v1/inbound-addresses/:id` — includes nullable `expires_at` and
+  `expired`
 - `DELETE /v1/inbound-addresses/:id` — `204` on success
 
 Recipient matching resolves exact address first, then plus-addressing base,
-then wildcard. Reads need the `read` scope; creates and deletes need
-`admin`.
+then wildcard; expired rows never match. Reads need the `read` scope;
+creates and deletes need `admin`. A `GET /v1/inbound?to=<address>&wait=30`
+long-poll paired with an agent inbox address lets an agent create an inbox
+and wait for the next matching message in the same flow.
 
 ## Inbound routing rules (v0.4)
 

@@ -62,7 +62,7 @@ func (s *Sweeper) once(ctx context.Context) {
 		s.log.ErrorContext(ctx, "retention sweep", "error", err)
 		return
 	}
-	if res.InboundNulled > 0 || res.OutboundNulled > 0 || res.HealthChecksDeleted > 0 {
-		s.log.InfoContext(ctx, "retention sweep", "inbound_nulled", res.InboundNulled, "outbound_nulled", res.OutboundNulled, "health_checks_deleted", res.HealthChecksDeleted)
+	if res.InboundNulled > 0 || res.OutboundNulled > 0 || res.HealthChecksDeleted > 0 || res.ExpiredAddressesDeleted > 0 {
+		s.log.InfoContext(ctx, "retention sweep", "inbound_nulled", res.InboundNulled, "outbound_nulled", res.OutboundNulled, "health_checks_deleted", res.HealthChecksDeleted, "expired_addresses_deleted", res.ExpiredAddressesDeleted)
 	}
 }

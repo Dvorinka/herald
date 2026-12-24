@@ -75,7 +75,7 @@ server-side. 35 tools:
 | `cancel_email` | `POST /v1/emails/{id}/cancel` | `id` |
 | `resend_email` | `POST /v1/emails/{id}/resend` | `id` |
 | `send_email` | `POST /v1/emails` | `from`, `to[]`, `subject?`, `html?`, `text?`, `cc?`, `bcc?`, `reply_to?`, `template_id?`, `template_version?`, `variables?`, `scheduled_at?`, `tags?`, `headers?`, `topic_id?`, `idempotency_key?` |
-| `list_inbound` | `GET /v1/inbound` | `status?`, `q?`, `limit?`, `cursor?` |
+| `list_inbound` | `GET /v1/inbound` | `status?`, `q?`, `limit?`, `cursor?`, `wait?` |
 | `get_inbound` | `GET /v1/inbound/{id}` | `id` |
 | `get_inbound_raw` | `GET /v1/inbound/{id}/raw` | `id` |
 | `reprocess_inbound` | `POST /v1/inbound/{id}/reprocess` | `id` |

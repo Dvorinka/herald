@@ -1290,7 +1290,7 @@ export interface paths {
         put?: never;
         /**
          * Register an inbound address
-         * @description Registers one of three address forms on a receiving domain of this project: a full email address (`invoices@example.com`), a plus-addressing base (`invoices@example.com`, which also matches `invoices+tag@example.com`), or a wildcard (`*@example.com`). The address is normalized to lowercase. A domain that is not a receiving domain in this project answers `400 invalid_request`; a duplicate in the project answers `409 inbound_address_exists`.
+         * @description Registers one of three address forms on a receiving domain of this project: a full email address (`invoices@example.com`), a plus-addressing base (`invoices@example.com`, which also matches `invoices+tag@example.com`), or a wildcard (`*@example.com`). The address is normalized to lowercase. Instead of `address`, send `domain` to generate a random agent inbox address (`agent-...@domain`); generated addresses default to a one-hour expiry when no expiry is supplied. Optional `expires_in` (seconds, 1-2592000) or `expires_at` (RFC3339 in the future) makes an address stop matching after that instant; supplying both answers `400 invalid_request`. Expired addresses remain listed with `expired: true` until deleted or swept. A domain that is not a receiving domain in this project answers `400 invalid_request`; a duplicate in the project answers `409 inbound_address_exists`.
          */
         post: operations["createInboundAddress"];
         delete?: never;
@@ -5890,13 +5890,29 @@ export interface components {
             address: string;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: date-time
+             * @description When the address stops matching; null means it never expires.
+             */
+            expires_at: string | null;
+            /** @description True when `expires_at` is set and has passed. */
+            expired: boolean;
         };
         InboundAddressList: {
             data: components["schemas"]["InboundAddress"][];
         };
         CreateInboundAddressRequest: {
-            /** @description Full email address, plus-addressing base, or wildcard (`*@domain`). Display-name forms and bare domains are rejected. The domain must be a receiving domain in this project. */
-            address: string;
+            /** @description Full email address, plus-addressing base, or wildcard (`*@domain`). Display-name forms and bare domains are rejected. The domain must be a receiving domain in this project. Mutually exclusive with `domain`. */
+            address?: string;
+            /** @description Receiving domain for a server-generated random agent inbox address (`agent-...@domain`). Mutually exclusive with `address`; defaults to a one-hour expiry when no expiry is supplied. */
+            domain?: string;
+            /** @description Seconds from now until the address stops matching (1 to 2592000). Mutually exclusive with `expires_at`. */
+            expires_in?: number;
+            /**
+             * Format: date-time
+             * @description Future RFC3339 instant when the address stops matching. Mutually exclusive with `expires_in`.
+             */
+            expires_at?: string;
         };
         /**
          * @description What happens when the rule is the first match: `webhook` delivers the standard inbound payload to one endpoint only, `store` keeps the message without any webhook delivery, `drop` stores the raw message as `dropped` with no `inbound.received` event or webhook, and `forward` stores the message like `store` (no inbound webhook fan-out) and re-sends the stored raw message as a normal outbound email to `action_config.forward_to`. The forwarded copy keeps the original headers and body byte for byte (plus an `X-Herald-Forwarded-From` trace header naming the inbound message), so the original DKIM signature still verifies; the envelope sender is rewritten to herald's recipient-bound return path on the configured bounce domain when one is set (the same SPF-aligned rewrite every single-recipient send gets), and falls back to the original sender otherwise. The copy is a queued outbound email like any `POST /v1/emails` send: it is suppression-checked before handoff, and a successful forward is recorded as an `inbound.routed` event on the inbound message naming the outbound email id, a queue failure as `inbound.route_failed` — neither fails ingest, which has already committed the raw message. Duplicate copies never forward twice.
@@ -10215,6 +10231,8 @@ export interface operations {
                 after?: string;
                 /** @description Only messages received before this instant (exclusive). Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
                 before?: string;
+                /** @description Long-poll hold in whole seconds (0-30, default 0). When no message matches the filters at request time, the request is held open and returns the normal list response as soon as a matching message arrives, or the empty list when the hold expires. Values outside 0-30 are `400 invalid_filter`. */
+                wait?: number;
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
@@ -10225,7 +10243,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description OK */
+            /** @description OK (or an empty list after the long-poll wait expires) */
             200: {
                 headers: {
                     [name: string]: unknown;

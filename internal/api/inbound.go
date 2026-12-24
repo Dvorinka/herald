@@ -7,7 +7,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -246,6 +248,19 @@ func (h *handlers) allReceivingDisabled(ctx context.Context, projectID string, r
 	return true, nil
 }
 
+func parseInboundWait(c *gin.Context) (time.Duration, bool) {
+	raw, present := c.GetQuery("wait")
+	if !present {
+		return 0, true
+	}
+	seconds, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || seconds < 0 || seconds > 30 {
+		fail(c, http.StatusBadRequest, "invalid_filter", "wait must be a whole number of seconds from 0 to 30.")
+		return 0, false
+	}
+	return time.Duration(seconds) * time.Second, true
+}
+
 func (h *handlers) listInbound(c *gin.Context) {
 	filter := store.InboundFilter{
 		Status: c.Query("status"), Subject: c.Query("subject"), Q: c.Query("q"),
@@ -282,19 +297,51 @@ func (h *handlers) listInbound(c *gin.Context) {
 			filter.Before = &bound
 		}
 	}
-	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, filter)
-	if errors.Is(err, store.ErrInvalidCursor) {
-		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
+	// wait holds the list open while no message matches the filters, so an
+	// agent waiting on a fresh inbox address can poll in one request. It is
+	// bounded to 30 seconds and returns the ordinary empty list on timeout.
+	wait, ok := parseInboundWait(c)
+	if !ok {
 		return
 	}
-	if err != nil {
-		h.log.ErrorContext(c.Request.Context(), "list inbound", "error", err)
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list inbound mail. Try again shortly.")
-		return
+	ctx := c.Request.Context()
+	projectID := keyOf(c).ProjectID
+	deadline := time.Now().Add(wait)
+	var msgs []store.InboundMessage
+	var next string
+	for {
+		var err error
+		msgs, next, err = h.store.ListInbound(ctx, projectID, filter)
+		if errors.Is(err, store.ErrInvalidCursor) {
+			fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
+			return
+		}
+		if err != nil {
+			h.log.ErrorContext(ctx, "list inbound", "error", err)
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list inbound mail. Try again shortly.")
+			return
+		}
+		if len(msgs) > 0 || wait <= 0 || !time.Now().Before(deadline) {
+			break
+		}
+		delay := 200 * time.Millisecond
+		if remaining := time.Until(deadline); remaining < delay {
+			delay = remaining
+		}
+		if delay <= 0 {
+			break
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
 	}
-	counts, err := h.store.CountInboundByStatus(c.Request.Context(), keyOf(c).ProjectID, filter)
+	counts, err := h.store.CountInboundByStatus(ctx, projectID, filter)
 	if err != nil {
-		h.log.ErrorContext(c.Request.Context(), "count inbound by status", "error", err)
+		h.log.ErrorContext(ctx, "count inbound by status", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not count inbound mail. Try again shortly.")
 		return
 	}
