@@ -15,7 +15,10 @@
 > that evening; the item stays unticked. A 2026-12-14 re-run under the
 > executable #311 method in a calmer window (below) restored
 > inbound/webhook to PASS and brought send/outbound close (medians
-> still miss), so the item stays unticked.
+> still miss), so the item stays unticked. On 2026-12-24, after the
+> S10 trims and the send-accept round-trip reduction (below), send-accept
+> passes 3/3 calm reps (p99 23.7-26.1 ms vs 50 ms); the item stays unticked
+> pending 10M-row dashboard-list evidence (the 10M caveat below).
 
 ## Run it
 
@@ -966,6 +969,67 @@ SUMMARY wall=17m29s strict=false verdicts=dashboard-list<300ms=PASS inbound1MB-p
 ```
 
 **Verdict: §7.4 and S10 stay unticked.** Under a calm host this accept path previously landed near the bound (p99 median 60.7 ms in the 2026-12-15 run); this heavily contended window gives p99 618-2940 ms with p50 27-46 ms, so it cannot demonstrate the required reliable `< 50 ms` p99. Inbound, outbound and webhook also missed under contention, while all dashboard list subpaths passed at the 1M seed (first/deep/status <= 11.5 ms; `q` 104-134 ms). The 10M-row list caveat stands as before: 1M is plan-supported extrapolation for the no-`q` views, not a 10M measurement, and no waiver is claimed. The S10 optimizations are safe and tested, and the raw lines above are the exact evidence for a future calm-host re-run.
+
+## Send-accept round-trip reduction: calm 3-rep pass (2026-12-24)
+
+> **Supersession:** this closes the send-accept verdict from the S10 section
+> above (which was measured before this change). The 10M-row list caveat in
+> [The 10M caveat, honestly](#the-10m-caveat-honestly) still stands, so the
+> ROADMAP §7.4 item stays unticked.
+
+**Changes** (semantics and durability unchanged; no `synchronous_commit`
+change, no index dropped, suppression and idempotency checks preserved):
+
+- Plain sends (no template, no attachments) answer the sender-domain switch,
+  organization quota and suppression lookup in one `SendPreflight` statement
+  instead of three separate reads. Template/attachment sends keep the
+  original step order and checks.
+- The plain accept write pipelines its email insert, recipient bulk insert,
+  first event insert and active-endpoint probe as one `pgx.Batch` inside the
+  existing single transaction (one network round trip instead of four). If a
+  matching webhook endpoint is found, the transaction rolls back and re-runs
+  the general event path so fan-out stays atomic and byte-compatible.
+- `scripts/loadtest-constrained.sh` waits one second after `pg_isready`
+  before connecting, avoiding a container-startup connection reset seen in
+  earlier runs.
+
+**Method.** `scripts/loadtest-constrained.sh -only send -send-requests 3000
+-send-concurrency 16` per rep, with each rep a fresh Postgres 16.16 container
+and scratch database. `LOADTEST_CPUS` was set to two logical CPUs from
+**distinct physical cores** chosen as idle from `/proc/stat` immediately
+before the rep: `11,9`, `11,7`, then `7,1` (Ryzen 7 5800H; `numcpu=2
+gomaxprocs=2` printed on every run). Postgres ran under `--cpus=2
+--cpuset-cpus=$LOADTEST_CPUS --memory=3g`; the harness ran under the script's
+`systemd-run --user --scope -p MemoryMax=1G --setenv=GOMAXPROCS=2` with
+`taskset -c $LOADTEST_CPUS`; 3 GiB + 1 GiB keeps the 4 GiB ceiling. Using
+two physical cores is less strict than the earlier SMT-sibling approximation
+and matches a normal 2-vCPU placement more closely. Host load averages at
+rep starts were 2.45 / 2.30 / 2.00 (1-minute) and 6.73 / 6.56 / 5.62
+(5-minute) on the shared `tdub` host; all three reps ran in the same quiet
+window.
+
+| Rep | CPUs (physical cores) | p50 | p95 | p99 | max | rate | Verdict |
+|---|---|---|---|---|---|---|---|
+| 1 | 11,9 | 9.0 ms | 14.7 ms | **23.7 ms** | 158.9 ms | 1588/s | PASS |
+| 2 | 11,7 | 9.1 ms | 13.5 ms | **25.2 ms** | 158.6 ms | 1616/s | PASS |
+| 3 | 7,1 | 9.4 ms | 15.7 ms | **26.1 ms** | 152.4 ms | 1509/s | PASS |
+
+Raw `RESULT` lines (all requests returned 202; 0 errors):
+
+```
+RESULT phase=send-accept target="p99<50ms" n=3000 errors=0 p50=9.0ms p95=14.7ms p99=23.7ms max=158.9ms verdict=PASS
+DETAIL phase=send-accept statuses=map[202:3000] wall=1.889s rate=1588/s
+RESULT phase=send-accept target="p99<50ms" n=3000 errors=0 p50=9.1ms p95=13.5ms p99=25.2ms max=158.6ms verdict=PASS
+DETAIL phase=send-accept statuses=map[202:3000] wall=1.856s rate=1616/s
+RESULT phase=send-accept target="p99<50ms" n=3000 errors=0 p50=9.4ms p95=15.7ms p99=26.1ms max=152.4ms verdict=PASS
+DETAIL phase=send-accept statuses=map[202:3000] wall=1.988s rate=1509/s
+```
+
+Verdict: the send-accept target (`p99 < 50 ms`) passes in all three calm
+reps with 24-26 ms of headroom. The earlier S10 trial under heavy host load
+(load 16-21, p99 618-2940 ms) remains as weather evidence for why the
+pre-change result was not accepted. The 10M-row list evidence is still not
+measured, so the ROADMAP §7.4 checkbox is not ticked.
 
 ## Limitations
 

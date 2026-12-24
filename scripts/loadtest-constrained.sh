@@ -34,6 +34,8 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 docker exec "$NAME" pg_isready -U herald >/dev/null
+# Give the port-forward/startup a moment to settle before the first connection.
+sleep 1 >/dev/null
 
 export HERALD_DATABASE_URL="postgres://herald:herald@127.0.0.1:$PORT/herald?sslmode=disable"
 (cd "$ROOT" && go build -o "$BIN" ./scripts/loadtest)
