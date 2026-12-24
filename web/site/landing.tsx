@@ -58,6 +58,44 @@ function useOverHero() {
   return over;
 }
 
+/** Flip the page theme and remember it; exported so the toggle stays a stable handler. */
+function toggleTheme() {
+  const next = document.documentElement.getAttribute("data-theme") !== "dark";
+  document.documentElement.setAttribute("data-theme", next ? "dark" : "light");
+  try {
+    localStorage.setItem("herald.theme", next ? "dark" : "light");
+  } catch {
+    // storage blocked: the choice still applies to this page
+  }
+}
+
+/** Light/dark switch for the landing page; remembers the choice for the next visit. */
+function ThemeToggle() {
+  const [dark, setDark] = useState<boolean | null>(null);
+  useEffect(() => {
+    const sync = () => setDark(document.documentElement.getAttribute("data-theme") === "dark");
+    sync();
+    const mo = new MutationObserver(sync);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => mo.disconnect();
+  }, []);
+  return (
+    <button
+      type="button"
+      className="bar-theme"
+      aria-label="Toggle colour theme"
+      aria-pressed={dark === null ? undefined : dark}
+      title="Toggle colour theme"
+      onClick={toggleTheme}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <circle cx="12" cy="12" r="8.25" fill="none" stroke="currentColor" strokeWidth="1.6" />
+        <path d="M12 3.75a8.25 8.25 0 0 1 0 16.5Z" fill="currentColor" />
+      </svg>
+    </button>
+  );
+}
+
 const NAV_IDS = NAV.map((n) => n.id);
 
 function Nav() {
@@ -67,6 +105,14 @@ function Nav() {
   // How far down the page you are, drawn as a bordure that fills the bar's lower edge.
   const { scrollYProgress } = useScroll();
   const width = useTransform(scrollYProgress, (v) => `${Math.min(1, Math.max(0, v)) * 100}%`);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [open]);
   return (
     <header className={`bar${overHero && !open ? " on-ink" : ""}`}>
       <div className="wrap bar-in">
@@ -91,6 +137,7 @@ function Nav() {
         <a className="bar-gh" href={REPO}>
           GitHub
         </a>
+        <ThemeToggle />
         <button type="button" className="bar-menu" aria-expanded={open} aria-controls="menu" onClick={() => setOpen((o) => !o)}>
           {open ? "Close" : "Menu"}
         </button>
@@ -288,10 +335,11 @@ function Close() {
       <Call bell={glyph} mode={reduce ? "still" : "listen"} wave={30} spread={0.66} clear={40} />
       <div className="wrap close-in">
         <div className="close-copy">
-          <h2 id="close-title">v1.0 is shipped. Run it yourself.</h2>
+          <h2 id="close-title">v1.3 is shipped. Run it yourself.</h2>
           <p>
-            One binary plus Postgres replaces a hosted email API: send, receive, audiences, broadcasts, suppression and metrics - in English or Czech, WCAG 2.2 AA - with no telemetry and no per-message bill. The 1.x API is additive-only. Try it for two weeks without
-            losing or duplicating a message.
+            One binary plus Postgres replaces a hosted email API: send, receive, audiences, broadcasts, SMS, push, suppression, metrics and an MCP
+            server for your agents - in English or Czech, WCAG 2.2 AA - with no telemetry and no per-message bill. The 1.x API is additive-only. Try
+            it for two weeks without losing or duplicating a message.
           </p>
           <div className="ctas">
             <CallButton href={doc("ROADMAP.md")} onInk>
@@ -315,7 +363,7 @@ function Footer() {
         <div className="foot-brand">
           <Glyph className="brand-glyph" />
           <span>herald</span>
-          <p>Self-hosted email, MIT licensed.</p>
+          <p>Self-hosted email, SMS and push, MIT licensed.</p>
         </div>
         <nav aria-label="Project">
           <h2>Project</h2>

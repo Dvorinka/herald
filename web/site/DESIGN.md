@@ -47,10 +47,8 @@ things the visitor can do, in about seven screens instead of nine and a half:
 - **Plates.** Every section opens with a numbered swallowtail pennant (`01 ROUTES`), the
   dashboard's pennant device used as a folio. The nav pennant glides to the section in view,
   and the bar's lower edge is a dashed bordure that fills as you scroll.
-- **Hero console.** Send an example email as delivered, delayed, bounced or complained. Bounce
-  or complain, send again, and the second run shows `email.suppressed`: the check that runs
-  before the provider. Labelled "example run, nothing is sent". It plays one run by itself
-  after load; a visitor's own pick cancels that.
+- **Hero console.** Pick Email, SMS or Push, then send an example as delivered, delayed, bounced, complained, failed, suppressed or gone. Pick a bounce or complaint, send again, and the second run shows `email.suppressed`: the check that runs before the provider. Labelled "example run, nothing is sent". It plays one email run by itself after load; a visitor's own pick or channel switch cancels that.
+- **Theme switch.** The bar carries a light/dark toggle beside GitHub; it updates `data-theme` immediately and remembers the choice in `localStorage` (still overridden by `?theme=` for demos and tests).
 - **Switchboard.** Pick a way in and a way out. Wires redraw, one dot of ink runs the chosen
   route once, and the core's two events show the one field that changes. Nothing plays on its
   own. Every route carries the milestone it ships in.
@@ -141,14 +139,16 @@ and the UI shots are real screenshots.
 
 Production build, `vite preview`, Playwright with the system Chrome.
 
-- `pnpm exec playwright test --project=site`: 15 tests. Landing renders with no console
+- `pnpm exec playwright test --project=site`: 18 tests. Landing renders with no console
   errors and no sideways scroll at 1440 and 390 in both themes; the console announces the
-  events of each outcome and skips a bounced address the second time; a pick cancels the
-  demo run; the walkthrough and dashboard tabs work by mouse and keyboard; the black and white
-  switch; the switchboard never moves on its own; the never list finishes struck through; the
-  phone menu; the page without JavaScript is readable (all three chapters, the journey, the
-  ledger); the designed 404.
+  events of each outcome, switches between Email, SMS and Push, and skips a bounced address
+  the second time; a pick cancels the demo run; the walkthrough and dashboard tabs work by
+  mouse and keyboard; the black and white switch; the theme toggle flips and survives a
+  reload; the switchboard never moves on its own; the never list finishes struck through;
+  the phone menu opens, closes on a choice and closes on Escape; the page without JavaScript
+  is readable (all three chapters, the journey, the ledger); the designed 404.
 - axe 4.10: no violations at 1440 and 390, light and dark, with each walkthrough chapter open.
+  The hero's channel group and the theme toggle are named controls with visible focus.
 - Desktop LCP 0.22 s; throttled phone (4x CPU, 1.6 Mbps) LCP 1.1 s, the same moment as first
   paint; CLS 0.002 desktop, 0.003 phone.
 - Reduced motion: the ledger is full at load, no demo run, no animation names on the entrance.

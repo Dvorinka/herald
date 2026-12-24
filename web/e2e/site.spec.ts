@@ -73,6 +73,39 @@ test.describe("hero console", () => {
   });
 });
 
+test("the channel switcher runs SMS and push examples", async ({ page }) => {
+  await page.goto("./");
+  const sms = page.getByRole("button", { name: "SMS", exact: true });
+  await sms.click();
+  await expect(sms).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".console-bar code")).toHaveText("POST /v1/sms/messages");
+  await expect(page.locator(".console-to code")).toHaveText("+15551234567");
+  await page.getByRole("radio", { name: "Failed" }).check();
+  await page.getByRole("button", { name: "Send this SMS" }).click();
+  await expect(page.locator(".ledger li code")).toHaveText(["sms.queued", "sms.sent", "sms.failed"], { timeout: 10_000 });
+
+  await page.getByRole("button", { name: "Push", exact: true }).click();
+  await expect(page.locator(".console-bar code")).toHaveText("POST /v1/push/messages");
+  await expect(page.locator(".console-to code")).toHaveText("psub_01J9Z3K7");
+  await page.getByRole("radio", { name: "Gone" }).check();
+  await page.getByRole("button", { name: "Send this push" }).click();
+  await expect(page.locator(".ledger li code")).toHaveText(["push.queued", "push.subscription_gone"], { timeout: 10_000 });
+});
+
+test("the theme toggle flips and remembers the colour theme", async ({ page }) => {
+  await page.goto("./");
+  const html = page.locator("html");
+  const toggle = page.getByRole("button", { name: "Toggle colour theme" });
+  const before = (await html.getAttribute("data-theme")) === "dark" ? "dark" : "light";
+  const after = before === "dark" ? "light" : "dark";
+  await expect(toggle).toHaveAttribute("aria-pressed", String(before === "dark"));
+  await toggle.click();
+  await expect(html).toHaveAttribute("data-theme", after);
+  await expect(toggle).toHaveAttribute("aria-pressed", String(after === "dark"));
+  await page.reload();
+  await expect(html).toHaveAttribute("data-theme", after);
+});
+
 test("the walkthrough shows one chapter at a time, by mouse and by keyboard", async ({ page }) => {
   await page.goto("./");
   const send = page.locator("#walk-panel-send");
@@ -158,6 +191,14 @@ test.describe("on a phone", () => {
     await page.locator("#menu").getByRole("link", { name: "Run it" }).click();
     await expect(page.locator("#menu")).toBeHidden();
     await expect(page.locator("#run")).toBeInViewport();
+  });
+
+  test("the menu closes on Escape", async ({ page }) => {
+    await page.goto("./");
+    await page.getByRole("button", { name: "Menu" }).click();
+    await expect(page.locator("#menu")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#menu")).toBeHidden();
   });
 });
 
