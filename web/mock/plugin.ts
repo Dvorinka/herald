@@ -29,6 +29,10 @@ class HttpError extends Error {
   }
 }
 
+function addressView(a: S["InboundAddress"]): S["InboundAddress"] {
+  return { ...a, expired: a.expires_at !== null && Date.parse(a.expires_at) <= Date.now() };
+}
+
 function send(res: ServerResponse, status: number, body: unknown, type = "application/json", headers?: Record<string, string | string[]>) {
   res.statusCode = status;
   res.setHeader("content-type", type);
@@ -2636,6 +2640,84 @@ const routes: Route[] = [
       if (ev) return [200, ev];
     }
     throw new HttpError(404, "not_found", "There is no event with that id in this project.");
+  }],
+  ["GET", /^\/v1\/inbound-addresses$/, (_m, req) => {
+    const s = storeFor(req);
+    return [200, { data: s.inboundAddresses.map(addressView) }];
+  }],
+  ["POST", /^\/v1\/inbound-addresses$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid inbound address JSON.");
+    const rawAddress = typeof field(body, "address") === "string" ? String(field(body, "address")).trim() : "";
+    const rawDomain = typeof field(body, "domain") === "string" ? String(field(body, "domain")).trim().toLowerCase().replace(/\.$/, "") : "";
+    if (rawAddress !== "" && rawDomain !== "") throw new HttpError(400, "invalid_request", "Provide either address or domain, not both.");
+    if (rawAddress === "" && rawDomain === "") throw new HttpError(400, "invalid_request", "address or domain is required.");
+    const expiresInRaw = field(body, "expires_in");
+    const expiresAtRaw = field(body, "expires_at");
+    const hasIn = expiresInRaw !== undefined && expiresInRaw !== null;
+    const hasAt = typeof expiresAtRaw === "string" && expiresAtRaw.trim() !== "";
+    if (hasIn && hasAt) throw new HttpError(400, "invalid_request", "Use expires_in or expires_at, not both.");
+    let expiresMs: number | null = null;
+    const now = Date.now();
+    if (hasIn) {
+      if (typeof expiresInRaw !== "number" || !Number.isInteger(expiresInRaw) || expiresInRaw < 1 || expiresInRaw > 2592000) {
+        throw new HttpError(400, "invalid_request", "expires_in must be a whole number of seconds from 1 to 2592000.");
+      }
+      expiresMs = now + expiresInRaw * 1000;
+    } else if (hasAt) {
+      const at = Date.parse(String(expiresAtRaw).trim());
+      if (Number.isNaN(at) || at <= now) throw new HttpError(400, "invalid_request", "expires_at must be an RFC3339 timestamp in the future.");
+      expiresMs = at;
+    }
+    const addressDomainRE = /^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+    let address: string;
+    if (rawAddress === "") {
+      if (!addressDomainRE.test(rawDomain)) throw new HttpError(400, "invalid_request", "domain must be a plain domain name like mail.example.com.");
+      if (!s.domains.some((d) => d.receiving && d.name.toLowerCase() === rawDomain)) {
+        throw new HttpError(400, "invalid_request", "The address domain must be a receiving domain in this project.");
+      }
+      if (expiresMs === null) expiresMs = now + 3600 * 1000;
+      address = `agent-${randomBytes(10).toString("hex")}@${rawDomain}`;
+    } else {
+      let domain: string;
+      if (rawAddress.startsWith("*@")) {
+        domain = rawAddress.slice(2);
+      } else {
+        const at = rawAddress.lastIndexOf("@");
+        if (at <= 0 || at === rawAddress.length - 1 || /[\s<>]/.test(rawAddress)) {
+          throw new HttpError(400, "invalid_request", "address must be a full email address, a plus-addressing base, or a wildcard (*@domain) of at most 320 characters.");
+        }
+        domain = rawAddress.slice(at + 1);
+      }
+      if (rawAddress.length > 320 || !addressDomainRE.test(domain)) {
+        throw new HttpError(400, "invalid_request", "address must be a full email address, a plus-addressing base, or a wildcard (*@domain) of at most 320 characters.");
+      }
+      if (!s.domains.some((d) => d.receiving && d.name.toLowerCase() === domain)) {
+        throw new HttpError(400, "invalid_request", "The address domain must be a receiving domain in this project.");
+      }
+      s.inboundAddresses = s.inboundAddresses.filter((a) => !(a.address === rawAddress && a.expires_at !== null && Date.parse(a.expires_at) <= now));
+      if (s.inboundAddresses.some((a) => a.address === rawAddress)) {
+        throw new HttpError(409, "inbound_address_exists", "That address is already registered in this project.");
+      }
+      address = rawAddress;
+    }
+    const created: S["InboundAddress"] = {
+      id: newId("in_a_"),
+      address,
+      created_at: iso(now),
+      expires_at: expiresMs === null ? null : iso(expiresMs),
+      expired: false,
+    };
+    s.inboundAddresses.unshift(created);
+    return [201, addressView(created)];
+  }],
+  ["DELETE", /^\/v1\/inbound-addresses\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const i = s.inboundAddresses.findIndex((a) => a.id === id);
+    if (i < 0) throw new HttpError(404, "not_found", "There is no inbound address with that id in this project.");
+    s.inboundAddresses.splice(i, 1);
+    return [204, "", "text/plain"];
   }],
   ["GET", /^\/v1\/inbound$/, (_m, req, url) => {
     const s = storeFor(req);

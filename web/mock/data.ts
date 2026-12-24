@@ -62,6 +62,7 @@ export interface ProjectStore {
   providerCreds: Map<string, { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; signing_key?: string; domain?: string; project_id?: string; api_token?: string; account_id?: string; access_token?: string; user_id?: string; access_key?: string; sender_address?: string }>
   inboundSources: S["InboundSource"][];
   inboundRoutes: S["InboundRoute"][];
+  inboundAddresses: S["InboundAddress"][];
   dmarc: S["DmarcReport"][];
   tlsrpt: S["TlsrptReport"][];
   /** Mock-only credential store for inbound sources: never returned, only credentials_set. */
@@ -782,6 +783,16 @@ export function acceptInbound(store: ProjectStore, raw: string, rcptTo: string) 
   return m;
 }
 
+function seedInboundAddresses(store: ProjectStore) {
+  const activeExpires = iso(T0 + 45 * MIN);
+  const expiredAt = iso(T0 - 20 * MIN);
+  store.inboundAddresses = [
+    { id: "in_a_2xK9fQ7mRw4k", address: "invoices@in.acme.test", created_at: iso(T0 - 10 * DAY), expires_at: null, expired: false },
+    { id: "in_a_2xK9fQ7mRw4l", address: "agent-6f3d2a9c4b8e1f7a5c0d@in.acme.test", created_at: iso(T0 - 15 * MIN), expires_at: activeExpires, expired: false },
+    { id: "in_a_2xK9fQ7mRw4m", address: "agent-9b8c7d6e5f4a3b2c1d0e@in.acme.test", created_at: iso(T0 - 80 * MIN), expires_at: expiredAt, expired: true },
+  ];
+}
+
 function seedInbound(store: ProjectStore) {
   makeInbound(store, "in_5Tg8wQ2nHk3c", T0 - 47 * MIN, "Morgan Diaz <morgan.diaz@example.net>", "billing@in.acme.test", "Re: Invoice INV-2026-0139", "broken");
   // Pinned swept inbound: raw nulled by the retention sweeper after 90 days.
@@ -1410,6 +1421,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     providerCreds: new Map(),
     inboundSources: [],
     inboundRoutes: [],
+    inboundAddresses: [],
     dmarc: [],
     tlsrpt: [],
     inboundSourceCreds: new Map(),
@@ -1991,6 +2003,7 @@ function seedAcme(): ProjectStore {
   const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4, created_at: iso(T0 - 200 * DAY), joined_at: iso(T0 - 200 * DAY) }, iso(T0 - 200 * DAY));
   seedEmails(s);
   seedInbound(s);
+  seedInboundAddresses(s);
   seedDmarc(s);
   seedTlsrpt(s);
   seedProviders(s);

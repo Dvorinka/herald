@@ -427,6 +427,25 @@ test("template block editor has no automated a11y violations and is keyboard-ope
   await expect(page.locator('[data-testid^="block-select-"]').last()).toBeFocused();
 });
 
+test("inbox addresses dialog traps focus, labels its controls and returns focus on Esc", async ({ page }) => {
+  await page.goto(`${P}/inbound?theme=light`);
+  await expect(page.getByTestId("inbound-table")).toBeVisible();
+  const opener = page.getByTestId("open-inbound-addresses");
+  await opener.click();
+  const dialog = page.getByTestId("inbound-addresses-dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByTestId("inbound-addresses-table")).toBeVisible();
+  const focusInsideDialog = () => page.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null);
+  await expect.poll(focusInsideDialog).toBe(true);
+  await expect(dialog.getByLabel("Receiving domain")).toBeVisible();
+  await expect(dialog.getByLabel("Expires")).toBeVisible();
+  for (let i = 0; i < 6; i++) await page.keyboard.press("Tab");
+  await expect.poll(focusInsideDialog).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(opener).toBeFocused();
+});
+
 test.describe("mobile drawer", () => {
   test.use({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
   test("opens, has a Close button, and Esc returns focus to the menu button", async ({ page }) => {

@@ -887,6 +887,30 @@ test("costs estimates provider spend from editable rates and a benchmark", async
   await page.getByTestId("costs-benchmark-rate").fill("0.40");
 });
 
+test("creates an expiring agent inbox address and deletes it", async ({ page }) => {
+  await page.goto(`${P}/inbound`);
+  await page.getByTestId("open-inbound-addresses").click();
+  const dialog = page.getByTestId("inbound-addresses-dialog");
+  await expect(dialog).toBeVisible();
+  const table = dialog.getByTestId("inbound-addresses-table");
+  await expect(table).toContainText("invoices@in.acme.test");
+  await expect(table).toContainText("Expired");
+
+  await dialog.getByTestId("inbox-ttl").selectOption("86400");
+  await dialog.getByTestId("create-inbox-address").click();
+  const created = dialog.getByTestId("inbound-address-created");
+  await expect(created).toBeVisible();
+  const address = (await dialog.getByTestId("inbound-address-new").innerText()).trim();
+  expect(address).toMatch(/^agent-[0-9a-f]{20}@in\.acme\.test$/);
+  await expect(table).toContainText(address);
+
+  const row = dialog.getByTestId("inbound-address-row").filter({ hasText: address });
+  await row.getByRole("button").click();
+  await expect(dialog.getByTestId("inbound-address-row").filter({ hasText: address })).toHaveCount(0);
+  await dialog.getByTestId("inbound-addresses-close").click();
+  await expect(dialog).toHaveCount(0);
+});
+
 test("inbound filters by query tokens", async ({ page }) => {
   await page.goto(`${P}/inbound`);
   await page.getByTestId("inbound-search").fill("from:morgan.diaz@example.net");
