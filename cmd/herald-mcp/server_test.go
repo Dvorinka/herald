@@ -351,7 +351,7 @@ func TestToolsList(t *testing.T) {
 		"list_contacts": true, "list_broadcasts": true, "get_stats": true, "get_audit_log": true,
 		"search": true, "list_sms": true, "list_sms_inbound": true, "get_sms": true,
 		"list_sms_senders": true, "list_sms_conversations": true, "get_sms_conversation": true,
-		"list_push_messages": true,
+		"list_push_messages":     true,
 		"list_inbound_addresses": true, "get_inbound_address": true,
 	}
 	if len(res.Tools) != len(want) {
