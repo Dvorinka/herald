@@ -12508,12 +12508,16 @@ components:
 
     TemplateSummary:
       type: object
-      required: [id, name, version, subject, variables, created_at, updated_at]
+      required: [id, name, version, subject, variables, format, created_at, updated_at]
       properties:
         id: { type: string, examples: [tp_01JE6X2M8Q] }
         name: { type: string }
         version: { type: integer, minimum: 1, description: Current version number." }
         subject: { type: string }
+        format:
+          type: string
+          enum: [html, mjml]
+          description: Source format of the current version; mjml compiles to HTML at preview/send time.
         variables:
           type: array
           description: Variable names the current version uses, in first-use order.
@@ -12576,10 +12580,11 @@ components:
 
     TemplateVersion:
       type: object
-      required: [version, subject, variables, created_at]
+      required: [version, subject, variables, format, created_at]
       properties:
         version: { type: integer, minimum: 1 }
         subject: { type: string }
+        format: { type: string, enum: [html, mjml] }
         html: { type: [string, "null"] }
         text: { type: [string, "null"] }
         blocks:
@@ -12614,6 +12619,14 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 120, description: "Unique per project; reusing a live template's name is a `409 template_exists`." }
         subject: { type: string, minLength: 1, maxLength: 998 }
+        format:
+          type: string
+          enum: [html, mjml]
+          default: html
+          description: >-
+            Opt-in `mjml` treats `html` as MJML source and compiles it to inline
+            HTML at preview/send time; invalid MJML is `400 invalid_mjml`.
+            `html` (the default) is unchanged raw HTML.
         html: { type: string, maxLength: 1048576 }
         text: { type: string, maxLength: 1048576 }
         blocks:
@@ -12637,6 +12650,14 @@ components:
         generated bodies and the blocks.
       properties:
         subject: { type: string, minLength: 1, maxLength: 998 }
+        format:
+          type: string
+          enum: [html, mjml]
+          description: >-
+            Source format for the new version; omitted keeps the current
+            version's format. Switching to `mjml` compiles the effective HTML
+            source at preview/send time and rejects invalid MJML with
+            `400 invalid_mjml`.
         html: { type: string, maxLength: 1048576 }
         text: { type: string, maxLength: 1048576 }
         blocks:
