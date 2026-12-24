@@ -119,6 +119,10 @@ class ClientTests(unittest.TestCase):
             (lambda: self.client.list_push_messages(), "GET", "/v1/push/messages"),
             (lambda: self.client.list_inbound_routes(), "GET", "/v1/inbound-routes"),
             (lambda: self.client.test_inbound_route({"recipients": ["a@b.co"]}), "POST", "/v1/inbound-routes/test"),
+            (lambda: self.client.list_inbound_addresses(), "GET", "/v1/inbound-addresses"),
+            (lambda: self.client.get_inbound_address("in_a_1"), "GET", "/v1/inbound-addresses/in_a_1"),
+            (lambda: self.client.create_inbound_address({"domain": "in.acme.test", "expires_in": 3600}), "POST", "/v1/inbound-addresses"),
+            (lambda: self.client.delete_inbound_address("in_a_1"), "DELETE", "/v1/inbound-addresses/in_a_1"),
         ]
         for fn, method, path in calls:
             Handler.seen = []

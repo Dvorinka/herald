@@ -67,6 +67,10 @@ test("resource groups map to /v1 paths and send Herald-Project", async () => {
     [() => h.push.send({ subscription_id: "ps_1", title: "t", body: "b" }), "POST", "/v1/push/messages"],
     [() => h.push.list(), "GET", "/v1/push/messages"],
     [() => h.providers.list(), "GET", "/v1/providers"],
+    [() => h.inbound.listAddresses(), "GET", "/v1/inbound-addresses"],
+    [() => h.inbound.getAddress("in_a_1"), "GET", "/v1/inbound-addresses/in_a_1"],
+    [() => h.inbound.createAddress({ domain: "in.acme.test", expires_in: 3600 }), "POST", "/v1/inbound-addresses"],
+    [() => h.inbound.deleteAddress("in_a_1"), "DELETE", "/v1/inbound-addresses/in_a_1"],
   ];
   for (const [fn, method, path] of cases) {
     await fn();

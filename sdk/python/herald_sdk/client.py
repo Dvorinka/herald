@@ -151,6 +151,19 @@ class HeraldClient:
     def test_inbound_route(self, req: dict) -> dict:
         return self._request("POST", "/v1/inbound-routes/test", req)
 
+    # -- inbound addresses ------------------------------------------------
+    def list_inbound_addresses(self) -> dict:
+        return self._request("GET", "/v1/inbound-addresses")
+
+    def get_inbound_address(self, address_id: str) -> dict:
+        return self._request("GET", f"/v1/inbound-addresses/{urllib.parse.quote(address_id, safe='')}")
+
+    def create_inbound_address(self, req: dict) -> dict:
+        return self._request("POST", "/v1/inbound-addresses", req)
+
+    def delete_inbound_address(self, address_id: str) -> dict:
+        return self._request("DELETE", f"/v1/inbound-addresses/{urllib.parse.quote(address_id, safe='')}")
+
     # -- domains ----------------------------------------------------------
     def list_domains(self) -> dict:
         return self._request("GET", "/v1/domains")

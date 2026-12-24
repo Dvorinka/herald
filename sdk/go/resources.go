@@ -80,6 +80,49 @@ func (c *Client) ReprocessInbound(ctx context.Context, id string) (InboundSummar
 	return out, err
 }
 
+// --- Inbound addresses ---
+
+type InboundAddress struct {
+	ID        string     `json:"id"`
+	Address   string     `json:"address"`
+	CreatedAt time.Time  `json:"created_at"`
+	ExpiresAt *time.Time `json:"expires_at"`
+	Expired   bool       `json:"expired"`
+}
+
+type InboundAddressList struct {
+	Data []InboundAddress `json:"data"`
+}
+
+type CreateInboundAddressRequest struct {
+	Address   string `json:"address,omitempty"`
+	Domain    string `json:"domain,omitempty"`
+	ExpiresIn *int   `json:"expires_in,omitempty"`
+	ExpiresAt string `json:"expires_at,omitempty"`
+}
+
+func (c *Client) ListInboundAddresses(ctx context.Context) (InboundAddressList, error) {
+	var out InboundAddressList
+	err := c.do(ctx, http.MethodGet, "/v1/inbound-addresses", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) GetInboundAddress(ctx context.Context, id string) (InboundAddress, error) {
+	var out InboundAddress
+	err := c.do(ctx, http.MethodGet, "/v1/inbound-addresses/"+url.PathEscape(id), nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) CreateInboundAddress(ctx context.Context, req CreateInboundAddressRequest) (InboundAddress, error) {
+	var out InboundAddress
+	err := c.do(ctx, http.MethodPost, "/v1/inbound-addresses", req, nil, &out)
+	return out, err
+}
+
+func (c *Client) DeleteInboundAddress(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/inbound-addresses/"+url.PathEscape(id), nil, nil, nil)
+}
+
 // --- Domains ---
 
 type Domain struct {

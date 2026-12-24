@@ -164,6 +164,16 @@ export class Herald {
           method: "POST",
           body: JSON.stringify(req),
         }),
+      listAddresses: () => this.#req<components["schemas"]["InboundAddressList"]>("/v1/inbound-addresses"),
+      getAddress: (id: string) =>
+        this.#req<components["schemas"]["InboundAddress"]>(`/v1/inbound-addresses/${encodeURIComponent(id)}`),
+      createAddress: (req: components["schemas"]["CreateInboundAddressRequest"]) =>
+        this.#req<components["schemas"]["InboundAddress"]>("/v1/inbound-addresses", {
+          method: "POST",
+          body: JSON.stringify(req),
+        }),
+      deleteAddress: (id: string) =>
+        this.#req<Record<string, never>>(`/v1/inbound-addresses/${encodeURIComponent(id)}`, { method: "DELETE" }),
     };
   }
 

@@ -129,6 +129,14 @@ func TestResourceMethods(t *testing.T) {
 		{"GET", "/v1/inbound", func() error { _, e := c.ListInbound(ctx, url.Values{"limit": {"5"}}); return e }},
 		{"GET", "/v1/inbound/in_1", func() error { _, e := c.GetInbound(ctx, "in_1"); return e }},
 		{"POST", "/v1/inbound/in_1/reprocess", func() error { _, e := c.ReprocessInbound(ctx, "in_1"); return e }},
+		{"GET", "/v1/inbound-addresses", func() error { _, e := c.ListInboundAddresses(ctx); return e }},
+		{"GET", "/v1/inbound-addresses/in_a_1", func() error { _, e := c.GetInboundAddress(ctx, "in_a_1"); return e }},
+		{"POST", "/v1/inbound-addresses", func() error {
+			ttl := 3600
+			_, e := c.CreateInboundAddress(ctx, CreateInboundAddressRequest{Domain: "in.acme.test", ExpiresIn: &ttl})
+			return e
+		}},
+		{"DELETE", "/v1/inbound-addresses/in_a_1", func() error { return c.DeleteInboundAddress(ctx, "in_a_1") }},
 		{"GET", "/v1/domains", func() error { _, e := c.ListDomains(ctx); return e }},
 		{"POST", "/v1/domains", func() error { _, e := c.CreateDomain(ctx, CreateDomainRequest{Name: "mail.acme.test"}); return e }},
 		{"GET", "/v1/domains/d_1/records", func() error { _, e := c.GetDomainRecords(ctx, "d_1"); return e }},
