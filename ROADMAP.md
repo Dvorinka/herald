@@ -577,10 +577,10 @@ Tagged `v1.2.0` through `v1.3.2`.
 - [x] Bootstrap page five-step redesign (#348) and automatic personal workspace provisioning (#372)
 - [x] Release workflow split & graceful GHCR degrade when package ACL denies push (#367, #368)
 
-### v1.4 - Remaining v1.x Completion & Resend Parity *(current)*
+### v1.4 - Remaining v1.x Completion & Resend Parity *(shipped in v1.4.0)*
 
-The active autonomous execution track. See [PROMPT.md](PROMPT.md) for the
-strict ordered slice queue (S1 through S10) mapping 1:1 to these items.
+Shipped in `v1.4.0`; [PROMPT.md](PROMPT.md) carries the historical S1-S10
+slice queue and the remaining external/measurement gates.
 
 **Workspace-first UX (Resend-aligned)**
 
@@ -621,7 +621,7 @@ direction from the maintainer:
 - External/operator exit criteria: real-DNS walkthrough (`v0.2`), 14-day Invico production dogfood (`v0.2`), Invico supplier-invoice routing cut-over (`v0.4`), external third-party security review (`v1.0`).
 - Deferred / demand-gated: Sinch legacy SMS API (end-of-sale for new integrations; Conversation API is the replacement), optional chat channel (Telegram, WhatsApp, Slack, Discord - only if a named deployment asks).
 
-### v1.5 - Competitive edge
+### v1.5 - Competitive edge *(shipped in v1.5.0)*
 
 - [x] Sandbox outcome simulator (`POST /v1/sandbox/simulate`) and Sandbox screen *Simulate an outcome* form: records test-mode emails and simulated `email.*` outcome events for webhooks and triggers without calling a provider or writing suppressions
 - [x] Provider cost estimator page (real `/v1/stats?group_by=provider` volumes with editable per-provider rates and a hosted-benchmark comparison)
