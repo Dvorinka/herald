@@ -59,10 +59,11 @@ func (s *Store) SetRetention(ctx context.Context, projectID string, r Retention,
 }
 
 type SweepResult struct {
-	InboundNulled          int64
-	OutboundNulled         int64
-	HealthChecksDeleted    int64
-	IdempotencyKeysDeleted int64
+	InboundNulled           int64
+	OutboundNulled          int64
+	HealthChecksDeleted     int64
+	IdempotencyKeysDeleted  int64
+	ExpiredAddressesDeleted int64
 }
 
 // domainHealthCheckMaxAge bounds domain health history: one snapshot per
@@ -140,6 +141,11 @@ func (s *Store) SweepRetentionOnce(ctx context.Context) (SweepResult, error) {
 		return res, fmt.Errorf("sweep idempotency keys: %w", err)
 	}
 	res.IdempotencyKeysDeleted = tag.RowsAffected()
+	tag, err = s.db.Exec(ctx, `DELETE FROM inbound_addresses WHERE expires_at IS NOT NULL AND expires_at <= now()`)
+	if err != nil {
+		return res, fmt.Errorf("sweep expired inbound addresses: %w", err)
+	}
+	res.ExpiredAddressesDeleted = tag.RowsAffected()
 	return res, nil
 }
 

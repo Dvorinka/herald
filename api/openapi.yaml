@@ -2507,9 +2507,18 @@ paths:
                 format: date-time
               - type: string
                 format: date
+        - name: wait
+          in: query
+          description: >-
+            Long-poll hold in whole seconds (0-30, default 0). When no
+            message matches the filters at request time, the request is held
+            open and returns the normal list response as soon as a matching
+            message arrives, or the empty list when the hold expires. Values
+            outside 0-30 are `400 invalid_filter`.
+          schema: { type: integer, minimum: 0, maximum: 30 }
       responses:
         "200":
-          description: OK
+          description: OK (or an empty list after the long-poll wait expires)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/InboundList" }
@@ -2692,9 +2701,16 @@ paths:
         project: a full email address (`invoices@example.com`), a plus-addressing
         base (`invoices@example.com`, which also matches
         `invoices+tag@example.com`), or a wildcard (`*@example.com`). The
-        address is normalized to lowercase. A domain that is not a receiving
-        domain in this project answers `400 invalid_request`; a duplicate
-        in the project answers `409 inbound_address_exists`.
+        address is normalized to lowercase. Instead of `address`, send
+        `domain` to generate a random agent inbox address
+        (`agent-...@domain`); generated addresses default to a one-hour expiry
+        when no expiry is supplied. Optional `expires_in` (seconds, 1-2592000)
+        or `expires_at` (RFC3339 in the future) makes an address stop matching
+        after that instant; supplying both answers `400 invalid_request`.
+        Expired addresses remain listed with `expired: true` until deleted or
+        swept. A domain that is not a receiving domain in this project answers
+        `400 invalid_request`; a duplicate in the project answers
+        `409 inbound_address_exists`.
       x-herald-since: v0.4
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -10426,7 +10442,7 @@ components:
 
     InboundAddress:
       type: object
-      required: [id, address, created_at]
+      required: [id, address, created_at, expires_at, expired]
       properties:
         id: { type: string, examples: [in_a_01JE6Y0B2K] }
         address:
@@ -10436,6 +10452,13 @@ components:
             Lowercase registered form: a full address, a plus-addressing
             base, or a wildcard (`*@domain`).
         created_at: { type: string, format: date-time }
+        expires_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the address stops matching; null means it never expires.
+        expired:
+          type: boolean
+          description: True when `expires_at` is set and has passed.
 
     InboundAddressList:
       type: object
@@ -10445,7 +10468,6 @@ components:
 
     CreateInboundAddressRequest:
       type: object
-      required: [address]
       properties:
         address:
           type: string
@@ -10453,7 +10475,24 @@ components:
           description: >-
             Full email address, plus-addressing base, or wildcard
             (`*@domain`). Display-name forms and bare domains are rejected.
-            The domain must be a receiving domain in this project.
+            The domain must be a receiving domain in this project. Mutually
+            exclusive with `domain`.
+        domain:
+          type: string
+          maxLength: 253
+          description: >-
+            Receiving domain for a server-generated random agent inbox
+            address (`agent-...@domain`). Mutually exclusive with `address`;
+            defaults to a one-hour expiry when no expiry is supplied.
+        expires_in:
+          type: integer
+          minimum: 1
+          maximum: 2592000
+          description: Seconds from now until the address stops matching (1 to 2592000). Mutually exclusive with `expires_at`.
+        expires_at:
+          type: string
+          format: date-time
+          description: Future RFC3339 instant when the address stops matching. Mutually exclusive with `expires_in`.
 
     InboundRouteAction:
       type: string

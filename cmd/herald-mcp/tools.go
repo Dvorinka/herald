@@ -98,6 +98,7 @@ func init() {
 				"q":      stringProp("Substring match on sender, any To or Cc address, envelope recipient, subject, id or Message-ID."),
 				"limit":  limitProp(),
 				"cursor": cursorProp(),
+				"wait":   map[string]any{"type": "integer", "minimum": 0, "maximum": 30, "description": "Long-poll hold in seconds (0-30) while no message matches the filters."},
 			}, nil),
 			readOnly: true,
 			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
@@ -108,11 +109,17 @@ func init() {
 				if err := checkLimit("list_inbound", a.Limit); err != nil {
 					return nil, err
 				}
+				if a.Wait != nil && (*a.Wait < 0 || *a.Wait > 30) {
+					return nil, invalidParams("list_inbound wait must be between 0 and 30")
+				}
 				q := url.Values{}
 				setStr(q, "status", a.Status)
 				setStr(q, "q", a.Q)
 				setLimit(q, a.Limit)
 				setStr(q, "cursor", a.Cursor)
+				if a.Wait != nil {
+					q.Set("wait", fmt.Sprint(*a.Wait))
+				}
 				return s.callAPI(ctx, http.MethodGet, "/v1/inbound", q, nil, nil), nil
 			},
 		},
@@ -896,6 +903,7 @@ type listArgs struct {
 	Q      string `json:"q"`
 	Limit  *int   `json:"limit"`
 	Cursor string `json:"cursor"`
+	Wait   *int   `json:"wait"`
 }
 
 type idArgs struct {

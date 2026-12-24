@@ -1,11 +1,14 @@
 package api
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/mail"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -38,12 +41,60 @@ func normalizeInboundAddress(raw string) (string, string, string) {
 	return v, v[strings.LastIndex(v, "@")+1:], ""
 }
 
+const (
+	// agentInboxDefaultTTL is the expiry generated agent inbox addresses get
+	// when the caller sends neither expires_in nor expires_at.
+	agentInboxDefaultTTL = time.Hour
+	// agentInboxMaxTTLSeconds bounds explicit expiries at 30 days.
+	agentInboxMaxTTLSeconds = 30 * 24 * 60 * 60
+)
+
 type createInboundAddressRequest struct {
-	Address string `json:"address"`
+	Address   string  `json:"address"`
+	Domain    string  `json:"domain"`
+	ExpiresIn *int    `json:"expires_in"`
+	ExpiresAt *string `json:"expires_at"`
+}
+
+// inboundAddressExpiry turns expires_in (seconds from now) or expires_at
+// (RFC3339 in the future) into one instant. Neither means no expiry.
+func inboundAddressExpiry(expiresIn *int, expiresAt *string, now time.Time) (*time.Time, string) {
+	rawAt := ""
+	if expiresAt != nil {
+		rawAt = strings.TrimSpace(*expiresAt)
+	}
+	if expiresIn != nil && rawAt != "" {
+		return nil, "Use expires_in or expires_at, not both."
+	}
+	if expiresIn != nil {
+		if *expiresIn < 1 || *expiresIn > agentInboxMaxTTLSeconds {
+			return nil, "expires_in must be a whole number of seconds from 1 to 2592000."
+		}
+		t := now.Add(time.Duration(*expiresIn) * time.Second)
+		return &t, ""
+	}
+	if rawAt != "" {
+		t, err := time.Parse(time.RFC3339, rawAt)
+		if err != nil || !t.After(now) {
+			return nil, "expires_at must be an RFC3339 timestamp in the future."
+		}
+		utc := t.UTC()
+		return &utc, ""
+	}
+	return nil, ""
+}
+
+func generateAgentInboxAddress(domain string) (string, error) {
+	var b [10]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return "agent-" + hex.EncodeToString(b[:]) + "@" + domain, nil
 }
 
 func inboundAddressJSON(a store.InboundAddress) gin.H {
-	return gin.H{"id": a.ID, "address": a.Address, "created_at": a.CreatedAt}
+	expired := a.ExpiresAt != nil && !a.ExpiresAt.After(time.Now().UTC())
+	return gin.H{"id": a.ID, "address": a.Address, "created_at": a.CreatedAt, "expires_at": a.ExpiresAt, "expired": expired}
 }
 
 func (h *handlers) listInboundAddresses(c *gin.Context) {
@@ -65,21 +116,65 @@ func (h *handlers) createInboundAddress(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid inbound address JSON.")
 		return
 	}
-	address, domain, msg := normalizeInboundAddress(req.Address)
+	projectID := keyOf(c).ProjectID
+	rawAddress := strings.TrimSpace(req.Address)
+	rawDomain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(req.Domain), "."))
+	if rawAddress != "" && rawDomain != "" {
+		fail(c, http.StatusBadRequest, "invalid_request", "Provide either address or domain, not both.")
+		return
+	}
+	if rawAddress == "" && rawDomain == "" {
+		fail(c, http.StatusBadRequest, "invalid_request", "address or domain is required.")
+		return
+	}
+	now := time.Now().UTC()
+	expiresAt, expiryMsg := inboundAddressExpiry(req.ExpiresIn, req.ExpiresAt, now)
+	if expiryMsg != "" {
+		fail(c, http.StatusBadRequest, "invalid_request", expiryMsg)
+		return
+	}
+	if rawAddress == "" {
+		if len(rawDomain) > 253 || strings.ContainsAny(rawDomain, " @/\\<>") || !wildcardDomainRE.MatchString("@"+rawDomain) {
+			fail(c, http.StatusBadRequest, "invalid_request", "domain must be a plain domain name like mail.example.com.")
+			return
+		}
+		if expiresAt == nil {
+			t := now.Add(agentInboxDefaultTTL)
+			expiresAt = &t
+		}
+		if !h.requireReceivingDomain(c, projectID, rawDomain) {
+			return
+		}
+		for attempt := 0; attempt < 3; attempt++ {
+			address, err := generateAgentInboxAddress(rawDomain)
+			if err != nil {
+				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the inbound address. Try again shortly.")
+				return
+			}
+			a, err := h.store.CreateInboundAddressWithExpiry(c.Request.Context(), projectID, address, expiresAt)
+			if errors.Is(err, store.ErrExists) {
+				continue
+			}
+			if err != nil {
+				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the inbound address. Try again shortly.")
+				return
+			}
+			c.JSON(http.StatusCreated, inboundAddressJSON(a))
+			return
+		}
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create a unique inbound address. Try again shortly.")
+		return
+	}
+
+	address, domain, msg := normalizeInboundAddress(rawAddress)
 	if msg != "" {
 		fail(c, http.StatusBadRequest, "invalid_request", msg)
 		return
 	}
-	dom, err := h.store.DomainByName(c.Request.Context(), keyOf(c).ProjectID, domain)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && !dom.Receiving) {
-		fail(c, http.StatusBadRequest, "invalid_request", "The address domain must be a receiving domain in this project.")
+	if !h.requireReceivingDomain(c, projectID, domain) {
 		return
 	}
-	if err != nil {
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the inbound address. Try again shortly.")
-		return
-	}
-	a, err := h.store.CreateInboundAddress(c.Request.Context(), keyOf(c).ProjectID, address)
+	a, err := h.store.CreateInboundAddressWithExpiry(c.Request.Context(), projectID, address, expiresAt)
 	if errors.Is(err, store.ErrExists) {
 		fail(c, http.StatusConflict, "inbound_address_exists", "That address is already registered in this project.")
 		return
@@ -89,6 +184,21 @@ func (h *handlers) createInboundAddress(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, inboundAddressJSON(a))
+}
+
+// requireReceivingDomain verifies domain is a receiving domain in the
+// project, writing the 400/503 error itself when it is not.
+func (h *handlers) requireReceivingDomain(c *gin.Context, projectID, domain string) bool {
+	dom, err := h.store.DomainByName(c.Request.Context(), projectID, domain)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && !dom.Receiving) {
+		fail(c, http.StatusBadRequest, "invalid_request", "The address domain must be a receiving domain in this project.")
+		return false
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the inbound address. Try again shortly.")
+		return false
+	}
+	return true
 }
 
 func (h *handlers) getInboundAddress(c *gin.Context) {

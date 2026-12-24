@@ -20,26 +20,40 @@ type InboundAddress struct {
 	ProjectID string
 	Address   string
 	CreatedAt time.Time
+	// ExpiresAt, when set, is the moment the address stops matching; nil
+	// means no expiry (v0.4 behaviour).
+	ExpiresAt *time.Time
 }
 
-const inboundAddressColumns = `id, project_id, address, created_at`
+const inboundAddressColumns = `id, project_id, address, created_at, expires_at`
 
 func scanInboundAddress(row pgx.Row) (InboundAddress, error) {
 	var a InboundAddress
-	if err := row.Scan(&a.ID, &a.ProjectID, &a.Address, &a.CreatedAt); err != nil {
+	if err := row.Scan(&a.ID, &a.ProjectID, &a.Address, &a.CreatedAt, &a.ExpiresAt); err != nil {
 		return InboundAddress{}, err
 	}
 	return a, nil
 }
 
-// CreateInboundAddress inserts one address. The caller must already have
-// normalized it to lowercase.
+// CreateInboundAddress inserts one address with no expiry. The caller must
+// already have normalized it to lowercase.
 func (s *Store) CreateInboundAddress(ctx context.Context, projectID, address string) (InboundAddress, error) {
-	a := InboundAddress{ID: id.New("in_a"), ProjectID: projectID, Address: address}
+	return s.CreateInboundAddressWithExpiry(ctx, projectID, address, nil)
+}
+
+// CreateInboundAddressWithExpiry inserts one address and its optional
+// expiry. The caller must already have normalized the address to lowercase.
+func (s *Store) CreateInboundAddressWithExpiry(ctx context.Context, projectID, address string, expiresAt *time.Time) (InboundAddress, error) {
+	// An expired row for the same address is dead; remove it before the
+	// insert so an address can be registered again after it expired.
+	if _, err := s.db.Exec(ctx, `DELETE FROM inbound_addresses WHERE project_id = $1 AND address = $2 AND expires_at IS NOT NULL AND expires_at <= now()`, projectID, address); err != nil {
+		return InboundAddress{}, fmt.Errorf("clear expired inbound address: %w", err)
+	}
+	a := InboundAddress{ID: id.New("in_a"), ProjectID: projectID, Address: address, ExpiresAt: expiresAt}
 	if err := s.db.QueryRow(ctx, `
-		INSERT INTO inbound_addresses (id, project_id, address)
-		VALUES ($1, $2, $3) RETURNING created_at`,
-		a.ID, projectID, address).Scan(&a.CreatedAt); err != nil {
+		INSERT INTO inbound_addresses (id, project_id, address, expires_at)
+		VALUES ($1, $2, $3, $4) RETURNING created_at`,
+		a.ID, projectID, address, expiresAt).Scan(&a.CreatedAt); err != nil {
 		if isUniqueViolation(err) {
 			return InboundAddress{}, ErrExists
 		}
@@ -90,7 +104,8 @@ func (s *Store) DeleteInboundAddress(ctx context.Context, projectID, addressID s
 }
 
 func (s *Store) inboundAddressByValue(ctx context.Context, projectID, address string) (InboundAddress, bool, error) {
-	a, err := scanInboundAddress(s.db.QueryRow(ctx, `SELECT `+inboundAddressColumns+` FROM inbound_addresses WHERE project_id = $1 AND address = $2`, projectID, address))
+	a, err := scanInboundAddress(s.db.QueryRow(ctx, `SELECT `+inboundAddressColumns+` FROM inbound_addresses
+		WHERE project_id = $1 AND address = $2 AND (expires_at IS NULL OR expires_at > now())`, projectID, address))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return InboundAddress{}, false, nil
 	}
@@ -98,6 +113,16 @@ func (s *Store) inboundAddressByValue(ctx context.Context, projectID, address st
 		return InboundAddress{}, false, fmt.Errorf("read inbound address: %w", err)
 	}
 	return a, true, nil
+}
+
+// DeleteExpiredInboundAddresses removes addresses whose expiry has passed.
+// Matching already ignores them; the retention sweep keeps the table small.
+func (s *Store) DeleteExpiredInboundAddresses(ctx context.Context) (int64, error) {
+	tag, err := s.db.Exec(ctx, `DELETE FROM inbound_addresses WHERE expires_at IS NOT NULL AND expires_at <= now()`)
+	if err != nil {
+		return 0, fmt.Errorf("delete expired inbound addresses: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }
 
 // MatchInboundAddress resolves a recipient against the project's registered
