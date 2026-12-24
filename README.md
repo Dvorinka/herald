@@ -52,7 +52,7 @@ The latest tagged release is `v1.3.2`; the v1.4 completion and v1.5
 competitive-edge work is on `main` (workspace-first UX, template formats,
 MJML pre-compile, warm-up schedules, sandbox outcome simulator, provider cost
 estimator, deeper analytics, API-key log filter, inbound long-poll and
-expiring agent inboxes, interactive landing page). The full pipeline - send,
+expiring agent inboxes, interactive landing page with a cost estimator). The full pipeline - send,
 receive, cloud mail pull (IMAP, JMAP, Gmail, Microsoft Graph), generic webhook
 mapper, audiences, broadcasts, templates with block editor, suppressions, SMS,
 Push, OIDC SSO, granular scopes, audit export, GDPR contact flows, Prometheus

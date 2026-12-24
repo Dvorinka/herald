@@ -17,9 +17,10 @@ unfinished items complete.
   GDPR contact export/erasure, `herald-mcp`, Go/TS/Python SDKs, Helm chart,
   and Prometheus/Grafana monitoring).
 - Post-v1.3.2 work on `main`: workspace-first UX, template formats + MJML
-  pre-compile, MJML/warm-up schedules, sandbox outcome simulator, provider cost
-  estimator, deeper analytics/API-key filter, inbound long-poll and expiring
-  agent inboxes, and the interactive landing page.
+  pre-compile, direct-delivery warm-up schedules, sandbox outcome simulator,
+  provider cost estimator, deeper analytics/API-key filter, inbound long-poll
+  and expiring agent inboxes, and the interactive landing page with a cost
+  estimator.
 - Workspace-first (Resend-style) UX: `#372` auto-provisions a personal
   workspace on first session read, and the post-v1.3.2 workspace-first update
   removes the manual "Open your project" step (4-step onboarding), adds
