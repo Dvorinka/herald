@@ -1,0 +1,48 @@
+{
+  "name": "n8n-nodes-herald",
+  "version": "0.1.0",
+  "description": "n8n community node for Herald email, SMS and push delivery with signed webhook triggers",
+  "license": "MIT",
+  "author": "TDvorak",
+  "homepage": "https://github.com/Dvorinka/herald",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Dvorinka/herald.git",
+    "directory": "integrations/n8n-nodes-herald"
+  },
+  "keywords": [
+    "n8n-community-node-package",
+    "herald",
+    "email",
+    "sms",
+    "push",
+    "webhook"
+  ],
+  "main": "dist/nodes/Herald/Herald.node.js",
+  "types": "dist/nodes/Herald/Herald.node.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && cp nodes/Herald/herald.svg dist/nodes/Herald/herald.svg",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "nodes": [
+      "dist/nodes/Herald/Herald.node.js",
+      "dist/nodes/Herald/HeraldTrigger.node.js"
+    ],
+    "credentials": [
+      "dist/credentials/HeraldApi.credentials.js"
+    ]
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "typescript": "^5.9.3"
+  }
+}
