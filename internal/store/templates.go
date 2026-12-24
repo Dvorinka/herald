@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -227,6 +226,12 @@ func (s *Store) ListTemplateVersions(ctx context.Context, projectID, templateID,
 // the BlocksPatch tri-state (keep / clear / replace). The templates row lock
 // serializes concurrent updates so version numbers never collide.
 func (s *Store) UpdateTemplate(ctx context.Context, projectID, templateID string, subject, html, text *string, blocks BlocksPatch) (Template, error) {
+	return s.UpdateTemplateNamed(ctx, projectID, templateID, nil, subject, html, text, blocks)
+}
+
+// UpdateTemplateNamed is UpdateTemplate with an optional rename applied in
+// the same transaction. A name already used in the project returns ErrExists.
+func (s *Store) UpdateTemplateNamed(ctx context.Context, projectID, templateID string, name, subject, html, text *string, blocks BlocksPatch) (Template, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return Template{}, err
@@ -242,6 +247,9 @@ func (s *Store) UpdateTemplate(ctx context.Context, projectID, templateID string
 		return Template{}, fmt.Errorf("read template: %w", err)
 	}
 	t.Blocks = curBlocks
+	if name != nil {
+		t.Name = *name
+	}
 	if subject != nil {
 		t.Subject = *subject
 	}
@@ -254,8 +262,16 @@ func (s *Store) UpdateTemplate(ctx context.Context, projectID, templateID string
 	if blocks.Set {
 		t.Blocks = blocks.Raw
 	}
-	if strings.TrimSpace(t.Subject) == "" || ((t.HTML == nil || *t.HTML == "") && (t.Text == nil || *t.Text == "")) {
+	if (t.HTML == nil || *t.HTML == "") && (t.Text == nil || *t.Text == "") {
 		return Template{}, ErrInvalidTemplate
+	}
+	if name != nil {
+		if _, err := tx.Exec(ctx, `UPDATE templates SET name = $2 WHERE id = $1`, t.ID, t.Name); err != nil {
+			if isUniqueViolation(err) {
+				return Template{}, ErrExists
+			}
+			return Template{}, fmt.Errorf("rename template: %w", err)
+		}
 	}
 	next := t.Version + 1
 	t.Variables = render.Variables(&t.Subject, t.HTML, t.Text)
@@ -271,6 +287,37 @@ func (s *Store) UpdateTemplate(ctx context.Context, projectID, templateID string
 		return Template{}, fmt.Errorf("commit template update: %w", err)
 	}
 	t.Version = next
+	return t, nil
+}
+
+// RenameTemplate updates only the template name without appending a version.
+// A name already used in the project returns ErrExists.
+func (s *Store) RenameTemplate(ctx context.Context, projectID, templateID, name string) (Template, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Template{}, err
+	}
+	defer tx.Rollback(ctx)
+	var t Template
+	var blocks []byte
+	if err := tx.QueryRow(ctx, `SELECT `+templateColumns+` `+templateFrom+` WHERE t.project_id = $1 AND t.id = $2 FOR UPDATE OF t`, projectID, templateID).Scan(
+		&t.ID, &t.ProjectID, &t.Name, &t.Version, &t.Subject, &t.HTML, &t.Text, &blocks, &t.Variables, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Template{}, ErrNotFound
+		}
+		return Template{}, fmt.Errorf("read template: %w", err)
+	}
+	t.Blocks = blocks
+	if err := tx.QueryRow(ctx, `UPDATE templates SET name = $2, updated_at = now() WHERE id = $1 RETURNING updated_at`, t.ID, name).Scan(&t.UpdatedAt); err != nil {
+		if isUniqueViolation(err) {
+			return Template{}, ErrExists
+		}
+		return Template{}, fmt.Errorf("rename template: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Template{}, fmt.Errorf("commit template rename: %w", err)
+	}
+	t.Name = name
 	return t, nil
 }
 

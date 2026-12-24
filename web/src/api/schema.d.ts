@@ -3507,6 +3507,98 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/resend/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List templates (Resend shape)
+         * @description Resend's `GET /templates`. Requires the `read` scope. Templates are listed newest first with Resend's `limit` (default 20, max 100), `after`/`before` id cursors, and `has_more`. Herald templates have no draft state: each is live as soon as it is saved, so `status` is always `published` and `published_at` is the current version's timestamp.
+         */
+        get: operations["resendListTemplates"];
+        put?: never;
+        /**
+         * Create a template (Resend shape)
+         * @description Resend's `POST /templates`. Requires the `admin` scope. `name`, `html`, `text` and `subject` map onto herald's template store; `subject` is optional and an omitted subject leaves the template without a default (callers must pass a subject when sending), while at least one body (`html` required here) must be present. Variables are inferred from `{{name}}` placeholders. Resend-only definitions herald cannot store — non-empty `alias`, `from`, `reply_to`, `variables` or `react` — return `422 unsupported_option`. A duplicate name in the project returns `409 template_exists`.
+         */
+        post: operations["resendCreateTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/templates/{template_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve one template (Resend shape)
+         * @description Resend's `GET /templates/{id}`. Requires the `read` scope. `id` is herald's template id; aliases are not supported. `subject` is null when the template has no default subject, `variables` lists the placeholders inferred from the content as string variables without fallbacks, and `current_version_id` identifies the active version.
+         */
+        get: operations["resendGetTemplate"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a template (Resend shape)
+         * @description Resend's `DELETE /templates/{id}`. Requires the `admin` scope. Deletes the template and its versions; already-sent emails keep their rendered content. An unknown or cross-project id returns `404 not_found`.
+         */
+        delete: operations["resendDeleteTemplate"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a template (Resend shape)
+         * @description Resend's `PATCH /templates/{id}`. Requires the `admin` scope. Updates `name`, `subject`, `html` and/or `text`; a provided `html` or `text` replaces that body part and appends a new template version, while a name-only update renames the template without adding a version. Unsupported Resend-only fields return `422 unsupported_option`.
+         */
+        patch: operations["resendUpdateTemplate"];
+        trace?: never;
+    };
+    "/resend/templates/{template_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish a template (Resend shape)
+         * @description Resend's `POST /templates/{id}/publish`. Requires the `admin` scope. Herald templates have no draft/published split — every saved version is immediately sendable — so publishing verifies the template exists and returns `200 { "object": "template", "id" }`.
+         */
+        post: operations["resendPublishTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/templates/{template_id}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Duplicate a template (Resend shape)
+         * @description Resend's `POST /templates/{id}/duplicate`. Requires the `admin` scope. Copies the current version into a new template whose name gets a unique ` (copy)` suffix. The copy starts at version 1 and has no blocks editor state unless the source had blocks.
+         */
+        post: operations["resendDuplicateTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/resend/api-keys": {
         parameters: {
             query?: never;
@@ -6532,6 +6624,102 @@ export interface components {
                 /** @enum {string} */
                 receiving?: "enabled" | "disabled";
             };
+        };
+        ResendTemplateVariable: {
+            key: string;
+            /** @enum {string} */
+            type: "string" | "number";
+            fallback_value?: string | number | null;
+        };
+        ResendTemplateSummary: {
+            id: string;
+            name: string;
+            /** @enum {string} */
+            status: "draft" | "published";
+            /** Format: date-time */
+            published_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            alias?: string | null;
+        };
+        ResendTemplateList: {
+            /** @enum {string} */
+            object: "list";
+            has_more: boolean;
+            data: components["schemas"]["ResendTemplateSummary"][];
+        };
+        ResendTemplate: {
+            /** @enum {string} */
+            object: "template";
+            id: string;
+            current_version_id?: string;
+            alias?: string | null;
+            name: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** @enum {string} */
+            status: "draft" | "published";
+            /** Format: date-time */
+            published_at?: string | null;
+            from?: string | null;
+            subject?: string | null;
+            reply_to?: string | string[] | null;
+            html: string | null;
+            text?: string | null;
+            variables: components["schemas"]["ResendTemplateVariable"][];
+            /** @enum {boolean} */
+            has_unpublished_versions: false;
+        };
+        ResendTemplateRef: {
+            /** @enum {string} */
+            object: "template";
+            id: string;
+        };
+        ResendTemplateDeleteResponse: {
+            /** @enum {string} */
+            object: "template";
+            id: string;
+            /** @enum {boolean} */
+            deleted: true;
+        };
+        ResendCreateTemplateRequest: {
+            /** @description Unique template name in the project. */
+            name: string;
+            html: string;
+            /** @description Optional plain-text body; omitted leaves the template without a text part. */
+            text?: string;
+            /** @description Optional default subject (one line). */
+            subject?: string;
+            /** @description Not supported; any non-empty value is `422 unsupported_option`. */
+            alias?: string;
+            /** @description Not supported; any non-empty value is `422 unsupported_option`. */
+            from?: string;
+            /** @description Not supported; any non-empty value is `422 unsupported_option`. */
+            reply_to?: string | string[] | null;
+            /** @description Not supported; any non-empty value is `422 unsupported_option`. Herald infers variables from placeholders. */
+            variables?: components["schemas"]["ResendTemplateVariable"][];
+            /** @description Node SDK-only React source; any non-null value is `422 unsupported_option`. */
+            react?: unknown;
+        };
+        ResendUpdateTemplateRequest: {
+            name?: string;
+            html?: string;
+            text?: string;
+            subject?: string | null;
+            /** @description Not supported; any non-empty value is `422 unsupported_option`. */
+            alias?: string;
+            /** @description Not supported; any non-empty value is `422 unsupported_option`. */
+            from?: string;
+            /** @description Not supported; any non-empty value is `422 unsupported_option`. */
+            reply_to?: string | string[] | null;
+            /** @description Not supported; any non-empty value is `422 unsupported_option`. */
+            variables?: components["schemas"]["ResendTemplateVariable"][];
+            /** @description Node SDK-only React source; any non-null value is `422 unsupported_option`. */
+            react?: unknown;
         };
         ResendDeleteResponse: {
             /** @enum {string} */
@@ -13413,6 +13601,178 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ResendDomain"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendListTemplates: {
+        parameters: {
+            query?: {
+                /** @description Resend's page size. Herald pages are capped at 200 rows. */
+                limit?: components["parameters"]["ResendLimit"];
+                /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+                after?: components["parameters"]["ResendAfter"];
+                /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
+                before?: components["parameters"]["ResendBefore"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendTemplateList"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendCreateTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendCreateTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendTemplateRef"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendGetTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendTemplate"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendDeleteTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendTemplateDeleteResponse"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendUpdateTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendUpdateTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendTemplateRef"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendPublishTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Published */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendTemplateRef"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendDuplicateTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Duplicated */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendTemplateRef"];
                 };
             };
             default: components["responses"]["ResendError"];

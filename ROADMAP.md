@@ -590,7 +590,7 @@ strict ordered slice queue (S1 through S10) mapping 1:1 to these items.
 **`/resend/*` parity wave 2** (webhooks CRUD already shipped `#362`; Automations excluded per Not Planned Yet)
 
 - [x] `PATCH /resend/emails/:email_id` (reschedule scheduled email) and `PATCH /resend/domains/:domain_id` (update domain settings/tracking)
-- [ ] `/resend/templates` CRUD + publish/preview over herald templates
+- [x] `/resend/templates` CRUD + publish/preview over herald templates
 - [ ] `/resend/audiences`, `/resend/audiences/:id/contacts`, and `/resend/contacts` CRUD over herald topics/segments/contacts
 - [ ] `/resend/broadcasts` CRUD + send over herald broadcasts
 - [ ] `/resend/emails/receiving` (list/get received emails + attachments) over herald inbound messages
