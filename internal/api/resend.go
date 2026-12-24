@@ -380,6 +380,53 @@ func (h *handlers) resendListEmails(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"object": "list", "has_more": next != "", "data": data})
 }
 
+type resendUpdateEmailRequest struct {
+	ScheduledAt *string `json:"scheduled_at"`
+}
+
+// resendUpdateEmail moves a still-scheduled email to a new time through the
+// same store path the outbox claims from, answering in Resend's envelope.
+func (h *handlers) resendUpdateEmail(c *gin.Context) {
+	var req resendUpdateEmailRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		resendFail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid email JSON.")
+		return
+	}
+	raw := ""
+	if req.ScheduledAt != nil {
+		raw = strings.TrimSpace(*req.ScheduledAt)
+	}
+	if raw == "" {
+		resendFail(c, http.StatusBadRequest, "invalid_request", "scheduled_at is required.")
+		return
+	}
+	at, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		resendFail(c, http.StatusBadRequest, "invalid_request", "scheduled_at must be a future RFC 3339 timestamp.")
+		return
+	}
+	if !at.After(time.Now()) {
+		resendFail(c, http.StatusBadRequest, "invalid_request", "scheduled_at must be a future RFC 3339 timestamp.")
+		return
+	}
+	emailID := c.Param("email_id")
+	e, err := h.store.RescheduleEmail(c.Request.Context(), keyOf(c).ProjectID, emailID, at, actorOf(c))
+	if errors.Is(err, store.ErrNotFound) {
+		resendFail(c, http.StatusNotFound, "not_found", "There is no email with that id in this project.")
+		return
+	}
+	if errors.Is(err, store.ErrNotCancellable) {
+		resendFail(c, http.StatusConflict, "email_not_scheduled", "Only a scheduled email can be rescheduled.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "resend update email", "error", err)
+		resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not reschedule the email. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"object": "email", "id": e.ID})
+}
+
 func (h *handlers) resendGetEmail(c *gin.Context) {
 	e, err := h.store.GetEmail(c.Request.Context(), keyOf(c).ProjectID, c.Param("email_id"))
 	if errors.Is(err, store.ErrNotFound) {
@@ -461,30 +508,31 @@ func resendDomainSwitches(caps *resendCaps) (sending, receiving bool, rerr *requ
 	if caps == nil {
 		return sending, receiving, nil
 	}
-	parse := func(v *string, field string, dst *bool) *requestError {
-		if v == nil {
-			return nil
-		}
-		switch strings.ToLower(strings.TrimSpace(*v)) {
-		case "enabled":
-			*dst = true
-		case "disabled":
-			*dst = false
-		default:
-			return &requestError{status: http.StatusBadRequest, code: "invalid_request", msg: "capabilities." + field + " must be enabled or disabled."}
-		}
-		return nil
-	}
-	if rerr := parse(caps.Sending, "sending", &sending); rerr != nil {
+	if rerr := parseResendCapability(caps.Sending, "sending", &sending); rerr != nil {
 		return false, false, rerr
 	}
-	if rerr := parse(caps.Receiving, "receiving", &receiving); rerr != nil {
+	if rerr := parseResendCapability(caps.Receiving, "receiving", &receiving); rerr != nil {
 		return false, false, rerr
 	}
 	if !sending && !receiving {
 		return false, false, &requestError{status: http.StatusBadRequest, code: "invalid_request", msg: "capabilities must enable sending or receiving."}
 	}
 	return sending, receiving, nil
+}
+
+func parseResendCapability(v *string, field string, dst *bool) *requestError {
+	if v == nil {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(*v)) {
+	case "enabled":
+		*dst = true
+	case "disabled":
+		*dst = false
+	default:
+		return &requestError{status: http.StatusBadRequest, code: "invalid_request", msg: "capabilities." + field + " must be enabled or disabled."}
+	}
+	return nil
 }
 
 // resendTracking reports the project's single tracking switch on both
@@ -659,6 +707,105 @@ func (h *handlers) resendGetDomain(c *gin.Context) {
 	c.JSON(http.StatusOK, resendDomainJSON(d, records, tracking))
 }
 
+type resendUpdateDomainRequest struct {
+	OpenTracking      *bool       `json:"open_tracking"`
+	ClickTracking     *bool       `json:"click_tracking"`
+	TLS               *string     `json:"tls"`
+	Capabilities      *resendCaps `json:"capabilities"`
+	TrackingSubdomain *string     `json:"tracking_subdomain"`
+	CustomReturnPath  *string     `json:"custom_return_path"`
+}
+
+func (r resendUpdateDomainRequest) unsupported() *requestError {
+	if r.CustomReturnPath != nil && *r.CustomReturnPath != "" {
+		return unsupportedOption("custom_return_path is not supported; herald uses the provider default.")
+	}
+	if r.OpenTracking != nil && r.ClickTracking != nil && *r.OpenTracking != *r.ClickTracking {
+		return unsupportedOption("open_tracking and click_tracking must match; herald has a single tracking switch per project.")
+	}
+	if r.TLS != nil {
+		switch strings.ToLower(strings.TrimSpace(*r.TLS)) {
+		case "opportunistic":
+		case "enforced":
+			return unsupportedOption("tls enforced is not supported; herald uses opportunistic TLS.")
+		default:
+			return &requestError{status: http.StatusBadRequest, code: "invalid_request", msg: "tls must be opportunistic or enforced."}
+		}
+	}
+	if r.TrackingSubdomain != nil && *r.TrackingSubdomain != "" {
+		return unsupportedOption("tracking_subdomain is not supported; herald tracks on the sending domain itself, with no separate tracking subdomain.")
+	}
+	return nil
+}
+
+// resendUpdateDomain maps Resend's partial domain update onto the stored
+// sending/receiving switches and the project's single tracking switch.
+func (h *handlers) resendUpdateDomain(c *gin.Context) {
+	var req resendUpdateDomainRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		resendFail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid domain JSON.")
+		return
+	}
+	if rerr := req.unsupported(); rerr != nil {
+		resendFail(c, rerr.status, rerr.code, rerr.msg)
+		return
+	}
+	ctx := c.Request.Context()
+	projectID := keyOf(c).ProjectID
+	d, err := h.store.GetDomain(ctx, projectID, c.Param("domain_id"))
+	if errors.Is(err, store.ErrNotFound) {
+		resendFail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(ctx, "resend get domain for update", "error", err)
+		resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the domain. Try again shortly.")
+		return
+	}
+	if req.Capabilities != nil {
+		sending, receiving := d.Sending, d.Receiving
+		if rerr := parseResendCapability(req.Capabilities.Sending, "sending", &sending); rerr != nil {
+			resendFail(c, rerr.status, rerr.code, rerr.msg)
+			return
+		}
+		if rerr := parseResendCapability(req.Capabilities.Receiving, "receiving", &receiving); rerr != nil {
+			resendFail(c, rerr.status, rerr.code, rerr.msg)
+			return
+		}
+		if !sending && !receiving {
+			resendFail(c, http.StatusBadRequest, "invalid_request", "capabilities must enable sending or receiving.")
+			return
+		}
+		if sending != d.Sending || receiving != d.Receiving {
+			updated, err := h.store.UpdateDomainSwitches(ctx, projectID, d.ID, sending, receiving, actorOf(c))
+			if errors.Is(err, store.ErrNotFound) {
+				resendFail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
+				return
+			}
+			if err != nil {
+				h.log.ErrorContext(ctx, "resend update domain capabilities", "error", err)
+				resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the domain capabilities. Try again shortly.")
+				return
+			}
+			d = updated
+		}
+	}
+	if req.OpenTracking != nil || req.ClickTracking != nil {
+		want := false
+		if req.OpenTracking != nil {
+			want = *req.OpenTracking
+		} else {
+			want = *req.ClickTracking
+		}
+		if err := h.store.SetTrackingEnabled(ctx, projectID, want, actorOf(c)); err != nil {
+			h.log.ErrorContext(ctx, "resend update domain tracking", "error", err)
+			resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the tracking setting. Try again shortly.")
+			return
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"object": "domain", "id": d.ID})
+}
+
 func (h *handlers) resendDeleteDomain(c *gin.Context) {
 	id := c.Param("domain_id")
 	if err := h.store.DeleteDomain(c.Request.Context(), keyOf(c).ProjectID, id, actorOf(c)); err != nil {
@@ -797,10 +944,12 @@ func (h *handlers) registerResendRoutes(g *gin.RouterGroup) {
 	g.POST("/emails", needWith(apikey.EmailsSend, resendFail), h.resendSendEmail)
 	g.GET("/emails", needWith(apikey.EmailsRead, resendFail), h.resendListEmails)
 	g.POST("/emails/batch", needWith(apikey.EmailsSend, resendFail), h.resendSendBatch)
+	g.PATCH("/emails/:email_id", needWith(apikey.EmailsSend, resendFail), h.resendUpdateEmail)
 	g.GET("/emails/:email_id", needWith(apikey.EmailsRead, resendFail), h.resendGetEmail)
 	g.POST("/emails/:email_id/cancel", needWith(apikey.EmailsSend, resendFail), h.resendCancelEmail)
 	g.GET("/domains", needWith(apikey.DomainsRead, resendFail), h.resendListDomains)
 	g.POST("/domains", needWith(apikey.DomainsWrite, resendFail), h.resendCreateDomain)
+	g.PATCH("/domains/:domain_id", needWith(apikey.DomainsWrite, resendFail), h.resendUpdateDomain)
 	g.GET("/domains/:domain_id", needWith(apikey.DomainsRead, resendFail), h.resendGetDomain)
 	g.DELETE("/domains/:domain_id", needWith(apikey.DomainsWrite, resendFail), h.resendDeleteDomain)
 	g.POST("/domains/:domain_id/verify", needWith(apikey.DomainsWrite, resendFail), h.resendVerifyDomain)
