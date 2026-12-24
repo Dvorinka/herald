@@ -14,37 +14,50 @@ interface Wire {
 /**
  * Wires from every chip to the core, measured from the layout so they follow
  * any width. The stacked (phone) layout sets --wires: 0 and draws none.
+ * All DOM reads are batched before any state write, so a resize never
+ * interleaves reflows with renders.
  */
 function useWires(box: RefObject<HTMLDivElement | null>) {
   const [wires, setWires] = useState<{ w: number; h: number; list: Wire[] }>({ w: 0, h: 0, list: [] });
   useEffect(() => {
     const el = box.current;
     if (!el) return;
+    let raf = 0;
     const measure = () => {
-      const core = el.querySelector<HTMLElement>(".sw-core");
-      if (!core || getComputedStyle(el).getPropertyValue("--wires").trim() !== "1") {
-        setWires({ w: 0, h: 0, list: [] });
-        return;
-      }
-      const b = el.getBoundingClientRect();
-      const c = core.getBoundingClientRect();
-      const cy = c.top + c.height / 2 - b.top;
-      const list: Wire[] = [];
-      for (const chip of el.querySelectorAll<HTMLElement>("[data-wire]")) {
-        const r = chip.getBoundingClientRect();
-        const y = r.top + r.height / 2 - b.top;
-        const side = chip.dataset["side"] === "out" ? "out" : "in";
-        const [x1, y1, x2, y2] = side === "in" ? [r.right - b.left, y, c.left - b.left, cy] : [c.right - b.left, cy, r.left - b.left, y];
-        const mx = (x1 + x2) / 2;
-        list.push({ id: chip.dataset["wire"] ?? "", side, d: `M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}` });
-      }
-      setWires({ w: b.width, h: b.height, list });
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const core = el.querySelector<HTMLElement>(".sw-core");
+        if (!core || getComputedStyle(el).getPropertyValue("--wires").trim() !== "1") {
+          setWires({ w: 0, h: 0, list: [] });
+          return;
+        }
+        // Batch every read before computing anything, so the browser reflows once.
+        const b = el.getBoundingClientRect();
+        const c = core.getBoundingClientRect();
+        const chips = Array.from(el.querySelectorAll<HTMLElement>("[data-wire]")).map((chip) => ({
+          rect: chip.getBoundingClientRect(),
+          id: chip.dataset["wire"] ?? "",
+          // SAFETY: data-side is written only by the Ways component as "in" or "out".
+          side: (chip.dataset["side"] === "out" ? "out" : "in") as "in" | "out",
+        }));
+        const cy = c.top + c.height / 2 - b.top;
+        const list: Wire[] = chips.map(({ rect: r, id, side }) => {
+          const y = r.top + r.height / 2 - b.top;
+          const [x1, y1, x2, y2] = side === "in" ? [r.right - b.left, y, c.left - b.left, cy] : [c.right - b.left, cy, r.left - b.left, y];
+          const mx = (x1 + x2) / 2;
+          return { id, side, d: `M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}` };
+        });
+        setWires({ w: b.width, h: b.height, list });
+      });
     };
     measure();
     void document.fonts?.ready.then(measure);
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
   }, [box]);
   return wires;
 }

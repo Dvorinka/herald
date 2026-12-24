@@ -501,7 +501,7 @@ section h2 { font-size: var(--h2); line-height: 1.02; font-weight: 640; letter-s
 .tabs-l button:active { scale: 0.96; }
 .tab-pennant { border-radius: 10px 0 0 10px; }
 .screen-desc { margin-top: 20px; min-height: 3.1em; max-width: 46em; color: var(--fg-muted); }
-.frame { margin: 0; }
+.frame { margin: 0; touch-action: pan-y; }
 .frame-img {
   position: relative; aspect-ratio: 2880 / 1800; border-radius: var(--radius-2xl); overflow: hidden; background: var(--bg-sunken);
   box-shadow: 0 0 0 1px oklch(0 0 0 / 0.1), 0 40px 90px -40px rgb(0 0 0 / 0.35);
