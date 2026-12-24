@@ -1003,6 +1003,48 @@ func (s *Store) CancelScheduledEmail(ctx context.Context, projectID, emailID str
 	return e, err
 }
 
+// RescheduleEmail moves a still-scheduled email to a new send time in one
+// transaction, locking the row so a worker claim racing the update either wins
+// first (then this returns ErrNotCancellable) or sees the new time.
+func (s *Store) RescheduleEmail(ctx context.Context, projectID, emailID string, scheduledAt time.Time, actor EventActor) (Email, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Email{}, err
+	}
+	defer tx.Rollback(ctx)
+	e, err := scanEmail(tx.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, emailID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Email{}, ErrNotFound
+	}
+	if err != nil {
+		return Email{}, err
+	}
+	if e.Status != "scheduled" {
+		return Email{}, ErrNotCancellable
+	}
+	at := scheduledAt.UTC()
+	if _, err := tx.Exec(ctx, `UPDATE emails SET scheduled_at = $2, updated_at = now() WHERE id = $1`, e.ID, at); err != nil {
+		return Email{}, err
+	}
+	ev, err := insertEventActorTx(ctx, tx, projectID, "email.scheduled", "email", e.ID, map[string]any{
+		"detail":       "Rescheduled by the API",
+		"scheduled_at": at.Format(time.RFC3339Nano),
+	}, actor)
+	if err != nil {
+		return Email{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE emails SET last_event_at = $2 WHERE id = $1`, e.ID, ev.CreatedAt); err != nil {
+		return Email{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Email{}, err
+	}
+	e.ScheduledAt = &at
+	e.LastEventAt = &ev.CreatedAt
+	e.Recipients, err = s.emailRecipients(ctx, e.ID)
+	return e, err
+}
+
 // StatusCountCap caps the per-status facet counts: a count at the cap means
 // "10,000 or more", so clients never need an exact full-table count.
 const StatusCountCap = 10001

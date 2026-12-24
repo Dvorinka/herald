@@ -6165,6 +6165,44 @@ paths:
         default: { $ref: "#/components/responses/ResendError" }
 
   /resend/emails/{email_id}:
+    patch:
+      tags: [resend]
+      operationId: resendUpdateEmail
+      summary: Reschedule a scheduled email (Resend shape)
+      description: >-
+        Resend's `PATCH /emails/{email_id}`. Requires the `send` scope. Moves
+        a still-`scheduled` email to a new `scheduled_at` time, mirroring the
+        outbox scheduler: `200 { "object": "email", "id" }`. `scheduled_at`
+        must be a future RFC 3339 timestamp; Resend's natural-language times
+        are not parsed (`400 invalid_request`). Any other email status,
+        including `queued`, `sent` or `canceled`, returns
+        `409 email_not_scheduled`; an unknown or cross-project id returns
+        `404 not_found`.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: email_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendUpdateEmailRequest" }
+      responses:
+        "200":
+          description: Rescheduled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [object, id]
+                properties:
+                  object: { type: string, enum: [email] }
+                  id: { type: string }
+        default: { $ref: "#/components/responses/ResendError" }
     get:
       tags: [resend]
       operationId: resendGetEmail
@@ -6257,10 +6295,11 @@ paths:
         is ignored on SMTP instances). `capabilities.sending` and
         `capabilities.receiving` are honored onto herald's stored domain
         switches (omitted fields default to `enabled`; both `disabled` is
-        `400 invalid_request`). Options herald does not implement —
-        open/click tracking, `tls`, `custom_return_path`, `tracking_subdomain`
-        — are accepted only at their Resend defaults; any other value is
-        `422 unsupported_option`.
+        `400 invalid_request`). `open_tracking` and `click_tracking` set the
+        project's single tracking switch and must agree when both are sent.
+        Options herald does not implement — `tls: enforced`,
+        `custom_return_path`, `tracking_subdomain` — are accepted only at
+        their Resend defaults; any other value is `422 unsupported_option`.
       x-herald-since: proposed
       security:
         - apiKey: []
@@ -6278,6 +6317,47 @@ paths:
         default: { $ref: "#/components/responses/ResendError" }
 
   /resend/domains/{domain_id}:
+    patch:
+      tags: [resend]
+      operationId: resendUpdateDomain
+      summary: Update domain capabilities and tracking (Resend shape)
+      description: >-
+        Resend's `PATCH /domains/{domain_id}`. Requires the `admin` scope.
+        Partial update mapped onto herald's domain store:
+        `capabilities.sending` and `capabilities.receiving` update the stored
+        sending/receiving switches (an omitted field keeps its current value,
+        and at least one switch must remain enabled); `open_tracking` and
+        `click_tracking` set the project's single tracking switch (also
+        toggled by `PATCH /v1/settings/tracking`), so they must agree when
+        both are sent. `tls: opportunistic` is a no-op; unsupported values
+        (`tls: enforced`, non-empty `tracking_subdomain` or
+        `custom_return_path`) return `422 unsupported_option`. An unknown or
+        cross-project id returns `404 not_found`.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: domain_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendUpdateDomainRequest" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [object, id]
+                properties:
+                  object: { type: string, enum: [domain] }
+                  id: { type: string }
+        default: { $ref: "#/components/responses/ResendError" }
     get:
       tags: [resend]
       operationId: resendGetDomain
@@ -10574,6 +10654,15 @@ components:
           type: array
           items: { $ref: "#/components/schemas/ResendTag" }
 
+    ResendUpdateEmailRequest:
+      type: object
+      required: [scheduled_at]
+      properties:
+        scheduled_at:
+          type: string
+          format: date-time
+          description: New send time as a future RFC 3339 timestamp.
+
     ResendListEmailsItem:
       type: object
       required: [id, to, from, created_at, subject, last_event]
@@ -10710,6 +10799,32 @@ components:
         tracking_subdomain:
           type: string
           description: Accepted only when absent; any value is `422 unsupported_option`.
+
+    ResendUpdateDomainRequest:
+      type: object
+      properties:
+        open_tracking:
+          type: boolean
+          description: Sets the project's single tracking switch; must agree with `click_tracking` when both are sent.
+        click_tracking:
+          type: boolean
+          description: Same single switch as `open_tracking`.
+        tracking_subdomain:
+          type: string
+          description: Accepted only when absent or empty; any value is `422 unsupported_option`.
+        tls:
+          type: string
+          enum: [opportunistic, enforced]
+          description: Accepted only as `opportunistic`; `enforced` is `422 unsupported_option`.
+        custom_return_path:
+          type: string
+          description: Accepted only when absent or empty; any value is `422 unsupported_option`.
+        capabilities:
+          type: object
+          description: Partial update of the stored sending/receiving switches; at least one must remain enabled.
+          properties:
+            sending: { type: string, enum: [enabled, disabled] }
+            receiving: { type: string, enum: [enabled, disabled] }
 
     ResendDeleteResponse:
       type: object

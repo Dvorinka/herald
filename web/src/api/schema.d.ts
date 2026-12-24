@@ -3408,7 +3408,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Reschedule a scheduled email (Resend shape)
+         * @description Resend's `PATCH /emails/{email_id}`. Requires the `send` scope. Moves a still-`scheduled` email to a new `scheduled_at` time, mirroring the outbox scheduler: `200 { "object": "email", "id" }`. `scheduled_at` must be a future RFC 3339 timestamp; Resend's natural-language times are not parsed (`400 invalid_request`). Any other email status, including `queued`, `sent` or `canceled`, returns `409 email_not_scheduled`; an unknown or cross-project id returns `404 not_found`.
+         */
+        patch: operations["resendUpdateEmail"];
         trace?: never;
     };
     "/resend/emails/{email_id}/cancel": {
@@ -3446,7 +3450,7 @@ export interface paths {
         put?: never;
         /**
          * Add a sending domain (Resend shape)
-         * @description Resend's `POST /domains`. Requires the `admin` scope. `name` and `region` are honored (`region` is stored for setup instructions; the instance's configured provider region still governs sending, and it is ignored on SMTP instances). `capabilities.sending` and `capabilities.receiving` are honored onto herald's stored domain switches (omitted fields default to `enabled`; both `disabled` is `400 invalid_request`). Options herald does not implement — open/click tracking, `tls`, `custom_return_path`, `tracking_subdomain` — are accepted only at their Resend defaults; any other value is `422 unsupported_option`.
+         * @description Resend's `POST /domains`. Requires the `admin` scope. `name` and `region` are honored (`region` is stored for setup instructions; the instance's configured provider region still governs sending, and it is ignored on SMTP instances). `capabilities.sending` and `capabilities.receiving` are honored onto herald's stored domain switches (omitted fields default to `enabled`; both `disabled` is `400 invalid_request`). `open_tracking` and `click_tracking` set the project's single tracking switch and must agree when both are sent. Options herald does not implement — `tls: enforced`, `custom_return_path`, `tracking_subdomain` — are accepted only at their Resend defaults; any other value is `422 unsupported_option`.
          */
         post: operations["resendCreateDomain"];
         delete?: never;
@@ -3476,7 +3480,11 @@ export interface paths {
         delete: operations["resendDeleteDomain"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update domain capabilities and tracking (Resend shape)
+         * @description Resend's `PATCH /domains/{domain_id}`. Requires the `admin` scope. Partial update mapped onto herald's domain store: `capabilities.sending` and `capabilities.receiving` update the stored sending/receiving switches (an omitted field keeps its current value, and at least one switch must remain enabled); `open_tracking` and `click_tracking` set the project's single tracking switch (also toggled by `PATCH /v1/settings/tracking`), so they must agree when both are sent. `tls: opportunistic` is a no-op; unsupported values (`tls: enforced`, non-empty `tracking_subdomain` or `custom_return_path`) return `422 unsupported_option`. An unknown or cross-project id returns `404 not_found`.
+         */
+        patch: operations["resendUpdateDomain"];
         trace?: never;
     };
     "/resend/domains/{domain_id}/verify": {
@@ -6374,6 +6382,13 @@ export interface components {
             attachments?: components["schemas"]["ResendAttachmentInfo"][];
             tags?: components["schemas"]["ResendTag"][];
         };
+        ResendUpdateEmailRequest: {
+            /**
+             * Format: date-time
+             * @description New send time as a future RFC 3339 timestamp.
+             */
+            scheduled_at: string;
+        };
         ResendListEmailsItem: {
             id: string;
             message_id?: string | null;
@@ -6495,6 +6510,28 @@ export interface components {
             };
             /** @description Accepted only when absent; any value is `422 unsupported_option`. */
             tracking_subdomain?: string;
+        };
+        ResendUpdateDomainRequest: {
+            /** @description Sets the project's single tracking switch; must agree with `click_tracking` when both are sent. */
+            open_tracking?: boolean;
+            /** @description Same single switch as `open_tracking`. */
+            click_tracking?: boolean;
+            /** @description Accepted only when absent or empty; any value is `422 unsupported_option`. */
+            tracking_subdomain?: string;
+            /**
+             * @description Accepted only as `opportunistic`; `enforced` is `422 unsupported_option`.
+             * @enum {string}
+             */
+            tls?: "opportunistic" | "enforced";
+            /** @description Accepted only when absent or empty; any value is `422 unsupported_option`. */
+            custom_return_path?: string;
+            /** @description Partial update of the stored sending/receiving switches; at least one must remain enabled. */
+            capabilities?: {
+                /** @enum {string} */
+                sending?: "enabled" | "disabled";
+                /** @enum {string} */
+                receiving?: "enabled" | "disabled";
+            };
         };
         ResendDeleteResponse: {
             /** @enum {string} */
@@ -13168,6 +13205,37 @@ export interface operations {
             default: components["responses"]["ResendError"];
         };
     };
+    resendUpdateEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                email_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendUpdateEmailRequest"];
+            };
+        };
+        responses: {
+            /** @description Rescheduled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "email";
+                        id: string;
+                    };
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
     resendCancelEmail: {
         parameters: {
             query?: never;
@@ -13291,6 +13359,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ResendDeleteResponse"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendUpdateDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendUpdateDomainRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        object: "domain";
+                        id: string;
+                    };
                 };
             };
             default: components["responses"]["ResendError"];

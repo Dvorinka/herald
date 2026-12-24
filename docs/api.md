@@ -1275,9 +1275,9 @@ integration migrates by changing only the base URL and the key — herald
 Resend. Dashboard sessions are not accepted here.
 
 Covered: `POST /resend/emails`, `GET /resend/emails`,
-`GET /resend/emails/:email_id`, `POST /resend/emails/:email_id/cancel`,
+`GET`/`PATCH /resend/emails/:email_id`, `POST /resend/emails/:email_id/cancel`,
 `POST /resend/emails/batch` (≤100),
-`GET`/`POST /resend/domains`, `GET`/`DELETE /resend/domains/:domain_id`,
+`GET`/`POST /resend/domains`, `GET`/`PATCH`/`DELETE /resend/domains/:domain_id`,
 `POST /resend/domains/:domain_id/verify`, and `GET`/`POST`/`DELETE`
 `/resend/api-keys(/:api_key_id)`. Everything else Resend exposes —
 receiving/inbox endpoints, templates, contacts, segments, broadcasts,
@@ -1305,9 +1305,9 @@ Differences an integrator should know:
   present values must agree or the create is `422 unsupported_option`, and
   domain reads report that switch in both fields.
 - Fields herald cannot honor are rejected `422 unsupported_option` rather
-  than silently ignored: a `template` given by alias only,
-  domain tracking options (`open_tracking`, `click_tracking`,
-  `tls: enforced`, `custom_return_path`, `tracking_subdomain`), and
+  than silently ignored: a `template` given by alias only, mismatched
+  `open_tracking`/`click_tracking`, `tls: enforced`, non-empty
+  `custom_return_path` or `tracking_subdomain`, and
   `domain_id` on key creation, and `before` on
   the paginated email list.
 - `attachments` map onto herald's send attachments: Resend's `content`
@@ -1336,6 +1336,17 @@ Differences an integrator should know:
   (`200 { "object": "email", "id", "status": "canceled" }`), mirroring
   `POST /v1/emails/:id/cancel`; any other status returns
   `409 email_not_cancellable`, an unknown id `404 not_found`.
+- `PATCH /resend/emails/:email_id` reschedules a still-`scheduled` email to
+  a future RFC 3339 `scheduled_at` (`200 { "object": "email", "id" }`),
+  recording another `email.scheduled` event. Any other status returns
+  `409 email_not_scheduled`; an unknown or cross-project id returns
+  `404 not_found`. Resend's natural-language times are rejected
+  `400 invalid_request`.
+- `PATCH /resend/domains/:domain_id` partially updates domain capabilities
+  (`capabilities.sending` / `receiving`, omitted fields keep their stored
+  value, at least one must stay enabled) and the project's single tracking
+  switch (`open_tracking` / `click_tracking`, which must agree when both are
+  sent), returning `200 { "object": "domain", "id" }`.
 - `POST /resend/api-keys` returns the plaintext `hk_` key once as `token`.
   `permission: sending_access` maps to the `send` scope only;
   `full_access` maps to all four scopes.

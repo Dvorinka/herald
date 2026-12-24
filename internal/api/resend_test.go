@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/testdb"
@@ -846,6 +847,233 @@ func TestResendDomainTracking(t *testing.T) {
 	rec = jsonRequest(t, r, "GET", "/v1/settings/tracking", key, nil, nil)
 	if mustJSON[trackingSettings](t, rec.Body.Bytes()).TrackingEnabled {
 		t.Fatalf("project tracking should be off: %s", rec.Body)
+	}
+}
+
+func TestResendUpdateScheduledEmail(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	future := func(h int) string { return time.Now().Add(time.Duration(h) * time.Hour).UTC().Format(time.RFC3339) }
+
+	scheduled := future(2)
+	rec := jsonRequest(t, r, "POST", "/resend/emails", key, map[string]any{
+		"from": "billing@example.com", "to": "customer@example.com",
+		"subject": "Later", "text": "hi", "scheduled_at": scheduled,
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("scheduled send: %d %s", rec.Code, rec.Body)
+	}
+	id := sendResponseID(t, rec.Body.Bytes())
+
+	next := future(3)
+	rec = jsonRequest(t, r, "PATCH", "/resend/emails/"+id, key, map[string]any{"scheduled_at": next}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reschedule: %d %s", rec.Code, rec.Body)
+	}
+	var updated struct {
+		Object string `json:"object"`
+		ID     string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &updated); err != nil || updated.Object != "email" || updated.ID != id {
+		t.Fatalf("reschedule response %q (%v)", rec.Body, err)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/resend/emails/"+id, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get rescheduled: %d %s", rec.Code, rec.Body)
+	}
+	var got struct {
+		LastEvent   string `json:"last_event"`
+		ScheduledAt string `json:"scheduled_at"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	wantAt, _ := time.Parse(time.RFC3339, next)
+	gotAt, err := time.Parse(time.RFC3339, got.ScheduledAt)
+	if err != nil || got.LastEvent != "scheduled" || !gotAt.Equal(wantAt) {
+		t.Fatalf("rescheduled email %+v (want scheduled_at %s)", got, next)
+	}
+	var auditDetail string
+	if err := d.DB.QueryRow(context.Background(), `
+		SELECT data->>'detail' FROM events WHERE subject_id = $1 AND type = 'email.scheduled' ORDER BY created_at DESC LIMIT 1`, id).Scan(&auditDetail); err != nil || auditDetail != "Rescheduled by the API" {
+		t.Fatalf("reschedule audit event %q (%v)", auditDetail, err)
+	}
+
+	// Only a still-scheduled email can be rescheduled: queued, canceled and
+	// unknown ids answer 409 or 404 in Resend's error envelope.
+	rec = jsonRequest(t, r, "POST", "/resend/emails", key, map[string]any{
+		"from": "billing@example.com", "to": "customer@example.com", "subject": "Now", "text": "hi",
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("queued send: %d %s", rec.Code, rec.Body)
+	}
+	queuedID := sendResponseID(t, rec.Body.Bytes())
+	rec = jsonRequest(t, r, "PATCH", "/resend/emails/"+queuedID, key, map[string]any{"scheduled_at": future(4)}, nil)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("reschedule queued: %d %s", rec.Code, rec.Body)
+	}
+	if e := resendErr(t, rec.Body.Bytes()); e.Name != "email_not_scheduled" {
+		t.Fatalf("reschedule queued error %+v", e)
+	}
+	rec = jsonRequest(t, r, "POST", "/resend/emails/"+id+"/cancel", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cancel: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "PATCH", "/resend/emails/"+id, key, map[string]any{"scheduled_at": future(5)}, nil)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("reschedule canceled: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "PATCH", "/resend/emails/em_missing", key, map[string]any{"scheduled_at": future(5)}, nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("reschedule missing: %d %s", rec.Code, rec.Body)
+	}
+	other := resendKey(t, d, apikey.Send)
+	rec = jsonRequest(t, r, "PATCH", "/resend/emails/"+queuedID, other, map[string]any{"scheduled_at": future(5)}, nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("reschedule cross-project: %d %s", rec.Code, rec.Body)
+	}
+
+	for _, body := range []map[string]any{
+		{},
+		{"scheduled_at": "tomorrow"},
+		{"scheduled_at": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)},
+	} {
+		rec = jsonRequest(t, r, "PATCH", "/resend/emails/"+queuedID, key, body, nil)
+		if rec.Code != http.StatusBadRequest || resendErr(t, rec.Body.Bytes()).Name != "invalid_request" {
+			t.Fatalf("bad reschedule %v: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	readOnly := resendKey(t, d, apikey.Read)
+	rec = jsonRequest(t, r, "PATCH", "/resend/emails/"+queuedID, readOnly, map[string]any{"scheduled_at": future(5)}, nil)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("reschedule without send scope: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestResendUpdateDomain(t *testing.T) {
+	d := deps(testdb.New(t))
+	d.LookupTXT = missingTXT
+	key := projectAndKey(t, d)
+	r := New(d)
+	rec := jsonRequest(t, r, "POST", "/resend/domains", key, map[string]any{"name": "update.example.com"}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create domain: %d %s", rec.Code, rec.Body)
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.ID == "" {
+		t.Fatalf("created domain %q", rec.Body)
+	}
+	domainCaps := func() (string, string) {
+		t.Helper()
+		res := jsonRequest(t, r, "GET", "/resend/domains/"+created.ID, key, nil, nil)
+		if res.Code != http.StatusOK {
+			t.Fatalf("get domain: %d %s", res.Code, res.Body)
+		}
+		var v struct {
+			Capabilities struct {
+				Sending   string `json:"sending"`
+				Receiving string `json:"receiving"`
+			} `json:"capabilities"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v.Capabilities.Sending, v.Capabilities.Receiving
+	}
+
+	rec = jsonRequest(t, r, "PATCH", "/resend/domains/"+created.ID, key, map[string]any{
+		"capabilities": map[string]string{"sending": "disabled"},
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("disable sending: %d %s", rec.Code, rec.Body)
+	}
+	var updated struct {
+		Object string `json:"object"`
+		ID     string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &updated); err != nil || updated.Object != "domain" || updated.ID != created.ID {
+		t.Fatalf("update response %q (%v)", rec.Body, err)
+	}
+	if s, rcv := domainCaps(); s != "disabled" || rcv != "enabled" {
+		t.Fatalf("after disabling sending: %s/%s", s, rcv)
+	}
+	// Disabling the remaining switch is refused; the stored value stays as-is.
+	rec = jsonRequest(t, r, "PATCH", "/resend/domains/"+created.ID, key, map[string]any{
+		"capabilities": map[string]string{"receiving": "disabled"},
+	}, nil)
+	if rec.Code != http.StatusBadRequest || resendErr(t, rec.Body.Bytes()).Name != "invalid_request" {
+		t.Fatalf("disable both: %d %s", rec.Code, rec.Body)
+	}
+	if s, rcv := domainCaps(); s != "disabled" || rcv != "enabled" {
+		t.Fatalf("switches changed after refused update: %s/%s", s, rcv)
+	}
+	rec = jsonRequest(t, r, "PATCH", "/resend/domains/"+created.ID, key, map[string]any{
+		"capabilities": map[string]string{"sending": "enabled", "receiving": "disabled"},
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("swap capabilities: %d %s", rec.Code, rec.Body)
+	}
+	if s, rcv := domainCaps(); s != "enabled" || rcv != "disabled" {
+		t.Fatalf("after swap: %s/%s", s, rcv)
+	}
+	rec = jsonRequest(t, r, "PATCH", "/resend/domains/"+created.ID, key, map[string]any{
+		"capabilities": map[string]string{"receiving": "sometimes"},
+	}, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid capability: %d %s", rec.Code, rec.Body)
+	}
+
+	// open_tracking/click_tracking set the project's single tracking switch.
+	rec = jsonRequest(t, r, "PATCH", "/resend/domains/"+created.ID, key, map[string]any{
+		"open_tracking": true, "click_tracking": true,
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("tracking on: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/settings/tracking", key, nil, nil)
+	if rec.Code != http.StatusOK || !mustJSON[trackingSettings](t, rec.Body.Bytes()).TrackingEnabled {
+		t.Fatalf("project tracking after patch: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "PATCH", "/resend/domains/"+created.ID, key, map[string]any{"open_tracking": false}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("tracking off: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/settings/tracking", key, nil, nil)
+	if rec.Code != http.StatusOK || mustJSON[trackingSettings](t, rec.Body.Bytes()).TrackingEnabled {
+		t.Fatalf("project tracking after disabling: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "PATCH", "/resend/domains/"+created.ID, key, map[string]any{
+		"tls": "opportunistic",
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("opportunistic tls: %d %s", rec.Code, rec.Body)
+	}
+	for _, body := range []map[string]any{
+		{"open_tracking": true, "click_tracking": false},
+		{"tls": "enforced"},
+		{"tracking_subdomain": "links.example.com"},
+		{"custom_return_path": "bounce.example.com"},
+	} {
+		rec = jsonRequest(t, r, "PATCH", "/resend/domains/"+created.ID, key, body, nil)
+		if rec.Code != http.StatusUnprocessableEntity || resendErr(t, rec.Body.Bytes()).Name != "unsupported_option" {
+			t.Fatalf("unsupported %v: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	rec = jsonRequest(t, r, "PATCH", "/resend/domains/dom_missing", key, map[string]any{"open_tracking": true}, nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("update missing domain: %d %s", rec.Code, rec.Body)
+	}
+	_, _, otherKey, err := d.Store.CreateProject(context.Background(), "other-project", "Other", []apikey.Scope{apikey.DomainsWrite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = jsonRequest(t, r, "PATCH", "/resend/domains/"+created.ID, otherKey, map[string]any{"open_tracking": true}, nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("update cross-project domain: %d %s", rec.Code, rec.Body)
 	}
 }
 
