@@ -642,6 +642,44 @@ export function useDeleteProvider() {
   });
 }
 
+export function useDirectWarmupSchedules() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "direct-warmup-schedules"],
+    queryFn: () => unwrap(api.GET("/v1/direct-warmup-schedules", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useCreateDirectWarmupSchedule() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateDirectWarmupScheduleRequest"]) =>
+      unwrap(api.POST("/v1/direct-warmup-schedules", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "direct-warmup-schedules"] }),
+  });
+}
+
+export function useUpdateDirectWarmupSchedule() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Schemas["UpdateDirectWarmupScheduleRequest"] }) =>
+      unwrap(api.PATCH("/v1/direct-warmup-schedules/{id}", { params: { header: scoped(p), path: { id } }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "direct-warmup-schedules"] }),
+  });
+}
+
+export function useDeleteDirectWarmupSchedule() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.DELETE("/v1/direct-warmup-schedules/{id}", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "direct-warmup-schedules"] }),
+  });
+}
+
 export function useInboundSources() {
   const p = useProject();
   return useQuery({

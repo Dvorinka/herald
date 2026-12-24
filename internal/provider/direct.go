@@ -144,26 +144,15 @@ func NewDirect(cfg DirectConfig) (*Direct, error) {
 		cfg.Resolver = net.DefaultResolver
 	}
 	d := &Direct{cfg: cfg, mtastsCache: map[string]mtastsEntry{}}
-	parseLocal := func(v string) (*net.TCPAddr, error) {
-		a := v
-		if _, _, err := net.SplitHostPort(a); err != nil {
-			a = net.JoinHostPort(a, "0")
-		}
-		ta, err := net.ResolveTCPAddr("tcp", a)
-		if err != nil {
-			return nil, fmt.Errorf("direct local_addr %q: %w", v, err)
-		}
-		return ta, nil
-	}
 	for _, a := range cfg.LocalAddrs {
-		ta, err := parseLocal(a)
+		ta, err := parseLocalAddr(a)
 		if err != nil {
 			return nil, err
 		}
 		d.localAddrs = append(d.localAddrs, ta)
 	}
 	if len(d.localAddrs) == 0 && cfg.LocalAddr != "" {
-		ta, err := parseLocal(cfg.LocalAddr)
+		ta, err := parseLocalAddr(cfg.LocalAddr)
 		if err != nil {
 			return nil, err
 		}
@@ -220,6 +209,28 @@ func (d *Direct) Send(ctx context.Context, msg Message) (string, error) {
 	return strings.Join(ids, ","), nil
 }
 
+func parseLocalAddr(v string) (*net.TCPAddr, error) {
+	a := v
+	if _, _, err := net.SplitHostPort(a); err != nil {
+		a = net.JoinHostPort(a, "0")
+	}
+	ta, err := net.ResolveTCPAddr("tcp", a)
+	if err != nil {
+		return nil, fmt.Errorf("direct local_addr %q: %w", v, err)
+	}
+	return ta, nil
+}
+
+func (d *Direct) sourceAddr(override string) (*net.TCPAddr, error) {
+	if override != "" {
+		return parseLocalAddr(override)
+	}
+	if len(d.localAddrs) > 0 {
+		return d.localAddrs[(d.poolCounter.Add(1)-1)%uint64(len(d.localAddrs))], nil
+	}
+	return d.localAddr, nil
+}
+
 // TestConnection probes one MX host of ProbeDomain: dial, greeting,
 // EHLO (and STARTTLS when advertised), then QUIT. No mail is sent.
 func (d *Direct) TestConnection(ctx context.Context) error {
@@ -229,7 +240,7 @@ func (d *Direct) TestConnection(ctx context.Context) error {
 	}
 	var lastErr error
 	for _, t := range targets {
-		c, err := d.connect(ctx, t, false)
+		c, err := d.connect(ctx, t, false, "")
 		if err != nil {
 			lastErr = err
 			continue
@@ -355,7 +366,7 @@ func (d *Direct) deliver(ctx context.Context, msg Message, domain string, rcpts 
 }
 
 func (d *Direct) attempt(ctx context.Context, t mxTarget, msg Message, rcpts []string, enforceTLS bool) (string, error) {
-	c, err := d.connect(ctx, t, enforceTLS)
+	c, err := d.connect(ctx, t, enforceTLS, msg.LocalAddr)
 	if err != nil {
 		return "", err
 	}
@@ -383,9 +394,9 @@ type directConn struct {
 // used only when the server does not advertise STARTTLS; a failed TLS
 // handshake after the server offered it is transient, never a silent
 // plaintext fallback.
-func (d *Direct) connect(ctx context.Context, t mxTarget, enforceTLS bool) (*directConn, error) {
+func (d *Direct) connect(ctx context.Context, t mxTarget, enforceTLS bool, localOverride string) (*directConn, error) {
 	addr := net.JoinHostPort(t.host, strconv.Itoa(d.cfg.Port))
-	raw, err := d.dialMX(ctx, addr)
+	raw, err := d.dialMX(ctx, addr, localOverride)
 	if err != nil {
 		return nil, Transient(fmt.Errorf("direct: connect %s: %w", addr, err))
 	}
@@ -568,13 +579,17 @@ func (c *directConn) data(raw []byte) (string, error) {
 
 // dialMX dials one MX address honouring an injected dialer, a
 // configured proxy, or the default dialer (with LocalAddr binding).
-func (d *Direct) dialMX(ctx context.Context, addr string) (net.Conn, error) {
+func (d *Direct) dialMX(ctx context.Context, addr string, localOverride ...string) (net.Conn, error) {
 	if d.cfg.DialContext != nil {
 		return d.cfg.DialContext(ctx, "tcp", addr)
 	}
-	local := d.localAddr
-	if len(d.localAddrs) > 0 {
-		local = d.localAddrs[(d.poolCounter.Add(1)-1)%uint64(len(d.localAddrs))]
+	override := ""
+	if len(localOverride) > 0 {
+		override = localOverride[0]
+	}
+	local, err := d.sourceAddr(override)
+	if err != nil {
+		return nil, err
 	}
 	dialer := net.Dialer{Timeout: 10 * time.Second, LocalAddr: local}
 	if d.proxyURL != nil {

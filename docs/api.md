@@ -1230,11 +1230,31 @@ routing fields plus `credentials_set`, never the secrets.
   dial, TLS handshake or credential check is `ok: false` with the failure
   in `detail` (never credential material), like domain verification.
   Unknown ids are `404`
+- `GET /v1/direct-warmup-schedules` (read), `GET /v1/direct-warmup-schedules/:id`
+  (read), `POST /v1/direct-warmup-schedules` (admin),
+  `PATCH /v1/direct-warmup-schedules/:id` (admin), and
+  `DELETE /v1/direct-warmup-schedules/:id` (admin, `204`) — opt-in daily
+  send-cap warm-up schedules for `direct` delivery. `scope` is `ip` (a source
+  IP from `HERALD_DIRECT_LOCAL_ADDRS` / `HERALD_DIRECT_LOCAL_ADDR`) or
+  `domain` (a recipient domain); a schedule is `{ "scope", "target",
+  "start_date", "initial_cap", "daily_increment", "max_cap", "enabled" }`
+  plus read-only `today_used` / `today_cap`. The daily cap for a UTC day is
+  `min(max_cap, initial_cap + days_since_start_date * daily_increment)`
+  (0 before `start_date`). A duplicate `(scope, target)` is
+  `409 warmup_schedule_exists`; invalid targets/caps are `400 invalid_request`.
+  Every direct handoff atomically reserves one slot against every matching
+  domain schedule and one matching source-IP schedule (the worker passes that
+  IP to the direct adapter). When a cap is reached the email stays `queued`
+  with `next_attempt_at` at the next UTC midnight — no consumed attempt and no
+  failure event — and the next UTC day's counter starts fresh; counters live
+  in `direct_warmup_usage`.
 
 Dashboard: Deliverability → Providers is a plain client of these endpoints —
 it creates and edits provider rows (blank credential fields on edit keep the
 stored ones), shows which domains select each row, tests connections from
-each row, and refuses deletes the API refuses. A domain's selection itself is changed on its Domains screen,
+each row, and refuses deletes the API refuses. The same screen's outbound tab
+manages direct-delivery warm-up schedules (create, edit, pause/enable, delete
+with today's usage). A domain's selection itself is changed on its Domains screen,
 which PATCHes `provider_id` (or `null` for the instance provider).
 
 An `smtp` provider may point at an internal relay (for example a local MTA

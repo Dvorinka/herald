@@ -871,14 +871,18 @@ provider in between.
   check prints `PASS`/`WARN`/`FAIL` with operator guidance; any
   `FAIL` exits nonzero. `--json` prints a machine-readable report.
   The command is read-only and needs no database.
-- **Proxy/source binding:** instance env `HERALD_DIRECT_PROXY_URL` (a `socks5://` or `http(s)://` proxy for MX connections, stdlib tunnel) and `HERALD_DIRECT_LOCAL_ADDR` (source address to bind dials to) apply to both the instance provider and DB-configured `direct` rows. `HERALD_DIRECT_LOCAL_ADDRS` instead takes a comma-separated source-IP pool that connections round-robin across (overrides the single bind); automated warm-up schedules are future work.
+- **Proxy/source binding:** instance env `HERALD_DIRECT_PROXY_URL` (a `socks5://` or `http(s)://` proxy for MX connections, stdlib tunnel) and `HERALD_DIRECT_LOCAL_ADDR` (source address to bind dials to) apply to both the instance provider and DB-configured `direct` rows. `HERALD_DIRECT_LOCAL_ADDRS` instead takes a comma-separated source-IP pool that connections round-robin across (overrides the single bind).
+- **Automated warm-up schedules:** opt-in per-source-IP or per-recipient-domain daily caps live at `/v1/direct-warmup-schedules` (and under Deliverability → Providers). Each schedule ramps from `initial_cap` by `daily_increment` per UTC day from `start_date` up to `max_cap`. Every direct handoff atomically reserves one slot against matching domain schedules and picks a source IP with an available IP schedule slot (passing that address to the direct adapter); messages over a cap stay `queued` until the next UTC midnight without failing or consuming an attempt.
 - **Selecting it:** create a `direct` provider row (no credentials —
   optional `helo` only) or set `HERALD_OUTBOUND_PROVIDER=direct` with
   `HERALD_DIRECT_HELO` as the instance default, then select it on the
   domain or as the project default, like any other provider. The
   provider test-connection probe speaks EHLO to the probe domain's MX
   and sends no mail.
-- Automated warm-up schedules for high volume are planned in
+- **Warm-up schedules:** create per-IP or per-domain ramps at
+  `/v1/direct-warmup-schedules` (or the Providers screen); capped mail waits
+  in the outbox for the next UTC day instead of failing. See
+  [api.md](api.md#providers-v02) and
   [v1.4](../ROADMAP.md#v14---remaining-v1x-completion--resend-parity-current).
 
 ### `sms`: text messages out (v1.0)
@@ -1311,7 +1315,7 @@ These are MIT or BSD. Name any new dependency in the PR, per
 | IMAP folder/move/delete, JMAP, Gmail, Graph, webhook mapper | in | v1.2-v1.3 (shipped) |
 | `http:*` adapters and their event feeds, `cloudflare`, `gmail`, `msgraph`, `acs`, `mailersend` | out | v0.5-v1.2 (shipped) |
 | `direct` delivery, proxy/source-IP pool, outbound MTA-STS, `herald doctor direct` | out | v0.5-v1.3 (shipped) |
-| Automated warm-up schedules for `direct` | out | v1.4 (planned) |
+| Automated warm-up schedules for `direct` | out | v1.4 (shipped) |
 | SMS senders (Twilio, SNS, Vonage, Plivo, Telnyx, HTTP, Android), inbound SMS, replies/MMS | out/in | v1.0-v1.3 (shipped) |
 | Push senders (WebPush, FCM, APNs, ntfy, Gotify) | out | v1.0-v1.2 (shipped) |
 | ARF complaint parsing | feedback | v1.2 (shipped) |

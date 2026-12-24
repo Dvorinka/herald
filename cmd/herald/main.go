@@ -88,6 +88,7 @@ const usage = `usage:
   herald webhooks replay <endpoint-id> [--status failed] [--after RFC3339] [--before RFC3339] [--dry-run]   replay matching deliveries in bulk
   herald domains list|create --name N|records <id>|verify <id>   manage domains
   herald providers list   list mail providers
+  herald warmup list|create --scope ip|domain --target T|update <id>|delete <id>   manage direct-delivery warm-up schedules
   herald inbound list|raw <id>|reprocess <id>   inspect inbound mail
   herald suppressions list|add --reason R (--address A|--domain D)|remove <id>   manage suppressions
   herald sms list|send --body B (--to N|--in-reply-to ID)   manage SMS messages
@@ -136,6 +137,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return domainsCLI(ctx, args[1:], getenv, stdout, nil)
 	case "providers":
 		return providersCLI(ctx, args[1:], getenv, stdout, nil)
+	case "warmup":
+		return warmupCLI(ctx, args[1:], getenv, stdout, nil)
 	case "inbound":
 		return inboundCLI(ctx, args[1:], getenv, stdout, nil)
 	case "suppressions":
