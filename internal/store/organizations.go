@@ -290,24 +290,34 @@ func (s *Store) SetOrganizationMonthlyLimit(ctx context.Context, orgID string, l
 // runs before the email insert (separately), so concurrent sends
 // can overshoot slightly — documented soft enforcement.
 func (s *Store) OrgQuotaExceeded(ctx context.Context, projectID string) (bool, error) {
+	// Read the limit first. The default is 0 (unlimited), which is the
+	// common case: skipping the COUNT(*) subquery entirely on every
+	// send-accept is the single largest accept-path win when no quota is
+	// configured. The count only runs when a limit is actually set.
 	var limit int
-	var over bool
 	err := s.db.QueryRow(ctx, `
-		SELECT o.monthly_message_limit > 0 AND (
-			SELECT count(*) FROM emails e
-			JOIN projects p2 ON p2.id = e.project_id
-			WHERE p2.organization_id = o.id AND e.mode = 'live'
-			  AND e.created_at >= date_trunc('month', now())
-		) >= o.monthly_message_limit
+		SELECT o.monthly_message_limit
 		FROM projects p
 		JOIN organizations o ON o.id = p.organization_id
-		WHERE p.id = $1`, projectID).Scan(&over)
+		WHERE p.id = $1`, projectID).Scan(&limit)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
-	_ = limit
 	if err != nil {
-		return false, fmt.Errorf("check organization quota: %w", err)
+		return false, fmt.Errorf("read organization quota limit: %w", err)
 	}
-	return over, nil
+	if limit <= 0 {
+		return false, nil
+	}
+	var count int
+	err = s.db.QueryRow(ctx, `
+		SELECT count(*) FROM emails e
+		JOIN projects p2 ON p2.id = e.project_id
+		JOIN projects p ON p.id = $1
+		WHERE p2.organization_id = p.organization_id AND e.mode = 'live'
+		  AND e.created_at >= date_trunc('month', now())`, projectID).Scan(&count)
+	if err != nil {
+		return false, fmt.Errorf("count organization monthly emails: %w", err)
+	}
+	return count >= limit, nil
 }
