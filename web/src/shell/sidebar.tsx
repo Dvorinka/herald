@@ -3,7 +3,7 @@ import { useState } from "react";
 import { LayoutGroup, motion } from "motion/react";
 import { NavLink, useNavigate } from "react-router";
 
-import { useApiKeys, useDomains, useHealth, useInboundList, useLogout, useMe, useOrganizationDetails, useWebhookEndpoints } from "@/api/queries";
+import { useApiKeys, useDomains, useHealth, useInboundList, useLogout, useMe, useOrganizationDetails, useOrganizations, useWebhookEndpoints } from "@/api/queries";
 
 import { Blazon, Glyph, Kbd, Mark } from "@/components/brand/marks";
 import { SecurityDialog } from "@/components/security-dialog";
@@ -17,7 +17,7 @@ import { springLayout } from "@/lib/motion";
 import { setupSteps } from "@/lib/setup-checklist";
 import { useProject } from "@/lib/project";
 
-import { NAV } from "./nav";
+import { navGroups } from "./nav";
 import { useShell } from "./shell-context";
 
 function ProjectSwitcher() {
@@ -172,6 +172,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   useLocale();
   const project = useProject();
   const me = useMe();
+  const orgs = useOrganizations();
   const logout = useLogout();
   const navigate = useNavigate();
   const { openPalette } = useShell();
@@ -179,6 +180,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const role = me.data?.projects.find((p) => p.slug === project)?.role;
   const [securityOpen, setSecurityOpen] = useState(false);
   const mode = useMode();
+  const showInstance = (me.data?.projects.length ?? 0) > 1 || (orgs.data?.organizations.length ?? 0) > 0;
+  const groups = navGroups(showInstance);
   return (
     <LayoutGroup id={onNavigate ? "sheet" : "rail"}>
     <nav className="sidebar h-full" aria-label={t("Main")}>
@@ -189,7 +192,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <Kbd>Ctrl K</Kbd>
       </button>
       <div className="nav">
-        {NAV.map((g, gi) => (
+        {groups.map((g, gi) => (
           <div className="nav-group" key={g.label ?? gi}>
             {g.label && <div className="nav-label">{tText(g.label)}</div>}
             {g.items.filter((it) => it.key !== "sandbox" || mode === "test").map((it) => (

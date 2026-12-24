@@ -98,7 +98,9 @@ automatically into the user's active workspace (Resend-style - no project setup
 required). Canonical project URLs (`/p/acme-billing/emails`) keep working so
 links pasted into chat open the right workspace when a user belongs to
 several. A project the user has no membership in returns a 404, not an empty
-screen.
+screen. A user with one workspace and zero organizations keeps a minimal
+sidebar without the `Instance` group (`Projects`, `Organizations`); Settings
+links to both, so the routes stay reachable without cluttering new accounts.
 
 ### 1.3 Live and Test
 

@@ -1,6 +1,22 @@
 import { describe, expect, it } from "vitest";
 
-import { routeForId } from "./nav";
+import { NAV, navGroups, routeForId } from "./nav";
+
+describe("navGroups", () => {
+  it("hides the Instance group for single-workspace accounts", () => {
+    const groups = navGroups(false);
+    expect(groups.some((g) => g.key === "instance")).toBe(false);
+    expect(groups.some((g) => g.items.some((i) => i.key === "projects" || i.key === "organizations"))).toBe(false);
+    expect(groups.length).toBe(NAV.length - 1);
+  });
+
+  it("keeps every group when Instance management is visible", () => {
+    const groups = navGroups(true);
+    expect(groups).toBe(NAV);
+    const instance = groups.find((g) => g.key === "instance");
+    expect(instance?.items.map((i) => i.key)).toEqual(["projects", "organizations"]);
+  });
+});
 
 describe("routeForId", () => {
   it("opens every real id prefix on its screen or inspector", () => {

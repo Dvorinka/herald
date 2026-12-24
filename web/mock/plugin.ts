@@ -1700,7 +1700,25 @@ function triggerFilter(v: unknown) {
 }
 
 
-type MockOrg = { id: string; name: string; role: "owner" | "admin" | "member"; created_at: string; monthly_message_limit?: number; members: { user_id: string; name: string; email: string; role: "owner" | "admin" | "member"; joined_at: string }[]; projects: { id: string; slug: string; name: string; created_at: string }[] };
+type MockOrg = { id: string; name: string; role: "owner" | "admin" | "member"; created_at: string; monthly_message_limit?: number; personal?: string; members: { user_id: string; name: string; email: string; role: "owner" | "admin" | "member"; joined_at: string }[]; projects: { id: string; slug: string; name: string; created_at: string }[] };
+
+/** Organizations created inside a personal-project session stay in that session world, like its projects. */
+function orgsForSession(req: IncomingMessage): MockOrg[] {
+  const personal = personalProjectFor(req);
+  if (personal) return mockOrgs.filter((o) => o.personal === personal.project.slug);
+  return mockOrgs.filter((o) => o.personal === undefined);
+}
+
+function orgForSession(req: IncomingMessage, id: string): MockOrg {
+  const org = orgsForSession(req).find((o) => o.id === id);
+  if (!org) throw new HttpError(404, "organization_not_found", "No such organization.");
+  return org;
+}
+
+function orgDetail(org: MockOrg) {
+  const { personal: _personal, ...rest } = org;
+  return rest;
+}
 
 /** A known account by email, across the seeded project stores — the mock's UserByEmail. */
 function knownUser(email: string): { user_id: string; name: string; email: string } | null {
@@ -2315,18 +2333,14 @@ const routes: Route[] = [
     const name = isObj(body) && typeof field(body, "name") === "string" ? String(field(body, "name")).trim() : "";
     if (!name || name.length > 120) throw new HttpError(400, "invalid_request", "Name must be 1 to 120 characters.");
     const org = { id: newId("org_"), name, role: "owner" as const, created_at: iso(Date.now()), monthly_message_limit: 0 };
-    mockOrgs.push({ ...org, members: [{ user_id: me.user.id, name: me.user.name, email: me.user.email, role: "owner" as const, joined_at: org.created_at }], projects: [] });
+    const personal = personalProjectFor(req);
+    mockOrgs.push({ ...org, ...(personal ? { personal: personal.project.slug } : {}), members: [{ user_id: me.user.id, name: me.user.name, email: me.user.email, role: "owner" as const, joined_at: org.created_at }], projects: [] });
     return [201, org];
   }],
-  ["GET", /^\/v1\/organizations$/, () => [200, { organizations: mockOrgs.map(({ members: _m, projects: _p, ...o }) => o) }]],
-  ["GET", /^\/v1\/organizations\/([\w-]+)$/, ([, id = ""]) => {
-    const org = mockOrgs.find((o) => o.id === id);
-    if (!org) throw new HttpError(404, "organization_not_found", "No such organization.");
-    return [200, org];
-  }],
+  ["GET", /^\/v1\/organizations$/, (_m, req) => [200, { organizations: orgsForSession(req).map(({ members: _members, projects: _projects, personal: _personal, ...o }) => o) }]],
+  ["GET", /^\/v1\/organizations\/([\w-]+)$/, ([, id = ""], req) => [200, orgDetail(orgForSession(req, id))]],
   ["PATCH", /^\/v1\/organizations\/([\w-]+)$/, async ([, id = ""], req) => {
-    const org = mockOrgs.find((o) => o.id === id);
-    if (!org) throw new HttpError(404, "organization_not_found", "No such organization.");
+    const org = orgForSession(req, id);
     const body = await readJson(req);
     const limit = isObj(body) ? field(body, "monthly_message_limit") : undefined;
     if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 0 || limit > 100000000) {
@@ -2336,8 +2350,7 @@ const routes: Route[] = [
     return [200, { id: org.id, name: org.name, role: org.role, created_at: org.created_at, monthly_message_limit: limit }];
   }],
   ["POST", /^\/v1\/organizations\/([\w-]+)\/members$/, async ([, id = ""], req) => {
-    const org = mockOrgs.find((o) => o.id === id);
-    if (!org) throw new HttpError(404, "organization_not_found", "No such organization.");
+    const org = orgForSession(req, id);
     if (org.role === "member") throw new HttpError(403, "forbidden", "Only organization owners and admins may add members.");
     const body = await readJson(req);
     const email = isObj(body) && typeof field(body, "email") === "string" ? String(field(body, "email")).trim().toLowerCase() : "";
@@ -2359,9 +2372,8 @@ const routes: Route[] = [
     // The real handler answers without joined_at; the stored row keeps it for the detail list.
     return [200, { user_id: m.user_id, email: m.email, name: m.name, role: m.role }];
   }],
-  ["DELETE", /^\/v1\/organizations\/([\w-]+)\/members\/([\w-]+)$/, ([, id = "", uid = ""]) => {
-    const org = mockOrgs.find((o) => o.id === id);
-    if (!org) throw new HttpError(404, "organization_not_found", "No such organization.");
+  ["DELETE", /^\/v1\/organizations\/([\w-]+)\/members\/([\w-]+)$/, ([, id = "", uid = ""], req) => {
+    const org = orgForSession(req, id);
     if (org.role === "member") throw new HttpError(403, "forbidden", "Only organization owners and admins may remove members.");
     const m = org.members.find((x) => x.user_id === uid);
     if (!m) throw new HttpError(404, "member_not_found", "No such member in this organization.");
@@ -2370,13 +2382,12 @@ const routes: Route[] = [
     return [204, "", "text/plain"];
   }],
   ["POST", /^\/v1\/organizations\/([\w-]+)\/projects$/, async ([, id = ""], req) => {
-    const org = mockOrgs.find((o) => o.id === id);
-    if (!org) throw new HttpError(404, "organization_not_found", "No such organization.");
+    const org = orgForSession(req, id);
     if (org.role === "member") throw new HttpError(403, "forbidden", "Only organization owners and admins may group projects.");
     const body = await readJson(req);
     const pid = isObj(body) && typeof field(body, "project_id") === "string" ? String(field(body, "project_id")) : "";
     if (pid.trim() === "") throw new HttpError(400, "invalid_request", "project_id is required.");
-    const proj = me.projects.find((x) => x.id === pid);
+    const proj = projectsForSession(req).find((x) => x.id === pid);
     if (!proj) throw new HttpError(404, "project_not_found", "No such project, or it is not yours to group.");
     // projects.organization_id is a single column on the real server: grouping moves the project.
     for (const other of mockOrgs) other.projects = other.projects.filter((x) => x.id !== pid);
@@ -2384,9 +2395,8 @@ const routes: Route[] = [
       (proj as { created_at?: string }).created_at ?? iso(Date.now()) });
     return [204, "", "text/plain"];
   }],
-  ["DELETE", /^\/v1\/organizations\/([\w-]+)\/projects\/([\w-]+)$/, ([, id = "", pid = ""]) => {
-    const org = mockOrgs.find((o) => o.id === id);
-    if (!org) throw new HttpError(404, "organization_not_found", "No such organization.");
+  ["DELETE", /^\/v1\/organizations\/([\w-]+)\/projects\/([\w-]+)$/, ([, id = "", pid = ""], req) => {
+    const org = orgForSession(req, id);
     if (org.role === "member") throw new HttpError(403, "forbidden", "Only organization owners and admins may group projects.");
     if (!org.projects.some((x) => x.id === pid)) throw new HttpError(404, "project_not_found", "That project is not grouped in this organization.");
     org.projects = org.projects.filter((x) => x.id !== pid);
