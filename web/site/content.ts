@@ -81,8 +81,112 @@ export const SCENARIOS: Scenario[] = [
   },
 ];
 
+const smsQueued: Step = { type: "sms.queued", status: "queued", detail: "202 Accepted", at: "+0 ms" };
+const smsSent: Step = { type: "sms.sent", status: "sent", detail: "via Twilio", at: "+64 ms" };
+
+/** SMS outcomes in the console: the same accept, suppression and receipt rules as email. */
+export const SMS_SCENARIOS: Scenario[] = [
+  {
+    id: "delivered",
+    label: "Delivered",
+    status: "delivered",
+    to: "+15551234567",
+    blurb: "Accepted, handed to the SMS sender and confirmed by the carrier receipt.",
+    steps: [smsQueued, smsSent, { type: "sms.delivered", status: "delivered", detail: "carrier receipt", at: "+1.4 s" }],
+  },
+  {
+    id: "failed",
+    label: "Failed",
+    status: "failed",
+    to: "+15557654321",
+    blurb: "The carrier refuses the message; the failure is recorded and your app hears sms.failed.",
+    steps: [smsQueued, smsSent, { type: "sms.failed", status: "failed", detail: "carrier rejected", at: "+2.1 s" }],
+  },
+  {
+    id: "suppressed",
+    label: "Opted out",
+    status: "suppressed",
+    to: "+15550001111",
+    blurb: "STOP was received for this number. The suppression check runs before the SMS sender, so nothing leaves.",
+    steps: [smsQueued, { type: "sms.suppressed", status: "suppressed", detail: "STOP on record", at: "+2 ms" }],
+  },
+];
+
+const pushQueued: Step = { type: "push.queued", status: "queued", detail: "202 Accepted", at: "+0 ms" };
+
+/** Push outcomes: one subscription, a queued notification and the sender's answer. */
+export const PUSH_SCENARIOS: Scenario[] = [
+  {
+    id: "sent",
+    label: "Sent",
+    status: "sent",
+    to: "psub_01J9Z3K7",
+    blurb: "Queued for one subscription and accepted by WebPush, FCM or APNs on its bound sender.",
+    steps: [pushQueued, { type: "push.sent", status: "sent", detail: "WebPush accepted", at: "+120 ms" }],
+  },
+  {
+    id: "gone",
+    label: "Gone",
+    status: "failed",
+    to: "psub_01J9Z3K8",
+    blurb: "The browser or device dropped its subscription. herald marks it gone and tells your app to stop sending to it.",
+    steps: [pushQueued, { type: "push.subscription_gone", status: "failed", detail: "endpoint expired", at: "+240 ms" }],
+  },
+];
+
+export type ChannelId = "email" | "sms" | "push";
+
+export interface Channel {
+  id: ChannelId;
+  label: string;
+  endpoint: string;
+  targetLabel: string;
+  cta: string;
+  busy: string;
+  scenarios: readonly Scenario[];
+}
+
+/** One console, three channels: the message moves through the same outbox and event log. */
+const EMAIL_CHANNEL: Channel = {
+  id: "email",
+  label: "Email",
+  endpoint: "POST /v1/emails",
+  targetLabel: "to",
+  cta: "Send this email",
+  busy: "Announcing",
+  scenarios: [FIRST, ...SCENARIOS.slice(1)],
+};
+const SMS_CHANNEL: Channel = {
+  id: "sms",
+  label: "SMS",
+  endpoint: "POST /v1/sms/messages",
+  targetLabel: "number",
+  cta: "Send this SMS",
+  busy: "Sending",
+  scenarios: SMS_SCENARIOS,
+};
+const PUSH_CHANNEL: Channel = {
+  id: "push",
+  label: "Push",
+  endpoint: "POST /v1/push/messages",
+  targetLabel: "sub",
+  cta: "Send this push",
+  busy: "Sending",
+  scenarios: PUSH_SCENARIOS,
+};
+
+export const CHANNELS: readonly Channel[] = [EMAIL_CHANNEL, SMS_CHANNEL, PUSH_CHANNEL];
+export const DEFAULT_CHANNEL: Channel = EMAIL_CHANNEL;
+
 /** Plain facts under the hero. */
-export const FACTS = ["One Go binary and PostgreSQL", "MIT, written clean-room", "OpenAPI first", "No telemetry", "English + Czech, WCAG 2.2 AA", "Resend-compatible /resend/*"];
+export const FACTS = [
+  "Email, SMS and push in one core",
+  "One Go binary and PostgreSQL",
+  "MIT, written clean-room",
+  "OpenAPI first; MCP + Go, TS and Python SDKs",
+  "English + Czech, WCAG 2.2 AA",
+  "Resend-compatible /resend/*",
+];
 
 export const SEND_CURL = `curl https://herald.example.com/v1/emails \\
   -H "Authorization: Bearer hk_live_..." \\
@@ -165,8 +269,8 @@ export const RUN = [
 export const RUN_FACTS = [
   { k: "One Go binary and PostgreSQL", v: "No queue, no cache, no second service. A Postgres outbox does the work, so a second replica is safe." },
   { k: "Your mail stays in your database", v: "Raw inbound messages, events and suppressions live in your Postgres. Nothing reports back anywhere." },
-  { k: "The contract comes first", v: "The OpenAPI spec is written before the code, and the dashboard's client is generated from it." },
-  { k: "MIT, written clean-room", v: "No code taken from the projects it learned from. Dependencies stay MIT, Apache or BSD." },
+  { k: "The contract comes first", v: "The OpenAPI spec is written before the code; the dashboard client, Go, TypeScript and Python SDKs, CLI and MCP tools all follow it." },
+  { k: "MIT, written clean-room", v: "No code taken from the projects it learned from. Dependencies stay MIT, Apache or BSD; the Terraform provider and n8n node live in their own modules." },
 ];
 
 /** The dashboard's screens. `file` is the screenshot's name in docs/web/screens; each has a light and a dark one. */

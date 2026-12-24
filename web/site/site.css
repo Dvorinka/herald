@@ -132,6 +132,14 @@ p code, dd code {
   transition-property: background-color, color, box-shadow; transition-duration: var(--dur-fast); transition-timing-function: var(--ease-out);
 }
 .bar-gh:hover { background: var(--bg-inverse); color: var(--bg); box-shadow: inset 0 0 0 1.5px var(--bg-inverse); }
+.bar-theme {
+  display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: inherit; cursor: pointer; box-shadow: inset 0 0 0 1.5px var(--border-strong);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), scale var(--dur-fast) var(--ease-out);
+}
+.bar-theme:hover { background: var(--bg-inverse); color: var(--bg); box-shadow: inset 0 0 0 1.5px var(--bg-inverse); }
+.bar-theme:active { scale: 0.94; }
+.bar-theme svg { width: 18px; height: 18px; display: block; }
 .bar-menu {
   display: none; height: 36px; padding: 0 16px; border: 0; border-radius: var(--radius-pill); cursor: pointer;
   background: var(--bg-selected); color: var(--fg); font: inherit; font-size: 15px; font-weight: 600;
@@ -206,8 +214,8 @@ p code, dd code {
 .hero-grid { flex: 1; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; align-content: center; align-items: center; padding-top: 24px; padding-bottom: 40px; }
 .hero-text { grid-column: 1 / span 7; position: relative; }
 .status-pill {
-  display: inline-flex; align-items: center; gap: 10px; height: 34px; padding: 0 14px; border-radius: var(--radius-pill);
-  font-size: 14px; font-weight: 500; color: var(--hero-fg); text-decoration: none; box-shadow: inset 0 0 0 1px var(--border);
+  display: inline-flex; align-items: center; gap: 10px; min-height: 34px; padding: 6px 14px; border-radius: var(--radius-pill);
+  font-size: 14px; line-height: 1.35; font-weight: 500; color: var(--hero-fg); text-decoration: none; box-shadow: inset 0 0 0 1px var(--border);
   transition: box-shadow var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
 .status-pill:hover { background: var(--bg-hover); box-shadow: inset 0 0 0 1px var(--border-strong); }
@@ -224,9 +232,22 @@ p code, dd code {
 
 /* The console: the product's own logic, playable. Nothing is sent. */
 .console {
-  width: 100%; border-radius: var(--radius-2xl); padding: 18px 20px 14px; background: var(--bg-raised);
+  width: 100%; border-radius: var(--radius-2xl); padding: 16px 20px 14px; background: var(--bg-raised);
   box-shadow: inset 0 0 0 1px var(--border), 0 30px 70px -30px rgb(0 0 0 / 0.7);
 }
+.console-channels {
+  display: flex; gap: 3px; margin: 0 0 14px; padding: 3px; width: fit-content; max-width: 100%;
+  border-radius: var(--radius-pill); background: var(--bg-sunken); box-shadow: inset 0 0 0 1px var(--border);
+}
+.console-channel {
+  height: 30px; padding: 0 14px; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--hero-muted);
+  font: inherit; font-size: 13px; font-weight: 600; letter-spacing: 0.01em; cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), scale var(--dur-fast) var(--ease-out);
+}
+.console-channel:hover { color: var(--hero-fg); }
+.console-channel:active { scale: 0.95; }
+.console-channel[aria-pressed="true"] { background: var(--hero-fg); color: var(--hero-bg); }
+.console-channel:focus-visible { outline-offset: 1px; }
 .console-bar { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding-bottom: 14px; box-shadow: 0 1px 0 var(--border); }
 .console-bar code { font-size: 13px; font-weight: 500; color: var(--hero-fg); }
 .console-bar span { font-size: 12.5px; color: var(--hero-muted); text-align: right; }
@@ -575,6 +596,17 @@ section h2 { font-size: var(--h2); line-height: 1.02; font-weight: 640; letter-s
 .lost h1 { font-size: clamp(40px, 6vw, 72px); line-height: 1; font-weight: 650; letter-spacing: -0.045em; }
 .lost p { color: var(--fg-muted); }
 
+@media (hover: none) {
+  /* Touch screens keep hover styles from sticking after a tap. */
+  .btn-call:hover { padding-right: 26px; }
+  .btn-call:hover > span:last-child { translate: 0 0; }
+  .btn-call:hover .arcs path { stroke-dashoffset: 24; opacity: 0; }
+  .btn-line:hover { background-size: 0% 100%; color: var(--fg); }
+  .btn-line.on-ink-btn:hover { background-size: 0% 100%; color: var(--hero-fg); }
+  .sw-chip:hover { box-shadow: inset 0 0 0 1px var(--border); }
+  .arm:hover { translate: 0 0; box-shadow: inset 0 0 0 1px var(--border); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rise, .lift, .h1-line, .blow, .stage-card > [role="tabpanel"]:not([hidden]) { animation: none; }
   .sw-wires path.sig { display: none; }
@@ -628,9 +660,10 @@ section h2 { font-size: var(--h2); line-height: 1.02; font-weight: 640; letter-s
 
 @media (max-width: 720px) {
   :root { --gutter: 16px; --body: 16px; }
+  .bar-in { gap: 10px; }
   .bar-nav { display: none; }
-  .bar-gh { margin-left: auto; }
-  .bar-menu { display: inline-flex; align-items: center; }
+  .bar-gh { margin-left: auto; padding: 0 12px; }
+  .bar-menu { display: inline-flex; align-items: center; padding: 0 12px; }
   .hero-l { padding-top: calc(var(--bar-h) + 24px); min-height: 0; }
   .hero-text h1 { margin-top: 22px; letter-spacing: -0.045em; }
   .lede { font-size: 17px; margin-top: 20px; }
@@ -640,8 +673,11 @@ section h2 { font-size: var(--h2); line-height: 1.02; font-weight: 640; letter-s
   .stage { margin-top: 24px; padding-top: 104px; }
   .stage-glyph { width: 64px; height: 64px; top: 24px; }
   .stage canvas.call { height: 300px; }
-  .console { padding: 16px 16px 12px; }
+  .console { padding: 14px 14px 12px; }
+  .console-bar { flex-wrap: wrap; gap: 2px 10px; }
+  .console-bar span { text-align: left; }
   .outcomes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .status-pill { border-radius: 17px; }
   .glance { gap: 8px 24px; }
   .sw-wrap { gap: 32px; }
   .sw-ways { grid-template-columns: minmax(0, 1fr); gap: 8px; }

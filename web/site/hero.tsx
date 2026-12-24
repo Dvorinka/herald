@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import { Call } from "@/components/brand/call";
 import { Glyph, Mark } from "@/components/brand/marks";
 
-import { FACTS, FIRST, SCENARIOS, REPO, doc, type Step } from "./content";
+import { CHANNELS, DEFAULT_CHANNEL, FACTS, FIRST, REPO, doc, type ChannelId, type Step } from "./content";
 import { CallButton, LineButton } from "./devices";
 
 /** Milliseconds between one announcement and the next. */
@@ -31,6 +31,7 @@ export function Hero() {
   const reduce = useReducedMotion();
   const [mode, setMode] = useState<"proclaim" | "listen">("proclaim");
   const [kick, setKick] = useState(0);
+  const [channelId, setChannelId] = useState<ChannelId>("email");
   const [pick, setPick] = useState(FIRST.id);
   // Addresses that bounced or complained. The next send to one never reaches the provider.
   const [suppressed, setSuppressed] = useState<readonly string[]>([]);
@@ -67,12 +68,22 @@ export function Hero() {
     };
   }, [play, reduce]);
 
-  const scenario = SCENARIOS.find((s) => s.id === pick) ?? FIRST;
+  const channel = CHANNELS.find((c) => c.id === channelId) ?? DEFAULT_CHANNEL;
+  const scenario = channel.scenarios.find((s) => s.id === pick) ?? FIRST;
   const blocked = scenario.again !== undefined && suppressed.includes(scenario.to);
 
   const choose = (id: string) => {
     window.clearTimeout(demo.current);
     setPick(id);
+    play([], true);
+  };
+  const chooseChannel = (id: ChannelId) => {
+    if (id === channelId) return;
+    const next = CHANNELS.find((c) => c.id === id);
+    if (!next) return;
+    window.clearTimeout(demo.current);
+    setChannelId(id);
+    setPick(next.scenarios[0]?.id ?? "");
     play([], true);
   };
   const send = () => {
@@ -92,13 +103,13 @@ export function Hero() {
         <div className="hero-text">
           <a className="status-pill rise" style={after(0)} href={doc("ROADMAP.md")}>
             <span className="beacon" aria-hidden="true" />
-            v1.0 is shipped - send, receive, audiences, SMS and Push, self-hosted
+            v1.3 is shipped - email, SMS and Push
           </a>
           <h1 id="hero-title">
             <span className="h1-line">Email you run yourself.</span> <span className="h1-line dim">Every step announced.</span>
           </h1>
           <p className="lede lift" style={after(180)}>
-            herald is open-source email for your app. Send through SES or any SMTP relay, take in mail over HTTPS or on port 25, text and push from the same core, and get a signed webhook every time a message moves.
+            herald is open-source email for your app: send through SES or any SMTP relay, take in mail over HTTPS or on port 25, reach phones with SMS and push from the same core, and get a signed webhook every time a message moves.
           </p>
           <div className="ctas rise" style={after(260)}>
             <CallButton href="#run" onInk>
@@ -113,18 +124,31 @@ export function Hero() {
         <div className="stage">
           <Call bell={glyph} mode={reduce ? "still" : mode} wave={34} spread={0.62} clear={40} kick={kick} />
           <Glyph key={kick} ref={glyph} className={kick > 0 ? "stage-glyph blow" : "stage-glyph"} />
-          <section className="console rise" style={after(340)} aria-label="Try an email">
+          <section className="console rise" style={after(340)} aria-label="Try a message">
+            <div className="console-channels" role="group" aria-label="Channel">
+              {CHANNELS.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  className="console-channel"
+                  aria-pressed={channel.id === c.id}
+                  onClick={() => chooseChannel(c.id)}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
             <div className="console-bar">
-              <code>POST /v1/emails</code>
+              <code>{channel.endpoint}</code>
               <span>example run, nothing is sent</span>
             </div>
             <div className="console-to">
-              <span>to</span>
+              <span>{channel.targetLabel}</span>
               <code>{scenario.to}</code>
             </div>
             <fieldset className="outcomes">
               <legend className="sr-only">What should happen to it</legend>
-              {SCENARIOS.map((s) => (
+              {channel.scenarios.map((s) => (
                 <label key={s.id} className="outcome">
                   <input type="radio" name="outcome" value={s.id} checked={pick === s.id} onChange={() => choose(s.id)} />
                   <Mark status={s.status} label="" />
@@ -134,14 +158,14 @@ export function Hero() {
             </fieldset>
             <p className="console-note">{note}</p>
             <CallButton onClick={send} busy={run.playing} onInk>
-              {run.playing ? "Announcing" : blocked ? "Send it again" : "Send this email"}
+              {run.playing ? channel.busy : blocked ? "Send it again" : channel.cta}
             </CallButton>
 
             <figure className="ledger">
               <figcaption>
                 <span>What your app hears</span>
               </figcaption>
-              <ol aria-label="Events announced for this email">
+              <ol aria-label={`Events announced for this ${channel.label.toLowerCase()}`}>
                 <AnimatePresence initial={false} mode="popLayout">
                   {rows.map((e, i) => (
                     <motion.li
@@ -162,7 +186,7 @@ export function Hero() {
                   ))}
                 </AnimatePresence>
               </ol>
-              {rows.length === 0 && <p className="ledger-empty">{run.playing ? "Listening" : "Nothing announced yet. Send the email."}</p>}
+              {rows.length === 0 && <p className="ledger-empty">{run.playing ? "Listening" : "Nothing announced yet. Send it."}</p>}
             </figure>
             <span className="sr-only" aria-live="polite">
               {!run.playing && kick > 0 && last ? `Announced ${last.type} for ${scenario.to}: ${last.detail}` : ""}
