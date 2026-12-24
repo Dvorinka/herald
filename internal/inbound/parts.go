@@ -18,13 +18,15 @@ import (
 // "1.1", "1.2". Leaf SizeBytes counts transfer-decoded bytes; a
 // multipart's size is the sum of its leaves.
 type Part struct {
-	Path        string
-	ContentType string
-	Charset     *string
-	Filename    *string
-	SizeBytes   int
-	Depth       int
-	Error       *string
+	Path               string
+	ContentType        string
+	Charset            *string
+	Filename           *string
+	ContentID          *string
+	ContentDisposition *string
+	SizeBytes          int
+	Depth              int
+	Error              *string
 	// Body holds the transfer-decoded leaf bytes when PartBody collected
 	// this part; listings leave it nil.
 	Body []byte
@@ -261,6 +263,15 @@ func walkPart(header textproto.MIMEHeader, body []byte, path string, depth int, 
 	}
 	if fn := filenameOf(header, params); fn != "" {
 		part.Filename = &fn
+	}
+	if cid := strings.TrimSpace(strings.Trim(header.Get("Content-ID"), "<>")); cid != "" {
+		part.ContentID = &cid
+	}
+	if cd := strings.TrimSpace(header.Get("Content-Disposition")); cd != "" {
+		disp := strings.ToLower(strings.TrimSpace(strings.Split(cd, ";")[0]))
+		if disp != "" {
+			part.ContentDisposition = &disp
+		}
 	}
 	setErr := func(msg string) {
 		part.Error = &msg

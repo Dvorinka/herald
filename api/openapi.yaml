@@ -6261,6 +6261,142 @@ paths:
                   status: { type: string, example: canceled }
         default: { $ref: "#/components/responses/ResendError" }
 
+  /resend/emails/receiving:
+    get:
+      tags: [resend]
+      operationId: resendListReceivedEmails
+      summary: List received emails (Resend shape)
+      description: >-
+        Resend's `GET /emails/receiving`. Requires the `read` scope. Lists
+        herald inbound messages newest first with Resend's `limit`
+        (1-100, default 20), `after`/`before` id cursors, `to` (comma-separated
+        recipients, at most 20), and `start_date`/`end_date` (YYYY-MM-DD or
+        ISO 8601, UTC unless an offset is present; dates cover whole days).
+        `to` matches herald inbound envelope/To addresses case-insensitively.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - $ref: "#/components/parameters/ResendLimit"
+        - $ref: "#/components/parameters/ResendAfter"
+        - $ref: "#/components/parameters/ResendBefore"
+        - name: to
+          in: query
+          schema: { type: string }
+          description: Comma-separated recipient addresses (at most 20).
+        - name: start_date
+          in: query
+          schema: { type: string }
+          description: Received on or after this date/timestamp (UTC unless offset).
+        - name: end_date
+          in: query
+          schema: { type: string }
+          description: Received on or before this date/timestamp (whole day for a date).
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendReceivedEmailList" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/emails/receiving/{email_id}:
+    get:
+      tags: [resend]
+      operationId: resendGetReceivedEmail
+      summary: Retrieve one received email (Resend shape)
+      description: >-
+        Resend's `GET /emails/receiving/{id}`. Requires the `read` scope.
+        Parses the stored raw MIME on read: `text`/`html` come from the first
+        text/plain and text/html parts, `headers` is lower-cased from the
+        message headers, `attachments` lists named MIME parts (ids are MIME
+        part paths), and `authentication` maps herald's SPF/DKIM/DMARC
+        results (`none`/`softfail` → `gray`). `html_format` accepts
+        `data_uri` (default; inline `cid:` images become data URIs when
+        possible) or `cid`; over 100 MB falls back to `cid`. `raw` is null
+        because herald keeps raw bytes behind its authenticated
+        `GET /v1/inbound/{id}/raw` endpoint.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: email_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: html_format
+          in: query
+          schema: { type: string, enum: [data_uri, cid], default: data_uri }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendReceivedEmail" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/emails/receiving/{email_id}/attachments:
+    get:
+      tags: [resend]
+      operationId: resendListReceivedEmailAttachments
+      summary: List received email attachments (Resend shape)
+      description: >-
+        Resend's `GET /emails/receiving/{id}/attachments`. Requires the `read`
+        scope. Lists named MIME attachment parts with `limit`/`after`/`before`
+        pagination. `download_url` points at herald's real authenticated
+        `GET /v1/inbound/{email_id}/attachments/{part}` endpoint (send the
+        same API key; herald does not issue expiring CDN links, so
+        `expires_at` is null).
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: email_id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: "#/components/parameters/ResendLimit"
+        - $ref: "#/components/parameters/ResendAfter"
+        - $ref: "#/components/parameters/ResendBefore"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendReceivedAttachmentList" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/emails/receiving/{email_id}/attachments/{attachment_id}:
+    get:
+      tags: [resend]
+      operationId: resendGetReceivedEmailAttachment
+      summary: Retrieve one received email attachment (Resend shape)
+      description: >-
+        Resend's `GET /emails/receiving/{id}/attachments/{attachment_id}`.
+        Requires the `read` scope. `attachment_id` is the MIME part path from
+        the attachment list; the returned `download_url` is herald's
+        authenticated `/v1/inbound/{email_id}/attachments/{part}` endpoint and
+        `expires_at` is null.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: email_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: attachment_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendReceivedAttachmentDetail" }
+        default: { $ref: "#/components/responses/ResendError" }
+
   /resend/domains:
     get:
       tags: [resend]
@@ -11413,6 +11549,108 @@ components:
         tags:
           type: array
           items: { $ref: "#/components/schemas/ResendTag" }
+
+    ResendReceivedAttachmentSummary:
+      type: object
+      required: [id, filename, content_type, size]
+      properties:
+        id: { type: string }
+        filename: { type: [string, "null"] }
+        content_type: { type: string }
+        content_id: { type: [string, "null"] }
+        content_disposition: { type: [string, "null"] }
+        size: { type: integer }
+
+    ResendReceivedAttachmentDetail:
+      type: object
+      required: [id, filename, content_type, size, download_url, expires_at]
+      properties:
+        object: { type: string, enum: [attachment] }
+        id: { type: string }
+        filename: { type: [string, "null"] }
+        content_type: { type: string }
+        content_id: { type: [string, "null"] }
+        content_disposition: { type: [string, "null"] }
+        size: { type: integer }
+        download_url: { type: string }
+        expires_at: { type: [string, "null"], format: date-time }
+
+    ResendReceivedAttachmentList:
+      type: object
+      required: [object, has_more, data]
+      properties:
+        object: { type: string, enum: [list] }
+        has_more: { type: boolean }
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/ResendReceivedAttachmentDetail" }
+          description: Attachment metadata plus download_url and expires_at.
+
+    ResendReceivedEmailSummary:
+      type: object
+      required: [id, to, from, created_at, subject, bcc, cc, reply_to, attachments]
+      properties:
+        id: { type: string }
+        to: { type: array, items: { type: string } }
+        from: { type: string }
+        created_at: { type: string, format: date-time }
+        subject: { type: string }
+        bcc: { type: array, items: { type: string } }
+        cc: { type: array, items: { type: string } }
+        reply_to: { type: array, items: { type: string } }
+        message_id: { type: [string, "null"] }
+        attachments:
+          type: array
+          items: { $ref: "#/components/schemas/ResendReceivedAttachmentSummary" }
+
+    ResendReceivedEmailList:
+      type: object
+      required: [object, has_more, data]
+      properties:
+        object: { type: string, enum: [list] }
+        has_more: { type: boolean }
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/ResendReceivedEmailSummary" }
+
+    ResendReceivedAuthentication:
+      type: object
+      required: [spf, dkim, dmarc]
+      properties:
+        spf: { type: string, enum: [pass, fail, gray, processing_failed, unknown] }
+        dkim: { type: string, enum: [pass, fail, gray, processing_failed, unknown] }
+        dmarc: { type: string, enum: [pass, fail, gray, processing_failed, unknown] }
+
+    ResendReceivedEmail:
+      type: object
+      required: [object, id, to, from, created_at, subject, html_format, bcc, cc, reply_to, received_for, authentication, raw, attachments]
+      properties:
+        object: { type: string, enum: [email] }
+        id: { type: string }
+        to: { type: array, items: { type: string } }
+        from: { type: string }
+        created_at: { type: string, format: date-time }
+        subject: { type: string }
+        html: { type: [string, "null"] }
+        html_format: { type: string, enum: [data_uri, cid] }
+        text: { type: [string, "null"] }
+        headers:
+          type: object
+          additionalProperties: { type: string }
+        bcc: { type: array, items: { type: string } }
+        cc: { type: array, items: { type: string } }
+        reply_to: { type: array, items: { type: string } }
+        received_for: { type: array, items: { type: string } }
+        authentication: { $ref: "#/components/schemas/ResendReceivedAuthentication" }
+        message_id: { type: [string, "null"] }
+        raw:
+          type: [object, "null"]
+          properties:
+            download_url: { type: string }
+            expires_at: { type: string, format: date-time }
+        attachments:
+          type: array
+          items: { $ref: "#/components/schemas/ResendReceivedAttachmentSummary" }
 
     ResendUpdateEmailRequest:
       type: object

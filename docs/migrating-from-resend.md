@@ -53,3 +53,15 @@ Replace the Resend base URL with `<herald-host>/resend` (compatibility
 layer) or migrate calls to herald's `/v1` API per [api.md](api.md), and swap
 the `re_…` key for a herald `hk_…` key with the scopes the app needs
 (`send`, `read`, and `admin` for key management).
+
+## 5. Compatibility coverage
+
+The `/resend/*` surface covers emails (send, batch, get, reschedule, cancel,
+receiving and attachment metadata), domains (CRUD and verify), templates
+(CRUD, publish, duplicate), audiences and audience contacts, contacts
+(with topic subscriptions and live segment filtering), broadcasts
+(CRUD and send), API keys and webhooks. Shapes and the places where herald
+maps onto its own model are documented in the "Resend compatibility"
+section of [api.md](api.md); an automated conformance suite exercises every
+`/resend/*` operation in CI. API keys remain herald `hk_` keys; dashboard
+sessions are not accepted on `/resend/*`.

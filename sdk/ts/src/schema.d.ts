@@ -3435,6 +3435,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/resend/emails/receiving": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List received emails (Resend shape)
+         * @description Resend's `GET /emails/receiving`. Requires the `read` scope. Lists herald inbound messages newest first with Resend's `limit` (1-100, default 20), `after`/`before` id cursors, `to` (comma-separated recipients, at most 20), and `start_date`/`end_date` (YYYY-MM-DD or ISO 8601, UTC unless an offset is present; dates cover whole days). `to` matches herald inbound envelope/To addresses case-insensitively.
+         */
+        get: operations["resendListReceivedEmails"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/emails/receiving/{email_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve one received email (Resend shape)
+         * @description Resend's `GET /emails/receiving/{id}`. Requires the `read` scope. Parses the stored raw MIME on read: `text`/`html` come from the first text/plain and text/html parts, `headers` is lower-cased from the message headers, `attachments` lists named MIME parts (ids are MIME part paths), and `authentication` maps herald's SPF/DKIM/DMARC results (`none`/`softfail` → `gray`). `html_format` accepts `data_uri` (default; inline `cid:` images become data URIs when possible) or `cid`; over 100 MB falls back to `cid`. `raw` is null because herald keeps raw bytes behind its authenticated `GET /v1/inbound/{id}/raw` endpoint.
+         */
+        get: operations["resendGetReceivedEmail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/emails/receiving/{email_id}/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List received email attachments (Resend shape)
+         * @description Resend's `GET /emails/receiving/{id}/attachments`. Requires the `read` scope. Lists named MIME attachment parts with `limit`/`after`/`before` pagination. `download_url` points at herald's real authenticated `GET /v1/inbound/{email_id}/attachments/{part}` endpoint (send the same API key; herald does not issue expiring CDN links, so `expires_at` is null).
+         */
+        get: operations["resendListReceivedEmailAttachments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/emails/receiving/{email_id}/attachments/{attachment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve one received email attachment (Resend shape)
+         * @description Resend's `GET /emails/receiving/{id}/attachments/{attachment_id}`. Requires the `read` scope. `attachment_id` is the MIME part path from the attachment list; the returned `download_url` is herald's authenticated `/v1/inbound/{email_id}/attachments/{part}` endpoint and `expires_at` is null.
+         */
+        get: operations["resendGetReceivedEmailAttachment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/resend/domains": {
         parameters: {
             query?: never;
@@ -6701,6 +6781,90 @@ export interface components {
             /** @description Attachment metadata only; bytes are never returned here. */
             attachments?: components["schemas"]["ResendAttachmentInfo"][];
             tags?: components["schemas"]["ResendTag"][];
+        };
+        ResendReceivedAttachmentSummary: {
+            id: string;
+            filename: string | null;
+            content_type: string;
+            content_id?: string | null;
+            content_disposition?: string | null;
+            size: number;
+        };
+        ResendReceivedAttachmentDetail: {
+            /** @enum {string} */
+            object?: "attachment";
+            id: string;
+            filename: string | null;
+            content_type: string;
+            content_id?: string | null;
+            content_disposition?: string | null;
+            size: number;
+            download_url: string;
+            /** Format: date-time */
+            expires_at: string | null;
+        };
+        ResendReceivedAttachmentList: {
+            /** @enum {string} */
+            object: "list";
+            has_more: boolean;
+            /** @description Attachment metadata plus download_url and expires_at. */
+            data: components["schemas"]["ResendReceivedAttachmentDetail"][];
+        };
+        ResendReceivedEmailSummary: {
+            id: string;
+            to: string[];
+            from: string;
+            /** Format: date-time */
+            created_at: string;
+            subject: string;
+            bcc: string[];
+            cc: string[];
+            reply_to: string[];
+            message_id?: string | null;
+            attachments: components["schemas"]["ResendReceivedAttachmentSummary"][];
+        };
+        ResendReceivedEmailList: {
+            /** @enum {string} */
+            object: "list";
+            has_more: boolean;
+            data: components["schemas"]["ResendReceivedEmailSummary"][];
+        };
+        ResendReceivedAuthentication: {
+            /** @enum {string} */
+            spf: "pass" | "fail" | "gray" | "processing_failed" | "unknown";
+            /** @enum {string} */
+            dkim: "pass" | "fail" | "gray" | "processing_failed" | "unknown";
+            /** @enum {string} */
+            dmarc: "pass" | "fail" | "gray" | "processing_failed" | "unknown";
+        };
+        ResendReceivedEmail: {
+            /** @enum {string} */
+            object: "email";
+            id: string;
+            to: string[];
+            from: string;
+            /** Format: date-time */
+            created_at: string;
+            subject: string;
+            html?: string | null;
+            /** @enum {string} */
+            html_format: "data_uri" | "cid";
+            text?: string | null;
+            headers?: {
+                [key: string]: string;
+            };
+            bcc: string[];
+            cc: string[];
+            reply_to: string[];
+            received_for: string[];
+            authentication: components["schemas"]["ResendReceivedAuthentication"];
+            message_id?: string | null;
+            raw: {
+                download_url?: string;
+                /** Format: date-time */
+                expires_at?: string;
+            } | null;
+            attachments: components["schemas"]["ResendReceivedAttachmentSummary"][];
         };
         ResendUpdateEmailRequest: {
             /**
@@ -13895,6 +14059,119 @@ export interface operations {
                         /** @example canceled */
                         status: string;
                     };
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendListReceivedEmails: {
+        parameters: {
+            query?: {
+                /** @description Resend's page size. Herald pages are capped at 200 rows. */
+                limit?: components["parameters"]["ResendLimit"];
+                /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+                after?: components["parameters"]["ResendAfter"];
+                /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
+                before?: components["parameters"]["ResendBefore"];
+                /** @description Comma-separated recipient addresses (at most 20). */
+                to?: string;
+                /** @description Received on or after this date/timestamp (UTC unless offset). */
+                start_date?: string;
+                /** @description Received on or before this date/timestamp (whole day for a date). */
+                end_date?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendReceivedEmailList"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendGetReceivedEmail: {
+        parameters: {
+            query?: {
+                html_format?: "data_uri" | "cid";
+            };
+            header?: never;
+            path: {
+                email_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendReceivedEmail"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendListReceivedEmailAttachments: {
+        parameters: {
+            query?: {
+                /** @description Resend's page size. Herald pages are capped at 200 rows. */
+                limit?: components["parameters"]["ResendLimit"];
+                /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+                after?: components["parameters"]["ResendAfter"];
+                /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
+                before?: components["parameters"]["ResendBefore"];
+            };
+            header?: never;
+            path: {
+                email_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendReceivedAttachmentList"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendGetReceivedEmailAttachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                email_id: string;
+                attachment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendReceivedAttachmentDetail"];
                 };
             };
             default: components["responses"]["ResendError"];

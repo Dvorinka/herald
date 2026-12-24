@@ -1277,6 +1277,9 @@ Resend. Dashboard sessions are not accepted here.
 Covered: `POST /resend/emails`, `GET /resend/emails`,
 `GET`/`PATCH /resend/emails/:email_id`, `POST /resend/emails/:email_id/cancel`,
 `POST /resend/emails/batch` (≤100),
+`GET /resend/emails/receiving`, `GET /resend/emails/receiving/:email_id`,
+`GET /resend/emails/receiving/:email_id/attachments`,
+`GET /resend/emails/receiving/:email_id/attachments/:attachment_id`,
 `GET`/`POST /resend/domains`, `GET`/`PATCH`/`DELETE /resend/domains/:domain_id`,
 `POST /resend/domains/:domain_id/verify`,
 `GET`/`POST /resend/templates`, `GET`/`PATCH`/`DELETE /resend/templates/:template_id`,
@@ -1289,8 +1292,9 @@ Covered: `POST /resend/emails`, `GET /resend/emails`,
 `GET`/`POST /resend/broadcasts`, `GET`/`PATCH`/`DELETE /resend/broadcasts/:broadcast_id`,
 `POST /resend/broadcasts/:broadcast_id/send`, and `GET`/`POST`/`DELETE`
 `/resend/api-keys(/:api_key_id)`. Everything else Resend exposes —
-receiving/inbox endpoints, segments, automations, metrics, OAuth — is out of
-scope and returns `404`.
+segments, automations, metrics, OAuth — is out of scope and returns `404`.
+`internal/api/resend_conformance_test.go` exercises every `/resend/*`
+operation with Resend's documented shapes and the auth/error envelope in CI.
 
 Differences an integrator should know:
 
@@ -1408,6 +1412,21 @@ Differences an integrator should know:
   `400 invalid_request`. Template placeholders use herald's `{{name}}`
   syntax with contact properties as variables; Resend contact placeholders
   such as `{{{contact.first_name}}}` are not parsed.
+- Received emails map onto herald inbound messages. `GET
+  /resend/emails/receiving` lists newest first with `limit`, `after`/`before`
+  ids, `to` (comma-separated recipient list, max 20; herald matches
+  case-insensitively), and `start_date`/`end_date` (date or RFC 3339;
+  dates cover the whole UTC day). Detail parses the stored raw MIME on read:
+  `text`/`html` are the first text/plain and text/html parts, `headers` are
+  lower-cased, `attachments` are named MIME parts whose `id` is the MIME part
+  path (e.g. `2` or `1.2`), and `authentication` maps herald's SPF/DKIM/DMARC
+  verdicts (`none`/`softfail` → `gray`). `html_format=data_uri` (the default)
+  inlines `cid:` images whose part has a Content-ID; `html_format=cid` keeps
+  the references. `raw` is null because herald keeps raw bytes behind its
+  authenticated `GET /v1/inbound/:id/raw` endpoint. Attachment `download_url`
+  points at herald's real authenticated
+  `GET /v1/inbound/:email_id/attachments/:part` endpoint (send the same API
+  key), so `expires_at` is null — herald does not issue expiring CDN URLs.
 - `POST /resend/api-keys` returns the plaintext `hk_` key once as `token`.
   `permission: sending_access` maps to the `send` scope only;
   `full_access` maps to all four scopes.
