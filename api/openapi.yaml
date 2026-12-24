@@ -7020,6 +7020,177 @@ paths:
               schema: { $ref: "#/components/schemas/ResendContactDeleteResponse" }
         default: { $ref: "#/components/responses/ResendError" }
 
+  /resend/broadcasts:
+    get:
+      tags: [resend]
+      operationId: resendListBroadcasts
+      summary: List broadcasts (Resend shape)
+      description: >-
+        Resend's `GET /broadcasts`. Requires the `read` scope. Lists herald
+        broadcasts newest first with `limit` (1-100, default 20),
+        `after`/`before` ids and `has_more`. `audience_id` mirrors
+        `segment_id`; a topic-targeted broadcast reports the topic id as the
+        audience/segment id and also in `topic_id`.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - $ref: "#/components/parameters/ResendLimit"
+        - $ref: "#/components/parameters/ResendAfter"
+        - $ref: "#/components/parameters/ResendBefore"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendBroadcastList" }
+        default: { $ref: "#/components/responses/ResendError" }
+    post:
+      tags: [resend]
+      operationId: resendCreateBroadcast
+      summary: Create a broadcast (Resend shape)
+      description: >-
+        Resend's `POST /broadcasts`. Requires the `admin` scope. Inline
+        `subject`/`html`/`text` are materialized into a herald template named
+        after the broadcast (so herald's template/broadcast snapshot model is
+        preserved), and `from` must be on a verified, sending-enabled domain.
+        `segment_id` (or the legacy `audience_id`) may name a herald segment
+        (`sg_...`) or a subscription topic (`top_...`), and `topic_id` names an
+        explicit topic. `send: true` starts immediately, or schedules when
+        `scheduled_at` (RFC 3339, future) is supplied; `scheduled_at` without
+        `send: true` is `400 invalid_request`. `reply_to`, `preview_text` and
+        `react` are rejected `422 unsupported_option`.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendCreateBroadcastRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendBroadcastRef" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/broadcasts/{broadcast_id}:
+    get:
+      tags: [resend]
+      operationId: resendGetBroadcast
+      summary: Retrieve one broadcast (Resend shape)
+      description: >-
+        Resend's `GET /broadcasts/{id}`. Requires the `read` scope. Includes
+        the materialized template's subject/html/text and the resend-mapped
+        status (`draft`, `scheduled`, `queued` for sending/paused, `sent` for
+        completed, `canceled`).
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: broadcast_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendBroadcast" }
+        default: { $ref: "#/components/responses/ResendError" }
+    patch:
+      tags: [resend]
+      operationId: resendUpdateBroadcast
+      summary: Update a broadcast (Resend shape)
+      description: >-
+        Resend's `PATCH /broadcasts/{id}`. Requires the `admin` scope. Draft
+        and scheduled broadcasts accept name, segment/audience/topic target,
+        from, subject, html and text; once sending or finished only `name` can
+        change. Unsupported `reply_to`/`preview_text`/`react` return
+        `422 unsupported_option`.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: broadcast_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendUpdateBroadcastRequest" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendBroadcastRef" }
+        default: { $ref: "#/components/responses/ResendError" }
+    delete:
+      tags: [resend]
+      operationId: resendDeleteBroadcast
+      summary: Delete a broadcast (Resend shape)
+      description: >-
+        Resend's `DELETE /broadcasts/{id}`. Requires the `admin` scope. Only
+        `draft` or `scheduled` broadcasts can be deleted; other statuses return
+        `409 broadcast_not_deletable`. The materialized template is kept.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: broadcast_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendBroadcastDeleteResponse" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/broadcasts/{broadcast_id}/send:
+    post:
+      tags: [resend]
+      operationId: resendSendBroadcast
+      summary: Send or schedule a broadcast (Resend shape)
+      description: >-
+        Resend's `POST /broadcasts/{id}/send`. Requires the `admin` scope.
+        With no body (or no `scheduled_at`) starts the broadcast now through
+        the herald start path; with `scheduled_at` (future RFC 3339) sets the
+        schedule for draft/scheduled broadcasts. A status that cannot be sent
+        returns `409 broadcast_state_conflict`.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: broadcast_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendSendBroadcastRequest" }
+      responses:
+        "200":
+          description: Scheduled or started; returns the broadcast id.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string }
+        default: { $ref: "#/components/responses/ResendError" }
+
   /resend/api-keys:
     get:
       tags: [resend]
@@ -11720,6 +11891,133 @@ components:
         id: { type: string }
         contact: { type: string }
         deleted: { type: boolean, enum: [true] }
+
+    ResendBroadcastRef:
+      type: object
+      required: [object, id]
+      properties:
+        object: { type: string, enum: [broadcast] }
+        id: { type: string }
+
+    ResendBroadcastStatus:
+      type: string
+      enum: [draft, scheduled, queued, sent, canceled]
+
+    ResendBroadcast:
+      type: object
+      required: [object, id, name, from, subject, status, created_at]
+      properties:
+        object: { type: string, enum: [broadcast] }
+        id: { type: string }
+        name: { type: string }
+        audience_id: { type: [string, "null"] }
+        segment_id: { type: [string, "null"] }
+        from: { type: string }
+        subject: { type: string }
+        reply_to: { type: [string, "null"] }
+        preview_text: { type: [string, "null"] }
+        html: { type: [string, "null"] }
+        text: { type: [string, "null"] }
+        status: { $ref: "#/components/schemas/ResendBroadcastStatus" }
+        created_at: { type: string, format: date-time }
+        scheduled_at: { type: [string, "null"], format: date-time }
+        sent_at: { type: [string, "null"], format: date-time }
+        topic_id: { type: [string, "null"] }
+
+    ResendBroadcastListItem:
+      type: object
+      required: [id, name, status, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        audience_id: { type: [string, "null"] }
+        segment_id: { type: [string, "null"] }
+        status: { $ref: "#/components/schemas/ResendBroadcastStatus" }
+        created_at: { type: string, format: date-time }
+        scheduled_at: { type: [string, "null"], format: date-time }
+        sent_at: { type: [string, "null"], format: date-time }
+
+    ResendBroadcastList:
+      type: object
+      required: [object, has_more, data]
+      properties:
+        object: { type: string, enum: [list] }
+        has_more: { type: boolean }
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/ResendBroadcastListItem" }
+
+    ResendBroadcastDeleteResponse:
+      type: object
+      required: [object, id, deleted]
+      properties:
+        object: { type: string, enum: [broadcast] }
+        id: { type: string }
+        deleted: { type: boolean, enum: [true] }
+
+    ResendCreateBroadcastRequest:
+      type: object
+      required: [from, subject]
+      properties:
+        segment_id:
+          type: string
+          description: Herald segment id (`sg_...`) or subscription topic id (`top_...`).
+        audience_id:
+          type: string
+          description: Legacy alias for `segment_id`.
+        topic_id:
+          type: string
+          description: Explicit herald topic id to scope the broadcast.
+        from: { type: string }
+        subject: { type: string, maxLength: 998 }
+        html: { type: string, maxLength: 1048576 }
+        text: { type: string, maxLength: 1048576 }
+        name: { type: string, maxLength: 120 }
+        reply_to:
+          type: [string, "array", "null"]
+          items: { type: string }
+          description: Not supported; any non-empty value is `422 unsupported_option`.
+        preview_text:
+          type: string
+          description: Not supported; any non-empty value is `422 unsupported_option`.
+        react:
+          description: Not supported; any non-null value is `422 unsupported_option`.
+        send:
+          type: boolean
+          description: Start immediately (or schedule when `scheduled_at` is also sent). Defaults to false.
+        scheduled_at:
+          type: string
+          format: date-time
+          description: "Future RFC 3339 time; requires `send: true`. Natural-language times are not parsed."
+
+    ResendUpdateBroadcastRequest:
+      type: object
+      properties:
+        segment_id: { type: string }
+        audience_id: { type: string }
+        topic_id: { type: [string, "null"] }
+        from: { type: string }
+        subject: { type: string, maxLength: 998 }
+        html: { type: string, maxLength: 1048576 }
+        text: { type: string, maxLength: 1048576 }
+        name: { type: string, maxLength: 120 }
+        reply_to:
+          type: [string, "array", "null"]
+          items: { type: string }
+          description: Not supported; any non-empty value is `422 unsupported_option`.
+        preview_text:
+          type: string
+          description: Not supported; any non-empty value is `422 unsupported_option`.
+        react:
+          description: Not supported; any non-null value is `422 unsupported_option`.
+
+    ResendSendBroadcastRequest:
+      type: object
+      properties:
+        scheduled_at:
+          type: string
+          format: date-time
+          description: Future RFC 3339 schedule time; omitted sends now.
 
     ResendDeleteResponse:
       type: object
