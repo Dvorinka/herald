@@ -1278,10 +1278,13 @@ Covered: `POST /resend/emails`, `GET /resend/emails`,
 `GET`/`PATCH /resend/emails/:email_id`, `POST /resend/emails/:email_id/cancel`,
 `POST /resend/emails/batch` (≤100),
 `GET`/`POST /resend/domains`, `GET`/`PATCH`/`DELETE /resend/domains/:domain_id`,
-`POST /resend/domains/:domain_id/verify`, and `GET`/`POST`/`DELETE`
+`POST /resend/domains/:domain_id/verify`,
+`GET`/`POST /resend/templates`, `GET`/`PATCH`/`DELETE /resend/templates/:template_id`,
+`POST /resend/templates/:template_id/publish`,
+`POST /resend/templates/:template_id/duplicate`, and `GET`/`POST`/`DELETE`
 `/resend/api-keys(/:api_key_id)`. Everything else Resend exposes —
-receiving/inbox endpoints, templates, contacts, segments, broadcasts,
-automations, metrics, OAuth — is out of scope and returns `404`.
+receiving/inbox endpoints, contacts, segments, broadcasts, automations,
+metrics, OAuth — is out of scope and returns `404`.
 
 Differences an integrator should know:
 
@@ -1347,6 +1350,18 @@ Differences an integrator should know:
   value, at least one must stay enabled) and the project's single tracking
   switch (`open_tracking` / `click_tracking`, which must agree when both are
   sent), returning `200 { "object": "domain", "id" }`.
+- Templates map onto herald's template store and are always live
+  (`status: "published"`, `published_at` is the current version's
+  timestamp, `has_unpublished_versions: false`); `POST .../publish` checks
+  the template exists and returns `{ "object": "template", "id" }`, and
+  `POST .../duplicate` copies the current version under a unique
+  ` (copy)` name. `subject` is optional (null when unset; senders must
+  override it), `html` is required on create, and `text` is stored only
+  when supplied. Variables are inferred from `{{name}}` placeholders and
+  returned as string variables with no fallbacks. Resend-only fields —
+  non-empty `alias`, `from`, `reply_to`, `variables` definitions and
+  `react` — are rejected `422 unsupported_option`. A name already used in
+  the project returns `409 template_exists`.
 - `POST /resend/api-keys` returns the plaintext `hk_` key once as `token`.
   `permission: sending_access` maps to the `send` scope only;
   `full_access` maps to all four scopes.

@@ -6431,6 +6431,195 @@ paths:
               schema: { $ref: "#/components/schemas/ResendDomain" }
         default: { $ref: "#/components/responses/ResendError" }
 
+  /resend/templates:
+    get:
+      tags: [resend]
+      operationId: resendListTemplates
+      summary: List templates (Resend shape)
+      description: >-
+        Resend's `GET /templates`. Requires the `read` scope. Templates are
+        listed newest first with Resend's `limit` (default 20, max 100),
+        `after`/`before` id cursors, and `has_more`. Herald templates have no
+        draft state: each is live as soon as it is saved, so `status` is
+        always `published` and `published_at` is the current version's
+        timestamp.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - $ref: "#/components/parameters/ResendLimit"
+        - $ref: "#/components/parameters/ResendAfter"
+        - $ref: "#/components/parameters/ResendBefore"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendTemplateList" }
+        default: { $ref: "#/components/responses/ResendError" }
+    post:
+      tags: [resend]
+      operationId: resendCreateTemplate
+      summary: Create a template (Resend shape)
+      description: >-
+        Resend's `POST /templates`. Requires the `admin` scope. `name`,
+        `html`, `text` and `subject` map onto herald's template store;
+        `subject` is optional and an omitted subject leaves the template
+        without a default (callers must pass a subject when sending), while
+        at least one body (`html` required here) must be present. Variables
+        are inferred from `{{name}}` placeholders. Resend-only definitions
+        herald cannot store — non-empty `alias`, `from`, `reply_to`,
+        `variables` or `react` — return `422 unsupported_option`. A duplicate
+        name in the project returns `409 template_exists`.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendCreateTemplateRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendTemplateRef" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/templates/{template_id}:
+    get:
+      tags: [resend]
+      operationId: resendGetTemplate
+      summary: Retrieve one template (Resend shape)
+      description: >-
+        Resend's `GET /templates/{id}`. Requires the `read` scope. `id` is
+        herald's template id; aliases are not supported. `subject` is null
+        when the template has no default subject, `variables` lists the
+        placeholders inferred from the content as string variables without
+        fallbacks, and `current_version_id` identifies the active version.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: template_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendTemplate" }
+        default: { $ref: "#/components/responses/ResendError" }
+    patch:
+      tags: [resend]
+      operationId: resendUpdateTemplate
+      summary: Update a template (Resend shape)
+      description: >-
+        Resend's `PATCH /templates/{id}`. Requires the `admin` scope. Updates
+        `name`, `subject`, `html` and/or `text`; a provided `html` or `text`
+        replaces that body part and appends a new template version, while a
+        name-only update renames the template without adding a version.
+        Unsupported Resend-only fields return `422 unsupported_option`.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: template_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendUpdateTemplateRequest" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendTemplateRef" }
+        default: { $ref: "#/components/responses/ResendError" }
+    delete:
+      tags: [resend]
+      operationId: resendDeleteTemplate
+      summary: Delete a template (Resend shape)
+      description: >-
+        Resend's `DELETE /templates/{id}`. Requires the `admin` scope.
+        Deletes the template and its versions; already-sent emails keep their
+        rendered content. An unknown or cross-project id returns
+        `404 not_found`.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: template_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendTemplateDeleteResponse" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/templates/{template_id}/publish:
+    post:
+      tags: [resend]
+      operationId: resendPublishTemplate
+      summary: Publish a template (Resend shape)
+      description: >-
+        Resend's `POST /templates/{id}/publish`. Requires the `admin` scope.
+        Herald templates have no draft/published split — every saved version
+        is immediately sendable — so publishing verifies the template exists
+        and returns `200 { "object": "template", "id" }`.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: template_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Published
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendTemplateRef" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/templates/{template_id}/duplicate:
+    post:
+      tags: [resend]
+      operationId: resendDuplicateTemplate
+      summary: Duplicate a template (Resend shape)
+      description: >-
+        Resend's `POST /templates/{id}/duplicate`. Requires the `admin` scope.
+        Copies the current version into a new template whose name gets a
+        unique ` (copy)` suffix. The copy starts at version 1 and has no
+        blocks editor state unless the source had blocks.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: template_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "201":
+          description: Duplicated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendTemplateRef" }
+        default: { $ref: "#/components/responses/ResendError" }
+
   /resend/api-keys:
     get:
       tags: [resend]
@@ -10825,6 +11014,146 @@ components:
           properties:
             sending: { type: string, enum: [enabled, disabled] }
             receiving: { type: string, enum: [enabled, disabled] }
+
+    ResendTemplateVariable:
+      type: object
+      required: [key, type]
+      properties:
+        key: { type: string }
+        type: { type: string, enum: [string, number] }
+        fallback_value: { type: [string, number, "null"] }
+
+    ResendTemplateSummary:
+      type: object
+      required: [id, name, status, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        status: { type: string, enum: [draft, published] }
+        published_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        alias: { type: [string, "null"] }
+
+    ResendTemplateList:
+      type: object
+      required: [object, has_more, data]
+      properties:
+        object: { type: string, enum: [list] }
+        has_more: { type: boolean }
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/ResendTemplateSummary" }
+
+    ResendTemplate:
+      type: object
+      required: [object, id, name, status, created_at, updated_at, html, variables, has_unpublished_versions]
+      properties:
+        object: { type: string, enum: [template] }
+        id: { type: string }
+        current_version_id: { type: string }
+        alias: { type: [string, "null"] }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        status: { type: string, enum: [draft, published] }
+        published_at: { type: [string, "null"], format: date-time }
+        from: { type: [string, "null"] }
+        subject: { type: [string, "null"] }
+        reply_to:
+          type: [string, "array", "null"]
+          items: { type: string }
+        html: { type: [string, "null"] }
+        text: { type: [string, "null"] }
+        variables:
+          type: array
+          items: { $ref: "#/components/schemas/ResendTemplateVariable" }
+        has_unpublished_versions: { type: boolean, enum: [false] }
+
+    ResendTemplateRef:
+      type: object
+      required: [object, id]
+      properties:
+        object: { type: string, enum: [template] }
+        id: { type: string }
+
+    ResendTemplateDeleteResponse:
+      type: object
+      required: [object, id, deleted]
+      properties:
+        object: { type: string, enum: [template] }
+        id: { type: string }
+        deleted: { type: boolean, enum: [true] }
+
+    ResendCreateTemplateRequest:
+      type: object
+      required: [name, html]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Unique template name in the project.
+        html:
+          type: string
+          maxLength: 1048576
+        text:
+          type: string
+          maxLength: 1048576
+          description: Optional plain-text body; omitted leaves the template without a text part.
+        subject:
+          type: string
+          maxLength: 998
+          description: Optional default subject (one line).
+        alias:
+          type: string
+          description: Not supported; any non-empty value is `422 unsupported_option`.
+        from:
+          type: string
+          description: Not supported; any non-empty value is `422 unsupported_option`.
+        reply_to:
+          type: [string, "array", "null"]
+          items: { type: string }
+          description: Not supported; any non-empty value is `422 unsupported_option`.
+        variables:
+          type: array
+          items: { $ref: "#/components/schemas/ResendTemplateVariable" }
+          description: Not supported; any non-empty value is `422 unsupported_option`. Herald infers variables from placeholders.
+        react:
+          description: Node SDK-only React source; any non-null value is `422 unsupported_option`.
+
+    ResendUpdateTemplateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        html:
+          type: string
+          maxLength: 1048576
+        text:
+          type: string
+          maxLength: 1048576
+        subject:
+          type: [string, "null"]
+          maxLength: 998
+        alias:
+          type: string
+          description: Not supported; any non-empty value is `422 unsupported_option`.
+        from:
+          type: string
+          description: Not supported; any non-empty value is `422 unsupported_option`.
+        reply_to:
+          type: [string, "array", "null"]
+          items: { type: string }
+          description: Not supported; any non-empty value is `422 unsupported_option`.
+        variables:
+          type: array
+          items: { $ref: "#/components/schemas/ResendTemplateVariable" }
+          description: Not supported; any non-empty value is `422 unsupported_option`.
+        react:
+          description: Node SDK-only React source; any non-null value is `422 unsupported_option`.
 
     ResendDeleteResponse:
       type: object
