@@ -1,4 +1,4 @@
-import { Ban, Bell, BellRing, Building2, ChartColumn, Coins, Filter, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, MessageSquareText, Route, ScrollText, Send, Server, Settings as SettingsIcon, Share2, Smartphone, Users, Webhook, Zap, type LucideIcon } from "lucide-react";
+import { Ban, Bell, BellRing, Building2, ChartColumn, Coins, Filter, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, MessagesSquare, MessageSquareText, Route, ScrollText, Send, Server, Settings as SettingsIcon, Share2, Smartphone, Users, Webhook, Zap, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -33,6 +33,7 @@ export const NAV: NavGroup[] = [
   {
     label: "SMS",
     items: [
+      { key: "sms-conversations", label: "Conversations", path: "sms/conversations", icon: MessagesSquare, hotkey: "" },
       { key: "sms", label: "Messages", path: "sms", icon: MessageSquareText, hotkey: "m" },
       { key: "sms-senders", label: "Senders", path: "sms/senders", icon: Smartphone, hotkey: "" },
       { key: "sms-inbound", label: "Inbound SMS", path: "sms/inbound", icon: Inbox, hotkey: "" },
@@ -109,7 +110,7 @@ export function routeForId(id: string): string | null {
   if (/^tp_[A-Za-z0-9]{4,}$/.test(id)) return `templates/${id}`;
   if (/^ev_[A-Za-z0-9]{4,}$/.test(id)) return `events?sel=${id}`;
   if (/^wd_[A-Za-z0-9]{4,}$/.test(id)) return `webhooks?d=${id}`;
-  if (/^smss_[A-Za-z0-9]{4,}$/.test(id)) return `sms/senders`;
+  if (/^(smsnd|smss)_[A-Za-z0-9]{4,}$/.test(id)) return `sms/senders`;
   if (/^smsin_[A-Za-z0-9]{4,}$/.test(id)) return `sms/inbound`;
   if (/^sms_[A-Za-z0-9]{4,}$/.test(id)) return `sms/${id}`;
   if (/^pushsub_[A-Za-z0-9]{4,}$/.test(id)) return `push/subscriptions`;

@@ -1889,9 +1889,10 @@ function seedContacts(store: ProjectStore) {
 
 export const SMS_TWILIO_ID = "smss_7TwilioAcme1";
 export const SMS_ANDROID_ID = "smss_7AndroidPh1";
-export const SMS_VONAGE_ID = "smss_7VonageInv1";
+export const SMS_VONAGE_ID = "smss_7VonageAcme1";
+export const SMS_TELNYX_ID = "smss_7TelnyxAcme1";
 
-/** SMS fixtures mirroring the fixed gateway contract: one provider sender, one online device, mixed-status messages. */
+/** SMS fixtures mirroring the fixed gateway contract: provider senders, one online device, mixed-status and two-way messages. */
 function seedSms(store: ProjectStore) {
   store.smsSenders.push(
     {
@@ -1900,14 +1901,19 @@ function seedSms(store: ProjectStore) {
       last_seen_at: null, created_at: iso(T0 - 9 * DAY), updated_at: iso(T0 - 9 * DAY),
     },
     {
-      id: SMS_VONAGE_ID, kind: "vonage", name: "Vonage (INVICO)", enabled: true,
-      from_number: "INVICO", credentials_set: true, config: {},
+      id: SMS_VONAGE_ID, kind: "vonage", name: "Vonage (ACME)", enabled: true,
+      from_number: "ACME", credentials_set: true, config: {},
       last_seen_at: null, created_at: iso(T0 - 9 * DAY), updated_at: iso(T0 - 9 * DAY),
+    },
+    {
+      id: SMS_TELNYX_ID, kind: "telnyx", name: "Telnyx (EU)", enabled: true,
+      from_number: "+420777555019", credentials_set: true, config: {},
+      last_seen_at: null, created_at: iso(T0 - 6 * DAY), updated_at: iso(T0 - 6 * DAY),
     },
     {
       id: SMS_ANDROID_ID, kind: "android", name: "Pixel 8 (office)", enabled: true,
       from_number: null, credentials_set: true, config: {},
-      last_seen_at: iso(T0 - 40_000), battery_percent: 72, signal_dbm: -83, app_version: "0.1.0",
+      last_seen_at: iso(T0 - 40_000), battery_percent: 72, signal_dbm: -83, app_version: "1.6.0",
       created_at: iso(T0 - 3 * DAY), updated_at: iso(T0 - 40_000),
     },
   );
@@ -1927,6 +1933,8 @@ function seedSms(store: ProjectStore) {
     msg({ id: "sms_5SendingMock1", sender_id: SMS_ANDROID_ID, body: "Gate code changed to 5519", status: "sending", attempts: 1, provider_message_id: null, sent_at: null, created_at: iso(T0 - 90_000), updated_at: iso(T0 - 60_000) }),
     msg({ id: "sms_6CancelMock1", body: "This one was cancelled before sending", status: "canceled", attempts: 0, provider_message_id: null, sent_at: null, created_at: iso(T0 - DAY), updated_at: iso(T0 - DAY + 120_000) }),
     msg({ id: "sms_7VonageSent1", sender_id: SMS_VONAGE_ID, body: "Your invoice INV-2026-0142 is ready", status: "sent", provider_message_id: "0B00000127FDBC63", created_at: iso(T0 - 30 * MIN), updated_at: iso(T0 - 30 * MIN), sent_at: iso(T0 - 30 * MIN + 4_000) }),
+    msg({ id: "sms_8ConvOutMock1", sender_id: SMS_ANDROID_ID, to: "+420 602 111 222", body: "Hi Jana, your order #4821 left our warehouse.", status: "delivered", provider_message_id: "SM8Conv1", created_at: iso(T0 - 58 * MIN), updated_at: iso(T0 - 57 * MIN), sent_at: iso(T0 - 58 * MIN + 3_000), delivered_at: iso(T0 - 57 * MIN) }),
+    msg({ id: "sms_9ConvOutMock2", sender_id: SMS_TELNYX_ID, to: "+420 602 111 222", body: "Updated ETA is 14:20 today. Reply here if you need to reschedule.", status: "delivered", provider_message_id: "TLX9Conv2", created_at: iso(T0 - 15 * MIN), updated_at: iso(T0 - 14 * MIN), sent_at: iso(T0 - 15 * MIN + 2_000), delivered_at: iso(T0 - 14 * MIN) }),
   );
   const inbound = (over: Partial<SmsInboundMessage>): SmsInboundMessage => ({
     id: newId("smsin_"), sender_id: SMS_TWILIO_ID, from_number: "+420 777 000 222", to_number: "+15551234567",
@@ -1940,6 +1948,10 @@ function seedSms(store: ProjectStore) {
     inbound({ id: "smsin_4StartMock123", from_number: "+420 731 900 100", body: "START", keyword: "START", action: "opt_in", received_at: iso(T0 - DAY), created_at: iso(T0 - DAY) }),
     inbound({ id: "smsin_5MmsMock12345", from_number: "+420 777 000 333", body: "Photo of the damaged gate", media_urls: ["https://example.com/gate-damage.jpg"], provider_message_id: "MMmock12345", received_at: iso(T0 - 20 * MIN), created_at: iso(T0 - 20 * MIN) }),
   );
+  store.suppressions.unshift({
+    id: "sup_2StopMock12345", type: "sms", address: "+420 777 000 222", domain: null,
+    reason: "sms opt-out keyword STOP", notes: `keyword STOP, sender ${SMS_TWILIO_ID}`, created_at: iso(T0 - 2 * HOUR),
+  });
 }
 
 

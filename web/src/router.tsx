@@ -35,6 +35,7 @@ const Settings = lazy(() => import("@/routes/settings"));
 const EventLog = lazy(() => import("@/routes/events"));
 const Templates = lazy(() => import("@/routes/templates"));
 const SmsMessages = lazy(() => import("@/routes/sms"));
+const SmsConversations = lazy(() => import("@/routes/sms-conversations"));
 const SmsMessageDetail = lazy(() => import("@/routes/sms-message"));
 const SmsSenders = lazy(() => import("@/routes/sms-senders"));
 const SmsInbound = lazy(() => import("@/routes/sms-inbound"));
@@ -189,6 +190,7 @@ export const router = createBrowserRouter([
           { path: "templates", element: <Templates /> },
           { path: "templates/:id", element: <Templates /> },
           { path: "sms", element: <SmsMessages /> },
+          { path: "sms/conversations", element: <SmsConversations /> },
           { path: "sms/senders", element: <SmsSenders /> },
           { path: "sms/inbound", element: <SmsInbound /> },
           { path: "sms/:id", element: <SmsMessageDetail /> },

@@ -236,6 +236,7 @@ func New(d Deps) *gin.Engine {
 	h.registerSMSGatewayRoutes(r)
 	h.registerSMSTwilioInboundRoute(cb)
 	h.registerSMSVonageStatusRoute(cb)
+	h.registerSMSProviderWebhookRoutes(cb)
 	h.registerPushRoutes(v1)
 	h.registerRetentionRoutes(v1)
 	h.registerThresholdRoutes(v1)

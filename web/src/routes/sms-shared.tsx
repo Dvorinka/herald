@@ -17,6 +17,7 @@ import {
   listSmsInbound,
   listSmsMessages,
   listSmsSenders,
+  measureSmsBody,
   smsRoleAllows,
   type SmsInboundAction,
   type SmsMessage,
@@ -131,6 +132,7 @@ export function SendSmsDialog({
   const [mediaUrls, setMediaUrls] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const smsStats = measureSmsBody(body);
   const replySender = replyTo?.sender_id ? senders.find((s) => s.id === replyTo.sender_id) : undefined;
   const reset = () => {
     setTo("");
@@ -204,9 +206,18 @@ export function SendSmsDialog({
               rows={4}
               data-testid="sms-body"
             />
+            <p className={`field-help tabular-nums ${smsStats.overLimit ? "text-gules-text" : ""}`} data-testid="sms-segment-meter">
+              {t("{encoding} · {chars} chars · {segments} segment(s)", {
+                encoding: smsStats.encoding,
+                chars: smsStats.chars,
+                segments: smsStats.segments,
+              })}
+              {smsStats.units > 0 && !smsStats.overLimit ? ` (${smsStats.remaining} ${t("left")})` : ""}
+              {smsStats.overLimit ? ` · ${t("Max 1,600 characters")}` : ""}
+            </p>
           </div>
           <div className="field">
-            <Label htmlFor="sms-media-urls">{t("Media URLs (MMS, one per line, Twilio or HTTP senders)")}</Label>
+            <Label htmlFor="sms-media-urls">{t("Media URLs (MMS, one per line, Twilio, Plivo, Telnyx or HTTP senders)")}</Label>
             <Textarea
               id="sms-media-urls"
               value={mediaUrls}
@@ -243,7 +254,7 @@ export function SendSmsDialog({
           )}
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={() => close(false)}>{t("Cancel")}</Button>
-            <Button type="submit" disabled={busy || enabled.length === 0} data-testid="send-sms-submit">
+            <Button type="submit" disabled={busy || enabled.length === 0 || smsStats.overLimit} data-testid="send-sms-submit">
               {busy ? t("Sending…") : t("Send SMS")}
             </Button>
           </DialogFooter>

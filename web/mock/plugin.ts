@@ -212,15 +212,16 @@ function smsFromMockError(kind: string, raw: string): string | null {
   if (e164) return null;
   if (kind === "android") return "from_number must be an E.164 number; an Android device sends from its SIM number and cannot use an alphanumeric Sender ID.";
   if (kind === "plivo") return "from_number must be an E.164 number; a Plivo sender sends from a provisioned Plivo number and cannot use an alphanumeric Sender ID.";
+  if (kind === "telnyx") return "from_number must be an E.164 number; a Telnyx sender sends from a provisioned Telnyx number and cannot use an alphanumeric Sender ID.";
   if (kind === "twilio" || kind === "vonage") {
     return raw === trimmed && /^[A-Za-z0-9][A-Za-z0-9 ]{0,10}$/.test(raw) && /[A-Za-z]/.test(raw)
       ? null
-      : "from_number must be an E.164 number or an alphanumeric Sender ID of 1–11 characters (letters, digits and spaces, at least one letter, e.g. INVICO).";
+      : "from_number must be an E.164 number or an alphanumeric Sender ID of 1–11 characters (letters, digits and spaces, at least one letter, e.g. ACME).";
   }
   if (kind === "sns") {
     return raw === trimmed && /^[A-Za-z][A-Za-z0-9 ]{0,10}$/.test(raw)
       ? null
-      : "from_number must be an E.164 origination number or an alphanumeric Sender ID of 1–11 characters starting with a letter (letters, digits and spaces only, e.g. INVICO).";
+      : "from_number must be an E.164 origination number or an alphanumeric Sender ID of 1–11 characters starting with a letter (letters, digits and spaces only, e.g. ACME).";
   }
   return trimmed.length >= 1 && trimmed.length <= 32 && /^[A-Za-z0-9][A-Za-z0-9 ._-]*$/.test(trimmed)
     ? null
@@ -2020,7 +2021,7 @@ const routes: Route[] = [
   }],
   ["GET", /^\/v1\/me\/preferences$/, (_m, req) => [200, prefsFor(req)]],
   ["PUT", /^\/v1\/me\/preferences$/, async (_m, req) => [200, preferencesUpdate(await readJson(req), prefsFor(req))]],
-  ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "0.2.0-dev", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
+  ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "1.6.0", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
   ["GET", /^\/v1\/stats$/, (_m, req, url) => {
     const r = url.searchParams.get("range");
     const range = r === "7d" || r === "30d" ? r : "24h";
@@ -2986,7 +2987,7 @@ const routes: Route[] = [
     const v = await readJson(req);
     if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
     const kind = field(v, "kind");
-    if (kind !== "twilio" && kind !== "http" && kind !== "android" && kind !== "sns" && kind !== "vonage" && kind !== "plivo") throw new HttpError(400, "invalid_request", "kind must be twilio, http, sns, vonage, plivo or android.");
+    if (kind !== "twilio" && kind !== "http" && kind !== "android" && kind !== "sns" && kind !== "vonage" && kind !== "plivo" && kind !== "telnyx") throw new HttpError(400, "invalid_request", "kind must be twilio, http, sns, vonage, plivo, telnyx or android.");
     const name = field(v, "name");
     if (typeof name !== "string" || name.trim() === "") throw new HttpError(400, "invalid_request", "An SMS sender needs a name.");
     const fromRaw = field(v, "from_number");
@@ -3013,6 +3014,15 @@ const routes: Route[] = [
       };
       if (fromStr.trim() === "") throw new HttpError(400, "invalid_request", "A plivo sender needs from_number.");
       if (credStr("account_sid").trim() === "" || credStr("auth_token").trim() === "") throw new HttpError(400, "invalid_request", "A plivo sender needs credentials.account_sid (the Plivo Auth ID), credentials.auth_token and from_number.");
+    }
+    if (kind === "telnyx") {
+      const credsObj = field(v, "credentials");
+      const credStr = (k: string) => {
+        const raw = isObj(credsObj) ? field(credsObj, k) : undefined;
+        return typeof raw === "string" ? raw : "";
+      };
+      if (fromStr.trim() === "") throw new HttpError(400, "invalid_request", "A telnyx sender needs from_number.");
+      if (credStr("api_key").trim() === "") throw new HttpError(400, "invalid_request", "A telnyx sender needs credentials.api_key and from_number.");
     }
     if (kind === "sns") {
       const cfgObj = field(v, "config");
@@ -3194,8 +3204,8 @@ const routes: Route[] = [
     if (!sender) throw new HttpError(409, "no_sms_sender", "No enabled SMS sender is configured for this project.");
     if (!sender.enabled) throw new HttpError(409, "sms_sender_disabled", "The chosen SMS sender is disabled.");
     const suppressed = s.suppressions.some((x) => x.type === "sms" && x.address && digitsOnly(x.address) === digitsOnly(to));
-    if (mediaUrls.length > 0 && !suppressed && sender.kind !== "twilio" && sender.kind !== "http") {
-      throw new HttpError(400, "unsupported_media", "MMS media_urls are only supported by twilio and http senders; the sns, vonage and android kinds cannot carry attachments.");
+    if (mediaUrls.length > 0 && !suppressed && sender.kind !== "twilio" && sender.kind !== "plivo" && sender.kind !== "telnyx" && sender.kind !== "http") {
+      throw new HttpError(400, "unsupported_media", "MMS media_urls are only supported by twilio, plivo, telnyx and http senders; the sns, vonage and android kinds cannot carry attachments.");
     }
     const now = iso(Date.now());
     const viaDevice = sender.kind === "android";
@@ -3508,6 +3518,75 @@ const routes: Route[] = [
     }
     m.updated_at = iso(Date.now());
     return [200, { ok: true }];
+  }],
+  ["GET", /^\/v1\/sms\/conversations$/, (_m, req, url) => {
+    const s = storeFor(req);
+    const senderId = url.searchParams.get("sender_id") ?? "";
+    const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+    const norm = (x: string) => x.replace(/[\s\-().]/g, "").toLowerCase();
+    const byPeer = new Map<string, {
+      peer_number: string; sender_id: string | null; last_direction: "outbound" | "inbound";
+      last_body: string; last_status: string | null; last_action: string | null; last_at: string;
+      message_count: number; outbound_count: number; inbound_count: number; suppressed: boolean;
+    }>();
+    const ingest = (peer: string, sid: string | null, dir: "outbound" | "inbound", body: string, status: string | null, action: string | null, at: string) => {
+      if (senderId && sid !== senderId) return;
+      const key = norm(peer);
+      const cur = byPeer.get(key);
+      const suppressed = s.suppressions.some((sup) => sup.type === "sms" && sup.address && norm(sup.address) === key);
+      if (!cur) {
+        byPeer.set(key, {
+          peer_number: peer, sender_id: sid, last_direction: dir, last_body: body,
+          last_status: status, last_action: action, last_at: at,
+          message_count: 1, outbound_count: dir === "outbound" ? 1 : 0, inbound_count: dir === "inbound" ? 1 : 0,
+          suppressed,
+        });
+        return;
+      }
+      cur.message_count += 1;
+      if (dir === "outbound") cur.outbound_count += 1; else cur.inbound_count += 1;
+      if (at >= cur.last_at) {
+        cur.peer_number = peer;
+        cur.sender_id = sid;
+        cur.last_direction = dir;
+        cur.last_body = body;
+        cur.last_status = status;
+        cur.last_action = action;
+        cur.last_at = at;
+      }
+    };
+    for (const m of s.smsMessages) ingest(m.to, m.sender_id, "outbound", m.body, m.status, null, m.created_at);
+    for (const i of s.smsInboundMessages) ingest(i.from_number, i.sender_id, "inbound", i.body, null, i.action, i.received_at || i.created_at);
+    const data = [...byPeer.values()]
+      .filter((c) => !q || c.peer_number.toLowerCase().includes(q) || c.last_body.toLowerCase().includes(q))
+      .toSorted((a, b) => b.last_at.localeCompare(a.last_at));
+    return [200, { data }];
+  }],
+  ["GET", /^\/v1\/sms\/conversations\/([^/]+)$/, ([, rawPeer = ""], req) => {
+    const s = storeFor(req);
+    const peer = decodeURIComponent(rawPeer);
+    const norm = (x: string) => x.replace(/[\s\-().]/g, "").toLowerCase();
+    const target = norm(peer);
+    const messages = [
+      ...s.smsMessages
+        .filter((m) => norm(m.to) === target)
+        .map((m) => ({
+          id: m.id, direction: "outbound" as const, sender_id: m.sender_id,
+          from_number: null, to_number: m.to, body: m.body, media_urls: m.media_urls ?? [],
+          status: m.status, action: null, keyword: null, provider_message_id: m.provider_message_id,
+          last_error: m.last_error, created_at: m.created_at, sent_at: m.sent_at, delivered_at: m.delivered_at ?? null,
+        })),
+      ...s.smsInboundMessages
+        .filter((i) => norm(i.from_number) === target)
+        .map((i) => ({
+          id: i.id, direction: "inbound" as const, sender_id: i.sender_id,
+          from_number: i.from_number, to_number: i.to_number, body: i.body, media_urls: i.media_urls ?? [],
+          status: null, action: i.action, keyword: i.keyword, provider_message_id: i.provider_message_id,
+          last_error: null, created_at: i.received_at || i.created_at, sent_at: null, delivered_at: null,
+        })),
+    ].toSorted((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    const suppressed = s.suppressions.some((sup) => sup.type === "sms" && sup.address && norm(sup.address) === target);
+    return [200, { peer_number: peer, suppressed, messages }];
   }],
   ["GET", /^\/v1\/sms\/inbound$/, (_m, req, url) => {
     const s = storeFor(req);

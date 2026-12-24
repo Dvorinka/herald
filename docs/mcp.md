@@ -66,7 +66,7 @@ base64 (`encoding: "base64"`, `raw_base64`).
 
 Arguments mirror `api/openapi.yaml` exactly; `limit` is 1–200 everywhere
 the API paginates. `readOnlyHint` is advisory — the API key's scopes decide
-server-side. 39 tools:
+server-side. 45 tools:
 
 | Tool | API call | Arguments |
 |---|---|---|
@@ -105,8 +105,14 @@ server-side. 39 tools:
 | `get_audit_log` | `GET /v1/audit-log` | `type?`, `actor_type?`, `actor_id?`, `from?`, `to?`, `limit?`, `cursor?` |
 | `search` | `GET /v1/search` | `q` |
 | `list_sms` | `GET /v1/sms/messages` | `status?`, `sender_id?`, `to?`, `limit?`, `cursor?` |
+| `get_sms` | `GET /v1/sms/messages/{id}` | `id` |
+| `cancel_sms` | `POST /v1/sms/messages/{id}/cancel` | `id` |
+| `resend_sms` | `POST /v1/sms/messages/{id}/resend` | `id` |
 | `send_sms` | `POST /v1/sms/messages` | `body`, `to?`, `sender_id?`, `in_reply_to?`, `media_urls?[]`, `metadata?`, `idempotency_key?` |
-| `list_sms_inbound` | `GET /v1/sms/inbound` | `sender_id?`, `from_number?`, `action?`, `limit?`, `cursor?` |
+| `list_sms_senders` | `GET /v1/sms/senders` | — |
+| `list_sms_inbound` | `GET /v1/sms/inbound` | `sender_id?`, `from_number?`, `action?`, `wait?`, `limit?`, `cursor?` |
+| `list_sms_conversations` | `GET /v1/sms/conversations` | `q?`, `sender_id?`, `limit?` |
+| `get_sms_conversation` | `GET /v1/sms/conversations/{number}` | `number`, `limit?` |
 | `list_push_messages` | `GET /v1/push/messages` | `status?`, `subscription_id?`, `sender_id?`, `limit?`, `cursor?` |
 | `send_push` | `POST /v1/push/messages` | `subscription_id`, `title`, `body`, `sender_id?`, `url?`, `metadata?`, `idempotency_key?` |
 

@@ -3,10 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   createSmsMessageBody,
   createSmsSenderBody,
+  measureSmsBody,
   smsBattery,
   smsDeviceOnline,
   smsScopeAllows,
   smsSignal,
+  smsWebhookUrls,
   type SmsSender,
 } from "./sms";
 
@@ -66,33 +68,48 @@ describe("create bodies", () => {
       credentials: { account_sid: "AC123", auth_token: "secret" },
     });
   });
-  it("builds an http sender with endpoint config and only filled credentials", () => {
+  it("builds an http sender with endpoint config and credentials.api_key for bearer auth", () => {
     const body = createSmsSenderBody({
       kind: "http", name: "Gateway", fromNumber: "+15550000000",
-      endpoint: " https://gw.example/sms ", authStyle: "bearer", authToken: "tok",
+      endpoint: " https://gw.example/sms ", authStyle: "bearer", apiKey: "tok", callbackSecret: "cb",
     });
     expect(body).toEqual({
       kind: "http", name: "Gateway", from_number: "+15550000000",
-      config: { endpoint: "https://gw.example/sms", auth_style: "bearer" },
-      credentials: { token: "tok" },
+      config: { endpoint: "https://gw.example/sms", auth_style: "bearer", callback_secret: "cb" },
+      credentials: { api_key: "tok" },
+    });
+    const fallback = createSmsSenderBody({
+      kind: "http", name: "Gateway", fromNumber: "+15550000000",
+      endpoint: "https://gw.example/sms", authStyle: "bearer", authToken: "tok2",
+    });
+    expect(fallback.credentials).toEqual({ api_key: "tok2" });
+  });
+  it("builds a telnyx sender with api key and optional webhook settings", () => {
+    expect(createSmsSenderBody({
+      kind: "telnyx", name: "Telnyx", fromNumber: "+15550003333",
+      apiKey: " KEY_1 ", webhookPublicKey: " pub_b64 ", callbackSecret: " sec ",
+    })).toEqual({
+      kind: "telnyx", name: "Telnyx", from_number: "+15550003333",
+      credentials: { api_key: "KEY_1" },
+      config: { webhook_public_key: "pub_b64", callback_secret: "sec" },
     });
   });
   it("builds an sns sender with region config and aws credentials", () => {
     expect(createSmsSenderBody({
-      kind: "sns", name: "SNS", fromNumber: "INVICO",
+      kind: "sns", name: "SNS", fromNumber: "ACME",
       region: " eu-west-1 ", accessKeyId: " AKIAEXAMPLE ", secretAccessKey: "secret", smsType: "transactional",
     })).toEqual({
-      kind: "sns", name: "SNS", from_number: "INVICO",
+      kind: "sns", name: "SNS", from_number: "ACME",
       credentials: { access_key_id: "AKIAEXAMPLE", secret_access_key: "secret" },
       config: { region: "eu-west-1", sms_type: "transactional" },
     });
   });
   it("builds a vonage sender with api credentials and an optional callback secret", () => {
     expect(createSmsSenderBody({
-      kind: "vonage", name: "Vonage", fromNumber: "INVICO",
+      kind: "vonage", name: "Vonage", fromNumber: "ACME",
       apiKey: " vnkey ", apiSecret: "vnsecret", callbackSecret: " cbsecret ",
     })).toEqual({
-      kind: "vonage", name: "Vonage", from_number: "INVICO",
+      kind: "vonage", name: "Vonage", from_number: "ACME",
       credentials: { api_key: "vnkey", api_secret: "vnsecret" },
       config: { callback_secret: "cbsecret" },
     });
@@ -123,5 +140,31 @@ describe("create bodies", () => {
     expect(createSmsMessageBody({ to: "+1", body: "pics", mediaUrls: [" https://example.com/a.jpg ", ""] }))
       .toEqual({ to: "+1", body: "pics", media_urls: ["https://example.com/a.jpg"] });
     expect(createSmsMessageBody({ to: "+1", body: "plain" })).toEqual({ to: "+1", body: "plain" });
+  });
+});
+
+describe("measureSmsBody", () => {
+  it("measures GSM-7 single and multipart messages", () => {
+    expect(measureSmsBody("")).toMatchObject({ encoding: "GSM-7", chars: 0, units: 0, segments: 0, perSegment: 160, remaining: 160, overLimit: false });
+    expect(measureSmsBody("Hello world")).toMatchObject({ encoding: "GSM-7", units: 11, segments: 1, perSegment: 160, remaining: 149 });
+    expect(measureSmsBody("a".repeat(160))).toMatchObject({ encoding: "GSM-7", units: 160, segments: 1, remaining: 0 });
+    expect(measureSmsBody("a".repeat(161))).toMatchObject({ encoding: "GSM-7", units: 161, segments: 2, perSegment: 153 });
+    expect(measureSmsBody("Price: 10€")).toMatchObject({ encoding: "GSM-7", chars: 10, units: 11, segments: 1 });
+  });
+  it("switches to UCS-2 for non-GSM characters like Czech diacritics", () => {
+    expect(measureSmsBody("Dobrý den")).toMatchObject({ encoding: "UCS-2", units: 9, segments: 1, perSegment: 70 });
+    expect(measureSmsBody("ž".repeat(71))).toMatchObject({ encoding: "UCS-2", units: 71, segments: 2, perSegment: 67 });
+    expect(measureSmsBody("a".repeat(1601)).overLimit).toBe(true);
+  });
+});
+
+describe("smsWebhookUrls", () => {
+  it("returns inbound and status urls for webhook-capable kinds and null for android", () => {
+    expect(smsWebhookUrls("https://mail.example.com/", { id: "smsnd_1", kind: "telnyx" })).toEqual({
+      inboundUrl: "https://mail.example.com/v1/sms-gateway/telnyx/smsnd_1",
+      statusUrl: "https://mail.example.com/v1/sms-gateway/telnyx/smsnd_1/status",
+      note: expect.stringContaining("Ed25519"),
+    });
+    expect(smsWebhookUrls("https://mail.example.com", { id: "smsnd_2", kind: "android" })).toBeNull();
   });
 });

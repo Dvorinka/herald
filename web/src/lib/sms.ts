@@ -12,7 +12,7 @@ import type { JsonValue } from "./contacts";
  * the generated client without changing any call site here.
  */
 
-export type SmsSenderKind = "twilio" | "http" | "android" | "sns" | "vonage" | "plivo";
+export type SmsSenderKind = "twilio" | "http" | "android" | "sns" | "vonage" | "plivo" | "telnyx";
 export type SmsMessageStatus = "queued" | "sending" | "sent" | "delivered" | "failed" | "suppressed" | "canceled";
 
 /** Sender configuration: flat provider settings (endpoint, auth style, device facts). */
@@ -115,6 +115,125 @@ export interface CreateSmsSenderForm {
   maxPrice?: string;
   apiSecret?: string;
   callbackSecret?: string;
+  webhookPublicKey?: string;
+}
+
+export interface SmsConversationSummary {
+  peer_number: string;
+  sender_id: string | null;
+  last_direction: "outbound" | "inbound";
+  last_body: string;
+  last_status: string | null;
+  last_action: string | null;
+  last_at: string;
+  message_count: number;
+  outbound_count: number;
+  inbound_count: number;
+  suppressed: boolean;
+}
+
+export interface SmsConversationItem {
+  id: string;
+  direction: "outbound" | "inbound";
+  sender_id: string | null;
+  from_number: string | null;
+  to_number: string | null;
+  body: string;
+  media_urls: string[];
+  status: string | null;
+  action: string | null;
+  keyword: string | null;
+  provider_message_id: string | null;
+  last_error: string | null;
+  created_at: string;
+  sent_at: string | null;
+  delivered_at: string | null;
+}
+
+export interface SmsConversationDetail {
+  peer_number: string;
+  suppressed: boolean;
+  messages: SmsConversationItem[];
+}
+
+export interface SmsSegmentStats {
+  encoding: "GSM-7" | "UCS-2";
+  chars: number;
+  units: number;
+  segments: number;
+  perSegment: number;
+  remaining: number;
+  overLimit: boolean;
+}
+
+const GSM7_BASIC = "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà";
+const GSM7_EXT = "^{}\\[~]|€\f";
+
+/** Computes SMS character encoding and segment count (GSM-7 160/153, UCS-2 70/67). */
+export function measureSmsBody(text: string): SmsSegmentStats {
+  let isGsm = true;
+  let units = 0;
+  const chars = [...text].length;
+  for (const ch of text) {
+    if (GSM7_BASIC.includes(ch)) {
+      units += 1;
+    } else if (GSM7_EXT.includes(ch)) {
+      units += 2;
+    } else {
+      isGsm = false;
+      break;
+    }
+  }
+  const encoding: "GSM-7" | "UCS-2" = isGsm ? "GSM-7" : "UCS-2";
+  if (!isGsm) units = text.length; // UTF-16 code units for UCS-2
+  const singleCap = isGsm ? 160 : 70;
+  const multiCap = isGsm ? 153 : 67;
+  if (units === 0) {
+    return { encoding, chars: 0, units: 0, segments: 0, perSegment: singleCap, remaining: singleCap, overLimit: false };
+  }
+  const perSegment = units <= singleCap ? singleCap : multiCap;
+  const segments = units <= singleCap ? 1 : Math.ceil(units / multiCap);
+  const remaining = segments * perSegment - units;
+  return { encoding, chars, units, segments, perSegment, remaining, overLimit: chars > 1600 };
+}
+
+/** Provider webhook URLs for copy-paste setup on SMS senders. */
+export function smsWebhookUrls(origin: string, sender: Pick<SmsSender, "id" | "kind">): { inboundUrl: string; statusUrl: string; note: string } | null {
+  const base = origin.replace(/\/$/, "");
+  switch (sender.kind) {
+    case "twilio":
+      return {
+        inboundUrl: `${base}/v1/sms-gateway/twilio/${sender.id}`,
+        statusUrl: `${base}/v1/sms-gateway/twilio/${sender.id}/status`,
+        note: "Signed automatically with X-Twilio-Signature using your stored auth token.",
+      };
+    case "vonage":
+      return {
+        inboundUrl: `${base}/v1/sms-gateway/vonage/${sender.id}`,
+        statusUrl: `${base}/v1/sms-gateway/vonage/${sender.id}/status`,
+        note: "Append ?secret=<callback_secret> when you configure a callback secret.",
+      };
+    case "plivo":
+      return {
+        inboundUrl: `${base}/v1/sms-gateway/plivo/${sender.id}`,
+        statusUrl: `${base}/v1/sms-gateway/plivo/${sender.id}/status`,
+        note: "Signed automatically with X-Plivo-Signature-V2/V3 using your stored auth token.",
+      };
+    case "telnyx":
+      return {
+        inboundUrl: `${base}/v1/sms-gateway/telnyx/${sender.id}`,
+        statusUrl: `${base}/v1/sms-gateway/telnyx/${sender.id}/status`,
+        note: "Verified with Telnyx-Signature-Ed25519 when webhook_public_key is set (plus optional callback secret).",
+      };
+    case "http":
+      return {
+        inboundUrl: `${base}/v1/sms-gateway/http/${sender.id}`,
+        statusUrl: `${base}/v1/sms-gateway/http/${sender.id}/status`,
+        note: "Send Authorization: Bearer <callback_secret> or ?secret=<callback_secret> when configured.",
+      };
+    default:
+      return null;
+  }
 }
 
 export interface CreateSmsMessageForm {
@@ -191,6 +310,16 @@ export function createSmsSenderBody(form: CreateSmsSenderForm): CreateSmsSenderB
     if (Object.keys(credentials).length > 0) body.credentials = credentials;
     return body;
   }
+  if (form.kind === "telnyx") {
+    const credentials: Record<string, string> = {};
+    if (form.apiKey?.trim()) credentials.api_key = form.apiKey.trim();
+    if (Object.keys(credentials).length > 0) body.credentials = credentials;
+    const config: SmsConfig = {};
+    if (form.webhookPublicKey?.trim()) config.webhook_public_key = form.webhookPublicKey.trim();
+    if (form.callbackSecret?.trim()) config.callback_secret = form.callbackSecret.trim();
+    if (Object.keys(config).length > 0) body.config = config;
+    return body;
+  }
   if (form.kind === "vonage") {
     const credentials: Record<string, string> = {};
     if (form.apiKey?.trim()) credentials.api_key = form.apiKey.trim();
@@ -215,12 +344,16 @@ export function createSmsSenderBody(form: CreateSmsSenderForm): CreateSmsSenderB
   const config: SmsConfig = {};
   if (form.endpoint?.trim()) config.endpoint = form.endpoint.trim();
   if (form.authStyle?.trim()) config.auth_style = form.authStyle.trim();
+  if (form.callbackSecret?.trim()) config.callback_secret = form.callbackSecret.trim();
   if (Object.keys(config).length > 0) body.config = config;
   const credentials: Record<string, string> = {};
-  if (form.username?.trim()) credentials.username = form.username.trim();
-  if (form.password?.trim()) credentials.password = form.password;
-  if (form.apiKey?.trim()) credentials.api_key = form.apiKey.trim();
-  if (form.authToken?.trim()) credentials.token = form.authToken.trim();
+  if (form.authStyle === "basic") {
+    if (form.username?.trim()) credentials.username = form.username.trim();
+    if (form.password?.trim()) credentials.password = form.password;
+  } else {
+    const key = form.apiKey?.trim() || form.authToken?.trim();
+    if (key) credentials.api_key = key;
+  }
   if (Object.keys(credentials).length > 0) body.credentials = credentials;
   return body;
 }
@@ -360,4 +493,17 @@ export async function cancelSmsMessage(project: string, id: string): Promise<Sms
 
 export async function resendSmsMessage(project: string, id: string): Promise<SmsMessage> {
   return request<SmsMessage>(project, "POST", `/v1/sms/messages/${id}/resend`, {});
+}
+
+export async function listSmsConversations(project: string, filters: { sender_id?: string; q?: string; limit?: number }): Promise<{ data: SmsConversationSummary[] }> {
+  const qs = new URLSearchParams();
+  if (filters.sender_id) qs.set("sender_id", filters.sender_id);
+  if (filters.q) qs.set("q", filters.q);
+  if (filters.limit) qs.set("limit", String(filters.limit));
+  const query = qs.toString();
+  return request<{ data: SmsConversationSummary[] }>(project, "GET", `/v1/sms/conversations${query ? `?${query}` : ""}`);
+}
+
+export async function getSmsConversation(project: string, peerNumber: string, limit = 100): Promise<SmsConversationDetail> {
+  return request<SmsConversationDetail>(project, "GET", `/v1/sms/conversations/${encodeURIComponent(peerNumber)}?limit=${limit}`);
 }

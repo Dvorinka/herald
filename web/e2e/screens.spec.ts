@@ -30,6 +30,7 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["organizations", `${P}/organizations`, "organizations-list"],
   ["organization", `${P}/organizations/org_SeedAcmeOrg1`, "org-info"],
   ["templates", `${P}/templates`, "template-editor"],
+  ["sms conversations", `${P}/sms/conversations`, "sms-conversations-layout"],
   ["sms messages", `${P}/sms`, "sms-messages-table"],
   ["sms senders", `${P}/sms/senders`, "sms-senders-table"],
   ["sms message", `${P}/sms/sms_2xK9fQ7mRw4k`, "sms-timeline"],

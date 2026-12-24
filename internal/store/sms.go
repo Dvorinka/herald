@@ -102,7 +102,8 @@ type SMSConfig struct {
 	Region             string `json:"region,omitempty"`               // sns only: AWS region of the SNS endpoint
 	SMSType            string `json:"sms_type,omitempty"`             // sns only: transactional (default) | promotional
 	MaxPrice           string `json:"max_price,omitempty"`            // sns only: optional AWS.SNS.SMS.MaxPrice passthrough (USD per message, e.g. "0.25")
-	CallbackSecret     string `json:"callback_secret,omitempty"`      // vonage only: when set, the DLR callback must carry ?secret=<value>
+	CallbackSecret     string `json:"callback_secret,omitempty"`      // vonage/telnyx/http: optional shared callback secret
+	WebhookPublicKey   string `json:"webhook_public_key,omitempty"`   // telnyx only: base64 Ed25519 public key for webhook verification
 }
 
 func ParseSMSConfig(raw json.RawMessage) SMSConfig {
