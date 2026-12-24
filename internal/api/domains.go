@@ -193,7 +193,7 @@ func domainInstructions(d store.Domain, instanceProvider string) []string {
 	}
 	if domainProvider(d, instanceProvider) == "cloudflare" {
 		return []string{
-			fmt.Sprintf("Onboard the %s sending domain in Cloudflare Email Service and publish the SPF and DKIM records Cloudflare shows for it (on the cf-bounce subdomain). herald cannot know Cloudflare's DKIM selector through the send API, so it stores no DKIM key for Cloudflare domains.", d.Name),
+			fmt.Sprintf("Onboard the %s sending domain in Cloudflare Email Service and publish the MX, SPF and DKIM records Cloudflare shows for it (all on the cf-bounce return-path subdomain and selector). herald cannot know Cloudflare's DKIM record through the send API, so it stores no DKIM key for Cloudflare domains.", d.Name),
 			"Cloudflare signs accepted mail with the domain's Cloudflare DKIM; herald does not add a DKIM signature for Cloudflare.",
 		}
 	}

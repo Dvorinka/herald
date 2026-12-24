@@ -682,9 +682,11 @@ accepted and ignored.
 ### `cloudflare`: Email Service (v0.5)
 
 Cloudflare's sending service (public beta since April 2026) through its REST
-API. It suits an operator who already runs on Cloudflare. It needs the
-Workers Paid plan (sending to unverified destinations) and has a 25 MiB
-message limit. See [competitors/cloudflare.md](competitors/cloudflare.md).
+API. It suits an operator who already runs on Cloudflare. Sending to
+unverified destinations needs the Workers Paid plan (the Free plan only
+sends to verified destination addresses and returns HTTP 403 code 10208
+otherwise); it has a 25 MiB message limit. See
+[competitors/cloudflare.md](competitors/cloudflare.md).
 
 #### `cloudflare` outbound
 
@@ -702,15 +704,20 @@ events. An optional `host` value overrides the API base URL (for
 example a test fake). Cloudflare signs with the sending domain's DKIM
 managed in Cloudflare (the `cf-bounce._domainkey` record it creates
 when the domain is onboarded), so herald adds no signature for
-Cloudflare domains and stores no herald DKIM key for them. HTTP `429`,
+Cloudflare domains and stores no herald DKIM key for them. When a domain
+uses this provider, herald's DNS check expects the SPF TXT on
+`cf-bounce.<domain>` (`v=spf1 include:_spf.mx.cloudflare.net ~all`) and
+DMARC on `_dmarc.<domain>` (`v=DMARC1; p=reject;`), matching the return-path
+records Cloudflare creates for the sending domain; publish the MX, SPF and
+DKIM records Cloudflare shows and verify from the dashboard or API. HTTP `429`,
 `409` (`sending_not_ready`: setup still in progress, nothing was sent)
 and `5xx` (and network failures) are transient; other `4xx` responses
 are permanent, and a permanent response naming an envelope recipient
 auto-suppresses it, as does a `2xx` whose result reports only
 permanent bounces or suppressed recipients. The `test-connection`
-probe calls `GET /user/tokens/verify` with the stored token (it
-validates the token, not the account's Email Sending entitlement) and
-sends no mail.
+probe verifies the stored token at `GET /accounts/{account_id}/tokens/verify`,
+falling back to `GET /user/tokens/verify` for user-owned tokens (it validates
+the token, not the account's Email Sending entitlement) and sends no mail.
 
 Delivery events arrive at `POST /v1/providers/cloudflare/webhook/{id}`
 (`{id}` is the provider row id), outside the API-key group. Cloudflare

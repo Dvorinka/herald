@@ -227,12 +227,28 @@ func (p *Cloudflare) Send(ctx context.Context, msg Message) (string, error) {
 	return out.Result.MessageID, nil
 }
 
-// TestConnection probes GET /user/tokens/verify with the stored token;
-// no mail is sent. Cloudflare has no account-scoped "whoami" a
-// send-only token can rely on, so this validates the token itself, not
-// the account's Email Sending entitlement.
+// TestConnection verifies the stored token with Cloudflare. Account-owned
+// tokens verify under /accounts/{account_id}/tokens/verify; user-owned tokens
+// use /user/tokens/verify, so the second is tried when the first rejects the
+// token. Cloudflare has no account-scoped whoami a send-only token can rely
+// on, so this validates the token itself, not the account's Email Sending
+// entitlement.
 func (p *Cloudflare) TestConnection(ctx context.Context) error {
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, p.cfg.BaseURL+"/user/tokens/verify", nil)
+	accountErr := p.verifyToken(ctx, p.cfg.BaseURL+"/accounts/"+p.cfg.AccountID+"/tokens/verify")
+	if accountErr == nil {
+		return nil
+	}
+	if userErr := p.verifyToken(ctx, p.cfg.BaseURL+"/user/tokens/verify"); userErr == nil {
+		return nil
+	} else if IsTransient(accountErr) && IsTransient(userErr) {
+		return accountErr
+	} else {
+		return userErr
+	}
+}
+
+func (p *Cloudflare) verifyToken(ctx context.Context, url string) error {
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return Permanent(fmt.Errorf("cloudflare build request: %w", err))
 	}

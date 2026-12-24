@@ -133,7 +133,7 @@ func TestCloudflareTestConnection(t *testing.T) {
 	if err := p.TestConnection(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if captured.path != "/user/tokens/verify" || captured.auth != "Bearer tok" {
+	if captured.path != "/accounts/acct/tokens/verify" || captured.auth != "Bearer tok" {
 		t.Fatalf("probe path=%q auth=%q", captured.path, captured.auth)
 	}
 
@@ -142,6 +142,27 @@ func TestCloudflareTestConnection(t *testing.T) {
 	p2, _ := NewCloudflare(CloudflareConfig{APIToken: "tok", AccountID: "acct", BaseURL: srv2.URL})
 	if err := p2.TestConnection(context.Background()); !IsPermanent(err) {
 		t.Fatalf("401 probe permanent=%v err=%v", IsPermanent(err), err)
+	}
+
+	// User-owned tokens fail the account verify and succeed on /user/tokens/verify.
+	seen := []string{}
+	srv3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasPrefix(r.URL.Path, "/accounts/") {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"success":false,"errors":[{"code":9109,"message":"Invalid access token"}]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"success":true,"result":{"id":"tok1","status":"active"}}`)
+	}))
+	defer srv3.Close()
+	p3, _ := NewCloudflare(CloudflareConfig{APIToken: "tok", AccountID: "acct", BaseURL: srv3.URL})
+	if err := p3.TestConnection(context.Background()); err != nil {
+		t.Fatalf("user token fallback: %v", err)
+	}
+	if len(seen) != 2 || seen[0] != "/accounts/acct/tokens/verify" || seen[1] != "/user/tokens/verify" {
+		t.Fatalf("probe paths=%v", seen)
 	}
 }
 
