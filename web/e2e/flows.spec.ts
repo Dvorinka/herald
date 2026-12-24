@@ -42,43 +42,68 @@ test("the sandbox refuses to show test mail in Live mode", async ({ page }) => {
   await expect(page.getByTestId("sandbox-list")).toBeVisible();
 });
 
-test("clearing the sandbox deletes its test mail and leaves live mail alone", async ({ page }) => {
-  // Northwind starts with an empty sandbox in the mock, so this test owns
-  // every row it clears and cannot race the seeded acme-billing sandbox.
-  const project = { "Herald-Project": "northwind", "Content-Type": "application/json" };
-  const subject = `Clear me ${Date.now()}`;
-  const live = await page.request.post("/v1/emails", {
-    headers: { ...project, Authorization: "Bearer hk_live_mock" },
-    data: { from: "Sender <sender@example.com>", to: ["someone@example.com"], subject: "Keep me", text: "body" },
-  });
-  expect(live.ok()).toBeTruthy();
-  // SAFETY: the mock answers every accepted send with {id,status,mode}, and ok() passed above.
-  const liveBody = (await live.json()) as { id: string };
-  const testMail = await page.request.post("/v1/emails", {
-    headers: { ...project, Authorization: "Bearer hk_test_mock" },
-    data: { from: "Sender <sender@example.com>", to: ["someone@example.com"], subject, text: "body" },
-  });
-  expect(testMail.ok()).toBeTruthy();
-  // SAFETY: same send response shape as above; ok() passed.
-  const testBody = (await testMail.json()) as { id: string };
+test.describe("sandbox simulation and clearing", () => {
+  test.describe.configure({ mode: "serial" });
 
-  await page.goto("/p/northwind/sandbox?mode=test");
-  await expect(page.getByTestId("sandbox-list")).toBeVisible();
-  await expect(page.getByTestId("sandbox-row")).toHaveCount(1);
-  await page.getByTestId("sandbox-clear").click();
-  const dialog = page.getByTestId("clear-sandbox");
-  await expect(dialog).toBeVisible();
-  await dialog.getByTestId("clear-sandbox-confirm").click();
-  await expect(page.getByText("Sandbox is empty")).toBeVisible();
-  await expect(page.getByTestId("sandbox-row")).toHaveCount(0);
+  test("simulating an outcome records sandbox events without real delivery", async ({ page }) => {
+    // Northwind starts with an empty sandbox, so simulation does not race the seeded acme-billing inbox.
+    await page.goto(`/p/northwind/sandbox?mode=test`);
+    const sim = page.getByTestId("sandbox-simulate");
+    await expect(sim).toBeVisible();
+    await page.getByTestId("simulate-bounced").click();
+    await page.getByTestId("sandbox-sim-to").fill("old@example.com");
+    await page.getByTestId("sandbox-sim-subject").fill("Bounce simulation");
+    await page.getByTestId("sandbox-simulate-run").click();
+    await expect(page.getByTestId("sandbox-detail")).toContainText("Bounce simulation");
+    await expect(page.getByTestId("sandbox-detail")).toContainText("old@example.com");
+    const recorded = page.getByTestId("sandbox-events");
+    await expect(recorded).toContainText("email.test");
+    await expect(recorded).toContainText("email.sent");
+    await expect(recorded).toContainText("email.bounced");
+    await expect(recorded).toContainText(/simulated/i);
+    // Leave the northwind sandbox empty for the clearing test below.
+    await page.getByTestId("sandbox-clear").click();
+    await page.getByTestId("clear-sandbox-confirm").click();
+    await expect(page.getByText("Sandbox is empty")).toBeVisible();
+  });
 
-  const after = await page.request.get("/v1/emails", { headers: { ...project, Authorization: "Bearer hk_live_mock" } });
-  // SAFETY: the list endpoint always answers {data:[{id,...}],next_cursor}; ids are read only for membership checks.
-  const list = (await after.json()) as { data: { id: string }[] };
-  expect(list.data.map((e) => e.id)).toContain(liveBody.id);
-  expect(list.data.map((e) => e.id)).not.toContain(testBody.id);
+  test("clearing the sandbox deletes its test mail and leaves live mail alone", async ({ page }) => {
+    // Northwind starts with an empty sandbox in the mock, so this test owns
+    // every row it clears and cannot race the seeded acme-billing sandbox.
+    const project = { "Herald-Project": "northwind", "Content-Type": "application/json" };
+    const subject = `Clear me ${Date.now()}`;
+    const live = await page.request.post("/v1/emails", {
+      headers: { ...project, Authorization: "Bearer hk_live_mock" },
+      data: { from: "Sender <sender@example.com>", to: ["someone@example.com"], subject: "Keep me", text: "body" },
+    });
+    expect(live.ok()).toBeTruthy();
+    // SAFETY: the mock answers every accepted send with {id,status,mode}, and ok() passed above.
+    const liveBody = (await live.json()) as { id: string };
+    const testMail = await page.request.post("/v1/emails", {
+      headers: { ...project, Authorization: "Bearer hk_test_mock" },
+      data: { from: "Sender <sender@example.com>", to: ["someone@example.com"], subject, text: "body" },
+    });
+    expect(testMail.ok()).toBeTruthy();
+    // SAFETY: same send response shape as above; ok() passed.
+    const testBody = (await testMail.json()) as { id: string };
+
+    await page.goto("/p/northwind/sandbox?mode=test");
+    await expect(page.getByTestId("sandbox-list")).toBeVisible();
+    await expect(page.getByTestId("sandbox-row")).toHaveCount(1);
+    await page.getByTestId("sandbox-clear").click();
+    const dialog = page.getByTestId("clear-sandbox");
+    await expect(dialog).toBeVisible();
+    await dialog.getByTestId("clear-sandbox-confirm").click();
+    await expect(page.getByText("Sandbox is empty")).toBeVisible();
+    await expect(page.getByTestId("sandbox-row")).toHaveCount(0);
+
+    const after = await page.request.get("/v1/emails", { headers: { ...project, Authorization: "Bearer hk_live_mock" } });
+    // SAFETY: the list endpoint always answers {data:[{id,...}],next_cursor}; ids are read only for membership checks.
+    const list = (await after.json()) as { data: { id: string }[] };
+    expect(list.data.map((e) => e.id)).toContain(liveBody.id);
+    expect(list.data.map((e) => e.id)).not.toContain(testBody.id);
+  });
 });
-
 
 test("create, edit and delete a provider; an in-use provider refuses to delete", async ({ page }) => {
   const name = `E2E relay ${Date.now().toString(36)}`;

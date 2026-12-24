@@ -1162,4 +1162,5 @@ func (h *handlers) registerEmailRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/emails/:id/cancel", need(apikey.EmailsSend), h.cancelEmail)
 	v1.POST("/emails/:id/resend", need(apikey.EmailsSend), h.resendEmail)
 	v1.POST("/emails/batch", need(apikey.EmailsSend), h.sendEmailsBatch)
+	v1.POST("/sandbox/simulate", need(apikey.EmailsSend), h.simulateSandboxEmail)
 }

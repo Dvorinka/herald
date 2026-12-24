@@ -1,22 +1,92 @@
-import { ExternalLink, Trash2 } from "lucide-react";
+import { ExternalLink, FlaskConical, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
-import { ApiError } from "@/api/client";
-import { useClearSandbox, useEmail, useEmails } from "@/api/queries";
+import { ApiError, type Schemas } from "@/api/client";
+import { useClearSandbox, useEmail, useEmails, useEvents, useSimulateSandboxEmail } from "@/api/queries";
 import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { addressOf, formatDateTime, formatRelative } from "@/lib/format";
-import { t, tn, useLocale } from "@/lib/i18n";
+import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { useMode } from "@/lib/mode";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
 import { statusOf } from "@/lib/status";
 
 import { Preview } from "./email";
+
+type Outcome = Schemas["SimulateSandboxEmailRequest"]["outcome"];
+const OUTCOMES: readonly Outcome[] = ["delivered", "delayed", "bounced", "complained", "failed", "suppressed"];
+
+/** Simulate an outcome in the sandbox: one API call records a test-mode email and its events. */
+function SimulateOutcome({ onPicked }: { onPicked: (id: string) => void }) {
+  useLocale();
+  const simulate = useSimulateSandboxEmail();
+  const [outcome, setOutcome] = useState<Outcome>("delivered");
+  const [to, setTo] = useState("");
+  const [subject, setSubject] = useState("");
+  const recipients = to.split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean);
+  const body: Schemas["SimulateSandboxEmailRequest"] = {
+    outcome,
+    ...(recipients.length > 0 ? { to: recipients } : {}),
+    ...(subject.trim() ? { subject: subject.trim() } : {}),
+  };
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await simulate.mutateAsync(body);
+      onPicked(res.id);
+      toast.success(t("Sandbox simulation recorded"), {
+        description: t("{count} events logged for {to}", { count: String(res.events.length), to: recipients[0] ?? `${outcome}@herald.test` }),
+      });
+    } catch (err) {
+      toast.error(t("Not simulated"), { description: err instanceof ApiError ? err.message : t("The request failed.") });
+    }
+  };
+  return (
+    <section className="section card" aria-labelledby="sandbox-simulate-title" data-testid="sandbox-simulate">
+      <div className="card-head">
+        <h2 id="sandbox-simulate-title">{t("Simulate an outcome")}</h2>
+        <span className="meta">{t("Sandbox only")}</span>
+      </div>
+      <p className="sub">
+        {t("Exercise webhooks and triggers without sending mail. Each run records a test-mode email and the events of a real outcome, marked simulated, without calling a provider or changing suppressions.")}
+      </p>
+      <form onSubmit={submit} className="grid gap-4">
+        <div className="facets" role="group" aria-label={t("Outcome")}>
+          {OUTCOMES.map((o) => (
+            <button key={o} type="button" className="chip" aria-pressed={outcome === o} onClick={() => setOutcome(o)} data-testid={`simulate-${o}`}>
+              <Mark status={o} label="" />
+              {tText(statusOf(o).label)}
+            </button>
+          ))}
+        </div>
+        <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end">
+          <div className="field">
+            <Label htmlFor="sandbox-sim-to">{t("Recipient (optional)")}</Label>
+            <Input id="sandbox-sim-to" value={to} onChange={(e) => setTo(e.target.value)} placeholder={t("you@example.com")} data-testid="sandbox-sim-to" />
+          </div>
+          <div className="field">
+            <Label htmlFor="sandbox-sim-subject">{t("Subject (optional)")}</Label>
+            <Input id="sandbox-sim-subject" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder={t("Sandbox simulation: {outcome}", { outcome })} data-testid="sandbox-sim-subject" />
+          </div>
+          <div className="actions flex-wrap">
+            <Button type="submit" disabled={simulate.isPending} data-testid="sandbox-simulate-run">
+              <FlaskConical />
+              {simulate.isPending ? t("Simulating…") : t("Simulate outcome")}
+            </Button>
+            <CurlButton method="POST" path="/v1/sandbox/simulate" body={body} />
+          </div>
+        </div>
+      </form>
+    </section>
+  );
+}
 
 /** Clear sandbox (ui.md section 3.18): confirmed hard delete of test-mode mail. */
 function ClearSandbox() {
@@ -72,6 +142,7 @@ export default function Sandbox() {
   const [picked, setPicked] = useState<string | null>(null);
   const selected = rows.find((r) => r.id === picked) ?? rows[0];
   const detail = useEmail(selected?.id ?? "");
+  const recorded = useEvents(selected?.id ?? "");
   const now = useNow(60_000);
   const e = detail.data;
   const s = e ? statusOf(e.status) : null;
@@ -106,6 +177,7 @@ export default function Sandbox() {
           </>
         }
       />
+      <SimulateOutcome onPicked={setPicked} />
       {list.isError ? (
         <ErrorState error={list.error} retry={() => void list.refetch()} />
       ) : !list.data ? (
@@ -173,6 +245,21 @@ export default function Sandbox() {
                   </span>
                 </div>
                 <Preview e={e} />
+                {recorded.data?.data && recorded.data.data.length > 0 && (
+                  <section className="mt-8" aria-labelledby="sandbox-events-title" data-testid="sandbox-events">
+                    <h3 id="sandbox-events-title" className="mb-2 text-sm font-semibold">{t("Recorded events")}</h3>
+                    <ul className="grid gap-2">
+                      {recorded.data.data.map((ev) => (
+                        <li key={ev.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-[var(--radius-md)] bg-bg-sunken px-3 py-2 text-sm">
+                          <Mark status={ev.type.split(".").at(-1) ?? ""} label="" />
+                          <code className="font-medium">{ev.type}</code>
+                          <span className="text-fg-muted">{ev.detail}</span>
+                          <span className="ml-auto text-xs text-fg-subtle" title={formatDateTime(ev.created_at)}>{formatRelative(ev.created_at, now)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
                 {(e.headers ?? []).length > 0 && (
                   <>
                     <h3 className="mb-2 mt-8 text-sm font-semibold">{t("Headers")}</h3>

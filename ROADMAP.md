@@ -621,6 +621,13 @@ direction from the maintainer:
 - External/operator exit criteria: real-DNS walkthrough (`v0.2`), 14-day Invico production dogfood (`v0.2`), Invico supplier-invoice routing cut-over (`v0.4`), external third-party security review (`v1.0`).
 - Deferred / demand-gated: Sinch legacy SMS API (end-of-sale for new integrations; Conversation API is the replacement), optional chat channel (Telegram, WhatsApp, Slack, Discord - only if a named deployment asks).
 
+### v1.5 - Competitive edge
+
+- [x] Sandbox outcome simulator (`POST /v1/sandbox/simulate`) and Sandbox screen *Simulate an outcome* form: records test-mode emails and simulated `email.*` outcome events for webhooks and triggers without calling a provider or writing suppressions
+- [ ] Provider cost estimator page (real `/v1/stats?group_by=provider` volumes with editable per-provider rates and a hosted-benchmark comparison)
+- [ ] Deeper analytics grouping (provider, template and topic) and API-key filter on the email log
+- [ ] Inbound long-poll (`GET /v1/inbound?wait=`) and expiring agent inbox addresses
+
 ### Beyond 1.x (v2.0 - do not start until explicitly opened)
 
 The next major version. Anything deprecated in 1.x may be removed here

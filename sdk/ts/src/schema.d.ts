@@ -793,6 +793,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sandbox/simulate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a simulated sandbox email with outcome events
+         * @description Records a test-mode email in this project's sandbox and emits the `email.test` acceptance event plus the same `email.*` outcome events a real provider lifecycle would (`email.sent`, `email.delivered`, `email.delayed`, `email.bounced`, `email.complained`, `email.failed`, `email.suppressed` as appropriate for `outcome`), each carrying `data.simulated: true` and `data.outcome`. Created in one transaction with its recipient rows and events so configured webhooks and trigger rules fan out immediately, while no provider is called, no suppression row is added, no organization quota is consumed and the outbox worker never claims it. Use it to exercise webhook endpoints, triggers and the Sandbox inbox without sending real mail. Requires the `emails:send` scope (a test-mode key with that scope may call it).
+         */
+        post: operations["simulateSandboxEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/emails/{id}/cancel": {
         parameters: {
             query?: never;
@@ -4981,6 +5001,35 @@ export interface components {
         ClearSandboxResponse: {
             /** @description Test-mode emails deleted from this project */
             deleted: number;
+        };
+        SimulateSandboxEmailRequest: {
+            /**
+             * @description The simulated provider outcome and terminal email status.
+             * @enum {string}
+             */
+            outcome: "delivered" | "delayed" | "bounced" | "complained" | "failed" | "suppressed";
+            /** @description Sender; defaults to `Sandbox <sandbox@herald.test>`. */
+            from?: string;
+            /** @description Recipients; defaults to `[<outcome>@herald.test]`. */
+            to?: string[];
+            /** @description Subject; defaults to `Sandbox simulation: <outcome>`. */
+            subject?: string;
+            html?: string;
+            text?: string;
+        };
+        SimulatedEmailEvent: {
+            type: string;
+            detail: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        SimulateSandboxEmailResponse: {
+            id: string;
+            status: components["schemas"]["EmailStatus"];
+            mode: components["schemas"]["Mode"];
+            /** @enum {string} */
+            outcome: "delivered" | "delayed" | "bounced" | "complained" | "failed" | "suppressed";
+            events: components["schemas"]["SimulatedEmailEvent"][];
         };
         BatchEmailItem: components["schemas"]["SendEmailRequest"] & {
             /** @description Per-item equivalent of the `Idempotency-Key` header on single sends. Unique per project for 24 hours; the same effective payload returns the original email, a changed payload rejects only this item with `idempotency_conflict`. */
@@ -9385,6 +9434,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClearSandboxResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    simulateSandboxEmail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SimulateSandboxEmailRequest"];
+            };
+        };
+        responses: {
+            /** @description Recorded in the sandbox */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimulateSandboxEmailResponse"];
                 };
             };
             default: components["responses"]["Error"];

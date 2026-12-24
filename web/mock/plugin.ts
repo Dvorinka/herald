@@ -14,7 +14,7 @@ import type { components } from "../src/api/schema";
 import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/contacts.ts";
 import { slugifyProjectName } from "../src/lib/project.ts";
 
-import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, evaluateInboundRoutes, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, PUSH_VAPID_PUBLIC_KEY, reprocess, segmentMatches, segmentOut, SES_PROVIDER_ID, settle, SMTP_PROVIDER_ID, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, tlsrptReports, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, evaluateInboundRoutes, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, PUSH_VAPID_PUBLIC_KEY, reprocess, segmentMatches, segmentOut, SES_PROVIDER_ID, settle, SMTP_PROVIDER_ID, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, tlsrptReports, simulateSandboxEmail, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 import type { SmsSender } from "../src/lib/sms.ts";
 
 type S = components["schemas"];
@@ -73,6 +73,11 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
 }
 
 /** Stream cursor key: mock event ids are random, so order by time then id. */
+type SandboxOutcome = "delivered" | "delayed" | "bounced" | "complained" | "failed" | "suppressed";
+function isSandboxOutcome(v: unknown): v is SandboxOutcome {
+  return v === "delivered" || v === "delayed" || v === "bounced" || v === "complained" || v === "failed" || v === "suppressed";
+}
+
 const keyOfEvent = (e: S["Event"]) => `${e.created_at}\0${e.id}`;
 
 /** Stable event signature for stream diffing: survives settle regeneration (new ids). */
@@ -2087,6 +2092,41 @@ const routes: Route[] = [
       .filter((e) => !status || e.status === status)
       .map(({ id, status: st, mode: m, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, mode: m, from, to, subject, tags, created_at, last_event_at }));
     return [200, { ...page(list, url), status_counts: statusCounts }];
+  }],
+  ["POST", /^\/v1\/sandbox\/simulate$/, async (_m, req) => {
+    const s = storeFor(req);
+    const raw = await readJson(req);
+    if (!isObj(raw)) throw new HttpError(400, "invalid_json", "The request body is not valid simulator JSON.");
+    const outcome = field(raw, "outcome");
+    if (!isSandboxOutcome(outcome)) {
+      throw new HttpError(400, "invalid_request", "outcome must be delivered, delayed, bounced, complained, failed or suppressed.");
+    }
+    const rawFrom = field(raw, "from");
+    if (rawFrom !== undefined && typeof rawFrom !== "string") throw new HttpError(400, "invalid_sender", "from must be a valid RFC 5322 address.");
+    const rawTo = field(raw, "to");
+    if (rawTo !== undefined && (!Array.isArray(rawTo) || rawTo.some((x) => typeof x !== "string"))) throw new HttpError(400, "invalid_recipient", "to must be a list of email addresses.");
+    const rawSubject = field(raw, "subject");
+    if (rawSubject !== undefined && (typeof rawSubject !== "string" || /[\r\n]/.test(rawSubject))) throw new HttpError(400, "invalid_subject", "subject must be one line of at most 998 characters.");
+    const rawHtml = field(raw, "html");
+    const rawText = field(raw, "text");
+    if (rawHtml !== undefined && rawHtml !== null && typeof rawHtml !== "string") throw new HttpError(400, "invalid_request", "html must be a string.");
+    if (rawText !== undefined && rawText !== null && typeof rawText !== "string") throw new HttpError(400, "invalid_request", "text must be a string.");
+    const body: S["SimulateSandboxEmailRequest"] = {
+      outcome,
+      ...(typeof rawFrom === "string" && rawFrom.trim() ? { from: rawFrom.trim() } : {}),
+      ...(Array.isArray(rawTo) && rawTo.length > 0 ? { to: rawTo.map(String) } : {}),
+      ...(typeof rawSubject === "string" && rawSubject.trim() ? { subject: rawSubject.trim() } : {}),
+      ...(typeof rawHtml === "string" ? { html: rawHtml } : {}),
+      ...(typeof rawText === "string" ? { text: rawText } : {}),
+    };
+    const { email, events } = simulateSandboxEmail(s, body);
+    return [201, {
+      id: email.id,
+      status: email.status,
+      mode: "test",
+      outcome: body.outcome,
+      events: events.map((ev) => ({ type: ev.type, detail: ev.detail ?? "", created_at: ev.created_at })),
+    } satisfies S["SimulateSandboxEmailResponse"]];
   }],
   ["POST", /^\/v1\/emails$/, async (_m, req) => {
     const s = storeFor(req);
