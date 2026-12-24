@@ -1,4 +1,4 @@
-import { Ban, Bell, BellRing, Building2, ChartColumn, Filter, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, MessageSquareText, Route, ScrollText, Send, Server, Settings as SettingsIcon, Share2, Smartphone, Users, Webhook, Zap, type LucideIcon } from "lucide-react";
+import { Ban, Bell, BellRing, Building2, ChartColumn, Coins, Filter, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, MessageSquareText, Route, ScrollText, Send, Server, Settings as SettingsIcon, Share2, Smartphone, Users, Webhook, Zap, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -59,6 +59,7 @@ export const NAV: NavGroup[] = [
     label: "Deliverability",
     items: [
       { key: "analytics", label: "Analytics", path: "analytics", icon: ChartColumn, hotkey: "n" },
+      { key: "costs", label: "Costs", path: "costs", icon: Coins, hotkey: "x" },
       { key: "domains", label: "Domains", path: "domains", icon: Globe, hotkey: "d" },
       { key: "providers", label: "Providers", path: "providers", icon: Server, hotkey: "v" },
       // G S in ui.md section 1.1 is Settings on main's nav; suppressions takes G U.

@@ -334,6 +334,7 @@ export function addEmail(store: ProjectStore, body: S["SendEmailRequest"], mode:
   e.html = body.html ?? null;
   e.text = body.text ?? null;
   e.template_id = body.template_id ?? null;
+  e.topic_id = body.topic_id ?? null;
   e.template_version = body.template_id ? (body.template_version ?? 1) : null;
   e.variables = body.variables ?? {};
   e.reply_to = body.reply_to ?? null;
@@ -1631,6 +1632,7 @@ export function fanOut(store: ProjectStore, b: S["Broadcast"]) {
       text: `${tpl.subject}\n\nHello ${String(vars["first_name"] ?? "")}, one from Acme.`,
       html: `<p>${tpl.subject}</p>`,
       template_id: tpl.id,
+      topic_id: b.topic_id ?? undefined,
       variables: Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)])),
       tags: { broadcast: b.id },
     });

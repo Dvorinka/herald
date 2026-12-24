@@ -395,7 +395,7 @@ Status enum (the contract's `EmailStatus`): `scheduled`, `queued`, `sending`,
 `suppressed`, `canceled`, `test` (`test` is test-mode sends only; terminal,
 never delivered). Every email also carries `mode`: `live` or `test`.
 
-### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&from=&domain=&after=&before=&q=&provider=&subject=&id=`
+### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&from=&domain=&after=&before=&q=&provider=&api_key_id=&subject=&id=`
 
 Cursor-paginated list, newest first. Filters combine with AND:
 
@@ -414,6 +414,8 @@ Cursor-paginated list, newest first. Filters combine with AND:
 - `q` — simple substring match over recipient, sender, subject, tag value, herald id or provider message id
 - `provider` — exact provider recorded at handoff (`ses`, `smtp`), case-insensitive;
   queued and scheduled emails have no provider yet and do not match
+- `api_key_id` — exact API key id (`ak_...`) that accepted the email; session
+  sends and rows created before key attribution do not match
 - `subject` — case-insensitive substring match on the subject
 - `id` — exact email id
 - `mode` — `live` or `test`. Omitted means live mail only; `mode=test` is the

@@ -16,7 +16,7 @@ import { Health } from "./overview";
 
 type Range = Schemas["StatsRange"];
 type Counts = Schemas["StatsCounts"];
-type GroupBy = "" | "domain" | "tag";
+type GroupBy = "" | "domain" | "tag" | "provider" | "template" | "topic";
 type RateField = "delivered" | "bounced" | "complained";
 
 const RANGE_WORDS: Record<Range, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days" };
@@ -211,9 +211,19 @@ function ThresholdAlert({ stats }: { stats: Schemas["Stats"] }) {
   );
 }
 
+const GROUP_LABELS: Record<Exclude<GroupBy, "">, { title: string; column: string }> = {
+  domain: { title: "By sender domain", column: "Domain" },
+  tag: { title: "By tag", column: "Tag" },
+  provider: { title: "By provider", column: "Provider" },
+  template: { title: "By template", column: "Template" },
+  topic: { title: "By topic", column: "Topic" },
+};
+
 function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; groupBy: Exclude<GroupBy, "">; onPick: (key: string) => void }) {
   useLocale();
   const groups = stats.groups ?? [];
+  const labels = GROUP_LABELS[groupBy];
+  const filterable = groupBy === "domain" || groupBy === "tag";
   const cols: { label: string; field: keyof Counts }[] = [
     { label: "Sent", field: "sent" },
     { label: "Delivered", field: "delivered" },
@@ -225,7 +235,7 @@ function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; grou
   return (
     <section className="card" aria-label={t("Grouped stats")}>
       <div className="card-head">
-        <h2>{groupBy === "domain" ? t("By sender domain") : t("By tag")}</h2>
+        <h2>{tText(labels.title)}</h2>
         <span className="meta">{tn(groups.length, "{count} group")}</span>
       </div>
       {groups.length === 0 ? (
@@ -234,7 +244,7 @@ function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; grou
         <table className="table table-stack" aria-label={t("Stats groups")} data-testid="analytics-groups">
           <thead>
             <tr>
-              <th scope="col">{groupBy === "domain" ? t("Domain") : t("Tag")}</th>
+              <th scope="col">{tText(labels.column)}</th>
               {cols.map((c) => <th scope="col" key={c.field} className="num">{tText(c.label)}</th>)}
               <th scope="col" className="num">{t("Delivered %")}</th>
               <th scope="col" className="num">{t("Bounce %")}</th>
@@ -249,9 +259,13 @@ function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; grou
               return (
                 <tr key={g.key} data-testid="analytics-group-row">
                   <td>
-                    <button type="button" className="font-medium hover:underline" onClick={() => onPick(g.key)} title={groupBy === "domain" ? t("Filter by this domain") : t("Filter by this tag")}>
-                      {g.key}
-                    </button>
+                    {filterable ? (
+                      <button type="button" className="font-medium hover:underline" onClick={() => onPick(g.key)} title={groupBy === "domain" ? t("Filter by this domain") : t("Filter by this tag")}>
+                        {g.key}
+                      </button>
+                    ) : (
+                      <span className="font-medium">{g.key}</span>
+                    )}
                   </td>
                   {cols.map((c) => (
                     <td key={c.field} className="num" {...(c.field === "sent" ? { "data-sm": "end" } : { "data-sm": "hide" })}>
@@ -423,6 +437,9 @@ export default function Analytics() {
             { value: "", label: t("No grouping") },
             { value: "domain", label: t("Domain") },
             { value: "tag", label: t("Tag") },
+            { value: "provider", label: t("Provider") },
+            { value: "template", label: t("Template") },
+            { value: "topic", label: t("Topic") },
           ]}
         />
       </div>
@@ -453,9 +470,8 @@ export default function Analytics() {
               stats={stats.data}
               groupBy={groupBy}
               onPick={(key) => {
-                if (groupBy === "domain") {
-                  setDomain(key);
-                } else {
+                if (groupBy === "domain") setDomain(key);
+                else if (groupBy === "tag") {
                   setTag(key);
                   setTagDraft(key);
                 }

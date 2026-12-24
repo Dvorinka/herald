@@ -847,6 +847,46 @@ test("emails filter by query tokens", async ({ page }) => {
   await expect(page.getByLabel("Remove filter provider:ses")).toHaveCount(0);
 });
 
+test("emails filter by API key id", async ({ page }) => {
+  await page.goto(`${P}/emails`);
+  await page.getByTestId("email-search").fill("api_key_id:key_7Hq2mPx4K9");
+  await page.getByTestId("email-search").press("Enter");
+  await expect(page.getByLabel("Remove filter api_key_id:key_7Hq2mPx4K9")).toBeVisible();
+  await expect(page.getByTestId("emails-table")).toBeVisible();
+  await page.getByTestId("email-search").fill("api_key_id:absent_key");
+  await page.getByTestId("email-search").press("Enter");
+  await expect(page.getByLabel("Remove filter api_key_id:absent_key")).toBeVisible();
+});
+
+test("analytics groups by provider, template and topic", async ({ page }) => {
+  await page.goto(`${P}/analytics`);
+  const group = page.getByRole("group", { name: "Group by" });
+  await group.getByRole("button", { name: "Provider" }).click();
+  await expect(page.getByTestId("analytics-groups")).toContainText("ses");
+  await group.getByRole("button", { name: "Template" }).click();
+  await expect(page.getByTestId("analytics-groups")).toBeVisible();
+  await group.getByRole("button", { name: "Topic" }).click();
+  await expect(page.getByTestId("analytics-groups")).toBeVisible();
+});
+
+test("costs estimates provider spend from editable rates and a benchmark", async ({ page }) => {
+  await page.goto(`${P}/costs`);
+  await expect(page.getByTestId("costs-totals")).toBeVisible();
+  const sesCost = page.getByTestId("costs-provider-row").filter({ hasText: "ses" }).getByTestId("costs-provider-cost");
+  await expect(sesCost).toContainText("$");
+  const before = await sesCost.textContent();
+  await page.getByTestId("costs-rate-ses").fill("1");
+  await expect(sesCost).not.toHaveText(before ?? "");
+  await page.getByTestId("costs-benchmark-rate").fill("-1");
+  await expect(page.getByTestId("costs-benchmark-note")).toContainText("Enter a non-negative number to compare.");
+  await page.reload();
+  await expect(page.getByTestId("costs-rate-ses")).toHaveValue("1");
+  await page.getByTestId("costs-rate-ses").fill("not-a-number");
+  await expect(page.getByRole("alert")).toContainText("Some rates are not valid non-negative numbers");
+  await page.getByTestId("costs-rate-ses").fill("0.10");
+  await page.getByTestId("costs-benchmark-rate").fill("0.40");
+});
+
 test("inbound filters by query tokens", async ({ page }) => {
   await page.goto(`${P}/inbound`);
   await page.getByTestId("inbound-search").fill("from:morgan.diaz@example.net");

@@ -79,6 +79,7 @@ export default function Emails() {
   const tag = tokenParam("tag");
   const to = tokenParam("to");
   const provider = tokenParam("provider");
+  const apiKeyId = tokenParam("api_key_id");
   const subject = tokenParam("subject");
   const id = tokenParam("id");
   const after = tokenParam("after");
@@ -94,6 +95,7 @@ export default function Emails() {
     from: from || undefined,
     domain: domain || undefined,
     provider: provider || undefined,
+    apiKeyId: apiKeyId || undefined,
     subject: subject || undefined,
     id: id || undefined,
     after: after || undefined,
@@ -110,7 +112,7 @@ export default function Emails() {
 
   // New arrivals wait behind a button so rows never move under the cursor.
   // Both reset when the filter changes (adjusted during render, not in an effect).
-  const filterKey = `${status ?? ""}|${q}|${from}|${domain}|${tag}|${to}|${provider}|${subject}|${id}|${after}|${before}|${mode}`;
+  const filterKey = `${status ?? ""}|${q}|${from}|${domain}|${tag}|${to}|${provider}|${apiKeyId}|${subject}|${id}|${after}|${before}|${mode}`;
   const [seen, setSeen] = useState(filterKey);
   const [since, setSince] = useState<string | null>(null);
   const [sel, setSel] = useState(0);
@@ -167,6 +169,7 @@ export default function Emails() {
     ...(from ? { from } : {}),
     ...(domain ? { domain } : {}),
     ...(provider ? { provider } : {}),
+    ...(apiKeyId ? { api_key_id: apiKeyId } : {}),
     ...(subject ? { subject } : {}),
     ...(id ? { id } : {}),
     ...(after ? { after } : {}),

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/testdb"
 )
 
@@ -49,6 +50,48 @@ func TestListEmailsProviderSubjectAndIDFilters(t *testing.T) {
 	rec, body := do(t, r, "GET", "/v1/emails?provider=bad%20name", bearer)
 	if rec.Code != http.StatusBadRequest || body.Error.Code != "invalid_filter" {
 		t.Fatalf("provider with space: %d %q, want 400 invalid_filter", rec.Code, body.Error.Code)
+	}
+}
+
+func TestListEmailsAPIKeyFilter(t *testing.T) {
+	ctx := context.Background()
+	d := deps(testdb.New(t))
+	project, firstKey, firstPlain, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondKey, secondPlain, err := d.Store.CreateAPIKey(ctx, project.ID, "Batch sender", []apikey.Scope{apikey.Send, apikey.Read}, apikey.Live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+
+	firstSend := sendFrom(t, r, firstPlain, "billing@mail.acme.test", "First sender")
+	secondSend := sendFrom(t, r, secondPlain, "billing@mail.acme.test", "Second sender")
+
+	cases := []struct {
+		query string
+		want  []string
+	}{
+		{"api_key_id=" + firstKey.ID, []string{firstSend}},
+		{"api_key_id=" + secondKey.ID, []string{secondSend}},
+		{"api_key_id=ak_doesnotexist", nil},
+		{"api_key_id=" + secondKey.ID + "&from=billing@mail.acme.test", []string{secondSend}},
+		{"api_key_id=" + firstKey.ID + "&subject=Second", nil},
+	}
+	for _, tc := range cases {
+		got := filterIDs(t, jsonRequest(t, r, "GET", "/v1/emails?"+tc.query, firstPlain, nil, nil))
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Fatalf("?%s rows %v, want %v", tc.query, got, tc.want)
+		}
+	}
+
+	bearer := map[string]string{"Authorization": "Bearer " + firstPlain}
+	for _, path := range []string{"/v1/emails?api_key_id=", "/v1/emails?api_key_id=bad%20id"} {
+		rec, body := do(t, r, "GET", path, bearer)
+		if rec.Code != http.StatusBadRequest || body.Error.Code != "invalid_filter" {
+			t.Fatalf("%s: %d %q, want 400 invalid_filter", path, rec.Code, body.Error.Code)
+		}
 	}
 }
 

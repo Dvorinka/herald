@@ -925,6 +925,7 @@ type EmailFilter struct {
 	From     string
 	Domain   string
 	Provider string
+	APIKeyID string
 	Subject  string
 	ID       string
 	After    *time.Time
@@ -1137,6 +1138,10 @@ func emailListWhere(projectID string, filter EmailFilter, includeStatus, unionQ 
 	if filter.Provider != "" {
 		args = append(args, filter.Provider)
 		where += fmt.Sprintf(" AND lower(provider) = lower($%d::text)", len(args))
+	}
+	if filter.APIKeyID != "" {
+		args = append(args, filter.APIKeyID)
+		where += fmt.Sprintf(" AND api_key_id = $%d", len(args))
 	}
 	if filter.Subject != "" {
 		args = append(args, "%"+filter.Subject+"%")
