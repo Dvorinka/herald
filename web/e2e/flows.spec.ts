@@ -113,6 +113,34 @@ test("create, edit and delete a provider; an in-use provider refuses to delete",
   await expect(page.getByTestId("provider-row").filter({ hasText: name })).toHaveCount(0);
 });
 
+test("create, edit and delete a direct warm-up schedule", async ({ page }) => {
+  const target = `warmup-${Date.now().toString(36)}.example`;
+  await page.goto(`${P}/providers`);
+  await expect(page.getByTestId("warmup-section")).toBeVisible();
+  await expect(page.getByTestId("warmup-table")).toContainText("example.com");
+  await expect(page.getByTestId("warmup-row").filter({ hasText: "example.com" })).toContainText("12 of 75 today");
+
+  await page.getByTestId("open-create-warmup").click();
+  await page.getByTestId("warmup-target").fill(target);
+  await page.getByTestId("warmup-initial-cap").fill("5");
+  await page.getByTestId("warmup-daily-increment").fill("2");
+  await page.getByTestId("warmup-max-cap").fill("20");
+  await page.getByTestId("create-warmup-submit").click();
+  const row = page.getByTestId("warmup-row").filter({ hasText: target });
+  await expect(row).toContainText("5 -> 20 (+2/day)");
+  await expect(row).toContainText("0 of 5 today");
+
+  await row.getByRole("button", { name: "Edit" }).click();
+  await page.getByTestId("warmup-target").fill(`${target}.uk`);
+  await page.getByTestId("save-warmup-submit").click();
+  const renamed = page.getByTestId("warmup-row").filter({ hasText: `${target}.uk` });
+  await expect(renamed).toBeVisible();
+
+  await renamed.getByRole("button", { name: "Delete" }).click();
+  await page.getByTestId("confirm-delete-warmup").click();
+  await expect(page.getByTestId("warmup-row").filter({ hasText: `${target}.uk` })).toHaveCount(0);
+});
+
 test("test a provider connection from its row", async ({ page }) => {
   await page.goto(`${P}/providers`);
   const row = page.getByTestId("provider-row").filter({ hasText: "Local relay" });

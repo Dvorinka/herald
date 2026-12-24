@@ -5,6 +5,7 @@
 // and to `preview` when HERALD_MOCK=1 for the e2e smoke).
 import { createPublicKey, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { isIP } from "node:net";
 
 import type { Connect, Plugin } from "vite";
 
@@ -657,6 +658,67 @@ function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointR
 }
 
 type ProviderCreds = { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; signing_key?: string; domain?: string; project_id?: string ; api_token?: string; account_id?: string; access_token?: string; user_id?: string; access_key?: string; sender_address?: string };
+
+function warmupCap(s: S["DirectWarmupSchedule"]): number {
+  const today = new Date().toISOString().slice(0, 10);
+  if (today < s.start_date) return 0;
+  const days = Math.floor((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${s.start_date}T00:00:00Z`)) / 86_400_000);
+  return Math.max(0, Math.min(s.max_cap, s.initial_cap + days * s.daily_increment));
+}
+
+function warmupOut(s: S["DirectWarmupSchedule"]): S["DirectWarmupSchedule"] {
+  return { ...s, today_cap: warmupCap(s) };
+}
+
+const warmupTargetDomain = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+function parseWarmupFields(v: unknown, existing?: S["DirectWarmupSchedule"]): Partial<S["DirectWarmupSchedule"]> {
+  if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid warm-up schedule JSON.");
+  const out: Partial<S["DirectWarmupSchedule"]> = {};
+  const present = (k: string) => field(v, k) !== undefined;
+  if (present("scope")) {
+    const raw = field(v, "scope");
+    const scope = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    if (scope !== "ip" && scope !== "domain") throw new HttpError(400, "invalid_request", "scope must be ip or domain.");
+    out.scope = scope;
+  }
+  if (present("target")) {
+    const rawTarget = field(v, "target");
+    const raw = typeof rawTarget === "string" ? rawTarget.trim() : "";
+    const scope = out.scope ?? existing?.scope;
+    if (scope === "ip") {
+      if (isIP(raw.replace(/^\[|\]$/g, "")) === 0) throw new HttpError(400, "invalid_request", "target must be an IPv4 or IPv6 address when scope is ip.");
+      out.target = raw.replace(/^\[|\]$/g, "");
+    } else {
+      const domain = raw.replace(/\.$/, "").toLowerCase();
+      if (!warmupTargetDomain.test(domain)) throw new HttpError(400, "invalid_request", "target must be a lowercase DNS domain when scope is domain.");
+      out.target = domain;
+    }
+  }
+  if (present("start_date")) {
+    const rawDate = field(v, "start_date");
+    const raw = typeof rawDate === "string" ? rawDate.trim() : "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`))) throw new HttpError(400, "invalid_request", "start_date must be YYYY-MM-DD.");
+    out.start_date = raw;
+  }
+  for (const [key, min] of [["initial_cap", 0], ["daily_increment", 0], ["max_cap", 1]] as const) {
+    if (!present(key)) continue;
+    const n = field(v, key);
+    if (typeof n !== "number" || !Number.isInteger(n) || n < min) throw new HttpError(400, "invalid_request", `${key} must be ${min === 0 ? "0 or greater" : "1 or greater"}.`);
+    out[key] = n;
+  }
+  if (present("enabled")) {
+    const enabled = field(v, "enabled");
+    if (typeof enabled !== "boolean") throw new HttpError(400, "invalid_request", "enabled must be a boolean.");
+    out.enabled = enabled;
+  }
+  return out;
+}
+
+function warmupValues(initialCap: number, dailyIncrement: number, maxCap: number) {
+  if (maxCap < initialCap) throw new HttpError(400, "invalid_request", "max_cap must be at least initial_cap.");
+  return { initialCap, dailyIncrement, maxCap };
+}
 
 function providerOut(s: ProjectStore, p: S["Provider"]): S["Provider"] {
   const c = s.providerCreds.get(p.id);
@@ -3498,6 +3560,68 @@ const routes: Route[] = [
     if (s.domains.some((d) => d.provider_id === id || (d.provider_chain ?? []).includes(id))) throw new HttpError(409, "provider_in_use", "A domain still selects this provider; change the domain's provider selection first.");
     s.providers = s.providers.filter((p) => p.id !== id);
     s.providerCreds.delete(id);
+    return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/direct-warmup-schedules$/, (_m, req) => {
+    const s = storeFor(req);
+    const data = [...s.warmupSchedules].sort((a, b) => a.scope.localeCompare(b.scope) || a.target.localeCompare(b.target) || a.id.localeCompare(b.id)).map(warmupOut);
+    return [200, { data }];
+  }],
+  ["POST", /^\/v1\/direct-warmup-schedules$/, async (_m, req) => {
+    const s = storeFor(req);
+    const parsed = parseWarmupFields(await readJson(req));
+    if (!parsed.scope || !parsed.target) throw new HttpError(400, "invalid_request", "scope and target are required.");
+    const startDate = parsed.start_date ?? new Date().toISOString().slice(0, 10);
+    const initialCap = parsed.initial_cap ?? 1;
+    const dailyIncrement = parsed.daily_increment ?? 1;
+    const maxCap = parsed.max_cap ?? (initialCap > 1 ? initialCap : 1);
+    warmupValues(initialCap, dailyIncrement, maxCap);
+    if (s.warmupSchedules.some((w) => w.scope === parsed.scope && w.target === parsed.target)) {
+      throw new HttpError(409, "warmup_schedule_exists", "A warm-up schedule for that scope and target already exists in this project.");
+    }
+    const now = iso(Date.now());
+    const w: S["DirectWarmupSchedule"] = {
+      id: newId("wus_"), scope: parsed.scope, target: parsed.target, start_date: startDate,
+      initial_cap: initialCap, daily_increment: dailyIncrement, max_cap: maxCap, enabled: parsed.enabled ?? true,
+      today_used: 0, today_cap: 0, created_at: now, updated_at: now,
+    };
+    s.warmupSchedules.push(w);
+    return [201, warmupOut(w)];
+  }],
+  ["GET", /^\/v1\/direct-warmup-schedules\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const w = s.warmupSchedules.find((x) => x.id === id);
+    if (!w) throw new HttpError(404, "not_found", "There is no warm-up schedule with that id in this project.");
+    return [200, warmupOut(w)];
+  }],
+  ["PATCH", /^\/v1\/direct-warmup-schedules\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const w = s.warmupSchedules.find((x) => x.id === id);
+    if (!w) throw new HttpError(404, "not_found", "There is no warm-up schedule with that id in this project.");
+    const body = await readJson(req);
+    const parsed = parseWarmupFields(body, w);
+    if (Object.keys(parsed).length === 0) throw new HttpError(400, "invalid_request", "Send at least one schedule field to update.");
+    const next = {
+      scope: parsed.scope ?? w.scope,
+      target: parsed.target ?? w.target,
+      start_date: parsed.start_date ?? w.start_date,
+      initial_cap: parsed.initial_cap ?? w.initial_cap,
+      daily_increment: parsed.daily_increment ?? w.daily_increment,
+      max_cap: parsed.max_cap ?? (parsed.initial_cap !== undefined && parsed.initial_cap > w.max_cap ? parsed.initial_cap : w.max_cap),
+      enabled: parsed.enabled ?? w.enabled,
+    };
+    warmupValues(next.initial_cap, next.daily_increment, next.max_cap);
+    if (s.warmupSchedules.some((x) => x.id !== w.id && x.scope === next.scope && x.target === next.target)) {
+      throw new HttpError(409, "warmup_schedule_exists", "A warm-up schedule for that scope and target already exists in this project.");
+    }
+    Object.assign(w, next, { updated_at: iso(Date.now()) });
+    return [200, warmupOut(w)];
+  }],
+  ["DELETE", /^\/v1\/direct-warmup-schedules\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const i = s.warmupSchedules.findIndex((x) => x.id === id);
+    if (i < 0) throw new HttpError(404, "not_found", "There is no warm-up schedule with that id in this project.");
+    s.warmupSchedules.splice(i, 1);
     return [204, "", "text/plain"];
   }],
   ["GET", /^\/v1\/inbound-routes$/, (_m, req) => {

@@ -49,6 +49,7 @@ export interface ProjectStore {
   endpoints: S["WebhookEndpoint"][];
   deliveries: S["WebhookDelivery"][];
   providers: S["Provider"][];
+  warmupSchedules: S["DirectWarmupSchedule"][];
   smsSenders: SmsSender[];
   smsMessages: SmsMessage[];
   smsInboundMessages: SmsInboundMessage[];
@@ -902,6 +903,20 @@ function seedProviders(store: ProjectStore) {
   );
   store.providerCreds.set(SES_PROVIDER_ID, { access_key_id: "AKIAEXAMPLEMOCK", secret_access_key: "mock-secret" });
   store.providerCreds.set(SMTP_PROVIDER_ID, { username: "relay-user", password: "mock-password" });
+  store.warmupSchedules.push({
+    id: "wus_SeedDirect01",
+    scope: "domain",
+    target: "example.com",
+    start_date: iso(T0 - 2 * DAY).slice(0, 10),
+    initial_cap: 25,
+    daily_increment: 25,
+    max_cap: 500,
+    enabled: true,
+    today_used: 12,
+    today_cap: 75,
+    created_at: iso(T0 - 2 * DAY),
+    updated_at: iso(T0 - 2 * DAY),
+  });
 }
 
 // ---------- Inbound sources ----------
@@ -1319,6 +1334,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     endpoints: [],
     deliveries: [],
     providers: [],
+    warmupSchedules: [],
     smsSenders: [],
     smsMessages: [],
     smsInboundMessages: [],

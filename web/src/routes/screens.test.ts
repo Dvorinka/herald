@@ -15,10 +15,14 @@ import {
   createProviderBody,
   emptyInboundSourceForm,
   emptyProviderForm,
+  emptyWarmupForm,
   inboundSummary,
   routingSummary,
   updateInboundSourceBody,
   updateProviderBody,
+  warmupBody,
+  warmupFormFrom,
+  warmupFormValid,
 } from "./providers";
 import { templateVariableNames } from "./templates";
 import { fuseDays, slots } from "./webhooks";
@@ -166,6 +170,24 @@ describe("verifyCopy", () => {
   it("says verified when nothing is outstanding", () => {
     const { d, records } = domain("mail.acme.test");
     expect(verifyCopy(d, records).title).toBe("mail.acme.test is verified");
+  });
+});
+
+describe("direct warm-up form", () => {
+  it("validates caps and builds a normalized create body", () => {
+    expect(warmupFormValid(emptyWarmupForm)).toBe(false);
+    const form = { ...emptyWarmupForm, target: " Example.COM ", initialCap: "5", dailyIncrement: "2", maxCap: "20" };
+    expect(warmupFormValid(form)).toBe(true);
+    expect(warmupBody(form)).toMatchObject({
+      scope: "domain", target: "Example.COM", initial_cap: 5, daily_increment: 2, max_cap: 20, enabled: true,
+    });
+    expect(warmupFormValid({ ...form, maxCap: "4" })).toBe(false);
+    expect(warmupFormValid({ ...form, initialCap: "x" })).toBe(false);
+    expect(warmupFormFrom({
+      id: "wus_1", scope: "ip", target: "203.0.113.5", start_date: "2026-01-02",
+      initial_cap: 1, daily_increment: 2, max_cap: 9, enabled: false, today_used: 0, today_cap: 1,
+      created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+    })).toMatchObject({ scope: "ip", target: "203.0.113.5", startDate: "2026-01-02", initialCap: "1", maxCap: "9", enabled: false });
   });
 });
 

@@ -598,7 +598,7 @@ strict ordered slice queue (S1 through S10) mapping 1:1 to these items.
 
 **Direct delivery automated warm-up schedules**
 
-- [ ] Per-IP / per-domain warm-up schedules (migration + daily cap ramp schedule + outbox enforcement + CRUD API + dashboard controls + CLI)
+- [x] Per-IP / per-domain warm-up schedules (migration + daily cap ramp schedule + outbox enforcement + CRUD API + dashboard controls + CLI)
 
 **Optional MJML pre-compile for templates**
 

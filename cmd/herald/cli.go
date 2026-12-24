@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -864,6 +865,97 @@ func providersCLI(ctx context.Context, args []string, getenv func(string) string
 		return err
 	}
 	return callAndPrint(ctx, c, stdout, g, http.MethodGet, "/v1/providers", nil, nil, nil, `{"data":[]}`)
+}
+
+func warmupCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	args, g, err := stripGlobalFlags(args)
+	if err != nil {
+		return err
+	}
+	const use = "usage: herald warmup list | create --scope ip|domain --target T [--start-date YYYY-MM-DD] [--initial-cap N] [--daily-increment N] [--max-cap N] [--enabled true|false] | update <id> [fields] | delete <id> [--project slug] [--json]"
+	if len(args) == 0 {
+		return errors.New(use)
+	}
+	c, err := cliClient(getenv, hc, g.project)
+	if err != nil {
+		return err
+	}
+	payloadFromFlags := func(f map[string]string) (map[string]any, error) {
+		payload := map[string]any{}
+		for _, k := range []string{"scope", "target", "start-date"} {
+			if f[k] != "" {
+				key := k
+				if k == "start-date" {
+					key = "start_date"
+				}
+				payload[key] = f[k]
+			}
+		}
+		for _, k := range []string{"initial-cap", "daily-increment", "max-cap"} {
+			if f[k] == "" {
+				continue
+			}
+			n, err := strconv.Atoi(f[k])
+			if err != nil {
+				return nil, fmt.Errorf("--%s must be an integer", k)
+			}
+			payload[strings.ReplaceAll(k, "-", "_")] = n
+		}
+		if f["enabled"] != "" {
+			switch strings.ToLower(f["enabled"]) {
+			case "true", "1", "yes":
+				payload["enabled"] = true
+			case "false", "0", "no":
+				payload["enabled"] = false
+			default:
+				return nil, errors.New("--enabled must be true or false")
+			}
+		}
+		return payload, nil
+	}
+	switch args[0] {
+	case "list":
+		if len(args) != 1 {
+			return errors.New(use)
+		}
+		return callAndPrint(ctx, c, stdout, g, http.MethodGet, "/v1/direct-warmup-schedules", nil, nil, nil, `{"data":[]}`)
+	case "create":
+		f, err := parseFlags(args[1:])
+		if err != nil {
+			return err
+		}
+		if f["scope"] == "" || f["target"] == "" {
+			return errors.New("warmup create needs --scope and --target\n" + use)
+		}
+		payload, err := payloadFromFlags(f)
+		if err != nil {
+			return err
+		}
+		return callAndPrint(ctx, c, stdout, g, http.MethodPost, "/v1/direct-warmup-schedules", nil, payload, nil, "")
+	case "update":
+		if len(args) < 2 || strings.HasPrefix(args[1], "--") {
+			return errors.New(use)
+		}
+		f, err := parseFlags(args[2:])
+		if err != nil {
+			return err
+		}
+		payload, err := payloadFromFlags(f)
+		if err != nil {
+			return err
+		}
+		if len(payload) == 0 {
+			return errors.New("warmup update needs at least one field to change\n" + use)
+		}
+		return callAndPrint(ctx, c, stdout, g, http.MethodPatch, "/v1/direct-warmup-schedules/"+url.PathEscape(args[1]), nil, payload, nil, "")
+	case "delete":
+		if len(args) != 2 || strings.HasPrefix(args[1], "--") {
+			return errors.New(use)
+		}
+		return callAndPrint(ctx, c, stdout, g, http.MethodDelete, "/v1/direct-warmup-schedules/"+url.PathEscape(args[1]), nil, nil, nil, "deleted "+args[1])
+	default:
+		return fmt.Errorf("unknown warmup command %q\n%s", args[0], use)
+	}
 }
 
 func inboundCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {

@@ -4879,6 +4879,109 @@ paths:
               schema: { $ref: "#/components/schemas/PushSenderTestResult" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/direct-warmup-schedules:
+    get:
+      tags: [providers]
+      operationId: listDirectWarmupSchedules
+      summary: List direct-delivery warm-up schedules
+      description: >-
+        Requires the `providers:read` scope. Each schedule caps direct
+        delivery per UTC day for one source IP (`scope: "ip"`, matching
+        `HERALD_DIRECT_LOCAL_ADDRS` / `HERALD_DIRECT_LOCAL_ADDR`) or one
+        recipient domain (`scope: "domain"`). The daily cap ramps from
+        `initial_cap` by `daily_increment` per day from `start_date` (UTC)
+        up to `max_cap`; `today_used`/`today_cap` report the current UTC
+        window.
+      x-herald-since: v1.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DirectWarmupScheduleList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [providers]
+      operationId: createDirectWarmupSchedule
+      summary: Create a direct-delivery warm-up schedule
+      description: >-
+        Requires the `providers:admin` scope. `scope` must be `ip` or `domain`;
+        `ip` targets are normalized IPv4/IPv6 addresses, `domain` targets are
+        lower-cased hostnames. A duplicate `(scope, target)` returns
+        `409 warmup_schedule_exists`.
+      x-herald-since: v1.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateDirectWarmupScheduleRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DirectWarmupSchedule" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/direct-warmup-schedules/{id}:
+    get:
+      tags: [providers]
+      operationId: getDirectWarmupSchedule
+      summary: Retrieve one direct-delivery warm-up schedule
+      description: Requires the `providers:read` scope. Unknown or foreign-project ids return `404 not_found`.
+      x-herald-since: v1.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DirectWarmupSchedule" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [providers]
+      operationId: updateDirectWarmupSchedule
+      summary: Update a direct-delivery warm-up schedule
+      description: >-
+        Requires the `providers:admin` scope. Partial update: omitted fields
+        keep their values; the merged schedule must satisfy the same
+        constraints as creation. A duplicate `(scope, target)` returns
+        `409 warmup_schedule_exists`.
+      x-herald-since: v1.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateDirectWarmupScheduleRequest" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DirectWarmupSchedule" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [providers]
+      operationId: deleteDirectWarmupSchedule
+      summary: Delete a direct-delivery warm-up schedule
+      description: Requires the `providers:admin` scope. Removes the schedule and its daily counters.
+      x-herald-since: v1.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/providers:
     get:
       tags: [providers]
@@ -11063,6 +11166,54 @@ components:
     ProviderType:
       type: string
       enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare, mailjet, sparkpost, gmail, msgraph, acs, mailersend]
+
+    DirectWarmupSchedule:
+      type: object
+      required: [id, scope, target, start_date, initial_cap, daily_increment, max_cap, enabled, today_used, today_cap]
+      properties:
+        id: { type: string }
+        scope: { type: string, enum: [ip, domain] }
+        target: { type: string }
+        start_date: { type: string, format: date }
+        initial_cap: { type: integer, minimum: 0 }
+        daily_increment: { type: integer, minimum: 0 }
+        max_cap: { type: integer, minimum: 1 }
+        enabled: { type: boolean }
+        today_used: { type: integer, minimum: 0 }
+        today_cap: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    DirectWarmupScheduleList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/DirectWarmupSchedule" }
+
+    CreateDirectWarmupScheduleRequest:
+      type: object
+      required: [scope, target]
+      properties:
+        scope: { type: string, enum: [ip, domain] }
+        target: { type: string }
+        start_date: { type: string, format: date, description: First ramp day (UTC); defaults to today UTC. }
+        initial_cap: { type: integer, minimum: 0, default: 1 }
+        daily_increment: { type: integer, minimum: 0, default: 1 }
+        max_cap: { type: integer, minimum: 1, description: Defaults to initial_cap when omitted. }
+        enabled: { type: boolean, default: true }
+
+    UpdateDirectWarmupScheduleRequest:
+      type: object
+      properties:
+        scope: { type: string, enum: [ip, domain] }
+        target: { type: string }
+        start_date: { type: string, format: date }
+        initial_cap: { type: integer, minimum: 0 }
+        daily_increment: { type: integer, minimum: 0 }
+        max_cap: { type: integer, minimum: 1 }
+        enabled: { type: boolean }
 
     Provider:
       type: object
