@@ -138,6 +138,78 @@ test("the dashboard tabs swap the screenshot", async ({ page }) => {
   await expect(page.getByRole("tab", { name: "Command palette", exact: true })).toBeFocused();
 });
 
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("swiping the screenshot frame moves between dashboard screens", async ({ page }) => {
+    await page.goto("./");
+    await page.locator("#dashboard").scrollIntoViewIfNeeded();
+    const panel = page.locator("#screen-panel");
+    await expect(panel.getByRole("img", { name: /dashboard, overview:/ })).toBeVisible();
+
+    // Dispatch a real swipe sequence through the browser's TouchEvent constructor.
+    const swipe = (fromX: number, toX: number) =>
+      panel.evaluate(
+        (el, [fx, tx]) => {
+          const rect = el.getBoundingClientRect();
+          const y = rect.top + rect.height / 2;
+          const start = new Touch({ identifier: 1, target: el, clientX: fx, clientY: y });
+          const end = new Touch({ identifier: 1, target: el, clientX: tx, clientY: y });
+          el.dispatchEvent(new TouchEvent("touchstart", { touches: [start], changedTouches: [start], bubbles: true }));
+          el.dispatchEvent(new TouchEvent("touchend", { touches: [], changedTouches: [end], bubbles: true }));
+        },
+        [fromX, toX] as const,
+      );
+
+    const box = await panel.boundingBox();
+    if (!box) throw new Error("panel has no box");
+    // Swipe left (next screen): start near the right edge, end near the left.
+    await swipe(box.x + box.width - 30, box.x + 30);
+    await expect(page.getByRole("tab", { name: "One email", exact: true })).toHaveAttribute("aria-selected", "true");
+    // Swipe right (previous screen): start near the left edge, end near the right.
+    await swipe(box.x + 30, box.x + box.width - 30);
+    await expect(page.getByRole("tab", { name: "Overview", exact: true })).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("the menu opens, lists the sections and closes on a choice", async ({ page }) => {
+    await page.goto("./");
+    const menu = page.getByRole("button", { name: "Menu" });
+    await expect(page.locator("#menu")).toBeHidden();
+    await menu.click();
+    await expect(page.locator("#menu")).toBeVisible();
+    await page.locator("#menu").getByRole("link", { name: "Run it" }).click();
+    await expect(page.locator("#menu")).toBeHidden();
+    await expect(page.locator("#run")).toBeInViewport();
+  });
+
+  test("the menu closes on Escape and returns focus to the button", async ({ page }) => {
+    await page.goto("./");
+    const menuButton = page.getByRole("button", { name: "Menu" });
+    await menuButton.click();
+    await expect(page.locator("#menu")).toBeVisible();
+    // Focus moves into the menu when it opens.
+    await expect(page.locator("#menu a").first()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#menu")).toBeHidden();
+    await expect(menuButton).toBeFocused();
+  });
+
+  test("focus is trapped inside the open menu", async ({ page }) => {
+    await page.goto("./");
+    await page.getByRole("button", { name: "Menu" }).click();
+    await expect(page.locator("#menu")).toBeVisible();
+    const links = page.locator("#menu a");
+    const count = await links.count();
+    // Tab forward from the last link wraps to the first.
+    await links.nth(count - 1).focus();
+    await page.keyboard.press("Tab");
+    await expect(links.first()).toBeFocused();
+    // Shift+Tab from the first link wraps to the last.
+    await page.keyboard.press("Shift+Tab");
+    await expect(links.nth(count - 1)).toBeFocused();
+  });
+});
+
 test("the black and white switch takes colour out of the whole page", async ({ page }) => {
   await page.goto("./");
   const sw = page.getByRole("button", { name: "Print the whole page in black and white" });
@@ -177,29 +249,6 @@ test("the never list finishes struck through", async ({ page }) => {
       ),
     )
     .toBe(true);
-});
-
-test.describe("on a phone", () => {
-  test.use({ viewport: { width: 390, height: 844 } });
-
-  test("the menu opens, lists the sections and closes on a choice", async ({ page }) => {
-    await page.goto("./");
-    const menu = page.getByRole("button", { name: "Menu" });
-    await expect(page.locator("#menu")).toBeHidden();
-    await menu.click();
-    await expect(page.locator("#menu")).toBeVisible();
-    await page.locator("#menu").getByRole("link", { name: "Run it" }).click();
-    await expect(page.locator("#menu")).toBeHidden();
-    await expect(page.locator("#run")).toBeInViewport();
-  });
-
-  test("the menu closes on Escape", async ({ page }) => {
-    await page.goto("./");
-    await page.getByRole("button", { name: "Menu" }).click();
-    await expect(page.locator("#menu")).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(page.locator("#menu")).toBeHidden();
-  });
 });
 
 test.describe("without JavaScript", () => {

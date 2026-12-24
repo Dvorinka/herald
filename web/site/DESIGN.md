@@ -60,7 +60,8 @@ things the visitor can do, in about seven screens instead of nine and a half:
   takes colour out of everything, ink bands included, with a print-head pass where view
   transitions exist.
 - **Dashboard.** Seven real screenshots behind pennant tabs, with arrow-key navigation. The
-  description of the chosen screen sits above it, not under it.
+  description of the chosen screen sits above it, not under it. On touch screens, swiping the
+  screenshot frame left or right moves between screens.
 - **The rules.** The never list is struck through in step with the scroll.
 - **The close.** The call sounds again, now from herald's own arms: the trumpet on a
   crosshatched shield with the motto "Stored before acknowledged", the rule the product lives by.
@@ -139,14 +140,16 @@ and the UI shots are real screenshots.
 
 Production build, `vite preview`, Playwright with the system Chrome.
 
-- `pnpm exec playwright test --project=site`: 18 tests. Landing renders with no console
+- `pnpm exec playwright test --project=site`: 20 tests. Landing renders with no console
   errors and no sideways scroll at 1440 and 390 in both themes; the console announces the
   events of each outcome, switches between Email, SMS and Push, and skips a bounced address
   the second time; a pick cancels the demo run; the walkthrough and dashboard tabs work by
-  mouse and keyboard; the black and white switch; the theme toggle flips and survives a
-  reload; the switchboard never moves on its own; the never list finishes struck through;
-  the phone menu opens, closes on a choice and closes on Escape; the page without JavaScript
-  is readable (all three chapters, the journey, the ledger); the designed 404.
+  mouse and keyboard; swiping the screenshot frame moves between dashboard screens on touch;
+  the black and white switch; the theme toggle flips and survives a reload; the switchboard
+  never moves on its own; the never list finishes struck through; the phone menu opens,
+  traps focus, closes on a choice, and closes on Escape with focus returned to the button;
+  the page without JavaScript is readable (all three chapters, the journey, the ledger);
+  the designed 404.
 - axe 4.10: no violations at 1440 and 390, light and dark, with each walkthrough chapter open.
   The hero's channel group and the theme toggle are named controls with visible focus.
 - Desktop LCP 0.22 s; throttled phone (4x CPU, 1.6 Mbps) LCP 1.1 s, the same moment as first

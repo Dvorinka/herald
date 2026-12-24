@@ -1,5 +1,5 @@
 import { AnimatePresence, LayoutGroup, MotionConfig, motion, useReducedMotion, useScroll, useTransform } from "motion/react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type TouchEvent } from "react";
 
 import { Call } from "@/components/brand/call";
 import { Glyph } from "@/components/brand/marks";
@@ -102,17 +102,42 @@ function Nav() {
   const active = useSection(NAV_IDS);
   const overHero = useOverHero();
   const [open, setOpen] = useState(false);
+  const menuRef = useRef<HTMLElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   // How far down the page you are, drawn as a bordure that fills the bar's lower edge.
   const { scrollYProgress } = useScroll();
   const width = useTransform(scrollYProgress, (v) => `${Math.min(1, Math.max(0, v)) * 100}%`);
+
+  // When the menu opens, move focus into it and trap it there until it closes.
   useEffect(() => {
     if (!open) return;
-    const close = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+    const menu = menuRef.current;
+    if (!menu) return;
+    const focusables = menu.querySelectorAll<HTMLElement>("a[href]");
+    focusables[0]?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        menuButtonRef.current?.focus();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const items = Array.from(focusables);
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (!first || !last) return;
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     };
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
   }, [open]);
+
   return (
     <header className={`bar${overHero && !open ? " on-ink" : ""}`}>
       <div className="wrap bar-in">
@@ -138,17 +163,26 @@ function Nav() {
           GitHub
         </a>
         <ThemeToggle />
-        <button type="button" className="bar-menu" aria-expanded={open} aria-controls="menu" onClick={() => setOpen((o) => !o)}>
+        <button
+          ref={menuButtonRef}
+          type="button"
+          className="bar-menu"
+          aria-expanded={open}
+          aria-controls="menu"
+          onClick={() => setOpen((o) => !o)}
+        >
           {open ? "Close" : "Menu"}
         </button>
       </div>
-      <nav id="menu" className="sheet" aria-label="Menu" hidden={!open}>
+      <nav ref={menuRef} id="menu" className="sheet" aria-label="Menu" hidden={!open}>
         {NAV.map((n) => (
           <a key={n.id} href={`#${n.id}`} onClick={() => setOpen(false)}>
             {n.label}
           </a>
         ))}
-        <a href={doc("ROADMAP.md")}>Roadmap</a>
+        <a href={doc("ROADMAP.md")} onClick={() => setOpen(false)}>
+          Roadmap
+        </a>
       </nav>
       <div className="bar-progress" aria-hidden="true">
         <motion.i style={{ width }} />
@@ -216,9 +250,29 @@ function Screen({ file, alt }: { file: string; alt: string }) {
 
 function Dashboard() {
   const [cur, setCur] = useState<ScreenId>("overview");
+  const touchStartX = useRef<number | null>(null);
   const s = SCREENS.find((x) => x.id === cur) ?? SCREENS[0];
-  if (!s) return null;
   const onKey = tabKeys("tab", SCREEN_IDS, cur, setCur);
+
+  const step = (dir: 1 | -1) => {
+    const i = SCREEN_IDS.indexOf(cur);
+    const next = SCREEN_IDS[(i + dir + SCREEN_IDS.length) % SCREEN_IDS.length];
+    if (next) setCur(next);
+  };
+
+  // Swipe left/right on the screenshot frame to move between screens on touch.
+  const onTouchStart = (e: TouchEvent<HTMLDivElement>) => {
+    touchStartX.current = e.touches[0]?.clientX ?? null;
+  };
+  const onTouchEnd = (e: TouchEvent<HTMLDivElement>) => {
+    if (touchStartX.current === null) return;
+    const dx = (e.changedTouches[0]?.clientX ?? 0) - touchStartX.current;
+    touchStartX.current = null;
+    if (Math.abs(dx) < 48) return;
+    step(dx < 0 ? 1 : -1);
+  };
+
+  if (!s) return null;
   return (
     <section className="dash" id="dashboard" aria-labelledby="dash-title">
       <div className="wrap">
@@ -250,7 +304,14 @@ function Dashboard() {
           </p>
         </div>
 
-        <div className={`frame${s.id === "phone" ? " frame-phones" : ""}`} id="screen-panel" role="tabpanel" aria-labelledby={`tab-${cur}`}>
+        <div
+          className={`frame${s.id === "phone" ? " frame-phones" : ""}`}
+          id="screen-panel"
+          role="tabpanel"
+          aria-labelledby={`tab-${cur}`}
+          onTouchStart={onTouchStart}
+          onTouchEnd={onTouchEnd}
+        >
           <div className="frame-img">
             <AnimatePresence initial={false} mode="popLayout">
               <motion.div key={cur} className="frame-layer" initial={{ opacity: 0, scale: 0.985 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.28, ease: [0.2, 0, 0, 1] }}>

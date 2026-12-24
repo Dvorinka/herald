@@ -34,11 +34,20 @@ function prerender(): Plugin {
       const mod = (await import(pathToFileURL(path.join(ssrOut, "entry-server.js")).href)) as { render: () => string };
       const page = path.join(out, "index.html");
       const base = process.env["SITE_BASE"] ?? "/";
-      const font = readdirSync(path.join(out, "assets")).find((f) => /^inter-latin-wght-normal-.*\.woff2$/.test(f));
-      const preload = font ? `<link rel="preload" href="${base}assets/${font}" as="font" type="font/woff2" crossorigin />\n  ` : "";
+      const assets = readdirSync(path.join(out, "assets"));
+      // Preload the faces used above the fold: Inter for the headline and lede,
+      // IBM Plex Mono for the console endpoint, event names and plate labels.
+      const inter = assets.find((f) => /^inter-latin-wght-normal-.*\.woff2$/.test(f));
+      const mono = assets.find((f) => /^ibm-plex-mono-latin-400-normal-.*\.woff2$/.test(f));
+      const preload = [
+        inter ? `<link rel="preload" href="${base}assets/${inter}" as="font" type="font/woff2" crossorigin />` : "",
+        mono ? `<link rel="preload" href="${base}assets/${mono}" as="font" type="font/woff2" crossorigin />` : "",
+      ]
+        .filter(Boolean)
+        .join("\n  ");
       const html = readFileSync(page, "utf8")
         .replace('<div id="root"></div>', `<div id="root">${mod.render()}</div>`)
-        .replace("</head>", `${preload}</head>`);
+        .replace("</head>", `${preload ? `${preload}\n  ` : ""}</head>`);
       writeFileSync(page, html);
       rmSync(ssrOut, { recursive: true, force: true });
     },
