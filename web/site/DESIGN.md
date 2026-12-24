@@ -39,10 +39,11 @@ Screenshot:  the ink hero: headline left, the trumpet sounding a dither cone, th
 
 The first build was a good first screen followed by a docs page; the second pass added motion
 but kept the long, even rhythm. This pass keeps the concept and rebuilds the page around
-things the visitor can do, in about seven screens instead of nine and a half:
+things the visitor can do, in about eight screens instead of nine and a half:
 
 - **Rhythm.** Ink bands (hero, how it works, run it, close, footer) alternate with paper
-  sections (routes, status colour, dashboard, the rules). Each section has a different
+  sections (routes, status colour, dashboard, cost, the rules); the cost estimator sits on a
+  sunken paper band of its own, between the dashboard and run it. Each section has a different
   composition, so no two screens read as the same template.
 - **Plates.** Every section opens with a numbered swallowtail pennant (`01 ROUTES`), the
   dashboard's pennant device used as a folio. The nav pennant glides to the section in view,
@@ -62,6 +63,14 @@ things the visitor can do, in about seven screens instead of nine and a half:
 - **Dashboard.** Seven real screenshots behind pennant tabs, with arrow-key navigation. The
   description of the chosen screen sits above it, not under it. On touch screens, swiping the
   screenshot frame left or right moves between screens.
+- **Cost estimator.** Pick a monthly volume (presets, a slider and a number input, all in
+  sync), choose how the mail leaves (a provider at an editable per-1,000 rate, or direct
+  delivery / your own SMTP with no per-message fee), and pick a hosted-API example. The
+  reckoning shows both monthly totals with the formula spelled out, and says honestly when
+  the self-hosted assumption works out dearer. Every rate is a labelled example from
+  `docs/competitors/README.md`, never a quote; Plunk's EUR price is named and left out
+  rather than converted. Pure state in, markup out: no effects, no measurements, nothing
+  that moves on its own.
 - **The rules.** The never list is struck through in step with the scroll.
 - **The close.** The call sounds again, now from herald's own arms: the trumpet on a
   crosshatched shield with the motto "Stored before acknowledged", the rule the product lives by.
@@ -118,9 +127,12 @@ cancelled by any input) and the terminal typing (once).
                   [plate 03, statement 1-5][six shields 7-12][meter + the switch]
 5 dashboard       [plate 04, h2 1-7, intro 8-12]
                   [pennant tabs: seven screens][what it shows][the screenshot, framed]
-6 run it (ink)    [plate 05, terminal 1-7][four facts 9-12]
-7 rules (paper)   [plate 06][index list: big phrase | one line why], struck through as it scrolls
-8 close (ink)     [statement + two buttons, cols 1-6][arms with the call sounding, 8-12]
+6 cost (sunken)   [plate 05, h2 1-7, intro 8-12]
+                  [assumptions card 1-5: volume, mode, rate, hosted example]
+                  [reckoning card 7-12: both totals, the formulas, the difference]
+7 run it (ink)    [plate 06, terminal 1-7][four facts 9-12]
+8 rules (paper)   [plate 07][index list: big phrase | one line why], struck through as it scrolls
+9 close (ink)     [statement + two buttons, cols 1-6][arms with the call sounding, 8-12]
   footer (ink)    [lockup, links][bordure]
 ```
 
@@ -135,21 +147,29 @@ and the UI shots are real screenshots.
   project. `pnpm deploy:site` builds and uploads it.
 - The console's runs, the example meter and the retry schedule are illustrations or
   documented schedules, labelled as such. Timings (`+38 ms`) belong to the example run.
+- The cost estimator's rates are examples from public pricing pages (collected 2026-12-09
+  in `docs/competitors/README.md`), editable by the visitor and labelled as illustrations,
+  never quotes. The self-hosted line counts only the per-message bill; server and operator
+  costs are named, not hidden.
 
 ## QA
 
 Production build, `vite preview`, Playwright with the system Chrome.
 
-- `pnpm exec playwright test --project=site`: 20 tests. Landing renders with no console
+- `pnpm exec playwright test --project=site`: 27 tests. Landing renders with no console
   errors and no sideways scroll at 1440 and 390 in both themes; the console announces the
   events of each outcome, switches between Email, SMS and Push, and skips a bounced address
   the second time; a pick cancels the demo run; the walkthrough and dashboard tabs work by
   mouse and keyboard; swiping the screenshot frame moves between dashboard screens on touch;
+  the estimator computes both totals from the defaults, keeps presets, slider and number
+  input in sync, takes keyboard input on the slider and the fields, zeroes the per-message
+  cost in direct mode (disabling the rate), switches the hosted example and says so when the
+  self-hosted rate is dearer, and never overflows at 390 or 1440 even at the largest volume;
   the black and white switch; the theme toggle flips and survives a reload; the switchboard
   never moves on its own; the never list finishes struck through; the phone menu opens,
   traps focus, closes on a choice, and closes on Escape with focus returned to the button;
-  the page without JavaScript is readable (all three chapters, the journey, the ledger);
-  the designed 404.
+  the page without JavaScript is readable (all three chapters, the journey, the ledger, the
+  estimator's default arithmetic); the designed 404.
 - axe 4.10: no violations at 1440 and 390, light and dark, with each walkthrough chapter open.
   The hero's channel group and the theme toggle are named controls with visible focus.
 - Desktop LCP 0.22 s; throttled phone (4x CPU, 1.6 Mbps) LCP 1.1 s, the same moment as first

@@ -5,6 +5,7 @@ import { Call } from "@/components/brand/call";
 import { Glyph } from "@/components/brand/marks";
 
 import { NAV, NOT, REPO, RUN, RUN_FACTS, SCREENS, doc, type ScreenId } from "./content";
+import { Estimator } from "./cost";
 import { Arms, Bordure, CallButton, Folio, LineButton, Terminal, Tinctures, tabKeys } from "./devices";
 import { Hero } from "./hero";
 import { Routes } from "./routes";
@@ -325,12 +326,26 @@ function Dashboard() {
   );
 }
 
+function Cost() {
+  return (
+    <section className="cost" id="cost" aria-labelledby="cost-title">
+      <div className="wrap">
+        <Head n="05" tag="Cost" id="cost-title" title="What a month of mail costs">
+          herald itself is MIT and costs nothing; the only per-message bill is your provider's. Pick a volume, edit the rates, and watch the arithmetic -
+          every number here is an illustration computed from what you see, not a quote.
+        </Head>
+        <Estimator />
+      </div>
+    </section>
+  );
+}
+
 function Run() {
   return (
     <section className="run island" id="run" aria-labelledby="run-title">
       <div className="wrap run-grid">
         <div className="run-main">
-          <Folio n="05">Run it</Folio>
+          <Folio n="06">Run it</Folio>
           <h2 id="run-title">Yours to run</h2>
           <p className="run-lede">
             Docker and a terminal are enough. Then <code>herald init</code> makes your first project and prints its API key once.
@@ -374,7 +389,7 @@ function Not() {
     <section className="not" aria-labelledby="not-title">
       <div className="wrap">
         <header className="not-head">
-          <Folio n="06">The rules</Folio>
+          <Folio n="07">The rules</Folio>
           <h2 id="not-title">What herald will never do</h2>
         </header>
         <ul>
@@ -468,6 +483,7 @@ function Landing() {
         <Walk />
         <Status />
         <Dashboard />
+        <Cost />
         <Run />
         <Not />
         <Close />

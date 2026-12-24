@@ -13,6 +13,10 @@ function watchErrors(page: Page) {
   return errors;
 }
 
+/** The estimator's two monthly totals, self-hosted first and hosted example second. */
+const selfTotal = (page: Page) => page.locator("#cost .cost-line").first().locator(".cost-total");
+const hostedTotal = (page: Page) => page.locator("#cost .cost-line").nth(1).locator(".cost-total");
+
 for (const [w, h] of [[1440, 900], [390, 844]] as const) {
   for (const theme of ["light", "dark"] as const) {
     test.describe(`${w}px ${theme}`, () => {
@@ -24,7 +28,7 @@ for (const [w, h] of [[1440, 900], [390, 844]] as const) {
         await expect(page.getByRole("heading", { level: 1 })).toHaveText(H1);
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
         // Every section, so lazy images and in-view animations get their turn.
-        for (const id of ["routes", "how", "status", "dashboard", "run"]) await page.locator(`#${id}`).scrollIntoViewIfNeeded();
+        for (const id of ["routes", "how", "status", "dashboard", "cost", "run"]) await page.locator(`#${id}`).scrollIntoViewIfNeeded();
         await page.waitForLoadState("networkidle");
         const [scroll, inner] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
         expect(scroll).toBeLessThanOrEqual(inner);
@@ -210,6 +214,88 @@ test.describe("on a phone", () => {
   });
 });
 
+test.describe("cost estimator", () => {
+  test("computes both monthly totals from the default assumptions", async ({ page }) => {
+    await page.goto("./");
+    // Defaults: 50,000 messages, $0.10 per 1,000 through a provider, the Resend example.
+    await expect(page.getByRole("spinbutton", { name: "Messages per month" })).toHaveValue("50000");
+    await expect(selfTotal(page)).toHaveText("$5.00");
+    await expect(hostedTotal(page)).toHaveText("$20.00");
+    await expect(page.locator("#cost .cost-formula").first()).toContainText("50,000 / 1,000 × $0.10 = $5.00");
+    await expect(page.locator("#cost .cost-formula").nth(1)).toContainText("50,000 / 1,000 × $0.40 = $20.00");
+    await expect(page.locator("#cost .cost-say")).toContainText("About $15.00 less per month");
+  });
+
+  test("presets, the slider and the number input stay in sync", async ({ page }) => {
+    await page.goto("./");
+    const volume = page.getByRole("spinbutton", { name: "Messages per month" });
+    const slider = page.getByRole("slider", { name: "Messages per month, slider" });
+    await page.getByRole("radio", { name: "100,000", exact: true }).check();
+    await expect(volume).toHaveValue("100000");
+    await expect(slider).toHaveValue("100000");
+    await expect(selfTotal(page)).toHaveText("$10.00");
+    // The number input drives the same state, and no preset matches a custom volume.
+    await volume.fill("250000");
+    await expect(slider).toHaveValue("250000");
+    await expect(page.getByRole("radio", { name: "100,000", exact: true })).not.toBeChecked();
+    await expect(selfTotal(page)).toHaveText("$25.00");
+    await expect(hostedTotal(page)).toHaveText("$100.00");
+  });
+
+  test("the keyboard drives the slider and the number input", async ({ page }) => {
+    await page.goto("./");
+    const slider = page.getByRole("slider", { name: "Messages per month, slider" });
+    await slider.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(slider).toHaveValue("51000");
+    await expect(selfTotal(page)).toHaveText("$5.10");
+    const volume = page.getByRole("spinbutton", { name: "Messages per month" });
+    await volume.focus();
+    await page.keyboard.press("Control+A");
+    await page.keyboard.type("200000");
+    await expect(volume).toHaveValue("200000");
+    await expect(selfTotal(page)).toHaveText("$20.00");
+  });
+
+  test("direct delivery zeroes the per-message cost and disables the rate", async ({ page }) => {
+    await page.goto("./");
+    const rate = page.getByRole("spinbutton", { name: "Provider rate, per 1,000" });
+    await expect(rate).toBeEnabled();
+    await page.getByRole("radio", { name: "Direct or your own SMTP" }).check();
+    await expect(rate).toBeDisabled();
+    await expect(selfTotal(page)).toHaveText("$0.00");
+    await expect(page.locator("#cost .cost-formula").first()).toContainText("no per-message fee");
+    await expect(page.locator("#cost .cost-say")).toContainText("About $20.00 less per month");
+    // Back to a provider restores the editable rate and its total.
+    await page.getByRole("radio", { name: "Through a provider" }).check();
+    await expect(rate).toBeEnabled();
+    await expect(selfTotal(page)).toHaveText("$5.00");
+  });
+
+  test("the rate is editable and the hosted example can be switched, honestly in both directions", async ({ page }) => {
+    await page.goto("./");
+    await page.getByRole("spinbutton", { name: "Provider rate, per 1,000" }).fill("0.25");
+    await expect(selfTotal(page)).toHaveText("$12.50");
+    await expect(page.locator("#cost .cost-formula").first()).toContainText("× $0.25 = $12.50");
+    await page.getByRole("radio", { name: "Nightmail", exact: true }).check();
+    await expect(hostedTotal(page)).toHaveText("$10.00");
+    // A dearer self-hosted rate than the example says so, rather than hiding it.
+    await expect(page.locator("#cost .cost-say")).toContainText("About $2.50 more per month");
+  });
+
+  for (const w of [390, 1440] as const) {
+    test(`does not overflow at ${w}px, even at the largest volume`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: 900 });
+      await page.goto("./");
+      await page.locator("#cost").scrollIntoViewIfNeeded();
+      await page.getByRole("spinbutton", { name: "Messages per month" }).fill("2000000");
+      await expect(selfTotal(page)).toHaveText("$200.00");
+      const [scroll, inner] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+      expect(scroll).toBeLessThanOrEqual(inner);
+    });
+  }
+});
+
 test("the black and white switch takes colour out of the whole page", async ({ page }) => {
   await page.goto("./");
   const sw = page.getByRole("button", { name: "Print the whole page in black and white" });
@@ -228,7 +314,8 @@ test("the switchboard follows the route you pick and never moves on its own", as
   await page.waitForTimeout(3000);
   await expect(page.getByRole("radio", { name: /^HTTPS push/ })).toBeChecked();
   await page.getByRole("radio", { name: /^Port 25/ }).check();
-  await page.getByRole("radio", { name: /^Direct/ }).check();
+  // Scoped to the switchboard: the cost estimator has its own "Direct" option.
+  await board.getByRole("radio", { name: /^Direct/ }).check();
   await expect(page.getByRole("radio", { name: /^Port 25/ })).toBeChecked();
   await expect(board.locator(".sw-events")).toContainText('{"source": "smtp"}');
   await expect(board.locator(".sw-events")).toContainText('{"provider": "direct"}');
@@ -265,6 +352,9 @@ test.describe("without JavaScript", () => {
     await expect(page.locator("#walk-panel-receive")).toBeVisible();
     await expect(page.locator("#walk-panel-notify")).toBeVisible();
     await expect(page.locator("#walk-panel-send .jstep")).toHaveCount(5);
+    // The estimator's default arithmetic is prerendered too.
+    await expect(page.locator("#cost .cost-total").first()).toHaveText("$5.00");
+    await expect(page.locator("#cost .cost-formula").first()).toContainText("50,000 / 1,000 × $0.10 = $5.00");
   });
 });
 
