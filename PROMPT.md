@@ -16,12 +16,16 @@ unfinished items complete.
   scopes, API key expiry/CIDRs, org monthly quotas, hash-chained audit export,
   GDPR contact export/erasure, `herald-mcp`, Go/TS/Python SDKs, Helm chart,
   and Prometheus/Grafana monitoring).
+- Post-v1.3.2 work on `main`: workspace-first UX, template formats + MJML
+  pre-compile, MJML/warm-up schedules, sandbox outcome simulator, provider cost
+  estimator, deeper analytics/API-key filter, inbound long-poll and expiring
+  agent inboxes, and the interactive landing page.
 - Workspace-first (Resend-style) UX: `#372` auto-provisions a personal
   workspace on first session read, and the post-v1.3.2 workspace-first update
   removes the manual "Open your project" step (4-step onboarding), adds
   root-level URLs (`/overview`, `/emails`, `/domains`, ...), and lets
   `herald init` default to `"default"`.
-- **Active release track: `v1.4` - Remaining v1.x Completion & Resend Parity.**
+- **Active release track: `v1.5` - Competitive edge (v1.4 completed; open work is external/operator verification, §7.4 performance closure, and v2.0 only when explicitly opened).**
 
 Always check `git status`, `git fetch`, recent commits, open PRs, and
 `ROADMAP.md` checkboxes before starting a slice.

@@ -7,7 +7,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![release: v1.3](https://img.shields.io/badge/release-v1.3-blue.svg)](ROADMAP.md)
+[![main: v1.5](https://img.shields.io/badge/main-v1.5-blue.svg)](ROADMAP.md)
 
 Self-hosted email, done properly. **Send** transactional and bulk mail through SES, any SMTP relay or the provider you already use. **Receive** inbound mail as raw RFC822, whichever way you route it: pushed over HTTPS with port 25 closed, or straight to herald on port 25. **Track** every delivery transition, and **notify** your app with signed webhooks. One Go binary and PostgreSQL, nothing else. See [how it fits together](docs/architecture.md).
 
@@ -48,13 +48,16 @@ Pin a version: `HERALD_VERSION=v1.3.2` before the install script, or
 
 ## Start here
 
-Herald is at v1.3 (tagged `v1.3.2`; v1.4 remaining completion and Resend parity
-next): the full pipeline - send, receive, cloud mail pull (IMAP, JMAP, Gmail,
-Microsoft Graph), generic webhook mapper, audiences, broadcasts, templates with
-block editor, suppressions, SMS, Push, OIDC SSO, granular scopes, audit export,
-GDPR contact flows, Prometheus metrics, Helm chart, MCP server, Go/TS/Python
-SDKs, and the dashboard (English and Czech, WCAG 2.2 AA) - is shipped on
-`main`. The API contract is [`api/openapi.yaml`](api/openapi.yaml).
+The latest tagged release is `v1.3.2`; the v1.4 completion and v1.5
+competitive-edge work is on `main` (workspace-first UX, template formats,
+MJML pre-compile, warm-up schedules, sandbox outcome simulator, provider cost
+estimator, deeper analytics, API-key log filter, inbound long-poll and
+expiring agent inboxes, interactive landing page). The full pipeline - send,
+receive, cloud mail pull (IMAP, JMAP, Gmail, Microsoft Graph), generic webhook
+mapper, audiences, broadcasts, templates with block editor, suppressions, SMS,
+Push, OIDC SSO, granular scopes, audit export, GDPR contact flows, Prometheus
+metrics, Helm chart, MCP server (39 tools), Go/TS/Python SDKs, and the
+dashboard (English and Czech, WCAG 2.2 AA) - is shipped on `main`. The API contract is [`api/openapi.yaml`](api/openapi.yaml).
 [First run](docs/development.md#first-run) gets a local instance up in a few
 commands - `just first-send` proves the send path against a local Mailpit sink
 without external credentials. [First send](docs/first-send.md) walks a new
@@ -64,10 +67,10 @@ the docs and the API. The fastest way in depends on who you are:
 1. **Build it with an agent.** Clone the repo, open it in your coding agent, and paste:
 
    ```text
-   Read PROMPT.md and AGENTS.md in this repository and follow them. Execute
-   the next unchecked slice in PROMPT.md's ordered v1.4 queue (matching
-   ROADMAP.md), read the docs it references before writing code, keep the
-   change small and clean-room, and run every verification gate listed there.
+   Read PROMPT.md and AGENTS.md in this repository and follow them. Review
+   the open items in ROADMAP.md and PROMPT.md, read the docs referenced there
+   before writing code, keep the change small and clean-room, and run every
+   verification gate listed there.
    ```
 
 2. **Contribute as a human.** Pick anything unchecked in [ROADMAP.md](ROADMAP.md), or bring your own idea. Say hello in an issue so nobody builds the same thing twice; we answer every one. [CONTRIBUTING.md](CONTRIBUTING.md) has the two rules that matter: small diffs, and the clean-room license policy.
@@ -82,7 +85,9 @@ the docs and the API. The fastest way in depends on who you are:
 - **Notify** — signed outbound webhooks (`email.*`, `inbound.*`) using the Standard Webhooks signature scheme
 - **Verify** — domains with the DNS records herald can know exactly, plus provider-managed setup instructions when SES owns DKIM
 - **Reach audiences** — contacts, topics, segments, broadcasts and triggered sends, with one-click unsubscribe (v0.3)
-- **Measure** — per-project stats and rollups, domain health, DMARC/TLS-RPT reports, alerts, and Prometheus `/metrics`
+- **Measure** — per-project stats and rollups with provider/template/topic grouping, a Costs estimator over real provider volumes, domain health, DMARC/TLS-RPT reports, alerts, and Prometheus `/metrics`
+- **Test safely** — test-mode keys with a Sandbox inbox, simulated `delivered`/`delayed`/`bounced`/`complained`/`failed`/`suppressed` outcomes through `POST /v1/sandbox/simulate`, and full webhook/trigger fan-out without calling a provider or writing suppressions
+- **Wait for agents** — bounded `GET /v1/inbound?wait=30` long-poll and expiring agent inbox addresses (`POST /v1/inbound-addresses` with `domain`/`expires_in`), in the dashboard and MCP tools
 - **Swap in for Resend** — a `/resend/*` compatibility layer, so existing Resend SDKs work by changing base URL and key
 - **Text** — SMS behind the same event and suppression model (Twilio, SNS, Vonage and HTTP senders, Android-device gateway, delivery receipts, inbound texts, replies and MMS)
 - **Push** — browser and mobile push behind the same event model (WebPush, FCM and APNs senders, subscriptions and cancellations)
@@ -177,7 +182,7 @@ static host; see [docs/site/README.md](docs/site/README.md).
 - [Transports](docs/transports.md) - every way mail gets in and out, and how to add one
 - [Inbound pusher examples](examples/) - Cloudflare Email Worker (R2-first) and SES → Lambda (S3-first)
 - [Competitors](docs/competitors/README.md) - Resend, Plunk, useSend, Nightmail, Reloop and Cloudflare, and where herald differs
-- [API surface](docs/api.md) - endpoints and payload shapes, current through v1.3 (including SMS, Push, cloud pull, audit export, GDPR, and Resend webhooks)
+- [API surface](docs/api.md) - endpoints and payload shapes, current through v1.5 (including SMS, Push, cloud pull, sandbox simulation, inbound long-poll, expiring agent inboxes, audit export, GDPR, and Resend webhooks)
 - [API stability](docs/api-stability.md) — the v1 guarantee: `/v1` additive-only, deprecation policy, versioning
 - [Development setup](docs/development.md) — stack, layout, testing philosophy, the dashboard
 - [Backup and restore](docs/backup.md) — what to back up (database, env/secrets, bucket), restore order, and `herald backup verify`
