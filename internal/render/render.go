@@ -9,9 +9,12 @@ package render
 
 import (
 	"errors"
+	"fmt"
 	"html"
 	"regexp"
 	"strings"
+
+	"github.com/Dvorinka/herald/internal/mjml"
 )
 
 // ErrMalformed means a part contains a {{ that is not a valid placeholder.
@@ -94,6 +97,29 @@ type Input struct {
 	Subject string
 	HTML    *string
 	Text    *string
+	// Format is "html" (default) or "mjml"; MJML HTML is compiled before
+	// placeholders are substituted.
+	Format string
+}
+
+// CompileHTML returns the HTML source for a template format: HTML unchanged,
+// or MJML source compiled to HTML. Errors wrap mjml.ErrInvalid.
+func CompileHTML(format string, html *string) (*string, error) {
+	switch format {
+	case "", "html":
+		return html, nil
+	case "mjml":
+		if html == nil {
+			return nil, fmt.Errorf("%w: mjml template has no source", mjml.ErrInvalid)
+		}
+		out, err := mjml.Compile(*html)
+		if err != nil {
+			return nil, err
+		}
+		return &out, nil
+	default:
+		return nil, fmt.Errorf("%w: unsupported template format %q", mjml.ErrInvalid, format)
+	}
 }
 
 type Output struct {
@@ -107,10 +133,14 @@ type Output struct {
 // are ignored. In the HTML part {{name}} is HTML-escaped and {{{name}}} is
 // raw; in the subject and text both forms insert the raw value.
 func Render(in Input, vars map[string]string) (Output, error) {
-	if err := Validate(&in.Subject, in.HTML, in.Text); err != nil {
+	htmlSrc, err := CompileHTML(in.Format, in.HTML)
+	if err != nil {
 		return Output{}, err
 	}
-	used := Variables(&in.Subject, in.HTML, in.Text)
+	if err := Validate(&in.Subject, htmlSrc, in.Text); err != nil {
+		return Output{}, err
+	}
+	used := Variables(&in.Subject, htmlSrc, in.Text)
 	var missing []string
 	for _, name := range used {
 		if _, ok := vars[name]; !ok {
@@ -124,8 +154,8 @@ func Render(in Input, vars map[string]string) (Output, error) {
 		Subject:   substitute(in.Subject, vars, false),
 		Variables: used,
 	}
-	if in.HTML != nil {
-		s := substitute(*in.HTML, vars, true)
+	if htmlSrc != nil {
+		s := substitute(*htmlSrc, vars, true)
 		out.HTML = &s
 	}
 	if in.Text != nil {

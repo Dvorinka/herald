@@ -235,7 +235,7 @@ function CreateDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o:
     e.preventDefault();
     setError(null);
     try {
-      const createdTpl = await create.mutateAsync({ name: name.trim(), subject, html: effectiveHtml || undefined, text: effectiveText || undefined, blocks: mode === "blocks" ? blocksToStored(blocks) : null });
+      const createdTpl = await create.mutateAsync({ name: name.trim(), subject, format: "html", html: effectiveHtml || undefined, text: effectiveText || undefined, blocks: mode === "blocks" ? blocksToStored(blocks) : null });
       onOpenChange(false);
       toast.success(t("Created {name} at version 1", { name: createdTpl.name }));
       void navigate(`/p/${project}/templates/${createdTpl.id}`);

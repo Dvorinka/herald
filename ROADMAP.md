@@ -602,7 +602,7 @@ strict ordered slice queue (S1 through S10) mapping 1:1 to these items.
 
 **Optional MJML pre-compile for templates**
 
-- [ ] Opt-in MJML template compilation (permissive clean-room implementation or documented external compiler bridge; opt-in `format: "mjml"` preserving existing HTML/text templates unchanged)
+- [x] Opt-in MJML template compilation (permissive clean-room implementation or documented external compiler bridge; opt-in `format: "mjml"` preserving existing HTML/text templates unchanged)
 
 **Ecosystem integrations**
 

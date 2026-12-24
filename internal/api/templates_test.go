@@ -16,6 +16,7 @@ type templateBody struct {
 	Name      string          `json:"name"`
 	Version   int             `json:"version"`
 	Subject   string          `json:"subject"`
+	Format    string          `json:"format"`
 	HTML      *string         `json:"html"`
 	Text      *string         `json:"text"`
 	Blocks    json.RawMessage `json:"blocks"`
