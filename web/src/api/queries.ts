@@ -168,7 +168,7 @@ export function useHealth() {
   });
 }
 
-export function useStats(range: Schemas["StatsRange"], filter: { domain?: string | undefined; tag?: string | undefined; groupBy?: "domain" | "tag" | "provider" | undefined } = {}) {
+export function useStats(range: Schemas["StatsRange"], filter: { domain?: string | undefined; tag?: string | undefined; groupBy?: "domain" | "tag" | "provider" | "template" | "topic" | undefined } = {}) {
   const p = useProject();
   return useQuery({
     queryKey: [p, "stats", range, filter],
@@ -221,6 +221,7 @@ export function useEmails(filter: {
   from?: string | undefined;
   domain?: string | undefined;
   provider?: string | undefined;
+  apiKeyId?: string | undefined;
   subject?: string | undefined;
   id?: string | undefined;
   after?: string | undefined;
@@ -245,6 +246,7 @@ export function useEmails(filter: {
               from: filter.from || undefined,
               domain: filter.domain || undefined,
               provider: filter.provider || undefined,
+              api_key_id: filter.apiKeyId || undefined,
               subject: filter.subject || undefined,
               id: filter.id || undefined,
               after: filter.after || undefined,

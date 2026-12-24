@@ -10,7 +10,7 @@ export interface ParsedQuery {
   text: string;
 }
 
-export const EMAIL_QUERY_KEYS = ["status", "to", "from", "domain", "tag", "subject", "provider", "after", "before", "id"] as const;
+export const EMAIL_QUERY_KEYS = ["status", "to", "from", "domain", "tag", "subject", "provider", "api_key_id", "after", "before", "id"] as const;
 export const INBOUND_QUERY_KEYS = ["status", "from", "to", "subject", "after", "before"] as const;
 
 /** Split on whitespace outside double quotes; the quotes themselves are dropped. */
@@ -43,7 +43,7 @@ export function parseQuery(input: string, keys: readonly string[]): ParsedQuery 
   const tokens: QueryToken[] = [];
   const text: string[] = [];
   for (const word of wordsOf(input)) {
-    const match = /^([a-z]+):(.+)$/.exec(word);
+    const match = /^([a-z_]+):(.+)$/.exec(word);
     const key = match?.[1];
     const value = match?.[2];
     if (key !== undefined && value !== undefined && value !== "" && keys.includes(key)) {

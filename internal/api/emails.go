@@ -937,6 +937,14 @@ func emailListFilter(c *gin.Context) (store.EmailFilter, bool) {
 		}
 		filter.Provider = provider
 	}
+	if raw, present := c.GetQuery("api_key_id"); present {
+		keyID := strings.TrimSpace(raw)
+		if keyID == "" || len(keyID) > 100 || strings.ContainsAny(keyID, " \t\r\n") {
+			fail(c, http.StatusBadRequest, "invalid_filter", "api_key_id must be one API key id like ak_...")
+			return filter, false
+		}
+		filter.APIKeyID = keyID
+	}
 	filter.Subject = c.Query("subject")
 	filter.ID = c.Query("id")
 	for _, param := range []string{"after", "before"} {

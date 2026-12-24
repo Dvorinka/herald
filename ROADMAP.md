@@ -624,8 +624,8 @@ direction from the maintainer:
 ### v1.5 - Competitive edge
 
 - [x] Sandbox outcome simulator (`POST /v1/sandbox/simulate`) and Sandbox screen *Simulate an outcome* form: records test-mode emails and simulated `email.*` outcome events for webhooks and triggers without calling a provider or writing suppressions
-- [ ] Provider cost estimator page (real `/v1/stats?group_by=provider` volumes with editable per-provider rates and a hosted-benchmark comparison)
-- [ ] Deeper analytics grouping (provider, template and topic) and API-key filter on the email log
+- [x] Provider cost estimator page (real `/v1/stats?group_by=provider` volumes with editable per-provider rates and a hosted-benchmark comparison)
+- [x] Deeper analytics grouping (provider, template and topic) and API-key filter on the email log
 - [ ] Inbound long-poll (`GET /v1/inbound?wait=`) and expiring agent inbox addresses
 
 ### Beyond 1.x (v2.0 - do not start until explicitly opened)

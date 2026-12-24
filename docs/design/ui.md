@@ -65,6 +65,7 @@ Deliverability
   Providers                                v0.2  (health v0.5)
   Suppressions             G S             v0.2
   Analytics                                v0.5
+  Costs                                    v1.5
 
 Developers
   API keys                 G K             v0.2  (ingest tokens on the same screen)
@@ -687,11 +688,22 @@ would do, without running it.
 
 **Purpose.** Deliverability over time.
 
-**Layout.** Range and grouping (project, domain, tag, provider). Charts:
+**Layout.** Range and grouping (project, domain, tag, provider, template, topic). Charts:
 volume by outcome, delivery rate, bounce rate and complaint rate with the
 threshold drawn as a reference line, each with a table view. DMARC reports:
 sources sending as the domain, pass/fail by source, alignment. All series
 follow the chart rules in system.md §3.4.
+
+### 3.16a Costs - v1.5
+
+**Purpose.** Estimate what the project's own sending providers charge without
+leaving herald.
+
+**Layout.** Range switch over `GET /v1/stats?group_by=provider`; provider rows
+with messages, share, delivered, an editable USD-per-1,000 rate and the
+estimated cost, plus a total row. A hosted-API benchmark field compares the
+same message volume against a reference rate. Rates and the benchmark are
+browser-local assumptions; no provider bill is claimed and the page says so.
 
 ### 3.17 Settings, members and audit - v0.2 to v1.0
 
@@ -882,7 +894,7 @@ client.
 
 | Need | Proposed call | Used by |
 |---|---|---|
-| List filters beyond v0.1 | `GET /v1/emails?from=&domain=&provider=&subject=&id=`; `/v1/inbound` has `status`, `from`, `to`, `subject`, `after`, `before`, `q` (v0.1 already had `status`, `to`, `tag`, `q`, `after`, `before`) | Lists, palette, overview links |
+| List filters beyond v0.1 | `GET /v1/emails?from=&domain=&provider=&api_key_id=&subject=&id=`; `/v1/inbound` has `status`, `from`, `to`, `subject`, `after`, `before`, `q` (v0.1 already had `status`, `to`, `tag`, `q`, `after`, `before`) | Lists, palette, overview links |
 | Events of one subject | `GET /v1/events?subject_id=em_…` | Timelines |
 | Email content and headers | `GET /v1/emails/:id?include=html,text,headers` | Preview and headers tabs |
 | Cancel scheduled email | `POST /v1/emails/:id/cancel` | Email detail |

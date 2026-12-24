@@ -40,6 +40,18 @@ describe("parseQuery", () => {
     ]);
   });
 
+  it("parses the underscore API-key filter token", () => {
+    const { tokens } = parseQuery("api_key_id:key_7Hq2mPx4K9 status:delivered", EMAIL_QUERY_KEYS);
+    expect(tokens).toEqual([
+      { key: "api_key_id", value: "key_7Hq2mPx4K9" },
+      { key: "status", value: "delivered" },
+    ]);
+    expect(paramsToTokens(tokensToParams(tokens), EMAIL_QUERY_KEYS)).toEqual([
+      { key: "status", value: "delivered" },
+      { key: "api_key_id", value: "key_7Hq2mPx4K9" },
+    ]);
+  });
+
   it("quotes labels whose value contains a space", () => {
     expect(queryTokenLabel({ key: "subject", value: "invoice overdue" })).toBe('subject:"invoice overdue"');
     expect(queryTokenLabel({ key: "status", value: "bounced" })).toBe("status:bounced");

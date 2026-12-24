@@ -9248,6 +9248,8 @@ export interface operations {
                 q?: string;
                 /** @description Exact provider recorded when the message was handed off (for example `ses` or `smtp`), case-insensitive. Queued and scheduled emails have no provider yet and do not match. */
                 provider?: string;
+                /** @description Exact API key id (`ak_...`) that accepted the email. Session sends and rows created before key attribution do not match. */
+                api_key_id?: string;
                 /** @description Case-insensitive substring match on the subject. */
                 subject?: string;
                 /** @description Exact email id. */

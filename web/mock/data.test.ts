@@ -49,6 +49,21 @@ describe("mock stats grouping", () => {
     expect(grouped.groups?.reduce((n, g) => n + g.received, 0)).toBeLessThanOrEqual(grouped.received);
     expect(stats(acme, "30d", undefined, "kind=receipt", "tag").received).toBe(0);
   });
+
+  it("groups by provider, template and topic like the server", () => {
+    const providers = stats(acme, "30d", undefined, undefined, "provider");
+    expect(providers.groups?.map((g) => g.key)).toContain("ses");
+    expect(providers.groups?.every((g) => g.received === 0)).toBe(true);
+    expect(providers.groups?.reduce((n, g) => n + g.totals.sent, 0)).toBe(providers.totals.sent);
+
+    const templates = stats(acme, "30d", undefined, undefined, "template");
+    expect(templates.groups?.length).toBeGreaterThan(0);
+    expect(templates.groups?.every((g) => g.received === 0)).toBe(true);
+
+    const topics = stats(acme, "30d", undefined, undefined, "topic");
+    expect(topics.groups?.length).toBeGreaterThan(0);
+    expect(topics.groups?.every((g) => g.received === 0)).toBe(true);
+  });
 });
 
 describe("mock dmarc", () => {

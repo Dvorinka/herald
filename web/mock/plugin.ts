@@ -2060,6 +2060,8 @@ const routes: Route[] = [
     const domain = domainFilter(url);
     const provider = url.searchParams.get("provider");
     if (provider !== null && (provider.trim() === "" || /\s/.test(provider) || provider.length > 100)) throw new HttpError(400, "invalid_filter", "provider must be one provider name like ses.");
+    const apiKeyId = url.searchParams.get("api_key_id");
+    if (apiKeyId !== null && (apiKeyId.trim() === "" || /\s/.test(apiKeyId) || apiKeyId.length > 100)) throw new HttpError(400, "invalid_filter", "api_key_id must be one API key id like ak_...");
     const subjectQ = (url.searchParams.get("subject") ?? "").toLowerCase();
     const idFilter = url.searchParams.get("id");
     const after = createdBound(url, "after");
@@ -2075,6 +2077,7 @@ const routes: Route[] = [
       .filter((e) => !fromFilter || mailboxOf(e.from) === fromFilter)
       .filter((e) => !domain || domainOf(e.from) === domain)
       .filter((e) => !provider || (e.provider ?? "").toLowerCase() === provider.toLowerCase())
+      .filter((e) => !apiKeyId || e.api_key_id === apiKeyId)
       .filter((e) => !subjectQ || e.subject.toLowerCase().includes(subjectQ))
       .filter((e) => !idFilter || e.id === idFilter)
       .filter((e) => {
