@@ -607,7 +607,7 @@ strict ordered slice queue (S1 through S10) mapping 1:1 to these items.
 **Ecosystem integrations**
 
 - [x] Terraform provider (`integrations/terraform-provider-herald`) covering domains, providers, API keys, webhook endpoints, inbound routes, templates, suppressions
-- [ ] n8n community node (`integrations/n8n-nodes-herald`) covering Send Email, Send SMS, Send Push, and Herald Webhook Trigger
+- [x] n8n community node (`integrations/n8n-nodes-herald`) covering Send Email, Send SMS, Send Push, and Herald Webhook Trigger
 
 **Performance (§7.4 closure)**
 
