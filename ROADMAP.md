@@ -422,7 +422,7 @@ Resend swap test, 14-day Invico run on the tagged release).
 
 **Exit criteria**
 - [ ] A new operator goes from zero to verified domain + sent email using only the docs and UI (walkthrough written and locally executed: `docs/first-send.md`; real-DNS step remains)
-- [ ] An existing Resend integration works against `/resend/*` with only base URL and key changed
+- [x] An existing Resend integration works against `/resend/*` with only base URL and key changed
 - [ ] Invico runs on the tagged release for 14 days
 
 ### v0.3 — Audience
@@ -593,8 +593,8 @@ strict ordered slice queue (S1 through S10) mapping 1:1 to these items.
 - [x] `/resend/templates` CRUD + publish/preview over herald templates
 - [x] `/resend/audiences`, `/resend/audiences/:id/contacts`, and `/resend/contacts` CRUD over herald topics/segments/contacts
 - [x] `/resend/broadcasts` CRUD + send over herald broadcasts
-- [ ] `/resend/emails/receiving` (list/get received emails + attachments) over herald inbound messages
-- [ ] Automated Resend compatibility conformance test suite verifying official Resend API shapes against `/resend/*` in CI
+- [x] `/resend/emails/receiving` (list/get received emails + attachments) over herald inbound messages
+- [x] Automated Resend compatibility conformance test suite verifying official Resend API shapes against `/resend/*` in CI
 
 **Direct delivery automated warm-up schedules**
 

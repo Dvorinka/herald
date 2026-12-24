@@ -944,6 +944,7 @@ func (h *handlers) registerResendRoutes(g *gin.RouterGroup) {
 	g.POST("/emails", needWith(apikey.EmailsSend, resendFail), h.resendSendEmail)
 	g.GET("/emails", needWith(apikey.EmailsRead, resendFail), h.resendListEmails)
 	g.POST("/emails/batch", needWith(apikey.EmailsSend, resendFail), h.resendSendBatch)
+	h.registerResendReceivingRoutes(g)
 	g.PATCH("/emails/:email_id", needWith(apikey.EmailsSend, resendFail), h.resendUpdateEmail)
 	g.GET("/emails/:email_id", needWith(apikey.EmailsRead, resendFail), h.resendGetEmail)
 	g.POST("/emails/:email_id/cancel", needWith(apikey.EmailsSend, resendFail), h.resendCancelEmail)
