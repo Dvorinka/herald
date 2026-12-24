@@ -3755,6 +3755,78 @@ export interface paths {
         patch: operations["resendUpdateContact"];
         trace?: never;
     };
+    "/resend/broadcasts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List broadcasts (Resend shape)
+         * @description Resend's `GET /broadcasts`. Requires the `read` scope. Lists herald broadcasts newest first with `limit` (1-100, default 20), `after`/`before` ids and `has_more`. `audience_id` mirrors `segment_id`; a topic-targeted broadcast reports the topic id as the audience/segment id and also in `topic_id`.
+         */
+        get: operations["resendListBroadcasts"];
+        put?: never;
+        /**
+         * Create a broadcast (Resend shape)
+         * @description Resend's `POST /broadcasts`. Requires the `admin` scope. Inline `subject`/`html`/`text` are materialized into a herald template named after the broadcast (so herald's template/broadcast snapshot model is preserved), and `from` must be on a verified, sending-enabled domain. `segment_id` (or the legacy `audience_id`) may name a herald segment (`sg_...`) or a subscription topic (`top_...`), and `topic_id` names an explicit topic. `send: true` starts immediately, or schedules when `scheduled_at` (RFC 3339, future) is supplied; `scheduled_at` without `send: true` is `400 invalid_request`. `reply_to`, `preview_text` and `react` are rejected `422 unsupported_option`.
+         */
+        post: operations["resendCreateBroadcast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/broadcasts/{broadcast_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve one broadcast (Resend shape)
+         * @description Resend's `GET /broadcasts/{id}`. Requires the `read` scope. Includes the materialized template's subject/html/text and the resend-mapped status (`draft`, `scheduled`, `queued` for sending/paused, `sent` for completed, `canceled`).
+         */
+        get: operations["resendGetBroadcast"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a broadcast (Resend shape)
+         * @description Resend's `DELETE /broadcasts/{id}`. Requires the `admin` scope. Only `draft` or `scheduled` broadcasts can be deleted; other statuses return `409 broadcast_not_deletable`. The materialized template is kept.
+         */
+        delete: operations["resendDeleteBroadcast"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a broadcast (Resend shape)
+         * @description Resend's `PATCH /broadcasts/{id}`. Requires the `admin` scope. Draft and scheduled broadcasts accept name, segment/audience/topic target, from, subject, html and text; once sending or finished only `name` can change. Unsupported `reply_to`/`preview_text`/`react` return `422 unsupported_option`.
+         */
+        patch: operations["resendUpdateBroadcast"];
+        trace?: never;
+    };
+    "/resend/broadcasts/{broadcast_id}/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send or schedule a broadcast (Resend shape)
+         * @description Resend's `POST /broadcasts/{id}/send`. Requires the `admin` scope. With no body (or no `scheduled_at`) starts the broadcast now through the herald start path; with `scheduled_at` (future RFC 3339) sets the schedule for draft/scheduled broadcasts. A status that cannot be sent returns `409 broadcast_state_conflict`.
+         */
+        post: operations["resendSendBroadcast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/resend/api-keys": {
         parameters: {
             query?: never;
@@ -6991,6 +7063,110 @@ export interface components {
             contact: string;
             /** @enum {boolean} */
             deleted: true;
+        };
+        ResendBroadcastRef: {
+            /** @enum {string} */
+            object: "broadcast";
+            id: string;
+        };
+        /** @enum {string} */
+        ResendBroadcastStatus: "draft" | "scheduled" | "queued" | "sent" | "canceled";
+        ResendBroadcast: {
+            /** @enum {string} */
+            object: "broadcast";
+            id: string;
+            name: string;
+            audience_id?: string | null;
+            segment_id?: string | null;
+            from: string;
+            subject: string;
+            reply_to?: string | null;
+            preview_text?: string | null;
+            html?: string | null;
+            text?: string | null;
+            status: components["schemas"]["ResendBroadcastStatus"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            scheduled_at?: string | null;
+            /** Format: date-time */
+            sent_at?: string | null;
+            topic_id?: string | null;
+        };
+        ResendBroadcastListItem: {
+            id: string;
+            name: string;
+            audience_id?: string | null;
+            segment_id?: string | null;
+            status: components["schemas"]["ResendBroadcastStatus"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            scheduled_at?: string | null;
+            /** Format: date-time */
+            sent_at?: string | null;
+        };
+        ResendBroadcastList: {
+            /** @enum {string} */
+            object: "list";
+            has_more: boolean;
+            data: components["schemas"]["ResendBroadcastListItem"][];
+        };
+        ResendBroadcastDeleteResponse: {
+            /** @enum {string} */
+            object: "broadcast";
+            id: string;
+            /** @enum {boolean} */
+            deleted: true;
+        };
+        ResendCreateBroadcastRequest: {
+            /** @description Herald segment id (`sg_...`) or subscription topic id (`top_...`). */
+            segment_id?: string;
+            /** @description Legacy alias for `segment_id`. */
+            audience_id?: string;
+            /** @description Explicit herald topic id to scope the broadcast. */
+            topic_id?: string;
+            from: string;
+            subject: string;
+            html?: string;
+            text?: string;
+            name?: string;
+            /** @description Not supported; any non-empty value is `422 unsupported_option`. */
+            reply_to?: string | string[] | null;
+            /** @description Not supported; any non-empty value is `422 unsupported_option`. */
+            preview_text?: string;
+            /** @description Not supported; any non-null value is `422 unsupported_option`. */
+            react?: unknown;
+            /** @description Start immediately (or schedule when `scheduled_at` is also sent). Defaults to false. */
+            send?: boolean;
+            /**
+             * Format: date-time
+             * @description Future RFC 3339 time; requires `send: true`. Natural-language times are not parsed.
+             */
+            scheduled_at?: string;
+        };
+        ResendUpdateBroadcastRequest: {
+            segment_id?: string;
+            audience_id?: string;
+            topic_id?: string | null;
+            from?: string;
+            subject?: string;
+            html?: string;
+            text?: string;
+            name?: string;
+            /** @description Not supported; any non-empty value is `422 unsupported_option`. */
+            reply_to?: string | string[] | null;
+            /** @description Not supported; any non-empty value is `422 unsupported_option`. */
+            preview_text?: string;
+            /** @description Not supported; any non-null value is `422 unsupported_option`. */
+            react?: unknown;
+        };
+        ResendSendBroadcastRequest: {
+            /**
+             * Format: date-time
+             * @description Future RFC 3339 schedule time; omitted sends now.
+             */
+            scheduled_at?: string;
         };
         ResendDeleteResponse: {
             /** @enum {string} */
@@ -14433,6 +14609,161 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ResendContactRef"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendListBroadcasts: {
+        parameters: {
+            query?: {
+                /** @description Resend's page size. Herald pages are capped at 200 rows. */
+                limit?: components["parameters"]["ResendLimit"];
+                /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+                after?: components["parameters"]["ResendAfter"];
+                /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
+                before?: components["parameters"]["ResendBefore"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendBroadcastList"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendCreateBroadcast: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendCreateBroadcastRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendBroadcastRef"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendGetBroadcast: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                broadcast_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendBroadcast"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendDeleteBroadcast: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                broadcast_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendBroadcastDeleteResponse"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendUpdateBroadcast: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                broadcast_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendUpdateBroadcastRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendBroadcastRef"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendSendBroadcast: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                broadcast_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResendSendBroadcastRequest"];
+            };
+        };
+        responses: {
+            /** @description Scheduled or started; returns the broadcast id. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                    };
                 };
             };
             default: components["responses"]["ResendError"];

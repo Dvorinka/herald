@@ -80,6 +80,108 @@ func (s *Store) CreateBroadcast(ctx context.Context, projectID, name, templateID
 	return b, nil
 }
 
+// BroadcastPatch is the partial update accepted by UpdateBroadcast. The
+// Set* flags distinguish "leave unchanged" from "set or clear to nil".
+type BroadcastPatch struct {
+	Name       *string
+	From       *string
+	SetSegment bool
+	SegmentID  *string
+	SetTopic   bool
+	TopicID    *string
+}
+
+// UpdateBroadcast applies a partial update to one broadcast and returns the
+// fresh row with its stats.
+func (s *Store) UpdateBroadcast(ctx context.Context, projectID, broadcastID string, patch BroadcastPatch) (Broadcast, BroadcastStats, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Broadcast{}, BroadcastStats{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	b, err := scanBroadcast(tx.QueryRow(ctx, `SELECT `+broadcastColumns+` FROM broadcasts WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, broadcastID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Broadcast{}, BroadcastStats{}, ErrNotFound
+	}
+	if err != nil {
+		return Broadcast{}, BroadcastStats{}, fmt.Errorf("read broadcast: %w", err)
+	}
+	if patch.Name != nil {
+		b.Name = *patch.Name
+	}
+	if patch.From != nil {
+		b.From = *patch.From
+	}
+	if patch.SetSegment {
+		b.SegmentID = patch.SegmentID
+	}
+	if patch.SetTopic {
+		b.TopicID = patch.TopicID
+	}
+	if err := tx.QueryRow(ctx, `
+		UPDATE broadcasts SET name = $2, from_address = $3, segment_id = $4, topic_id = $5, updated_at = now()
+		WHERE project_id = $1 AND id = $6 RETURNING updated_at`,
+		projectID, b.Name, b.From, b.SegmentID, b.TopicID, b.ID).Scan(&b.UpdatedAt); err != nil {
+		return Broadcast{}, BroadcastStats{}, fmt.Errorf("update broadcast: %w", err)
+	}
+	st, err := s.broadcastStats(ctx, tx, b.ID)
+	if err != nil {
+		return Broadcast{}, BroadcastStats{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Broadcast{}, BroadcastStats{}, fmt.Errorf("commit broadcast update: %w", err)
+	}
+	return b, st, nil
+}
+
+// ScheduleBroadcast sets (or moves) a draft/scheduled broadcast's scheduled
+// time; the outbox fan-out loop starts it when due.
+func (s *Store) ScheduleBroadcast(ctx context.Context, projectID, broadcastID string, scheduledAt time.Time) (Broadcast, BroadcastStats, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Broadcast{}, BroadcastStats{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	b, err := scanBroadcast(tx.QueryRow(ctx, `SELECT `+broadcastColumns+` FROM broadcasts WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, broadcastID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Broadcast{}, BroadcastStats{}, ErrNotFound
+	}
+	if err != nil {
+		return Broadcast{}, BroadcastStats{}, fmt.Errorf("read broadcast: %w", err)
+	}
+	if b.Status != "draft" && b.Status != "scheduled" {
+		return Broadcast{}, BroadcastStats{}, ErrBroadcastState
+	}
+	at := scheduledAt.UTC()
+	if err := tx.QueryRow(ctx, `
+		UPDATE broadcasts SET status = 'scheduled', scheduled_at = $2, updated_at = now()
+		WHERE project_id = $1 AND id = $3 RETURNING updated_at`, projectID, at, b.ID).Scan(&b.UpdatedAt); err != nil {
+		return Broadcast{}, BroadcastStats{}, fmt.Errorf("schedule broadcast: %w", err)
+	}
+	b.Status = "scheduled"
+	b.ScheduledAt = &at
+	st, err := s.broadcastStats(ctx, tx, b.ID)
+	if err != nil {
+		return Broadcast{}, BroadcastStats{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Broadcast{}, BroadcastStats{}, fmt.Errorf("commit broadcast schedule: %w", err)
+	}
+	return b, st, nil
+}
+
+// DeleteBroadcast removes one broadcast row (and its send ledger via cascade).
+func (s *Store) DeleteBroadcast(ctx context.Context, projectID, broadcastID string) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM broadcasts WHERE project_id = $1 AND id = $2`, projectID, broadcastID)
+	if err != nil {
+		return fmt.Errorf("delete broadcast: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // MaxBroadcastRecipientsForSegment returns the largest fan-out ledger size
 // among previous broadcasts to the same segment (0 when none ran yet).
 func (s *Store) MaxBroadcastRecipientsForSegment(ctx context.Context, projectID, segmentID string) (int, error) {

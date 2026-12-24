@@ -1286,9 +1286,11 @@ Covered: `POST /resend/emails`, `GET /resend/emails`,
 `GET`/`POST /resend/audiences/:audience_id/contacts`,
 `GET`/`PATCH`/`DELETE /resend/audiences/:audience_id/contacts/:contact_id`,
 `GET`/`POST /resend/contacts`, `GET`/`PATCH`/`DELETE /resend/contacts/:contact_id`,
-and `GET`/`POST`/`DELETE /resend/api-keys(/:api_key_id)`. Everything else
-Resend exposes — receiving/inbox endpoints, segments, broadcasts, automations,
-metrics, OAuth — is out of scope and returns `404`.
+`GET`/`POST /resend/broadcasts`, `GET`/`PATCH`/`DELETE /resend/broadcasts/:broadcast_id`,
+`POST /resend/broadcasts/:broadcast_id/send`, and `GET`/`POST`/`DELETE`
+`/resend/api-keys(/:api_key_id)`. Everything else Resend exposes —
+receiving/inbox endpoints, segments, automations, metrics, OAuth — is out of
+scope and returns `404`.
 
 Differences an integrator should know:
 
@@ -1387,6 +1389,25 @@ Differences an integrator should know:
   herald segments are dynamic filters; any non-empty `segments` returns
   `422 unsupported_option`, while `GET /resend/contacts?segment_id=` filters
   through a saved segment's live definition. Contacts delete by id or email.
+- Broadcasts map onto herald broadcasts and the start/fan-out path. Inline
+  `subject`/`html`/`text` are materialized into a herald template named
+  `Broadcast: <name>` (unique per project; later edits append template
+  versions), and `from` must be on a verified, sending-enabled domain.
+  `segment_id` (or legacy `audience_id`) resolves to a herald segment
+  (`sg_...`) or subscription topic (`top_...`); `topic_id` names an explicit
+  topic. A topic-only broadcast reports its topic id in `segment_id`,
+  `audience_id` and `topic_id`. `send: true` starts immediately (or schedules
+  with a future RFC 3339 `scheduled_at`, which requires `send: true`);
+  `POST .../send` starts now or schedules when `scheduled_at` is supplied.
+  Status maps `draft`→`draft`, `scheduled`→`scheduled`,
+  `sending`/`paused`→`queued`, `completed`→`sent`, `canceled`→`canceled`.
+  Only draft/scheduled broadcasts can be edited (beyond name) or deleted
+  (`409 broadcast_not_editable` / `409 broadcast_not_deletable`);
+  `reply_to`, `preview_text` and `react` are rejected
+  `422 unsupported_option`, and natural-language times are
+  `400 invalid_request`. Template placeholders use herald's `{{name}}`
+  syntax with contact properties as variables; Resend contact placeholders
+  such as `{{{contact.first_name}}}` are not parsed.
 - `POST /resend/api-keys` returns the plaintext `hk_` key once as `token`.
   `permission: sending_access` maps to the `send` scope only;
   `full_access` maps to all four scopes.

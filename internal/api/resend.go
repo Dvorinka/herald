@@ -955,6 +955,7 @@ func (h *handlers) registerResendRoutes(g *gin.RouterGroup) {
 	g.POST("/domains/:domain_id/verify", needWith(apikey.DomainsWrite, resendFail), h.resendVerifyDomain)
 	h.registerResendTemplateRoutes(g)
 	h.registerResendAudienceRoutes(g)
+	h.registerResendBroadcastRoutes(g)
 	g.GET("/api-keys", needWith(apikey.ApiKeysAdmin, resendFail), h.resendListAPIKeys)
 	g.POST("/api-keys", needWith(apikey.ApiKeysAdmin, resendFail), h.resendCreateAPIKey)
 	g.DELETE("/api-keys/:api_key_id", needWith(apikey.ApiKeysAdmin, resendFail), h.resendDeleteAPIKey)
