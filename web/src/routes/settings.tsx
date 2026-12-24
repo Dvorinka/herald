@@ -8,7 +8,7 @@ import { ApiError, type Schemas } from "@/api/client";
 import { useAuditEvents, useCreateInvite, useInvites, useMe, useMembers, useProjectRateLimits, useProjectRecord, useProviders, useRemoveMember, useRetentionSettings, useRevokeInvite, useSetProjectDefaultProvider, useSetProjectRateLimits, useTrackingSettings, useUpdateMemberRole, useUpdateRetentionSettings, useUpdateTrackingSettings, useVerifyTrackingDomain } from "@/api/queries";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { actorLabel } from "@/components/timeline";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatRelative } from "@/lib/format";
@@ -109,6 +109,13 @@ function ProjectTab() {
         <div><dt>{t("Domains")}</dt><dd>{p.domains}</dd></div>
       </dl>
       <DefaultProvider slug={project} />
+      <section className="section" aria-label={t("Workspace management")} data-testid="workspace-links">
+        <p className="sub">{t("Create another workspace or group projects under an organization.")}</p>
+        <div className="actions">
+          <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to={`/p/${project}/projects`}>{t("Projects")}</Link>
+          <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to={`/p/${project}/organizations`}>{t("Organizations")}</Link>
+        </div>
+      </section>
     </>
   );
 }

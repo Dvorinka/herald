@@ -34,6 +34,34 @@ test("signed in with no projects: the personal project is provisioned and the da
   await expect(page).toHaveURL(/\/p\/sam-ortiz(?:-\d+)?\/overview$/);
   await expect(page.getByTestId("hero-figure")).toBeVisible();
   await expect(page.getByTestId("first-project-form")).toHaveCount(0);
+  await expect(page.getByTestId("nav-projects")).toHaveCount(0);
+  await expect(page.getByTestId("nav-organizations")).toHaveCount(0);
+});
+
+test("single-workspace user reaches projects and organizations from settings", async ({ page }) => {
+  await mockAuth(page, "no-projects");
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/p\/sam-ortiz(?:-\d+)?\/overview$/);
+  await expect(page.getByTestId("nav-projects")).toHaveCount(0);
+  await expect(page.getByTestId("nav-organizations")).toHaveCount(0);
+  const prefix = new URL(page.url()).pathname.replace(/\/overview$/, "");
+  await page.goto(`${prefix}/settings`);
+  await expect(page.getByTestId("workspace-links")).toBeVisible();
+  await page.getByTestId("workspace-links").getByRole("link", { name: "Projects" }).click();
+  await expect(page).toHaveURL(`${prefix}/projects`);
+  await expect(page.getByTestId("projects-list")).toBeVisible();
+  await page.goto(`${prefix}/settings`);
+  await page.getByTestId("workspace-links").getByRole("link", { name: "Organizations" }).click();
+  await expect(page).toHaveURL(`${prefix}/organizations`);
+  await expect(page.getByTestId("organizations-list")).toBeVisible();
+  await expect(page.getByTestId("organization-row")).toHaveCount(0);
+  await expect(page.getByText("No organizations yet")).toBeVisible();
+});
+
+test("multi-workspace user keeps the Instance links in the sidebar", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  await expect(page.getByTestId("nav-projects")).toBeVisible();
+  await expect(page.getByTestId("nav-organizations")).toBeVisible();
 });
 
 test("root-level route opens emails directly for a projectless account", async ({ page }) => {

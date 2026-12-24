@@ -585,7 +585,7 @@ strict ordered slice queue (S1 through S10) mapping 1:1 to these items.
 **Workspace-first UX (Resend-aligned)**
 
 - [x] Auto-provisioned default workspace (`#372`), 4-step project-free onboarding, root-level dashboard URLs (`/overview`, `/emails`, `/domains`, ...), zero-arg `herald init`
-- [ ] Single-workspace sidebar polish (hide unnecessary `Instance` chrome when a user has only one workspace and zero organizations, while keeping `/projects` and `/organizations` routes reachable)
+- [x] Single-workspace sidebar polish (hide unnecessary `Instance` chrome when a user has only one workspace and zero organizations, while keeping `/projects` and `/organizations` routes reachable)
 
 **`/resend/*` parity wave 2** (webhooks CRUD already shipped `#362`; Automations excluded per Not Planned Yet)
 

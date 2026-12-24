@@ -11,7 +11,13 @@ export interface NavItem {
 
 // Only screens that exist. ui.md lists the rest of the IA; each appears here
 // when its API and screen land.
-export const NAV: { label?: string; items: NavItem[] }[] = [
+export interface NavGroup {
+  key?: string;
+  label?: string;
+  items: NavItem[];
+}
+
+export const NAV: NavGroup[] = [
   { items: [{ key: "overview", label: "Overview", path: "overview", icon: LayoutDashboard, hotkey: "o" }] },
   {
     label: "Mail",
@@ -69,6 +75,7 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     ],
   },
   {
+    key: "instance",
     label: "Instance",
     items: [
       { key: "projects", label: "Projects", path: "projects", icon: FolderGit2, hotkey: "p" },
@@ -78,6 +85,11 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
 ];
 
 export const ALL_NAV = NAV.flatMap((g) => g.items);
+
+/** Single-workspace accounts keep the Instance group out of the sidebar; Settings still links to it. */
+export function navGroups(showInstance: boolean): NavGroup[] {
+  return showInstance ? NAV : NAV.filter((g) => g.key !== "instance");
+}
 
 /** Ids open their detail page (or the screen whose inspector shows them): em_ -> emails, in_ -> inbound, we_ -> webhooks, dom_ -> domains, pv_ -> providers, ev_ -> the event inspector, wd_ -> the delivery inspector. */
 /** Ids open their detail page: em_ -> emails, in_ -> inbound, bc_ -> broadcasts, trg_ -> triggers, sg_ -> segments, src_ -> providers (Inbound tab). Contacts have no detail page; ct_ opens the list. */

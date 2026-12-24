@@ -263,6 +263,18 @@ test.describe("audit mobile", () => {
   }
 });
 
+test("single-workspace settings hides Instance nav and has no automated a11y violations", async ({ page }) => {
+  const base = test.info().project.use.baseURL;
+  if (!base) throw new Error("no baseURL in the dashboard project config");
+  await page.context().addCookies([{ name: "herald_mock_state", value: "no-projects", url: base }]);
+  await page.goto("/settings?theme=light");
+  await expect(page.getByTestId("workspace-links")).toBeVisible();
+  await expect(page.getByTestId("nav-projects")).toHaveCount(0);
+  await expect(page.getByTestId("nav-organizations")).toHaveCount(0);
+  const violations = await page.evaluate(auditDom);
+  expect(violations, violations.join("\n")).toEqual([]);
+});
+
 test("login screen is labelled and titled", async ({ page }) => {
   await signedOut(page);
   await page.goto("/login");
