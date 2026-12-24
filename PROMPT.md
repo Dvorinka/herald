@@ -10,7 +10,7 @@ unfinished items complete.
 
 ## Current state (check git first)
 
-- Latest tagged release: **`v1.5.0`** (after `v1.3.2`; includes the full
+- Latest tagged release: **`v1.5.1`** (after `v1.3.2`; includes the full
   multi-provider email, inbound sources, audiences, broadcasts, templates with
   block editor, SMS, Push, OIDC SSO, granular scopes, API key expiry/CIDRs,
   org monthly quotas, hash-chained audit export, GDPR contact export/erasure,
@@ -18,7 +18,8 @@ unfinished items complete.
   workspace-first UX, template formats + MJML pre-compile, direct-delivery
   warm-up schedules, sandbox outcome simulator, provider cost estimator,
   deeper analytics/API-key filter, inbound long-poll and expiring agent inboxes,
-  and the interactive landing page with a cost estimator).
+  the interactive landing page with a cost estimator, and the send-accept
+  round-trip reduction (calm constrained p99 23.7-26.1 ms)).
 - Workspace-first (Resend-style) UX: `#372` auto-provisions a personal
   workspace on first session read, and the v1.4 workspace-first update
   removes the manual "Open your project" step (4-step onboarding), adds

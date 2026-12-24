@@ -1,9 +1,9 @@
 # Development setup
 
-> **Status note:** `v1.5.0` is the latest tagged release, including the v1.4
+> **Status note:** `v1.5.1` is the latest tagged release, including the v1.4
 > completion and v1.5 competitive-edge work (sandbox simulator, cost
 > estimator, deeper analytics, inbound long-poll and agent inboxes, interactive
-> landing page with a cost estimator). Open external/measurement work is tracked
+> landing page with a cost estimator) plus the send-accept round-trip reduction. Open external/measurement work is tracked
 > in [PROMPT.md](../PROMPT.md) and [ROADMAP.md](../ROADMAP.md).
 
 ## Prerequisites
