@@ -524,17 +524,46 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 			return e, true, nil
 		}
 	}
-	if rerr := h.senderDomainGate(ctx, projectID, mode, req.From); rerr != nil {
-		return store.Email{}, false, rerr
-	}
-	if mode != string(apikey.Test) {
-		over, err := h.store.OrgQuotaExceeded(ctx, projectID)
-		if err != nil {
-			h.log.ErrorContext(ctx, "check organization quota", "error", err)
-			return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check the organization quota. Try again shortly."}
+	// Plain sends (no template, no attachments) have nothing between the
+	// three read gates, so one combined statement answers the sender-domain
+	// switch, organization quota and suppression check before the write.
+	// Template/attachment sends keep the original step order.
+	plain := req.TemplateID == "" && len(req.Attachments) == 0
+	var preflight store.SendPreflight
+	if plain {
+		all := append(append(append([]string{}, req.To...), req.CC...), req.BCC...)
+		domain := ""
+		if addr, err := mail.ParseAddress(req.From); err == nil {
+			if _, d, ok := strings.Cut(addr.Address, "@"); ok {
+				domain = d
+			}
 		}
-		if over {
+		live := mode != string(apikey.Test)
+		pf, err := h.store.SendPreflight(ctx, projectID, domain, live, all)
+		if err != nil {
+			h.log.ErrorContext(ctx, "check send gate", "error", err)
+			return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check the sender domain. Try again shortly."}
+		}
+		preflight = pf
+		if live && preflight.DomainFound && !preflight.DomainSending {
+			return store.Email{}, false, &requestError{status: http.StatusUnprocessableEntity, code: "domain_sending_disabled", msg: "Sending is disabled for the domain " + preflight.DomainName + ". Re-enable it in the Domains screen to send from it."}
+		}
+		if live && preflight.OrgQuotaExceeded {
 			return store.Email{}, false, &requestError{status: http.StatusTooManyRequests, code: "org_quota_exceeded", msg: "The monthly message limit for this organization is exhausted."}
+		}
+	} else {
+		if rerr := h.senderDomainGate(ctx, projectID, mode, req.From); rerr != nil {
+			return store.Email{}, false, rerr
+		}
+		if mode != string(apikey.Test) {
+			over, err := h.store.OrgQuotaExceeded(ctx, projectID)
+			if err != nil {
+				h.log.ErrorContext(ctx, "check organization quota", "error", err)
+				return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check the organization quota. Try again shortly."}
+			}
+			if over {
+				return store.Email{}, false, &requestError{status: http.StatusTooManyRequests, code: "org_quota_exceeded", msg: "The monthly message limit for this organization is exhausted."}
+			}
 		}
 	}
 	var templateIDPtr *string
@@ -572,10 +601,16 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 		return store.Email{}, false, &requestError{status: badStatus, code: badCode, msg: badMsg}
 	}
 	all := append(append(append([]string{}, req.To...), req.CC...), req.BCC...)
-	hits, err := h.store.SuppressedAddresses(ctx, projectID, all)
-	if err != nil {
-		h.log.ErrorContext(ctx, "check suppressions", "error", err)
-		return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check suppressions. Try again shortly."}
+	var hits map[string]store.Suppression
+	if plain {
+		hits = preflight.Suppressions
+	} else {
+		var err error
+		hits, err = h.store.SuppressedAddresses(ctx, projectID, all)
+		if err != nil {
+			h.log.ErrorContext(ctx, "check suppressions", "error", err)
+			return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check suppressions. Try again shortly."}
+		}
 	}
 	without := func(values []string) []string {
 		out := []string{}

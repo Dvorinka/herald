@@ -229,6 +229,12 @@ func (s *Store) SuppressedAddresses(ctx context.Context, projectID string, addre
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	return matchSuppressionEntries(addresses, entries), nil
+}
+
+// matchSuppressionEntries applies the exact-address-beats-domain precedence
+// over suppression rows already fetched for the recipients.
+func matchSuppressionEntries(addresses []string, entries []Suppression) map[string]Suppression {
 	out := map[string]Suppression{}
 	for _, addr := range addresses {
 		lower := strings.ToLower(addr)
@@ -248,7 +254,7 @@ func (s *Store) SuppressedAddresses(ctx context.Context, projectID string, addre
 			out[addr] = *domainHit
 		}
 	}
-	return out, nil
+	return out
 }
 
 // GetSuppression reads one suppression by id within a project.

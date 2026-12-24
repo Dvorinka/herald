@@ -510,7 +510,7 @@ Stable promises, not new surface.
 - [ ] External security review; published threat model (threat model published; external review pending - see [docs/threat-model.md](docs/threat-model.md))
 - [x] Docs site with guides, API reference from OpenAPI, recipes - [docs/site/README.md](docs/site/README.md); build with `just docs-build`
 - [x] UI accessibility (WCAG 2.2 AA) and i18n (English + Czech first)
-- [ ] Load-tested targets met (see §7.4 - outbound at 1 worker and 1M lists pass; send-accept p99 < 50 ms remains open under constraint)
+- [ ] Load-tested targets met (see §7.4 - outbound at 1 worker, 1M lists and send-accept p99 < 50 ms pass; 10M-row dashboard-list evidence still open)
 
 ### v1.0.x - Multi-channel expansion (shipped)
 
@@ -611,7 +611,7 @@ slice queue and the remaining external/measurement gates.
 
 **Performance (§7.4 closure)**
 
-- [ ] Optimize `POST /v1/emails` send-accept p99 below 50 ms on 2 vCPU / 4 GB (`just load-test-constrained`) without weakening durability, and record a calm multi-rep pass + 10M-row list evidence in `docs/load-testing.md`
+- [ ] Optimize `POST /v1/emails` send-accept p99 below 50 ms on 2 vCPU / 4 GB (`just load-test-constrained`) without weakening durability, and record a calm multi-rep pass + 10M-row list evidence in `docs/load-testing.md` (send-accept passes 3/3 calm reps: p99 23.7-26.1 ms; 10M-row list evidence still open)
 
 ### External / Operator Verification & Demand-Gated Items
 
@@ -737,7 +737,16 @@ all three completed reps missed send-accept (p99 618-2940 ms, p50
 27-46 ms), and inbound, outbound and webhook also missed under that
 contention; dashboard lists passed at 1M (first/deep/status <= 11.5 ms,
 `q` p95 104-134 ms). Raw lines are in
-[docs/load-testing.md](docs/load-testing.md); the checkbox stays unticked.
+[docs/load-testing.md](docs/load-testing.md).
+
+Follow-up same day (2026-12-24, plain-send round-trip reduction: combined
+preflight read + pipelined accept transaction, durability unchanged):
+send-accept **passes 3/3 calm reps on two physical cores** (p50 9.0-9.4 ms,
+p99 23.7-26.1 ms vs 50 ms, 1509-1616 accepted/s, 0 errors) in a quiet
+window; raw lines and method are in [docs/load-testing.md](docs/load-testing.md).
+The checkbox still stays unticked because the 10M-row dashboard-list
+evidence (specifically `q` search) is not yet measured and the 10M caveat
+in that document remains open.
 
 ### 7.5 Developer experience
 

@@ -584,43 +584,57 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 // and its first events in one transaction. The row exists before any provider
 // attempt, as the outbox requires.
 func (s *Store) CreateEmail(ctx context.Context, in CreateEmailInput) (Email, bool, error) {
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return Email{}, false, err
-	}
-	defer tx.Rollback(ctx)
-
-	e, duplicate, err := s.createEmailTx(ctx, tx, in)
-	if errors.Is(err, errIdempotencyRace) {
-		_ = tx.Rollback(ctx)
-		transport, mode := idempotencyNamespace(in.IdempotencyTransport, in.Mode)
-		var priorID string
-		var priorHash []byte
-		qerr := s.db.QueryRow(ctx, `
-			SELECT email_id, body_hash FROM idempotency_keys
-			WHERE project_id = $1 AND transport = $2 AND mode = $3 AND key = $4`,
-			in.ProjectID, transport, mode, in.IdempotencyKey,
-		).Scan(&priorID, &priorHash)
-		if qerr != nil {
-			return Email{}, false, fmt.Errorf("read racing idempotency key: %w", qerr)
+	tryFast := fastEmailEligible(in)
+	for {
+		tx, err := s.db.Begin(ctx)
+		if err != nil {
+			return Email{}, false, err
 		}
-		if string(priorHash) != string(in.BodyHash) {
-			return Email{}, false, ErrIdempotencyConflict
+		var e Email
+		var duplicate bool
+		if tryFast {
+			e, duplicate, err = s.createEmailFastTx(ctx, tx, in)
+			if errors.Is(err, errFastPathFanout) {
+				_ = tx.Rollback(ctx)
+				tryFast = false
+				continue
+			}
+		} else {
+			e, duplicate, err = s.createEmailTx(ctx, tx, in)
 		}
-		existing, err := s.GetEmail(ctx, in.ProjectID, priorID)
-		return existing, true, err
+		if errors.Is(err, errIdempotencyRace) {
+			_ = tx.Rollback(ctx)
+			transport, mode := idempotencyNamespace(in.IdempotencyTransport, in.Mode)
+			var priorID string
+			var priorHash []byte
+			qerr := s.db.QueryRow(ctx, `
+				SELECT email_id, body_hash FROM idempotency_keys
+				WHERE project_id = $1 AND transport = $2 AND mode = $3 AND key = $4`,
+				in.ProjectID, transport, mode, in.IdempotencyKey,
+			).Scan(&priorID, &priorHash)
+			if qerr != nil {
+				return Email{}, false, fmt.Errorf("read racing idempotency key: %w", qerr)
+			}
+			if string(priorHash) != string(in.BodyHash) {
+				return Email{}, false, ErrIdempotencyConflict
+			}
+			existing, err := s.GetEmail(ctx, in.ProjectID, priorID)
+			return existing, true, err
+		}
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return Email{}, false, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			_ = tx.Rollback(ctx)
+			return Email{}, false, fmt.Errorf("commit email: %w", err)
+		}
+		if duplicate {
+			e.Recipients, err = s.emailRecipients(ctx, e.ID)
+			return e, true, err
+		}
+		return e, false, nil
 	}
-	if err != nil {
-		return Email{}, false, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return Email{}, false, fmt.Errorf("commit email: %w", err)
-	}
-	if duplicate {
-		e.Recipients, err = s.emailRecipients(ctx, e.ID)
-		return e, true, err
-	}
-	return e, false, nil
 }
 
 // CreatedEmail is the per-input outcome of CreateEmailsBatch: exactly one of
