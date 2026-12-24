@@ -3599,6 +3599,162 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/resend/audiences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List audiences (Resend shape)
+         * @description Resend's `GET /audiences` (deprecated upstream in favour of segments, still supported). Requires the `read` scope. Maps herald's subscription topics onto Resend audiences: each audience is a topic and its contacts are the topic's explicit subscription rows. Supports `limit` (1-100, default 20), `after`/`before` id cursors, and `has_more`.
+         */
+        get: operations["resendListAudiences"];
+        put?: never;
+        /**
+         * Create an audience (Resend shape)
+         * @description Resend's `POST /audiences`. Requires the `admin` scope. Creates a herald subscription topic with the given unique name; a duplicate name returns `409 topic_exists`.
+         */
+        post: operations["resendCreateAudience"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/audiences/{audience_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve an audience (Resend shape)
+         * @description Resend's `GET /audiences/{audience_id}`. Requires the `read` scope. `audience_id` is herald's topic id.
+         */
+        get: operations["resendGetAudience"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an audience (Resend shape)
+         * @description Resend's `DELETE /audiences/{audience_id}`. Requires the `admin` scope. Deletes the backing topic and its subscription rows; contacts stay in the project.
+         */
+        delete: operations["resendDeleteAudience"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename an audience (Resend shape)
+         * @description Renames the backing subscription topic. Requires the `admin` scope; a duplicate name returns `409 topic_exists`.
+         */
+        patch: operations["resendUpdateAudience"];
+        trace?: never;
+    };
+    "/resend/audiences/{audience_id}/contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List contacts in an audience (Resend shape)
+         * @description Lists contacts holding an explicit subscription row for the audience's topic, newest first. `unsubscribed` reflects that topic's subscription status (`subscribed` = false, `unsubscribed` = true). Supports `limit`/`after`/`before`.
+         */
+        get: operations["resendListAudienceContacts"];
+        put?: never;
+        /**
+         * Add a contact to an audience (Resend shape)
+         * @description Requires the `admin` scope. Finds or creates the project contact by email, stores any `first_name`/`last_name`/`properties` in the contact's properties JSON, and records the topic subscription (`subscribed`, or `unsubscribed` when `unsubscribed: true`). Re-adding an existing contact is upsert-like and returns the same contact id.
+         */
+        post: operations["resendAddAudienceContact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/audiences/{audience_id}/contacts/{contact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve one contact in an audience (Resend shape)
+         * @description Resolves `contact_id` by herald contact id or email and requires an explicit subscription row for the audience's topic.
+         */
+        get: operations["resendGetAudienceContact"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove a contact from an audience (Resend shape)
+         * @description Deletes the topic subscription row; the project contact remains.
+         */
+        delete: operations["resendRemoveAudienceContact"];
+        options?: never;
+        head?: never;
+        /**
+         * Update one contact in an audience (Resend shape)
+         * @description Updates contact properties like `PATCH /resend/contacts/{id}` and, when `unsubscribed` is sent, updates the topic subscription status.
+         */
+        patch: operations["resendUpdateAudienceContact"];
+        trace?: never;
+    };
+    "/resend/contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List contacts (Resend shape)
+         * @description Requires the `read` scope. Maps herald contacts onto Resend's list, newest first, with `limit` (1-100), `after`/`before` id cursors, and optional `segment_id` filtering through a saved herald segment's live definition. `first_name`, `last_name` and `unsubscribed` come from reserved keys in the contact's properties JSON.
+         */
+        get: operations["resendListContacts"];
+        put?: never;
+        /**
+         * Create a contact (Resend shape)
+         * @description Requires the `admin` scope. `email` is required. `first_name`, `last_name` and `unsubscribed` are stored as reserved keys in herald's contact properties JSON; custom `properties` are merged there too. `topics` (`opt_in`/`opt_out`) write herald topic subscriptions. `segments` cannot be assigned because herald segments are dynamic filters; any non-empty `segments` returns `422 unsupported_option`. Duplicate email returns `409 contact_exists`.
+         */
+        post: operations["resendCreateContact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/contacts/{contact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve a contact (Resend shape)
+         * @description Resolves `contact_id` by herald contact id or email. Returns Resend's contact shape; `properties` values are wrapped as `{value, type}` and exclude the reserved first_name/last_name/unsubscribed keys.
+         */
+        get: operations["resendGetContact"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a contact (Resend shape)
+         * @description Deletes the herald contact by id or email and returns Resend's `{object, contact, deleted}` envelope.
+         */
+        delete: operations["resendDeleteContact"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a contact (Resend shape)
+         * @description Partial update of `first_name`, `last_name`, `unsubscribed` and `properties` (property values of `null` clear the key). Resolves the contact by id or email. At least one supported field is required.
+         */
+        patch: operations["resendUpdateContact"];
+        trace?: never;
+    };
     "/resend/api-keys": {
         parameters: {
             query?: never;
@@ -6720,6 +6876,121 @@ export interface components {
             variables?: components["schemas"]["ResendTemplateVariable"][];
             /** @description Node SDK-only React source; any non-null value is `422 unsupported_option`. */
             react?: unknown;
+        };
+        ResendAudienceRequest: {
+            name: string;
+        };
+        ResendAudience: {
+            /** @enum {string} */
+            object: "audience";
+            id: string;
+            name: string;
+            /** Format: date-time */
+            created_at?: string;
+        };
+        ResendAudienceList: {
+            /** @enum {string} */
+            object: "list";
+            has_more: boolean;
+            data: {
+                id: string;
+                name: string;
+                /** Format: date-time */
+                created_at: string;
+            }[];
+        };
+        ResendAudienceDeleteResponse: {
+            /** @enum {string} */
+            object: "audience";
+            id: string;
+            /** @enum {boolean} */
+            deleted: true;
+        };
+        ResendContactScalar: string | number | boolean | null;
+        ResendContactProperty: {
+            value: components["schemas"]["ResendContactScalar"];
+            /** @enum {string} */
+            type: "string" | "number" | "boolean" | null;
+        };
+        /** @description Custom contact property values (strings, numbers, booleans or null to clear on update). */
+        ResendContactPropertiesInput: {
+            [key: string]: components["schemas"]["ResendContactScalar"];
+        };
+        ResendContactTopicsInput: {
+            id: string;
+            /** @enum {string} */
+            subscription: "opt_in" | "opt_out";
+        };
+        ResendCreateContactRequest: {
+            email: string;
+            first_name?: string;
+            last_name?: string;
+            unsubscribed?: boolean;
+            properties?: components["schemas"]["ResendContactPropertiesInput"];
+            topics?: components["schemas"]["ResendContactTopicsInput"][];
+            /** @description Rejected with 422 unsupported_option when non-empty; herald segments are dynamic filters. */
+            segments?: {
+                id: string;
+            }[];
+        };
+        ResendUpdateContactRequest: {
+            first_name?: string | null;
+            last_name?: string | null;
+            unsubscribed?: boolean;
+            properties?: components["schemas"]["ResendContactPropertiesInput"];
+            /** @description Rejected with 422 unsupported_option when non-empty. */
+            segments?: {
+                id: string;
+            }[];
+        };
+        ResendAudienceContactRequest: {
+            email: string;
+            first_name?: string;
+            last_name?: string;
+            unsubscribed?: boolean;
+            properties?: components["schemas"]["ResendContactPropertiesInput"];
+        };
+        ResendContactRef: {
+            /** @enum {string} */
+            object: "contact";
+            id: string;
+        };
+        ResendContactSummary: {
+            id: string;
+            email: string;
+            first_name?: string | null;
+            last_name?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            unsubscribed: boolean;
+        };
+        ResendContact: {
+            /** @enum {string} */
+            object: "contact";
+            id: string;
+            email: string;
+            first_name?: string | null;
+            last_name?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            unsubscribed: boolean;
+            properties: {
+                [key: string]: components["schemas"]["ResendContactProperty"];
+            };
+        };
+        ResendContactList: {
+            /** @enum {string} */
+            object: "list";
+            has_more: boolean;
+            data: components["schemas"]["ResendContactSummary"][];
+        };
+        ResendContactDeleteResponse: {
+            /** @enum {string} */
+            object: "contact";
+            id: string;
+            contact: string;
+            /** @enum {boolean} */
+            deleted: true;
         };
         ResendDeleteResponse: {
             /** @enum {string} */
@@ -13773,6 +14044,395 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ResendTemplateRef"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendListAudiences: {
+        parameters: {
+            query?: {
+                /** @description Resend's page size. Herald pages are capped at 200 rows. */
+                limit?: components["parameters"]["ResendLimit"];
+                /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+                after?: components["parameters"]["ResendAfter"];
+                /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
+                before?: components["parameters"]["ResendBefore"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendAudienceList"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendCreateAudience: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendAudienceRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendAudience"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendGetAudience: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                audience_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendAudience"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendDeleteAudience: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                audience_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendAudienceDeleteResponse"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendUpdateAudience: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                audience_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendAudienceRequest"];
+            };
+        };
+        responses: {
+            /** @description Renamed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendAudience"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendListAudienceContacts: {
+        parameters: {
+            query?: {
+                /** @description Resend's page size. Herald pages are capped at 200 rows. */
+                limit?: components["parameters"]["ResendLimit"];
+                /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+                after?: components["parameters"]["ResendAfter"];
+                /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
+                before?: components["parameters"]["ResendBefore"];
+            };
+            header?: never;
+            path: {
+                audience_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendContactList"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendAddAudienceContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                audience_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendAudienceContactRequest"];
+            };
+        };
+        responses: {
+            /** @description Added */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendContactRef"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendGetAudienceContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                audience_id: string;
+                /** @description Herald contact id (`ct_...`) or email address. */
+                contact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendContact"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendRemoveAudienceContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                audience_id: string;
+                contact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendContactDeleteResponse"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendUpdateAudienceContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                audience_id: string;
+                contact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendUpdateContactRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendContactRef"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendListContacts: {
+        parameters: {
+            query?: {
+                /** @description Resend's page size. Herald pages are capped at 200 rows. */
+                limit?: components["parameters"]["ResendLimit"];
+                /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+                after?: components["parameters"]["ResendAfter"];
+                /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
+                before?: components["parameters"]["ResendBefore"];
+                /** @description Filter to contacts matching this saved herald segment currently. */
+                segment_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendContactList"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendCreateContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendCreateContactRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendContactRef"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendGetContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Herald contact id (`ct_...`) or email address. */
+                contact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendContact"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendDeleteContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendContactDeleteResponse"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendUpdateContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendUpdateContactRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendContactRef"];
                 };
             };
             default: components["responses"]["ResendError"];

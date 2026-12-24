@@ -271,6 +271,81 @@ func (s *Store) SetSubscription(ctx context.Context, projectID, contactID, topic
 	return sub, nil
 }
 
+// GetSubscription returns one contact's explicit state for one topic.
+func (s *Store) GetSubscription(ctx context.Context, projectID, contactID, topicID string) (Subscription, error) {
+	var sub Subscription
+	err := s.db.QueryRow(ctx, `
+		SELECT s.contact_id, s.topic_id, s.status, s.updated_at
+		FROM subscriptions s
+		JOIN contacts c ON c.id = s.contact_id
+		JOIN topics t ON t.id = s.topic_id
+		WHERE c.project_id = $1 AND t.project_id = $1 AND s.contact_id = $2 AND s.topic_id = $3`,
+		projectID, contactID, topicID).Scan(&sub.ContactID, &sub.TopicID, &sub.Status, &sub.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Subscription{}, ErrNotFound
+	}
+	if err != nil {
+		return Subscription{}, fmt.Errorf("read subscription: %w", err)
+	}
+	return sub, nil
+}
+
+// DeleteSubscription removes one contact's subscription row (unset consent).
+func (s *Store) DeleteSubscription(ctx context.Context, projectID, contactID, topicID string) error {
+	tag, err := s.db.Exec(ctx, `
+		DELETE FROM subscriptions s
+		USING contacts c, topics t
+		WHERE s.contact_id = c.id AND s.topic_id = t.id
+		  AND c.project_id = $1 AND t.project_id = $1
+		  AND s.contact_id = $2 AND s.topic_id = $3`, projectID, contactID, topicID)
+	if err != nil {
+		return fmt.Errorf("delete subscription: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// TopicContact is one contact with its explicit subscription status for a topic.
+type TopicContact struct {
+	Contact Contact
+	Status  string
+}
+
+// ListTopicContacts returns every contact holding an explicit subscription
+// row for the topic, newest first by contact id.
+func (s *Store) ListTopicContacts(ctx context.Context, projectID, topicID string) ([]TopicContact, error) {
+	var exists bool
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM topics WHERE project_id = $1 AND id = $2)`, projectID, topicID).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, ErrNotFound
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT c.id, c.project_id, c.email_address, c.properties, c.created_at, c.updated_at, s.status
+		FROM subscriptions s JOIN contacts c ON c.id = s.contact_id
+		WHERE c.project_id = $1 AND s.topic_id = $2
+		ORDER BY c.id DESC`, projectID, topicID)
+	if err != nil {
+		return nil, fmt.Errorf("list topic contacts: %w", err)
+	}
+	defer rows.Close()
+	out := []TopicContact{}
+	for rows.Next() {
+		var tc TopicContact
+		if err := rows.Scan(&tc.Contact.ID, &tc.Contact.ProjectID, &tc.Contact.EmailAddress, &tc.Contact.Properties, &tc.Contact.CreatedAt, &tc.Contact.UpdatedAt, &tc.Status); err != nil {
+			return nil, fmt.Errorf("scan topic contact: %w", err)
+		}
+		if len(tc.Contact.Properties) == 0 {
+			tc.Contact.Properties = json.RawMessage("{}")
+		}
+		out = append(out, tc)
+	}
+	return out, rows.Err()
+}
+
 const segmentColumns = `id, project_id, name, definition, created_at, updated_at`
 
 func scanSegment(row pgx.Row) (Segment, error) {

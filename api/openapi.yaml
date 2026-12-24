@@ -6620,6 +6620,406 @@ paths:
               schema: { $ref: "#/components/schemas/ResendTemplateRef" }
         default: { $ref: "#/components/responses/ResendError" }
 
+  /resend/audiences:
+    get:
+      tags: [resend]
+      operationId: resendListAudiences
+      summary: List audiences (Resend shape)
+      description: >-
+        Resend's `GET /audiences` (deprecated upstream in favour of segments,
+        still supported). Requires the `read` scope. Maps herald's subscription
+        topics onto Resend audiences: each audience is a topic and its contacts
+        are the topic's explicit subscription rows. Supports `limit` (1-100,
+        default 20), `after`/`before` id cursors, and `has_more`.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - $ref: "#/components/parameters/ResendLimit"
+        - $ref: "#/components/parameters/ResendAfter"
+        - $ref: "#/components/parameters/ResendBefore"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendAudienceList" }
+        default: { $ref: "#/components/responses/ResendError" }
+    post:
+      tags: [resend]
+      operationId: resendCreateAudience
+      summary: Create an audience (Resend shape)
+      description: >-
+        Resend's `POST /audiences`. Requires the `admin` scope. Creates a
+        herald subscription topic with the given unique name; a duplicate name
+        returns `409 topic_exists`.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendAudienceRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendAudience" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/audiences/{audience_id}:
+    get:
+      tags: [resend]
+      operationId: resendGetAudience
+      summary: Retrieve an audience (Resend shape)
+      description: >-
+        Resend's `GET /audiences/{audience_id}`. Requires the `read` scope.
+        `audience_id` is herald's topic id.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: audience_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendAudience" }
+        default: { $ref: "#/components/responses/ResendError" }
+    patch:
+      tags: [resend]
+      operationId: resendUpdateAudience
+      summary: Rename an audience (Resend shape)
+      description: >-
+        Renames the backing subscription topic. Requires the `admin` scope; a
+        duplicate name returns `409 topic_exists`.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: audience_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendAudienceRequest" }
+      responses:
+        "200":
+          description: Renamed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendAudience" }
+        default: { $ref: "#/components/responses/ResendError" }
+    delete:
+      tags: [resend]
+      operationId: resendDeleteAudience
+      summary: Delete an audience (Resend shape)
+      description: >-
+        Resend's `DELETE /audiences/{audience_id}`. Requires the `admin`
+        scope. Deletes the backing topic and its subscription rows; contacts
+        stay in the project.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: audience_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendAudienceDeleteResponse" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/audiences/{audience_id}/contacts:
+    get:
+      tags: [resend]
+      operationId: resendListAudienceContacts
+      summary: List contacts in an audience (Resend shape)
+      description: >-
+        Lists contacts holding an explicit subscription row for the audience's
+        topic, newest first. `unsubscribed` reflects that topic's subscription
+        status (`subscribed` = false, `unsubscribed` = true). Supports
+        `limit`/`after`/`before`.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: audience_id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: "#/components/parameters/ResendLimit"
+        - $ref: "#/components/parameters/ResendAfter"
+        - $ref: "#/components/parameters/ResendBefore"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendContactList" }
+        default: { $ref: "#/components/responses/ResendError" }
+    post:
+      tags: [resend]
+      operationId: resendAddAudienceContact
+      summary: Add a contact to an audience (Resend shape)
+      description: >-
+        Requires the `admin` scope. Finds or creates the project contact by
+        email, stores any `first_name`/`last_name`/`properties` in the
+        contact's properties JSON, and records the topic subscription
+        (`subscribed`, or `unsubscribed` when `unsubscribed: true`). Re-adding
+        an existing contact is upsert-like and returns the same contact id.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: audience_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendAudienceContactRequest" }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendContactRef" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/audiences/{audience_id}/contacts/{contact_id}:
+    get:
+      tags: [resend]
+      operationId: resendGetAudienceContact
+      summary: Retrieve one contact in an audience (Resend shape)
+      description: >-
+        Resolves `contact_id` by herald contact id or email and requires an
+        explicit subscription row for the audience's topic.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: audience_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: contact_id
+          in: path
+          required: true
+          description: Herald contact id (`ct_...`) or email address.
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendContact" }
+        default: { $ref: "#/components/responses/ResendError" }
+    patch:
+      tags: [resend]
+      operationId: resendUpdateAudienceContact
+      summary: Update one contact in an audience (Resend shape)
+      description: >-
+        Updates contact properties like `PATCH /resend/contacts/{id}` and,
+        when `unsubscribed` is sent, updates the topic subscription status.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: audience_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: contact_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendUpdateContactRequest" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendContactRef" }
+        default: { $ref: "#/components/responses/ResendError" }
+    delete:
+      tags: [resend]
+      operationId: resendRemoveAudienceContact
+      summary: Remove a contact from an audience (Resend shape)
+      description: >-
+        Deletes the topic subscription row; the project contact remains.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: audience_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: contact_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Removed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendContactDeleteResponse" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/contacts:
+    get:
+      tags: [resend]
+      operationId: resendListContacts
+      summary: List contacts (Resend shape)
+      description: >-
+        Requires the `read` scope. Maps herald contacts onto Resend's list,
+        newest first, with `limit` (1-100), `after`/`before` id cursors, and
+        optional `segment_id` filtering through a saved herald segment's live
+        definition. `first_name`, `last_name` and `unsubscribed` come from
+        reserved keys in the contact's properties JSON.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - $ref: "#/components/parameters/ResendLimit"
+        - $ref: "#/components/parameters/ResendAfter"
+        - $ref: "#/components/parameters/ResendBefore"
+        - name: segment_id
+          in: query
+          schema: { type: string }
+          description: Filter to contacts matching this saved herald segment currently.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendContactList" }
+        default: { $ref: "#/components/responses/ResendError" }
+    post:
+      tags: [resend]
+      operationId: resendCreateContact
+      summary: Create a contact (Resend shape)
+      description: >-
+        Requires the `admin` scope. `email` is required. `first_name`,
+        `last_name` and `unsubscribed` are stored as reserved keys in herald's
+        contact properties JSON; custom `properties` are merged there too.
+        `topics` (`opt_in`/`opt_out`) write herald topic subscriptions.
+        `segments` cannot be assigned because herald segments are dynamic
+        filters; any non-empty `segments` returns `422 unsupported_option`.
+        Duplicate email returns `409 contact_exists`.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendCreateContactRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendContactRef" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/contacts/{contact_id}:
+    get:
+      tags: [resend]
+      operationId: resendGetContact
+      summary: Retrieve a contact (Resend shape)
+      description: >-
+        Resolves `contact_id` by herald contact id or email. Returns Resend's
+        contact shape; `properties` values are wrapped as `{value, type}` and
+        exclude the reserved first_name/last_name/unsubscribed keys.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: contact_id
+          in: path
+          required: true
+          description: Herald contact id (`ct_...`) or email address.
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendContact" }
+        default: { $ref: "#/components/responses/ResendError" }
+    patch:
+      tags: [resend]
+      operationId: resendUpdateContact
+      summary: Update a contact (Resend shape)
+      description: >-
+        Partial update of `first_name`, `last_name`, `unsubscribed` and
+        `properties` (property values of `null` clear the key). Resolves the
+        contact by id or email. At least one supported field is required.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: contact_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendUpdateContactRequest" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendContactRef" }
+        default: { $ref: "#/components/responses/ResendError" }
+    delete:
+      tags: [resend]
+      operationId: resendDeleteContact
+      summary: Delete a contact (Resend shape)
+      description: >-
+        Deletes the herald contact by id or email and returns Resend's
+        `{object, contact, deleted}` envelope.
+      x-herald-since: v1.4
+      security:
+        - apiKey: []
+      parameters:
+        - name: contact_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendContactDeleteResponse" }
+        default: { $ref: "#/components/responses/ResendError" }
+
   /resend/api-keys:
     get:
       tags: [resend]
@@ -11154,6 +11554,172 @@ components:
           description: Not supported; any non-empty value is `422 unsupported_option`.
         react:
           description: Node SDK-only React source; any non-null value is `422 unsupported_option`.
+
+    ResendAudienceRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+
+    ResendAudience:
+      type: object
+      required: [object, id, name]
+      properties:
+        object: { type: string, enum: [audience] }
+        id: { type: string }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+
+    ResendAudienceList:
+      type: object
+      required: [object, has_more, data]
+      properties:
+        object: { type: string, enum: [list] }
+        has_more: { type: boolean }
+        data:
+          type: array
+          items:
+            type: object
+            required: [id, name, created_at]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              created_at: { type: string, format: date-time }
+
+    ResendAudienceDeleteResponse:
+      type: object
+      required: [object, id, deleted]
+      properties:
+        object: { type: string, enum: [audience] }
+        id: { type: string }
+        deleted: { type: boolean, enum: [true] }
+
+    ResendContactScalar:
+      oneOf:
+        - { type: string }
+        - { type: number }
+        - { type: boolean }
+        - { type: "null" }
+
+    ResendContactProperty:
+      type: object
+      required: [value, type]
+      properties:
+        value: { $ref: "#/components/schemas/ResendContactScalar" }
+        type: { type: string, enum: [string, number, boolean, null] }
+
+    ResendContactPropertiesInput:
+      type: object
+      additionalProperties:
+        allOf:
+          - $ref: "#/components/schemas/ResendContactScalar"
+      description: Custom contact property values (strings, numbers, booleans or null to clear on update).
+
+    ResendContactTopicsInput:
+      type: object
+      required: [id, subscription]
+      properties:
+        id: { type: string }
+        subscription: { type: string, enum: [opt_in, opt_out] }
+
+    ResendCreateContactRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, maxLength: 320 }
+        first_name: { type: string, maxLength: 500 }
+        last_name: { type: string, maxLength: 500 }
+        unsubscribed: { type: boolean }
+        properties: { $ref: "#/components/schemas/ResendContactPropertiesInput" }
+        topics:
+          type: array
+          items: { $ref: "#/components/schemas/ResendContactTopicsInput" }
+        segments:
+          type: array
+          items:
+            type: object
+            required: [id]
+            properties:
+              id: { type: string }
+          description: Rejected with 422 unsupported_option when non-empty; herald segments are dynamic filters.
+
+    ResendUpdateContactRequest:
+      type: object
+      properties:
+        first_name: { type: [string, "null"], maxLength: 500 }
+        last_name: { type: [string, "null"], maxLength: 500 }
+        unsubscribed: { type: boolean }
+        properties: { $ref: "#/components/schemas/ResendContactPropertiesInput" }
+        segments:
+          type: array
+          items:
+            type: object
+            required: [id]
+            properties:
+              id: { type: string }
+          description: Rejected with 422 unsupported_option when non-empty.
+
+    ResendAudienceContactRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, maxLength: 320 }
+        first_name: { type: string, maxLength: 500 }
+        last_name: { type: string, maxLength: 500 }
+        unsubscribed: { type: boolean }
+        properties: { $ref: "#/components/schemas/ResendContactPropertiesInput" }
+
+    ResendContactRef:
+      type: object
+      required: [object, id]
+      properties:
+        object: { type: string, enum: [contact] }
+        id: { type: string }
+
+    ResendContactSummary:
+      type: object
+      required: [id, email, created_at, unsubscribed]
+      properties:
+        id: { type: string }
+        email: { type: string }
+        first_name: { type: [string, "null"] }
+        last_name: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        unsubscribed: { type: boolean }
+
+    ResendContact:
+      type: object
+      required: [object, id, email, created_at, unsubscribed, properties]
+      properties:
+        object: { type: string, enum: [contact] }
+        id: { type: string }
+        email: { type: string }
+        first_name: { type: [string, "null"] }
+        last_name: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        unsubscribed: { type: boolean }
+        properties:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/ResendContactProperty" }
+
+    ResendContactList:
+      type: object
+      required: [object, has_more, data]
+      properties:
+        object: { type: string, enum: [list] }
+        has_more: { type: boolean }
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/ResendContactSummary" }
+
+    ResendContactDeleteResponse:
+      type: object
+      required: [object, contact, id, deleted]
+      properties:
+        object: { type: string, enum: [contact] }
+        id: { type: string }
+        contact: { type: string }
+        deleted: { type: boolean, enum: [true] }
 
     ResendDeleteResponse:
       type: object

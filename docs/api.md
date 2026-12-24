@@ -1281,9 +1281,13 @@ Covered: `POST /resend/emails`, `GET /resend/emails`,
 `POST /resend/domains/:domain_id/verify`,
 `GET`/`POST /resend/templates`, `GET`/`PATCH`/`DELETE /resend/templates/:template_id`,
 `POST /resend/templates/:template_id/publish`,
-`POST /resend/templates/:template_id/duplicate`, and `GET`/`POST`/`DELETE`
-`/resend/api-keys(/:api_key_id)`. Everything else Resend exposes —
-receiving/inbox endpoints, contacts, segments, broadcasts, automations,
+`POST /resend/templates/:template_id/duplicate`,
+`GET`/`POST /resend/audiences`, `GET`/`PATCH`/`DELETE /resend/audiences/:audience_id`,
+`GET`/`POST /resend/audiences/:audience_id/contacts`,
+`GET`/`PATCH`/`DELETE /resend/audiences/:audience_id/contacts/:contact_id`,
+`GET`/`POST /resend/contacts`, `GET`/`PATCH`/`DELETE /resend/contacts/:contact_id`,
+and `GET`/`POST`/`DELETE /resend/api-keys(/:api_key_id)`. Everything else
+Resend exposes — receiving/inbox endpoints, segments, broadcasts, automations,
 metrics, OAuth — is out of scope and returns `404`.
 
 Differences an integrator should know:
@@ -1362,6 +1366,27 @@ Differences an integrator should know:
   non-empty `alias`, `from`, `reply_to`, `variables` definitions and
   `react` — are rejected `422 unsupported_option`. A name already used in
   the project returns `409 template_exists`.
+- Audiences map onto herald subscription topics (`/v1/topics`), and an
+  audience's contacts are the contacts holding an explicit subscription row
+  for that topic. `POST /resend/audiences/:id/contacts` finds or creates the
+  project contact by email, then writes a `subscribed` (or `unsubscribed`
+  when `unsubscribed: true`) subscription; listing returns those contacts
+  with that topic status in `unsubscribed`; removing deletes the subscription
+  row and keeps the contact. Deleting an audience deletes the topic and its
+  subscription rows, like `DELETE /v1/topics/:id`.
+- Contacts map onto herald contacts (`/v1/contacts`); `first_name`,
+  `last_name` and `unsubscribed` are stored as the reserved keys
+  `first_name`, `last_name` and `unsubscribed` inside the contact's JSON
+  properties (hidden from the Resend `properties` object and exposed as
+  top-level fields). `unsubscribed` is a contact-level marker and does not
+  suppress sends — use topics/subscriptions or suppressions for real
+  consent and delivery blocks. Custom property values are strings, numbers,
+  booleans or null on input and read back wrapped as `{ "value", "type" }`.
+  `topics: [{id, subscription: "opt_in"|"opt_out"}]` writes herald topic
+  subscriptions. Resend `segments` assignment cannot be stored because
+  herald segments are dynamic filters; any non-empty `segments` returns
+  `422 unsupported_option`, while `GET /resend/contacts?segment_id=` filters
+  through a saved segment's live definition. Contacts delete by id or email.
 - `POST /resend/api-keys` returns the plaintext `hk_` key once as `token`.
   `permission: sending_access` maps to the `send` scope only;
   `full_access` maps to all four scopes.

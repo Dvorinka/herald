@@ -591,7 +591,7 @@ strict ordered slice queue (S1 through S10) mapping 1:1 to these items.
 
 - [x] `PATCH /resend/emails/:email_id` (reschedule scheduled email) and `PATCH /resend/domains/:domain_id` (update domain settings/tracking)
 - [x] `/resend/templates` CRUD + publish/preview over herald templates
-- [ ] `/resend/audiences`, `/resend/audiences/:id/contacts`, and `/resend/contacts` CRUD over herald topics/segments/contacts
+- [x] `/resend/audiences`, `/resend/audiences/:id/contacts`, and `/resend/contacts` CRUD over herald topics/segments/contacts
 - [ ] `/resend/broadcasts` CRUD + send over herald broadcasts
 - [ ] `/resend/emails/receiving` (list/get received emails + attachments) over herald inbound messages
 - [ ] Automated Resend compatibility conformance test suite verifying official Resend API shapes against `/resend/*` in CI

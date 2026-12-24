@@ -98,6 +98,18 @@ func (s *Store) GetContact(ctx context.Context, projectID, contactID string) (Co
 	return c, nil
 }
 
+// GetContactByEmail resolves a contact by its normalized address (case-insensitive).
+func (s *Store) GetContactByEmail(ctx context.Context, projectID, email string) (Contact, error) {
+	c, err := scanContact(s.db.QueryRow(ctx, `SELECT `+contactColumns+` FROM contacts WHERE project_id = $1 AND lower(email_address) = lower($2)`, projectID, strings.TrimSpace(email)))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Contact{}, ErrNotFound
+	}
+	if err != nil {
+		return Contact{}, fmt.Errorf("read contact by email: %w", err)
+	}
+	return c, nil
+}
+
 // ListContacts pages newest first by id (ids are time-sorted), following
 // the emails list: cursor is the last id of the previous page.
 func (s *Store) ListContacts(ctx context.Context, projectID, q, cursor string, limit int) ([]Contact, string, error) {
