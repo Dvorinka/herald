@@ -350,6 +350,65 @@ export function addEmail(store: ProjectStore, body: S["SendEmailRequest"], mode:
   return e;
 }
 
+const SANDBOX_OUTCOME_EVENTS: Record<S["SimulateSandboxEmailRequest"]["outcome"], ReadonlyArray<readonly [S["Event"]["type"], string]>> = {
+  delivered: [
+    ["email.sent", "Simulated provider handoff accepted (sandbox); no provider was called"],
+    ["email.delivered", "Simulated delivery confirmation (sandbox)"],
+  ],
+  delayed: [
+    ["email.sent", "Simulated provider handoff accepted (sandbox); no provider was called"],
+    ["email.delayed", "Simulated soft bounce; a live send would retry later"],
+  ],
+  bounced: [
+    ["email.sent", "Simulated provider handoff accepted (sandbox); no provider was called"],
+    ["email.bounced", "Simulated hard bounce (sandbox); no suppression row was added"],
+  ],
+  complained: [
+    ["email.sent", "Simulated provider handoff accepted (sandbox); no provider was called"],
+    ["email.delivered", "Simulated delivery confirmation (sandbox)"],
+    ["email.complained", "Simulated spam complaint (sandbox); no suppression row was added"],
+  ],
+  failed: [["email.failed", "Simulated provider failure (sandbox); no provider was called"]],
+  suppressed: [["email.suppressed", "Simulated suppression (sandbox); no suppression row was added"]],
+};
+
+/** Record a sandbox simulation: the email lands in the outcome's terminal status with its events. */
+export function simulateSandboxEmail(store: ProjectStore, body: S["SimulateSandboxEmailRequest"]) {
+  const now = Date.now();
+  const outcome = body.outcome;
+  const status: S["EmailStatus"] = outcome;
+  const to = body.to && body.to.length > 0 ? body.to.map((x) => x.trim().toLowerCase()) : [`${outcome}@herald.test`];
+  const e = makeEmail(newId("em_"), status, now, to[0] ?? "", body.subject?.trim() || `Sandbox simulation: ${outcome}`, {});
+  e.mode = "test";
+  e.from = body.from?.trim() || "Sandbox <sandbox@herald.test>";
+  e.to = to;
+  e.html = body.html && body.html !== "" ? body.html : null;
+  e.text = body.text && body.text !== "" ? body.text : e.html ? null : `This is a sandbox simulation of a ${outcome} email. No message left herald.`;
+  e.sent_at = null;
+  e.provider = null;
+  e.provider_message_id = null;
+  e.recipients = to.map((address) => ({ kind: "to", address, status: recipientStatus(status) }));
+  const actor = { actor_api_key_id: null, actor_api_key_name: null, actor_user_id: null, actor_user_name: null } as const;
+  const ev = (type: S["Event"]["type"], detail: string, at: number): S["Event"] => ({
+    id: newId("ev_"),
+    type,
+    subject_type: "email",
+    subject_id: e.id,
+    created_at: iso(at),
+    detail,
+    response: null,
+    ...actor,
+  });
+  const events = [
+    ev("email.test", `Sandbox simulation accepted; outcome ${outcome}; no provider was called`, now),
+    ...SANDBOX_OUTCOME_EVENTS[outcome].map(([type, detail], i) => ev(type, detail, now + 100 * (i + 1))),
+  ];
+  store.emails.unshift(e);
+  store.extraRecipients.set(e.id, { cc: [], bcc: [] });
+  store.events.set(e.id, events);
+  return { email: e, events };
+}
+
 // ---------- Stats ----------
 const H_DELIVERED = [210, 160, 120, 90, 70, 60, 55, 50, 60, 90, 180, 320, 560, 780, 860, 900, 880, 820, 760, 690, 720, 700, 610, 340];
 const H_COMPLAINED = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];

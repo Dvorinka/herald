@@ -353,6 +353,19 @@ export function useCancelEmail() {
 }
 
 /** Clear the sandbox: hard-delete this project's test-mode emails. */
+export function useSimulateSandboxEmail() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["SimulateSandboxEmailRequest"]) =>
+      unwrap(api.POST("/v1/sandbox/simulate", { params: { header: scoped(p) }, body })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: [p, "emails"] });
+      void qc.invalidateQueries({ queryKey: [p, "events"] });
+    },
+  });
+}
+
 export function useClearSandbox() {
   const p = useProject();
   const qc = useQueryClient();

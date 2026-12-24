@@ -465,6 +465,35 @@ manage API keys, push inbound mail or clear the sandbox: all answer
 `403 test_mode_forbidden`, so a sandbox credential cannot mint a live key or
 inject mail into the live inbound log.
 
+### Sandbox simulation (`POST /v1/sandbox/simulate`, v1.5)
+
+Records a test-mode email and simulated provider-style events without calling
+a provider, writing a suppression or consuming an organization quota. The
+body is `{ "outcome": "delivered" | "delayed" | "bounced" | "complained" |
+"failed" | "suppressed", "from"?, "to"?, "subject"?, "html"?, "text"? }`:
+`from` defaults to `Sandbox <sandbox@herald.test>`, `to` to
+`[<outcome>@herald.test]` (at most 50 recipients), `subject` to
+`Sandbox simulation: <outcome>`, and a missing body becomes a short simulated
+text body. Requires the `emails:send` scope (a test-mode key with that scope
+may call it too).
+
+The email is stored with `mode: "test"` and the outcome as its terminal
+status, and its recipient rows carry that status. The event log records
+`email.test` first, then the events a real lifecycle would produce: `sent` +
+`delivered` for `delivered`, `sent` + `delayed` for `delayed`, `sent` +
+`bounced` for `bounced`, `sent` + `delivered` + `complained` for `complained`,
+`failed` for `failed`, and `suppressed` for `suppressed`. Every simulated
+event, including `email.test`, carries `data.simulated: true` and
+`data.outcome: "<outcome>"`; webhook endpoints and trigger rules matching those
+event types fan out normally, so integrations can be tested end-to-end in the
+sandbox. Bounced/complained simulations never add suppression rows, and the
+outbox worker never claims a simulated email. The response is `201` with
+`{ "id", "status", "mode", "outcome", "events": [{ "type", "detail",
+"created_at" }] }` (all events for the new email, oldest first). The Sandbox
+screen puts this behind its *Simulate an outcome* form, and
+`POST /v1/emails/clear-sandbox` removes the resulting emails while keeping the
+event log.
+
 ## Inbound
 
 ### `POST /v1/inbound`

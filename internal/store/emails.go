@@ -129,6 +129,11 @@ type CreateEmailInput struct {
 	// stores NULL. Snapshotted onto the acceptance events (queued,
 	// scheduled, suppressed) so the timeline names who sent.
 	ActorUserID string
+	// SimulatedOutcome, when set, makes this a sandbox simulation: Mode must
+	// be "test", the email lands in the outcome's terminal status and the
+	// matching provider-style events are emitted with simulated=true. No
+	// provider handoff, suppression write or outbox claim happens.
+	SimulatedOutcome string
 	// RawMIME, when set, is stored verbatim and sent as-is by the
 	// outbox (see Email.RawMIME). Callers still set Sender, Subject
 	// and recipients so the row reads like any other outbound email.
@@ -368,7 +373,15 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 	if mode == "test" {
 		status = "test"
 	}
-	if status == "queued" && in.ScheduledAt != nil && in.ScheduledAt.After(time.Now()) {
+	if in.SimulatedOutcome != "" {
+		simStatus, simEvents, ok := SimulatedOutcomePlan(in.SimulatedOutcome)
+		if !ok || mode != "test" {
+			return Email{}, false, fmt.Errorf("invalid simulated outcome %q for mode %q", in.SimulatedOutcome, in.Mode)
+		}
+		_ = simEvents
+		status = simStatus
+	}
+	if in.SimulatedOutcome == "" && status == "queued" && in.ScheduledAt != nil && in.ScheduledAt.After(time.Now()) {
 		status = "scheduled"
 	}
 	if len(in.To)+len(in.CC)+len(in.BCC) == 0 {
@@ -496,24 +509,47 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 
 	eventType := "email.queued"
 	detail := "Accepted by the API"
-	if status == "scheduled" {
+	if in.SimulatedOutcome != "" {
+		eventType = "email.test"
+		detail = "Sandbox simulation accepted; outcome " + in.SimulatedOutcome + "; no provider was called"
+	} else if status == "scheduled" {
 		eventType = "email.scheduled"
 		detail = "Scheduled by the API"
 	}
-	if status == "test" {
+	if in.SimulatedOutcome == "" && status == "test" {
 		eventType = "email.test"
 		detail = "Accepted with a test-mode key; recorded in the sandbox and never handed to a provider"
 	}
-	if status == "suppressed" {
+	if in.SimulatedOutcome == "" && status == "suppressed" {
 		eventType = "email.suppressed"
 		detail = "Every recipient is on the suppression list; the provider was never called"
 	}
 	actor := EventActor{APIKeyID: in.APIKeyID, UserID: in.ActorUserID}
-	first, err := insertEventActorTx(ctx, tx, in.ProjectID, eventType, "email", e.ID, map[string]any{"detail": detail}, actor)
+	firstData := map[string]any{"detail": detail}
+	if in.SimulatedOutcome != "" {
+		firstData["simulated"] = true
+		firstData["outcome"] = in.SimulatedOutcome
+	}
+	first, err := insertEventActorTx(ctx, tx, in.ProjectID, eventType, "email", e.ID, firstData, actor)
 	if err != nil {
 		return Email{}, false, err
 	}
 	last := first.CreatedAt
+	if in.SimulatedOutcome != "" {
+		_, simEvents, _ := SimulatedOutcomePlan(in.SimulatedOutcome)
+		for _, ev := range simEvents {
+			row, err := insertEventActorTx(ctx, tx, in.ProjectID, ev.Type, "email", e.ID, map[string]any{
+				"detail": ev.Detail, "simulated": true, "outcome": in.SimulatedOutcome,
+			}, actor)
+			if err != nil {
+				return Email{}, false, err
+			}
+			last = row.CreatedAt
+		}
+		if _, err := tx.Exec(ctx, `UPDATE email_recipients SET status = $2 WHERE email_id = $1`, e.ID, status); err != nil {
+			return Email{}, false, fmt.Errorf("update simulated recipient status: %w", err)
+		}
+	}
 	for address, sup := range in.Dropped {
 		ev, err := insertEventActorTx(ctx, tx, in.ProjectID, "email.suppressed", "email", e.ID, map[string]any{
 			"detail":    address + " is on the suppression list and was dropped before provider handoff",

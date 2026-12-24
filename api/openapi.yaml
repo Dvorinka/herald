@@ -1662,6 +1662,40 @@ paths:
               schema: { $ref: "#/components/schemas/ClearSandboxResponse" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/sandbox/simulate:
+    post:
+      tags: [emails]
+      operationId: simulateSandboxEmail
+      summary: Record a simulated sandbox email with outcome events
+      description: >-
+        Records a test-mode email in this project's sandbox and emits the
+        `email.test` acceptance event plus the same `email.*` outcome events
+        a real provider lifecycle would (`email.sent`, `email.delivered`,
+        `email.delayed`, `email.bounced`, `email.complained`, `email.failed`,
+        `email.suppressed` as appropriate for `outcome`), each carrying
+        `data.simulated: true` and `data.outcome`. Created in one transaction
+        with its recipient rows and events so configured webhooks and trigger
+        rules fan out immediately, while no provider is called, no suppression
+        row is added, no organization quota is consumed and the outbox worker
+        never claims it. Use it to exercise webhook endpoints, triggers and
+        the Sandbox inbox without sending real mail. Requires the
+        `emails:send` scope (a test-mode key with that scope may call it).
+      x-herald-since: v1.5
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SimulateSandboxEmailRequest" }
+      responses:
+        "201":
+          description: Recorded in the sandbox
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SimulateSandboxEmailResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/emails/{id}/cancel:
     post:
       tags: [emails]
@@ -9055,6 +9089,52 @@ components:
       required: [deleted]
       properties:
         deleted: { type: integer, description: Test-mode emails deleted from this project }
+
+    SimulateSandboxEmailRequest:
+      type: object
+      required: [outcome]
+      properties:
+        outcome:
+          type: string
+          enum: [delivered, delayed, bounced, complained, failed, suppressed]
+          description: The simulated provider outcome and terminal email status.
+        from:
+          type: string
+          maxLength: 320
+          description: "Sender; defaults to `Sandbox <sandbox@herald.test>`."
+        to:
+          type: array
+          maxItems: 50
+          items: { type: string, maxLength: 320 }
+          description: "Recipients; defaults to `[<outcome>@herald.test]`."
+        subject:
+          type: string
+          maxLength: 998
+          description: "Subject; defaults to `Sandbox simulation: <outcome>`."
+        html: { type: string, maxLength: 1048576 }
+        text: { type: string, maxLength: 1048576 }
+
+    SimulatedEmailEvent:
+      type: object
+      required: [type, detail, created_at]
+      properties:
+        type: { type: string }
+        detail: { type: string }
+        created_at: { type: string, format: date-time }
+
+    SimulateSandboxEmailResponse:
+      type: object
+      required: [id, status, mode, outcome, events]
+      properties:
+        id: { type: string }
+        status: { $ref: "#/components/schemas/EmailStatus" }
+        mode: { $ref: "#/components/schemas/Mode" }
+        outcome:
+          type: string
+          enum: [delivered, delayed, bounced, complained, failed, suppressed]
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/SimulatedEmailEvent" }
 
     BatchEmailItem:
       allOf:
