@@ -1,8 +1,10 @@
 # Development setup
 
-> **Status note:** herald is at v1.3 (`v1.3.2` tagged, plus workspace-first
-> UX on `main`). New work follows the ordered v1.4 slice queue in
-> [PROMPT.md](../PROMPT.md) and [ROADMAP.md](../ROADMAP.md).
+> **Status note:** `v1.3.2` is the latest tagged release; v1.4 completion and
+> v1.5 competitive-edge work (sandbox simulator, cost estimator, deeper
+> analytics, inbound long-poll and agent inboxes, interactive landing page)
+> are on `main`. Open work is tracked in [PROMPT.md](../PROMPT.md) and
+> [ROADMAP.md](../ROADMAP.md).
 
 ## Prerequisites
 
