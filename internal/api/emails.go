@@ -548,7 +548,7 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 		if strings.TrimSpace(req.Subject) != "" {
 			subjectSrc = req.Subject
 		}
-		rendered, err := render.Render(render.Input{Subject: subjectSrc, HTML: src.HTML, Text: src.Text}, req.Variables)
+		rendered, err := render.Render(render.Input{Subject: subjectSrc, HTML: src.HTML, Text: src.Text, Format: src.Format}, req.Variables)
 		if rerr := h.renderRequestError(ctx, err); rerr != nil {
 			return store.Email{}, false, rerr
 		}
@@ -751,7 +751,7 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 			if strings.TrimSpace(item.Subject) != "" {
 				subjectSrc = item.Subject
 			}
-			rendered, err := render.Render(render.Input{Subject: subjectSrc, HTML: src.HTML, Text: src.Text}, item.Variables)
+			rendered, err := render.Render(render.Input{Subject: subjectSrc, HTML: src.HTML, Text: src.Text, Format: src.Format}, item.Variables)
 			if rerr := h.renderRequestError(c.Request.Context(), err); rerr != nil {
 				results[i] = batchError(rerr.code, rerr.msg)
 				continue

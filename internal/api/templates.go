@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/mjml"
 	"github.com/Dvorinka/herald/internal/render"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -37,6 +38,7 @@ type createTemplateRequest struct {
 	HTML    *string         `json:"html"`
 	Text    *string         `json:"text"`
 	Blocks  json.RawMessage `json:"blocks"`
+	Format  string          `json:"format"`
 }
 
 type updateTemplateRequest struct {
@@ -44,6 +46,15 @@ type updateTemplateRequest struct {
 	HTML    *string         `json:"html"`
 	Text    *string         `json:"text"`
 	Blocks  json.RawMessage `json:"blocks"`
+	Format  *string         `json:"format"`
+}
+
+func normalizeTemplateFormat(raw string) (string, bool) {
+	f := strings.ToLower(strings.TrimSpace(raw))
+	if f == "" {
+		return "html", true
+	}
+	return f, f == "html" || f == "mjml"
 }
 
 type previewTemplateRequest struct {
@@ -71,9 +82,14 @@ func templateVariablesJSON(names []string) []string {
 }
 
 func templateSummaryJSON(t store.Template) gin.H {
+	format := t.Format
+	if format == "" {
+		format = "html"
+	}
 	return gin.H{
 		"id": t.ID, "name": t.Name, "version": t.Version, "subject": t.Subject,
 		"variables":  templateVariablesJSON(t.Variables),
+		"format":     format,
 		"created_at": t.CreatedAt, "updated_at": t.UpdatedAt,
 	}
 }
@@ -87,9 +103,13 @@ func templateJSON(t store.Template) gin.H {
 }
 
 func templateVersionJSON(v store.TemplateVersion) gin.H {
+	format := v.Format
+	if format == "" {
+		format = "html"
+	}
 	return gin.H{
 		"version": v.Version, "subject": v.Subject, "html": v.HTML, "text": v.Text,
-		"blocks": v.Blocks, "variables": templateVariablesJSON(v.Variables), "created_at": v.CreatedAt,
+		"blocks": v.Blocks, "variables": templateVariablesJSON(v.Variables), "format": format, "created_at": v.CreatedAt,
 	}
 }
 
@@ -224,6 +244,11 @@ func (h *handlers) createTemplate(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", "html and text may each be at most 1 MiB.")
 		return
 	}
+	format, formatOK := normalizeTemplateFormat(req.Format)
+	if !formatOK {
+		fail(c, http.StatusBadRequest, "invalid_request", "format must be html or mjml.")
+		return
+	}
 	if err := render.Validate(&subject, req.HTML, req.Text); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_template", "The subject or a body contains a malformed {{placeholder}}.")
 		return
@@ -233,7 +258,21 @@ func (h *handlers) createTemplate(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_blocks", blocksErr)
 		return
 	}
-	t, err := h.store.CreateTemplate(c.Request.Context(), keyOf(c).ProjectID, name, subject, req.HTML, req.Text, blocks)
+	if format == "mjml" {
+		if req.HTML == nil || *req.HTML == "" {
+			fail(c, http.StatusBadRequest, "invalid_request", "html (MJML source) is required when format is mjml.")
+			return
+		}
+		if len(blocks) > 0 {
+			fail(c, http.StatusBadRequest, "invalid_request", "blocks are not supported with format mjml.")
+			return
+		}
+		if _, err := mjml.Compile(*req.HTML); err != nil {
+			fail(c, http.StatusBadRequest, "invalid_mjml", "The template HTML is not valid MJML.")
+			return
+		}
+	}
+	t, err := h.store.CreateTemplateFormat(c.Request.Context(), keyOf(c).ProjectID, name, subject, req.HTML, req.Text, blocks, format)
 	if errors.Is(err, store.ErrExists) {
 		fail(c, http.StatusConflict, "template_exists", "A template with that name already exists in this project.")
 		return
@@ -280,9 +319,18 @@ func (h *handlers) updateTemplate(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid template JSON.")
 		return
 	}
-	if req.Subject == nil && req.HTML == nil && req.Text == nil && len(req.Blocks) == 0 {
-		fail(c, http.StatusBadRequest, "invalid_request", "Send at least one of subject, html, text or blocks.")
+	if req.Subject == nil && req.HTML == nil && req.Text == nil && len(req.Blocks) == 0 && req.Format == nil {
+		fail(c, http.StatusBadRequest, "invalid_request", "Send at least one of subject, html, text, blocks or format.")
 		return
+	}
+	var formatPtr *string
+	if req.Format != nil {
+		format, ok := normalizeTemplateFormat(*req.Format)
+		if !ok {
+			fail(c, http.StatusBadRequest, "invalid_request", "format must be html or mjml.")
+			return
+		}
+		formatPtr = &format
 	}
 	if req.Subject != nil {
 		trimmed := strings.TrimSpace(*req.Subject)
@@ -311,7 +359,49 @@ func (h *handlers) updateTemplate(c *gin.Context) {
 		}
 		patch = store.BlocksPatch{Set: true, Raw: blocks}
 	}
-	t, err := h.store.UpdateTemplate(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), req.Subject, req.HTML, req.Text, patch)
+	ctx := c.Request.Context()
+	projectID, id := keyOf(c).ProjectID, c.Param("id")
+	cur, err := h.store.GetTemplate(ctx, projectID, id)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no template with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the template. Try again shortly.")
+		return
+	}
+	effectiveFormat := cur.Format
+	if effectiveFormat == "" {
+		effectiveFormat = "html"
+	}
+	if formatPtr != nil {
+		effectiveFormat = *formatPtr
+	}
+	if effectiveFormat == "mjml" {
+		if len(bytes.TrimSpace(req.Blocks)) > 0 {
+			if b := bytes.TrimSpace(req.Blocks); !bytes.Equal(b, []byte("null")) && !bytes.Equal(b, []byte("[]")) {
+				fail(c, http.StatusBadRequest, "invalid_request", "blocks are not supported with format mjml.")
+				return
+			}
+		}
+		effectiveHTML := cur.HTML
+		if req.HTML != nil {
+			if *req.HTML == "" {
+				effectiveHTML = nil
+			} else {
+				effectiveHTML = req.HTML
+			}
+		}
+		if effectiveHTML == nil || *effectiveHTML == "" {
+			fail(c, http.StatusBadRequest, "invalid_request", "html (MJML source) is required when format is mjml.")
+			return
+		}
+		if _, err := mjml.Compile(*effectiveHTML); err != nil {
+			fail(c, http.StatusBadRequest, "invalid_mjml", "The template HTML is not valid MJML.")
+			return
+		}
+	}
+	t, err := h.store.UpdateTemplateNamedFormat(ctx, projectID, id, nil, req.Subject, req.HTML, req.Text, patch, formatPtr)
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no template with that id in this project.")
 		return
@@ -368,6 +458,7 @@ type templateSource struct {
 	Subject string
 	HTML    *string
 	Text    *string
+	Format  string
 	Version int
 }
 
@@ -395,7 +486,7 @@ func (h *handlers) templateSourceCtx(ctx context.Context, projectID, templateID 
 			h.log.ErrorContext(ctx, "get template version", "error", err)
 			return templateSource{}, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not read the template. Try again shortly."}
 		}
-		return templateSource{Subject: v.Subject, HTML: v.HTML, Text: v.Text, Version: v.Version}, nil
+		return templateSource{Subject: v.Subject, HTML: v.HTML, Text: v.Text, Format: v.Format, Version: v.Version}, nil
 	}
 	t, err := h.store.GetTemplate(ctx, projectID, templateID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -405,7 +496,7 @@ func (h *handlers) templateSourceCtx(ctx context.Context, projectID, templateID 
 		h.log.ErrorContext(ctx, "get template", "error", err)
 		return templateSource{}, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not read the template. Try again shortly."}
 	}
-	return templateSource{Subject: t.Subject, HTML: t.HTML, Text: t.Text, Version: t.Version}, nil
+	return templateSource{Subject: t.Subject, HTML: t.HTML, Text: t.Text, Format: t.Format, Version: t.Version}, nil
 }
 
 // renderRequestError maps a render error onto the caller's error envelope.
@@ -420,6 +511,9 @@ func (h *handlers) renderRequestError(ctx context.Context, err error) *requestEr
 	}
 	if errors.Is(err, render.ErrMalformed) {
 		return badRequest("invalid_template", "The template contains a malformed {{placeholder}}.")
+	}
+	if errors.Is(err, mjml.ErrInvalid) {
+		return badRequest("invalid_mjml", "The template does not compile as valid MJML.")
 	}
 	h.log.ErrorContext(ctx, "render template", "error", err)
 	return &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not render the template. Try again shortly."}
@@ -453,7 +547,7 @@ func (h *handlers) previewTemplate(c *gin.Context) {
 	if !ok {
 		return
 	}
-	rendered, err := render.Render(render.Input{Subject: src.Subject, HTML: src.HTML, Text: src.Text}, req.Variables)
+	rendered, err := render.Render(render.Input{Subject: src.Subject, HTML: src.HTML, Text: src.Text, Format: src.Format}, req.Variables)
 	if h.failRender(c, err) {
 		return
 	}

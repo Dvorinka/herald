@@ -382,7 +382,7 @@ func (h *handlers) requestOptIn(c *gin.Context) {
 		ContactID: contact.ID, TopicID: topic.ID,
 	})
 	confirmURL := h.publicURL + "/optin/confirm/" + token
-	out, err := render.Render(render.Input{Subject: tpl.Subject, HTML: tpl.HTML, Text: tpl.Text},
+	out, err := render.Render(render.Input{Subject: tpl.Subject, HTML: tpl.HTML, Text: tpl.Text, Format: tpl.Format},
 		map[string]string{"email": contact.EmailAddress, "topic": topic.Name, "confirm_url": confirmURL})
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid_request", "The confirmation template cannot be rendered with the opt-in variables: "+err.Error())

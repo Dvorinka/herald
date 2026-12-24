@@ -1500,17 +1500,22 @@ Stored subject/html/text with `{{variable}}` placeholders, versioned. A send
 renders one version into the email row itself, so edits never rewrite sent
 mail.
 
-- `POST /v1/templates` — `{ "name", "subject", "html"?, "text"? }` → `201` at
-  version 1. Requires `admin`, like other project configuration. `name` is
-  unique per project (`409 template_exists`); at least one of `html`/`text`
-  must be non-empty; each body part is at most 1 MiB. Placeholder syntax is
-  validated at save time (`400 invalid_template`).
+- `POST /v1/templates` — `{ "name", "subject", "html"?, "text"?, "format"? }`
+  → `201` at version 1. Requires `admin`, like other project configuration.
+  `name` is unique per project (`409 template_exists`); at least one of
+  `html`/`text` must be non-empty; each body part is at most 1 MiB.
+  Placeholder syntax is validated at save time (`400 invalid_template`).
+  `format` is `html` (default, raw HTML unchanged) or opt-in `mjml`: `html`
+  then holds clean-room MJML source and is compiled to inline HTML at
+  preview/send time (`400 invalid_mjml` on malformed or unsupported markup;
+  blocks are rejected with `format: mjml`). Templates, versions and
+  previews report `format`; existing HTML/text templates are unchanged.
 - `GET /v1/templates` — summaries (id, name, current version, subject,
-  variable names), newest first. Requires `read`.
+  format, variable names), newest first. Requires `read`.
 - `GET /v1/templates/:id` — the current version with content.
-- `PATCH /v1/templates/:id` — `{ "subject"?, "html"?, "text"? }`; omitted
-  fields inherit the current version, an empty `html`/`text` clears that
-  part. Every update appends a new version; earlier versions are never
+- `PATCH /v1/templates/:id` — `{ "subject"?, "html"?, "text"?, "format"? }`;
+  omitted fields inherit the current version, an empty `html`/`text` clears
+  that part. Every update appends a new version; earlier versions are never
   rewritten. Requires `admin`.
 - `GET /v1/templates/:id/versions` — versions newest first, with content,
   cursor-paginated (`limit`/`cursor`, cursor = last version number seen,
@@ -1524,6 +1529,15 @@ mail.
   "reply_to"?, "headers"?, "tags"?, "variables"?, "version"? }` → `202`.
   Renders and queues a real email through the normal send path, suppression
   checks included. Requires `send`.
+
+MJML: `format: "mjml"` is a clean-room subset compiler (no external
+binary or network bridge): `mjml`, `mj-body`, `mj-head`/`mj-title`,
+`mj-section`, `mj-column`, `mj-text`, `mj-button`, `mj-image`,
+`mj-divider`, `mj-spacer`, `mj-newline` and `mj-raw` compile to inline
+styles with no `<mj-*>` tags left; unsupported elements and malformed XML
+are `400 invalid_mjml`. Placeholders such as `{{name}}` stay in the MJML
+source, are listed in `variables`, and are substituted after compilation in
+previews, template sends, broadcasts, triggers and opt-in mail.
 
 Rendering: `{{name}}` and `{{ name }}` substitute a flat string variable;
 in HTML bodies the double-brace form HTML-escapes the value and the
