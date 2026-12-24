@@ -66,7 +66,7 @@ base64 (`encoding: "base64"`, `raw_base64`).
 
 Arguments mirror `api/openapi.yaml` exactly; `limit` is 1–200 everywhere
 the API paginates. `readOnlyHint` is advisory — the API key's scopes decide
-server-side. 35 tools:
+server-side. 39 tools:
 
 | Tool | API call | Arguments |
 |---|---|---|
@@ -81,6 +81,10 @@ server-side. 35 tools:
 | `reprocess_inbound` | `POST /v1/inbound/{id}/reprocess` | `id` |
 | `list_inbound_routes` | `GET /v1/inbound-routes` | — |
 | `test_inbound_route` | `POST /v1/inbound-routes/test` | `recipients[]`, `to?[]`, `from?`, `subject?`, `headers?` |
+| `list_inbound_addresses` | `GET /v1/inbound-addresses` | — |
+| `get_inbound_address` | `GET /v1/inbound-addresses/{id}` | `id` |
+| `create_inbound_address` | `POST /v1/inbound-addresses` | `address?` or `domain?`, `expires_in?`, `expires_at?` |
+| `delete_inbound_address` | `DELETE /v1/inbound-addresses/{id}` | `id` |
 | `list_events` | `GET /v1/events` | `type?`, `subject_id?`, `limit?`, `cursor?` |
 | `list_domains` | `GET /v1/domains` | — |
 | `create_domain` | `POST /v1/domains` | `name`, `provider?`, `provider_id?`, `provider_chain?[]`, `region?` |

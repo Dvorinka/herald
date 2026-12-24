@@ -133,6 +133,68 @@ func init() {
 			call:     idOnly("get_inbound", http.MethodGet, "/v1/inbound/", ""),
 		},
 		{
+			name:        "list_inbound_addresses",
+			description: "List registered inbound addresses with expiry status (GET /v1/inbound-addresses).",
+			schema:      objectSchema(map[string]any{}, nil),
+			readOnly:    true,
+			call:        noArgsCall(http.MethodGet, "/v1/inbound-addresses"),
+		},
+		{
+			name:        "get_inbound_address",
+			description: "Get one registered inbound address (GET /v1/inbound-addresses/{id}).",
+			schema:      objectSchema(map[string]any{"id": stringProp("The inbound address id (in_a_...).")}, []string{"id"}),
+			readOnly:    true,
+			call:        idOnly("get_inbound_address", http.MethodGet, "/v1/inbound-addresses/", ""),
+		},
+		{
+			name:        "create_inbound_address",
+			description: "Register an inbound address or generate an expiring agent inbox on a receiving domain (POST /v1/inbound-addresses).",
+			schema: objectSchema(map[string]any{
+				"address":    stringProp("Full email address, plus-addressing base, or wildcard (*@domain). Mutually exclusive with domain."),
+				"domain":     stringProp("Receiving domain for a generated expiring agent inbox address (agent-...@domain). Mutually exclusive with address."),
+				"expires_in": map[string]any{"type": "integer", "minimum": 1, "maximum": 2592000, "description": "Expiry in seconds from now (1-2592000). Mutually exclusive with expires_at."},
+				"expires_at": stringProp("Future RFC3339 expiry timestamp. Mutually exclusive with expires_in."),
+			}, nil),
+			readOnly: false,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a createInboundAddressArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("create_inbound_address: %v", err)
+				}
+				if strings.TrimSpace(a.Address) == "" && strings.TrimSpace(a.Domain) == "" {
+					return nil, invalidParams("create_inbound_address needs address or domain")
+				}
+				if a.ExpiresIn != nil && (*a.ExpiresIn < 1 || *a.ExpiresIn > 2592000) {
+					return nil, invalidParams("create_inbound_address expires_in must be between 1 and 2592000")
+				}
+				body := map[string]any{}
+				if a.Address != "" {
+					body["address"] = a.Address
+				}
+				if a.Domain != "" {
+					body["domain"] = a.Domain
+				}
+				if a.ExpiresIn != nil {
+					body["expires_in"] = *a.ExpiresIn
+				}
+				if a.ExpiresAt != "" {
+					body["expires_at"] = a.ExpiresAt
+				}
+				rawBody, err := json.Marshal(body)
+				if err != nil {
+					return nil, invalidParams("create_inbound_address: %v", err)
+				}
+				return s.callAPI(ctx, http.MethodPost, "/v1/inbound-addresses", nil, rawBody, nil), nil
+			},
+		},
+		{
+			name:        "delete_inbound_address",
+			description: "Delete a registered inbound address (DELETE /v1/inbound-addresses/{id}).",
+			schema:      objectSchema(map[string]any{"id": stringProp("The inbound address id (in_a_...).")}, []string{"id"}),
+			readOnly:    false,
+			call:        idOnly("delete_inbound_address", http.MethodDelete, "/v1/inbound-addresses/", ""),
+		},
+		{
 			name:        "list_events",
 			description: "List events, optionally for one subject (GET /v1/events).",
 			schema: objectSchema(map[string]any{
@@ -955,6 +1017,13 @@ type testRouteArgs struct {
 	From       string            `json:"from"`
 	Subject    string            `json:"subject"`
 	Headers    map[string]string `json:"headers"`
+}
+
+type createInboundAddressArgs struct {
+	Address   string `json:"address"`
+	Domain    string `json:"domain"`
+	ExpiresIn *int   `json:"expires_in"`
+	ExpiresAt string `json:"expires_at"`
 }
 
 type createDomainArgs struct {
