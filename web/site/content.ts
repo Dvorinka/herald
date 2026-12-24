@@ -7,6 +7,7 @@ export const NAV = [
   { id: "routes", label: "Routes" },
   { id: "how", label: "How it works" },
   { id: "dashboard", label: "Dashboard" },
+  { id: "cost", label: "Cost" },
   { id: "run", label: "Run it" },
 ] as const;
 
@@ -323,3 +324,44 @@ export const WAYS_OUT: Route[] = [
   { id: "api", label: "Provider API", note: "Postmark, Mailgun, Brevo and more", value: "http:postmark", says: "Postmark's API carries your app's reply out", since: "v0.5" },
   { id: "direct", label: "Direct", note: "to the recipient's own server", value: "direct", says: "herald delivers your app's reply straight to the recipient's server", since: "v0.5" },
 ];
+
+/**
+ * The cost estimator. Every number on the page is an illustration computed
+ * from assumptions the visitor can edit, never a quote. The hosted rates are
+ * the examples collected in docs/competitors/README.md (public pricing pages,
+ * 2026-12-09); prices change, so the section says to check them.
+ */
+
+/** Volume presets, and the bounds the slider and the number input share. */
+export const COST_PRESETS = [10_000, 50_000, 100_000, 500_000, 1_000_000] as const;
+export const COST_VOLUME_MIN = 0;
+export const COST_VOLUME_MAX = 2_000_000;
+export const COST_VOLUME_STEP = 1_000;
+export const COST_DEFAULT_VOLUME = 50_000;
+
+/** The self-hosted assumption: herald is MIT and costs nothing; the provider bills per 1,000. */
+export const COST_DEFAULT_RATE = 0.1;
+export const COST_RATE_NOTE = "Amazon SES is about $0.10 per 1,000 (docs/competitors/README.md). Edit it to match your provider.";
+
+/** A hosted API example, as published. `rate` is USD per 1,000 messages, derived from the note. */
+export interface HostedRate {
+  id: string;
+  name: string;
+  rate: number;
+  /** The published price the rate is derived from, shown next to the name. */
+  note: string;
+}
+
+export const HOSTED_RATES: HostedRate[] = [
+  { id: "resend", name: "Resend", rate: 0.4, note: "$20 for 50,000 a month" },
+  { id: "usesend", name: "useSend cloud", rate: 0.4, note: "$10 a month for 25,000" },
+  { id: "nightmail", name: "Nightmail", rate: 0.2, note: "$0.20 per 1,000, prepaid" },
+  { id: "reloop", name: "Reloop", rate: 0.2, note: "$10 for 50,000" },
+  { id: "cloudflare", name: "Cloudflare", rate: 0.35, note: "$0.35 per 1,000, on Workers Paid" },
+];
+
+export const COST_SOURCE_NOTE =
+  "Example rates from public pricing pages, collected 2026-12-09 in docs/competitors/README.md. They change; check them before quoting. Plunk lists EUR 1 per 1,000 and is left out rather than converted. Nothing on this page is a quote.";
+
+export const COST_DIRECT_NOTE =
+  "Direct delivery or your own SMTP relay adds no per-message fee. The server and the time to run it are still real costs; this counts only the per-message bill.";
