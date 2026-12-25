@@ -2,7 +2,7 @@ import { Pencil, Plus, Trash2, Webhook } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
-import { useCreateVoiceSender, useDeleteVoiceSender, useUpdateVoiceSender, useVoiceSenders } from "@/api/queries";
+import { useCreateVoiceSender, useDeleteVoiceSender, useUpdateVoiceSender, useVoiceSenders } from "@/api/queries/voice";
 import { CopyButton } from "@/components/brand/copy-button";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { Status } from "@/components/brand/marks";

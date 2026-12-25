@@ -4,15 +4,7 @@ import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import {
-  useContacts,
-  useContactTimeline,
-  useCreateContact,
-  useDeleteContact,
-  useExportContacts,
-  useImportContactsCsv,
-  useUpdateContact,
-} from "@/api/queries";
+import { useContacts, useContactTimeline, useCreateContact, useDeleteContact, useExportContacts, useImportContactsCsv, useUpdateContact } from "@/api/queries/contacts";
 import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";

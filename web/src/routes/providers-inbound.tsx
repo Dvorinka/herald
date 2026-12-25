@@ -4,7 +4,7 @@ import { useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import type { Schemas } from "@/api/client";
-import { useCreateInboundSource, useDeleteInboundSource, useInboundSources, useRotateInboundSourceToken, useUpdateInboundSource } from "@/api/queries";
+import { useCreateInboundSource, useDeleteInboundSource, useInboundSources, useRotateInboundSourceToken, useUpdateInboundSource } from "@/api/queries/providers";
 import { Empty, ErrorState, Loading, Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";

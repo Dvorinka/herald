@@ -5,7 +5,8 @@ import { useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { inboundAttachmentQuery, inboundRawQuery, useEvents, useInbound, useInboundList, useInboundRaw, useLiveDetail, useReprocessInbound, type RawMessage } from "@/api/queries";
+import { useEvents, useLiveDetail } from "@/api/queries/events";
+import { inboundAttachmentQuery, inboundRawQuery, useInbound, useInboundList, useInboundRaw, useReprocessInbound, type RawMessage } from "@/api/queries/inbound";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { Mark, Status } from "@/components/brand/marks";

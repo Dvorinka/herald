@@ -1,7 +1,9 @@
 import { useState } from "react";
 
 import type { Schemas } from "@/api/client";
-import { useDmarcSummary, useDomains, useMe, useStats } from "@/api/queries";
+import { useMe } from "@/api/queries/auth";
+import { useDomains } from "@/api/queries/domains";
+import { useDmarcSummary, useStats } from "@/api/queries/stats";
 import { Swatch, Notice } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
 import { smoothPath, VolumeChart } from "@/components/brand/volume-chart";

@@ -4,7 +4,8 @@ import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError } from "@/api/client";
-import { useCreateInboundAddress, useDeleteInboundAddress, useDomains, useInboundAddresses } from "@/api/queries";
+import { useDomains } from "@/api/queries/domains";
+import { useCreateInboundAddress, useDeleteInboundAddress, useInboundAddresses } from "@/api/queries/inbound";
 import { Status } from "@/components/brand/marks";
 import { ErrorState, Loading } from "@/components/common";
 import { Button } from "@/components/ui/button";

@@ -4,12 +4,7 @@ import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, scoped, type Schemas } from "@/api/client";
-import {
-  useCreateSuppression,
-  useDeleteSuppression,
-  useImportSuppressions,
-  useSuppressions,
-} from "@/api/queries";
+import { useCreateSuppression, useDeleteSuppression, useImportSuppressions, useSuppressions } from "@/api/queries/suppressions";
 import { Kbd, Mark, Status } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";

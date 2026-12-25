@@ -4,17 +4,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import type { Schemas } from "@/api/client";
-import {
-  useCreateSegment,
-  useCreateTopic,
-  useDeleteSegment,
-  useDeleteTopic,
-  useSegmentPreview,
-  useSegments,
-  useTopics,
-  useUpdateSegment,
-  useUpdateTopic,
-} from "@/api/queries";
+import { useCreateSegment, useCreateTopic, useDeleteSegment, useDeleteTopic, useSegmentPreview, useSegments, useTopics, useUpdateSegment, useUpdateTopic } from "@/api/queries/audience";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs, errorText, useListKeys } from "@/components/common";
 import { Picker, topicOptions } from "@/components/pickers";
 import { Button } from "@/components/ui/button";

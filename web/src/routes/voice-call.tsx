@@ -4,7 +4,8 @@ import { Link, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { useQuery } from "@tanstack/react-query";
-import { useCancelVoiceCall, useEvents, useVoiceCall, useVoiceSenders } from "@/api/queries";
+import { useEvents } from "@/api/queries/events";
+import { useCancelVoiceCall, useVoiceCall, useVoiceSenders } from "@/api/queries/voice";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { CurlButton, ErrorState, Loading, PageHead } from "@/components/common";

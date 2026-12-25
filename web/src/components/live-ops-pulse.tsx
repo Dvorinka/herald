@@ -2,7 +2,8 @@ import { ArrowRight, Activity } from "lucide-react";
 import { Link } from "react-router";
 
 import type { Schemas } from "@/api/client";
-import { useEmailPulse, useHealth, usePosture } from "@/api/queries";
+import { useEmailPulse } from "@/api/queries/emails";
+import { useHealth, usePosture } from "@/api/queries/stats";
 import { Gauge, Seal } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
 import { formatNumber } from "@/lib/format";

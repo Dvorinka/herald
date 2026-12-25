@@ -4,7 +4,8 @@ import { useNavigate } from "react-router";
 import { toast } from "sonner";
 
 import type { Schemas } from "@/api/client";
-import { useCreateTrigger, useDeleteTrigger, useTemplates, useTopics, useTriggers, useUpdateTrigger } from "@/api/queries";
+import { useCreateTrigger, useDeleteTrigger, useTopics, useTriggers, useUpdateTrigger } from "@/api/queries/audience";
+import { useTemplates } from "@/api/queries/templates";
 import { Status } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, errorText, useListKeys } from "@/components/common";
 import { Picker, templateName, templateOptions, topicName, topicOptions } from "@/components/pickers";

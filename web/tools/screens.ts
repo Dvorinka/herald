@@ -59,6 +59,12 @@ const SCREENS: Shot[] = [
   },
   { name: "sms-conversations", path: `${P}/sms/conversations`, ready: "sms-conversations-layout" },
   { name: "sms-senders", path: `${P}/sms/senders`, ready: "sms-senders-table" },
+  { name: "voice", path: `${P}/voice`, ready: "voice-calls-table" },
+  { name: "voice-senders", path: `${P}/voice/senders`, ready: "voice-senders-table" },
+  { name: "voice-inbound", path: `${P}/voice/inbound`, ready: "voice-inbound-table" },
+  { name: "verifications", path: `${P}/verifications`, ready: "verifications-table" },
+  { name: "playground", path: `${P}/playground`, ready: "playground" },
+  { name: "settings-sovereignty", path: `${P}/settings?tab=sovereignty`, ready: "posture-panel" },
   { name: "costs", path: `${P}/costs`, ready: "costs-totals" },
 ];
 
@@ -237,7 +243,7 @@ function buildHeroHTML(theme: "light" | "dark", imgs: Record<string, string>, ph
   const t = TOKENS[theme];
   const w = 1600;
   const h = 920;
-  const specs = ["ONE GO BINARY", "POSTGRESQL OUTBOX", "EMAIL + TWO-WAY SMS + PUSH", "45 MCP TOOLS", "MIT LICENSE"];
+  const specs = ["ONE GO BINARY", "POSTGRESQL OUTBOX", "EMAIL + SMS + VOICE + OTP + PUSH", "71 MCP TOOLS", "MIT LICENSE"];
   const pills = specs
     .map(
       (s) =>
@@ -251,7 +257,7 @@ function buildHeroHTML(theme: "light" | "dark", imgs: Record<string, string>, ph
         <div style="display:flex;align-items:center;gap:14px">
           ${MARK_SVG(t.ink, 52)}
           <span style="font-size:28px;font-weight:700;letter-spacing:-0.04em">herald</span>
-          <span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11px;letter-spacing:0.08em;color:${t.subtle};border:1px solid ${t.lineStrong};padding:3px 9px;border-radius:999px;margin-left:4px">v1.6.0</span>
+          <span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11px;letter-spacing:0.08em;color:${t.subtle};border:1px solid ${t.lineStrong};padding:3px 9px;border-radius:999px;margin-left:4px">main</span>
         </div>
         <div style="display:flex;gap:8px;align-items:center">
           <span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11px;letter-spacing:0.06em;color:${t.subtle}">STORED BEFORE ACKNOWLEDGED</span>
@@ -268,7 +274,7 @@ function buildHeroHTML(theme: "light" | "dark", imgs: Record<string, string>, ph
             Every message.<br/>Every channel.<br/>Yours to run.
           </h1>
           <p style="margin:0;font-size:17px;line-height:1.48;color:${t.muted};max-width:420px">
-            Transactional email, raw RFC822 inbound, two-way SMS threads, push notifications, webhooks, and cost telemetry in a single binary and Postgres.
+            Transactional email, raw RFC822 inbound, two-way SMS and voice calls, cross-channel OTP verification, push notifications, webhooks, and cost telemetry in a single binary and Postgres.
           </p>
           <div style="display:flex;flex-wrap:wrap;gap:8px;padding-top:4px">${pills}</div>
         </div>
@@ -409,6 +415,30 @@ const CARDS: CardSpec[] = [
     `,
   },
   {
+    id: "voice-verifications",
+    folio: "07",
+    tag: "VOICE + VERIFICATIONS + SOVEREIGNTY",
+    title: "Programmable voice and cross-channel OTP",
+    subtitle: "Call state, DNC checks and recording proxying alongside email, SMS and voice verification challenges and a live self-hosting posture.",
+    footerLeft: "POST /v1/voice/calls · POST /v1/verifications · GET /v1/instance/posture",
+    footerRight: "DNC before every dial · 71 MCP tools · Go/TS/Python SDKs",
+    dither: [820, 900, Math.PI / 2, 0.9],
+    stage: (t, imgs) => `
+      ${windowFrame(imgs["voice"]!, "GET /v1/voice/calls", t, {
+        front: false,
+        style: "left:0;top:14px;width:910px;",
+      })}
+      ${windowFrame(imgs["verifications"]!, "GET /v1/verifications", t, {
+        front: true,
+        style: "right:0;top:64px;width:860px;",
+      })}
+      ${windowFrame(imgs["settings-sovereignty"]!, "GET /v1/instance/posture", t, {
+        front: true,
+        style: "right:120px;bottom:12px;width:720px;",
+      })}
+    `,
+  },
+  {
     id: "mobile",
     folio: "06",
     tag: "MOBILE · 390 PX",
@@ -468,7 +498,8 @@ function buildCardHTML(card: CardSpec, theme: "light" | "dark", imgs: Record<str
 }
 
 async function capture(page: Page, base: string, s: Shot, theme: string): Promise<Buffer> {
-  await page.goto(`${base}${s.path}?theme=${theme}`);
+  const sep = s.path.includes("?") ? "&" : "?";
+  await page.goto(`${base}${s.path}${sep}theme=${theme}`);
   await page.getByTestId(s.ready).first().waitFor();
   // Lists hold an SSE stream open by design, so networkidle never fires.
   await page.evaluate(() => document.fonts.ready);

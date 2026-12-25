@@ -1,4 +1,4 @@
-import { useMe } from "@/api/queries";
+import { useMe } from "@/api/queries/auth";
 import { ApiError } from "@/api/client";
 import { Status } from "@/components/brand/marks";
 import { t, tText, useLocale } from "@/lib/i18n";

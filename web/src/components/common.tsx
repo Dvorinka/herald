@@ -3,7 +3,7 @@ import { m } from "motion/react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 
-import type { EventStreamState } from "@/api/queries";
+import type { EventStreamState } from "@/api/queries/events";
 import { ApiError } from "@/api/client";
 import { QuietTrumpet } from "@/components/brand/marks";
 import { Button } from "@/components/ui/button";

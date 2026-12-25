@@ -2599,4 +2599,9 @@ export const cs = {
   "Review this subsystem's manual settings and point it at a service you operate.": "Projděte ruční nastavení tohoto subsystému a nasměrujte ho na službu, kterou provozujete.",
   "Call recording": "Nahrávka hovoru",
   "Plivo": "Plivo",
+  "Provider conversation": "Konverzace s poskytovatelem",
+  "Copy provider response": "Kopírovat odpověď poskytovatele",
+  "The provider refused it for policy or account reasons": "Poskytovatel jej odmítl z důvodu zásad nebo účtu",
+  "The receiving server rejected the message format": "Přijímající server odmítl formát zprávy",
+  "The receiving server could not take it right now": "Přijímající server jej nyní nemohl přijmout",
 } as const;

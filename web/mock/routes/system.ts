@@ -9,7 +9,7 @@ function day(v: string | null) {
 }
 
 export const routes: Route[] = [
-  ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "1.7.0", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
+  ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "1.8.0", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
   ["GET", /^\/v1\/instance\/posture$/, (_m, req) => {
     const s = storeFor(req);
     const outTypes = [...new Set(s.providers.map((p) => p.type))];

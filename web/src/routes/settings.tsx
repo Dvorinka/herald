@@ -5,7 +5,11 @@ import { toast } from "sonner";
 import { KeyRound, Trash2 } from "lucide-react";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useAuditEvents, useCreateInvite, useInvites, useMe, useMembers, useProjectRateLimits, useProjectRecord, useProviders, useRemoveMember, useRetentionSettings, useRevokeInvite, useSetProjectDefaultProvider, useSetProjectRateLimits, useTrackingSettings, useUpdateMemberRole, useUpdateRetentionSettings, useUpdateTrackingSettings, useVerifyTrackingDomain } from "@/api/queries";
+import { useMe } from "@/api/queries/auth";
+import { useCreateInvite, useInvites, useMembers, useRemoveMember, useRevokeInvite, useUpdateMemberRole } from "@/api/queries/members";
+import { useProjectRecord, useSetProjectDefaultProvider } from "@/api/queries/projects";
+import { useProviders } from "@/api/queries/providers";
+import { useAuditEvents, useProjectRateLimits, useRetentionSettings, useSetProjectRateLimits, useTrackingSettings, useUpdateRetentionSettings, useUpdateTrackingSettings, useVerifyTrackingDomain } from "@/api/queries/settings";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { PosturePanel } from "@/components/posture-panel";
 import { actorLabel } from "@/components/timeline";

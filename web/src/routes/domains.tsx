@@ -4,7 +4,9 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-r
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useDeleteDomain, useDomainHealthHistory, useDomainRecords, useDomains, useMtaStsPolicy, useProviders, useTlsrptReports, useUpdateDomain, useUpdateDomainProvider } from "@/api/queries";
+import { useDeleteDomain, useDomainHealthHistory, useDomainRecords, useDomains, useUpdateDomain } from "@/api/queries/domains";
+import { useProviders, useUpdateDomainProvider } from "@/api/queries/providers";
+import { useMtaStsPolicy, useTlsrptReports } from "@/api/queries/stats";
 import { Seal } from "@/components/brand/devices";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Mark } from "@/components/brand/marks";

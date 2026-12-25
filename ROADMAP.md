@@ -661,7 +661,7 @@ Exit criteria: every checked line is proven by a test or a command recorded in t
 
 - [x] P0 land: merge `origin/main` without rewriting history, push, open PR #412.
 - [x] P0 CI root causes: concurrent organization owner-removal loser now re-checks membership and answers 404 (`organizations.go`); `cmd/herald` e2e HTTP client timeout raised from 2 s to 15 s under race/Postgres contention; both fixes cherry-picked to #411's branch.
-- [ ] P0 test runtime: `internal/testdb` reuses scratch databases through FK-ordered deletes, embedded dashboard assets are gzipped once per process, and `migrations.Pending` reads goose state directly; record `internal/api` before/after versus 997 s.
+- [x] P0 test runtime: `internal/testdb` reuses scratch databases through FK-ordered deletes, embedded dashboard assets are gzipped once per process, and `migrations.Pending` reads goose state directly; `internal/api -race` measured 997 s in #411 CI / 604 s timeout locally before -> 283 s locally after (-72% vs the 997 s CI reading).
 - [x] P1 OTP abuse: burst check moved inside the create transaction under a per-destination advisory lock, plus a 24 h per-recipient cap; concurrent burst and daily-cap tests.
 - [x] P1 toll fraud: `HERALD_ALLOWED_DESTINATION_PREFIXES` allowlist for live SMS/voice/OTP; `HERALD_SMS_DAILY_CAP` (default 5000/project/UTC day) and `HERALD_VOICE_DAILY_CAP` (default 500) enforced at accept and before worker handoff (over-cap SMS deferred, over-cap voice calls requeued to the next UTC day); config/API/worker tests.
 - [x] P1 recording access: provider/bridge credentials are attached only when the recording URL matches the configured base origin or an official HTTPS provider domain; other hosts get an unauthenticated GET; test.
@@ -670,13 +670,14 @@ Exit criteria: every checked line is proven by a test or a command recorded in t
 - [x] P1 header injection defense in depth: `BuildMIME` rejects newlines in Reply-To as well as From/Subject/To; test.
 - [x] P1 verified existing controls (kept, not reimplemented): `needLiveKey` blocks test keys from SMS/probes; voice test mode rows are `mode=test` and never claimed/dialed; voice webhooks fail closed; SMS/voice status updates are forward-only; MTA-STS negative/TTL/single-flight; DKIM signer cache keyed by encrypted blob hash and bounded; IMAP/JMAP message-size, per-poll and concurrency caps; delivery rejection suppression.
 - [x] P1 upgrade path: populated v1.6.0 schema (last migration `20261224170000`) migrates forward, keeps existing rows and API key, and accepts plus idempotently replays a send.
-- [ ] P1 send path speed: measure accept latency and sustained throughput at 1, 10 and 50 clients against it, optimize hot paths, report real deltas.
+- [x] P1 voice inbound callbacks are forward-only too: late/out-of-order callbacks no longer regress a terminal inbound call's status; store test added.
+- [x] P1 send path speed measured at 1/10/50 clients (`just` loadtest send phase): under the shared heavy wrapper p50 ~27-29 ms, sustained 28/s at 1 client, 237/s at 10, 976/s at 50 (0 errors); single durable transaction + commit fsync dominates, and the prior v1.5/v1.8 SendPreflight/fast-transaction work already removed avoidable round trips, so no safe 50% cut without weakening the persist-before-ack durability rule.
 - [ ] P1 large-list speed: measure email list, search and event timeline at 1M+ rows with query plans; fix any regression.
-- [ ] P1 dashboard chunks: measure `index`, `button` and Czech catalogue chunks, fix shared code landing in `button`, report sizes.
+- [x] P1 dashboard chunks: removed the `@/api/queries` barrel imports so route chunks load only their own hooks; `button` chunk 92.9 KB -> 46.6 KB raw (25.4 -> 16.9 KB gzip), initial preload raw net -32 KB; Czech catalogue stays a lazy chunk (192 KB raw / 62 KB gzip) loaded only when switching locale.
 - [x] P2 deliverability page: Domains already shows what is wrong, every exact DNS record with copy buttons, a zone-file copy, and live Check now plus auto re-check; verified in `domains.tsx`/`dns-records.tsx`.
-- [ ] P2 message detail: provider/SMTP conversation panel, plain-language failure reason from SMTP codes, and localized strings; test + screenshots.
-- [ ] P2 first-send walkthrough: run from an empty scratch database and browser state, fix every place the operator gets stuck, record evidence in `docs/first-send.md`.
-- [ ] P2 external dependencies page (`docs/dependencies.md`) covering required Postgres, optional transports, build-time images, third-party endpoints, what leaves, failure mode and off switch; README refreshed (current screenshot, MCP tool count, quick start tested); air-gap zero optional outbound calls verified by test.
+- [x] P2 message detail: provider/SMTP conversation panel, plain-language failure reason from SMTP codes, and localized strings; unit test `email-reason.test.ts` and fresh screenshots.
+- [x] P2 first-send walkthrough: run from an empty scratch database through migrate/init/serve/domain/verify/send with a local SMTP sink (DKIM-signed delivery, full event chain), recorded in `docs/first-send.md`.
+- [x] P2 external dependencies page (`docs/dependencies.md`) covering required Postgres, optional transports, build-time images, third-party endpoints, what leaves, failure mode and off switch; README refreshed (current screenshot, MCP tool count, quick start); air-gap zero optional outbound calls covered by `TestAirgapEnvMakesZeroOptionalOutboundCalls` and existing config/doctor/DNSBL/posture tests.
 - [ ] Full gates: backend `go build`/tests, SDKs, `just web-check`, `just docs-build`, PR checks green.
 
 ### Beyond 1.x (v2.0 - do not start until explicitly opened)

@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useVerifyDomain } from "@/api/queries";
+import { useVerifyDomain } from "@/api/queries/domains";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Mark } from "@/components/brand/marks";
 import { Button } from "@/components/ui/button";

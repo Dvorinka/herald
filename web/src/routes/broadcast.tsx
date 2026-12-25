@@ -4,7 +4,8 @@ import { Link, useParams } from "react-router";
 import { toast } from "sonner";
 
 import type { Schemas } from "@/api/client";
-import { useBroadcast, useBroadcastAction, useSegments, useTemplates, useTopics } from "@/api/queries";
+import { useBroadcast, useBroadcastAction, useSegments, useTopics } from "@/api/queries/audience";
+import { useTemplates } from "@/api/queries/templates";
 import { Status } from "@/components/brand/marks";
 import { CurlButton, ErrorState, Loading, PageHead, errorText } from "@/components/common";
 import { templateName, topicName } from "@/components/pickers";

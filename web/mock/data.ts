@@ -2117,6 +2117,32 @@ function seedVoice(store: ProjectStore) {
   );
 }
 
+function seedVerifications(store: ProjectStore) {
+  const base = {
+    mode: "live" as const, attempts: 0, max_attempts: 5, message_id: null,
+    metadata: {}, expires_at: iso(T0 + 10 * MIN), verified_at: null,
+  };
+  store.verifications.push(
+    {
+      ...base, id: "ver_2VerifiedMail1", channel: "email", to: "morgan.diaz@example.net",
+      status: "verified", attempts: 1, verified_at: iso(T0 - 18 * MIN), created_at: iso(T0 - 22 * MIN),
+      message_id: "em_2xK9fQ7mRw4k", secretCode: "482913",
+    },
+    {
+      ...base, id: "ver_3PendingSms12", channel: "sms", to: "+14155550132",
+      status: "pending", created_at: iso(T0 - 2 * MIN), expires_at: iso(T0 + 8 * MIN), secretCode: "771204",
+    },
+    {
+      ...base, id: "ver_4VoiceDone123", channel: "voice", to: "+14155550144",
+      status: "verified", attempts: 1, verified_at: iso(T0 - 40 * MIN), created_at: iso(T0 - 44 * MIN), secretCode: "559310",
+    },
+    {
+      ...base, id: "ver_5FailedMail12", channel: "email", to: "jordan.lee@example.com",
+      status: "failed", attempts: 5, created_at: iso(T0 - 2 * HOUR), expires_at: iso(T0 - HOUR), secretCode: "118273",
+    },
+  );
+}
+
 function seedAcme(): ProjectStore {
   const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4, created_at: iso(T0 - 200 * DAY), joined_at: iso(T0 - 200 * DAY) }, iso(T0 - 200 * DAY));
   seedEmails(s);
@@ -2128,6 +2154,7 @@ function seedAcme(): ProjectStore {
   seedSms(s);
   seedPush(s);
   seedVoice(s);
+  seedVerifications(s);
   seedInboundSources(s);
   s.members = [
     { ...member("Sam Ortiz", "sam.ortiz@example.com", "owner", 200), id: me.user.id },

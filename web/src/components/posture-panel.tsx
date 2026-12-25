@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 
 import type { Schemas } from "@/api/client";
-import { usePosture } from "@/api/queries";
+import { usePosture } from "@/api/queries/stats";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Meter, Seal } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";

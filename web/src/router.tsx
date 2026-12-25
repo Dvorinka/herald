@@ -1,7 +1,7 @@
 import { lazy, Suspense } from "react";
 import { createBrowserRouter, Navigate, useLocation, useRouteError } from "react-router";
 
-import { useMe } from "@/api/queries";
+import { useMe } from "@/api/queries/auth";
 import { ErrorState, Loading } from "@/components/common";
 import { authGate } from "@/lib/auth";
 import { t, useLocale } from "@/lib/i18n";

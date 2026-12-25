@@ -4,7 +4,9 @@ import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, csrfToken, type Schemas } from "@/api/client";
-import { useEventStream, useMe, useTestWebhook, useWebhookEndpoints } from "@/api/queries";
+import { useMe } from "@/api/queries/auth";
+import { useEventStream } from "@/api/queries/events";
+import { useTestWebhook, useWebhookEndpoints } from "@/api/queries/webhooks";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Kbd, Mark } from "@/components/brand/marks";
 import { CurlButton, LiveIndicator, PageHead, Seg, Tabs } from "@/components/common";

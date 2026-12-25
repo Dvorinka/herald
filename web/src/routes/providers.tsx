@@ -4,7 +4,8 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import type { Schemas } from "@/api/client";
-import { useDomains, useProviderHealth, useProviders, useTestProviderConnection } from "@/api/queries";
+import { useDomains } from "@/api/queries/domains";
+import { useProviderHealth, useProviders, useTestProviderConnection } from "@/api/queries/providers";
 import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Tabs } from "@/components/common";
 import { Button } from "@/components/ui/button";

@@ -3,7 +3,8 @@ import { useMemo, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 
 import type { Schemas } from "@/api/client";
-import { useBroadcasts, useSegments, useTemplates, useTopics } from "@/api/queries";
+import { useBroadcasts, useSegments, useTopics } from "@/api/queries/audience";
+import { useTemplates } from "@/api/queries/templates";
 import { Meter, Swatch, type MeterPart } from "@/components/brand/devices";
 import { Status } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, useListKeys } from "@/components/common";

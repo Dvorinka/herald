@@ -328,3 +328,41 @@ func TestVoiceRetryPromoteReclaimEvents(t *testing.T) {
 		t.Fatalf("events missing promote/reclaim reasons: types=%v reasons=%v", types, reasons)
 	}
 }
+
+func TestVoiceInboundStatusIsForwardOnly(t *testing.T) {
+	ctx := context.Background()
+	st := store.New(testdb.New(t))
+	projectID := voiceTestProject(t, st)
+	snd := voiceTestSender(t, st, projectID)
+	callID := "CA_inbound_forward_only"
+	senderID := snd.ID
+	first, err := st.CreateVoiceInboundCall(ctx, store.VoiceInboundCall{
+		ProjectID: projectID, SenderID: &senderID, FromNumber: "+14155550177", ToNumber: "+14155550100",
+		ProviderCallID: &callID, Status: "ringing",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dur := 65
+	completed, err := st.CreateVoiceInboundCall(ctx, store.VoiceInboundCall{
+		ProjectID: projectID, SenderID: &senderID, FromNumber: "+14155550177", ToNumber: "+14155550100",
+		ProviderCallID: &callID, Status: "completed", DurationSeconds: &dur,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if completed.ID != first.ID || completed.Status != "completed" || completed.DurationSeconds == nil || *completed.DurationSeconds != 65 {
+		t.Fatalf("completed callback = %+v, want same row completed with duration", completed)
+	}
+	// Out-of-order late ringing event must not regress a terminal inbound call.
+	late, err := st.CreateVoiceInboundCall(ctx, store.VoiceInboundCall{
+		ProjectID: projectID, SenderID: &senderID, FromNumber: "+14155550177", ToNumber: "+14155550100",
+		ProviderCallID: &callID, Status: "ringing",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if late.Status != "completed" || late.DurationSeconds == nil || *late.DurationSeconds != 65 {
+		t.Fatalf("late ringing regressed inbound call: %+v", late)
+	}
+}

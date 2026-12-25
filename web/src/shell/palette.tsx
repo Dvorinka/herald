@@ -3,7 +3,11 @@ import { ArrowRight, CornerDownLeft, FlaskConical, Globe, Moon, Search, Send, Su
 import { useDeferredValue, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 
-import { useDomains, useEmailMatches, useInboundMatches, useMe, useSuppressionMatches } from "@/api/queries";
+import { useMe } from "@/api/queries/auth";
+import { useDomains } from "@/api/queries/domains";
+import { useEmailMatches } from "@/api/queries/emails";
+import { useInboundMatches } from "@/api/queries/inbound";
+import { useSuppressionMatches } from "@/api/queries/suppressions";
 import { Blazon, Kbd, Mark } from "@/components/brand/marks";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { formatRelative } from "@/lib/format";

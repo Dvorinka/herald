@@ -4,12 +4,7 @@ import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import {
-  useCancelVerification,
-  useCheckVerification,
-  useCreateVerification,
-  useVerifications,
-} from "@/api/queries";
+import { useCancelVerification, useCheckVerification, useCreateVerification, useVerifications } from "@/api/queries/verifications";
 import { Status } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";

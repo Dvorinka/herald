@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 
 import { ApiError } from "@/api/client";
-import { useLogin, useMe, useOIDCConfig } from "@/api/queries";
+import { useLogin, useMe, useOIDCConfig } from "@/api/queries/auth";
 import { AuthShell } from "@/components/auth-shell";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

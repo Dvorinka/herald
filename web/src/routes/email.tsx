@@ -6,7 +6,8 @@ import { toast } from "sonner";
 import { ApiError, type Schemas } from "@/api/client";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { emailAttachmentQuery, useCancelEmail, useEmail, useEmails, useEvents, useLiveDetail, useResendEmail } from "@/api/queries";
+import { emailAttachmentQuery, useCancelEmail, useEmail, useEmails, useResendEmail } from "@/api/queries/emails";
+import { useEvents, useLiveDetail } from "@/api/queries/events";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { Mark, Pennant } from "@/components/brand/marks";
@@ -15,6 +16,7 @@ import { Timeline } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { addressOf, formatBytes, formatDateTime, formatRelative, formatRetention, formatTime } from "@/lib/format";
+import { smtpFailureReason, type FailureReason } from "@/lib/email-reason";
 import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { useDetailKeys } from "@/lib/keyboard";
 import { useFirstTime } from "@/lib/motion";
@@ -101,8 +103,16 @@ function Diagnosis({ e, events, project }: { e: Email; events: Ev[]; project: st
   }
   if (e.status === "failed") {
     const ev = last("email.failed");
+    const reason = smtpFailureReason(ev?.response) ?? smtpFailureReason(ev?.detail);
+    const titles: Record<FailureReason, string> = {
+      mailbox_missing: t("The mailbox does not exist"),
+      policy: t("The provider refused it for policy or account reasons"),
+      format: t("The receiving server rejected the message format"),
+      temporary: t("The receiving server could not take it right now"),
+      rejected: t("The provider refused to send it"),
+    };
     return (
-      <Notice tincture="gules" status="failed" title={t("The provider refused to send it")}>
+      <Notice tincture="gules" status="failed" title={reason ? titles[reason] : t("The provider refused to send it")}>
         {ev?.detail ?? t("The provider rejected the message.")} {ev?.response && <span className="mono">{ev.response}</span>}
       </Notice>
     );
@@ -133,6 +143,36 @@ function Diagnosis({ e, events, project }: { e: Email; events: Ev[]; project: st
     );
   }
   return null;
+}
+
+/** The raw provider/SMTP exchanges for one email, in order, with copyable responses. */
+function DeliveryConversation({ events }: { events: Ev[] }) {
+  useLocale();
+  const types = new Set(["email.attempted", "email.sent", "email.delayed", "email.failed", "email.bounced"]);
+  const rows = events.filter((ev) => types.has(ev.type) && (ev.response || ev.detail));
+  if (rows.length === 0) return null;
+  return (
+    <section className="card card-sunken mt-6" aria-label={t("Provider conversation")} data-testid="delivery-conversation">
+      <div className="card-head"><h2>{t("Provider conversation")}</h2></div>
+      <ol className="grid gap-3">
+        {rows.map((ev) => (
+          <li key={ev.id} className="grid gap-1">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <span className="font-mono text-xs">{ev.type}</span>
+              <span className="subtle text-xs tabular">{formatDateTime(ev.created_at)}</span>
+              {ev.response && (
+                <span className="ml-auto">
+                  <CopyButton value={ev.response} label={t("Copy provider response")} />
+                </span>
+              )}
+            </div>
+            {ev.detail && <div className="text-sm">{ev.detail}</div>}
+            {ev.response && <pre className="code whitespace-pre-wrap break-words">{ev.response}</pre>}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
 }
 
 export function Preview({ e }: { e: Email }) {
@@ -389,7 +429,7 @@ export default function EmailDetail() {
             ]}
           />
           <div role="tabpanel" id={`email-sections-panel-${tab}`} aria-labelledby={`email-sections-${tab}`}>
-            {tab === "timeline" && (events.isError ? <ErrorState error={events.error} retry={() => void events.refetch()} /> : events.data ? <Timeline events={evs} /> : <Loading />)}
+            {tab === "timeline" && (events.isError ? <ErrorState error={events.error} retry={() => void events.refetch()} /> : events.data ? (<><Timeline events={evs} /><DeliveryConversation events={evs} /></>) : <Loading />)}
             {tab === "preview" && <Preview e={e} />}
             {tab === "headers" && (
               <pre className="code">

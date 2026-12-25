@@ -1233,7 +1233,23 @@ fetch to an operator- or tenant-supplied URL passes through
 `internal/netguard`. `GET /v1/instance/posture` reports `airgap` plus a
 bounded, project-scoped `observed_external_hosts` list of hostnames herald
 actually contacted; Prometheus `/metrics` exposes bounded egress counters
-without unbounded host labels.
+without unbounded host labels. See [dependencies.md](dependencies.md) for
+every outside service and its off switch.
+
+### Outbound destination limits
+
+Paid channels carry operator-configurable abuse limits:
+
+- `HERALD_ALLOWED_DESTINATION_PREFIXES` (for example `+1,+44`) restricts live
+  SMS, voice and SMS/voice verification recipients to those E.164 prefixes;
+  empty allows every valid number. Test-mode calls/challenges skip the live
+  check. Blocked numbers answer `422 destination_not_allowed`.
+- `HERALD_SMS_DAILY_CAP` (default 5000, `0` disables) caps live SMS rows
+  created per project per UTC day; `HERALD_VOICE_DAILY_CAP` (default 500)
+  caps live voice calls. Over-cap API requests answer `429 daily_cap_reached`.
+  The SMS and voice workers enforce the same budgets before provider handoff:
+  over-cap SMS messages are deferred and over-cap calls are requeued for the
+  next UTC day.
 
 ## Submission: apps that only speak SMTP (v0.2)
 

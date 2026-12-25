@@ -4,7 +4,12 @@ import { useRef, useState } from "react";
 import { Link } from "react-router";
 
 import type { Schemas } from "@/api/client";
-import { useApiKeys, useDomains, useInboundList, useMe, useStats, useWebhookEndpoints } from "@/api/queries";
+import { useApiKeys } from "@/api/queries/api-keys";
+import { useMe } from "@/api/queries/auth";
+import { useDomains } from "@/api/queries/domains";
+import { useInboundList } from "@/api/queries/inbound";
+import { useStats } from "@/api/queries/stats";
+import { useWebhookEndpoints } from "@/api/queries/webhooks";
 import { Call } from "@/components/brand/call";
 import { CountUp } from "@/components/brand/count-up";
 import { Gauge, Meter, Swatch } from "@/components/brand/devices";

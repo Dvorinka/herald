@@ -162,7 +162,13 @@ func dashboardHandler(files fs.FS) gin.HandlerFunc {
 	return dashboardHandlerWithAssets(files, buildDashboardAssets(files))
 }
 
-func dashboardHandlerWithAssets(files fs.FS, assets dashboardAssets) gin.HandlerFunc {
+func dashboardHandlerWithAssets(files fs.FS, shared dashboardAssets) gin.HandlerFunc {
+	// Copy the shared map: each handler owns its lazy-load mutex and may add
+	// entries for a custom or partially walked tree.
+	assets := make(dashboardAssets, len(shared))
+	for k, v := range shared {
+		assets[k] = v
+	}
 	var mu sync.RWMutex
 	get := func(name string) (dashboardAsset, bool) {
 		mu.RLock()

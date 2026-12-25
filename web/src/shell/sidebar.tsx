@@ -3,7 +3,13 @@ import { useState } from "react";
 import { LayoutGroup, m } from "motion/react";
 import { NavLink, useNavigate } from "react-router";
 
-import { useApiKeys, useDomains, useHealth, useInboundList, useLogout, useMe, useOrganizationDetails, useOrganizations, useWebhookEndpoints } from "@/api/queries";
+import { useApiKeys } from "@/api/queries/api-keys";
+import { useLogout, useMe } from "@/api/queries/auth";
+import { useDomains } from "@/api/queries/domains";
+import { useInboundList } from "@/api/queries/inbound";
+import { useOrganizationDetails, useOrganizations } from "@/api/queries/organizations";
+import { useHealth } from "@/api/queries/stats";
+import { useWebhookEndpoints } from "@/api/queries/webhooks";
 
 import { Blazon, Glyph, Kbd, Mark } from "@/components/brand/marks";
 import { SecurityDialog } from "@/components/security-dialog";

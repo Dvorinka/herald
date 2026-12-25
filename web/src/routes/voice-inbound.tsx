@@ -1,7 +1,7 @@
 import { Search } from "lucide-react";
 import { useState } from "react";
 
-import { useVoiceInbound, useVoiceInboundCall, useVoiceSenders } from "@/api/queries";
+import { useVoiceInbound, useVoiceInboundCall, useVoiceSenders } from "@/api/queries/voice";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Status } from "@/components/brand/marks";
 import { Button } from "@/components/ui/button";

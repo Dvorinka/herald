@@ -3,7 +3,9 @@ import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError } from "@/api/client";
-import { useDomains, useMe, useSendEmail } from "@/api/queries";
+import { useMe } from "@/api/queries/auth";
+import { useDomains } from "@/api/queries/domains";
+import { useSendEmail } from "@/api/queries/emails";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";

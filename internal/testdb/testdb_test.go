@@ -29,3 +29,24 @@ func TestNewParallelIsolation(t *testing.T) {
 		})
 	}
 }
+
+// Sequential tests in one package reuse a scratch database after the reset
+// deletes every row, so data written by one test is never visible to the next.
+func TestNewSequentialReuseResetsRows(t *testing.T) {
+	t.Run("writer", func(t *testing.T) {
+		pool := testdb.New(t)
+		if _, err := pool.Exec(context.Background(), `INSERT INTO projects (id, slug, name) VALUES ('prj_reuse_a', 'reuse-a', 'Reuse A')`); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("reader", func(t *testing.T) {
+		pool := testdb.New(t)
+		var count int
+		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM projects`).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Fatalf("reused database still had %d project rows, want 0", count)
+		}
+	})
+}

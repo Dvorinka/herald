@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
 import type { Schemas } from "@/api/client";
-import { useCreateProvider, useDeleteProvider, useUpdateProvider } from "@/api/queries";
+import { useCreateProvider, useDeleteProvider, useUpdateProvider } from "@/api/queries/providers";
 import { Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";

@@ -4,7 +4,9 @@ import { useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import type { Schemas } from "@/api/client";
-import { useEmailPulse, useEmails, useLiveArrivals, useStats } from "@/api/queries";
+import { useEmailPulse, useEmails } from "@/api/queries/emails";
+import { useLiveArrivals } from "@/api/queries/events";
+import { useStats } from "@/api/queries/stats";
 import { TickStrip } from "@/components/brand/devices";
 import { Kbd, Mark, Pennant } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, LiveIndicator, Loading, PageHead } from "@/components/common";

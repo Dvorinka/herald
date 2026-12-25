@@ -1013,7 +1013,13 @@ func (s *Store) CreateVoiceInboundCall(ctx context.Context, in VoiceInboundCall)
 		INSERT INTO voice_inbound_calls (id, project_id, sender_id, from_number, to_number, provider_call_id, status, duration_seconds, recording_url, digits, raw_payload)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT (sender_id, provider_call_id) WHERE provider_call_id IS NOT NULL
-		DO UPDATE SET status = EXCLUDED.status,
+		DO UPDATE SET status = CASE
+				WHEN voice_inbound_calls.status IN ('completed', 'busy', 'no_answer', 'failed', 'canceled', 'suppressed') THEN voice_inbound_calls.status
+				WHEN EXCLUDED.status IN ('completed', 'busy', 'no_answer', 'failed', 'canceled', 'suppressed') THEN EXCLUDED.status
+				WHEN EXCLUDED.status = 'in_progress' AND voice_inbound_calls.status <> 'in_progress' THEN 'in_progress'
+				WHEN EXCLUDED.status = 'ringing' AND voice_inbound_calls.status IN ('queued', 'scheduled', 'dialing') THEN 'ringing'
+				ELSE voice_inbound_calls.status
+			END,
 		              duration_seconds = COALESCE(EXCLUDED.duration_seconds, voice_inbound_calls.duration_seconds),
 		              recording_url = COALESCE(EXCLUDED.recording_url, voice_inbound_calls.recording_url),
 		              digits = COALESCE(EXCLUDED.digits, voice_inbound_calls.digits)
