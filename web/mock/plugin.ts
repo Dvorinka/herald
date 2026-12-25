@@ -249,6 +249,17 @@ function smsFromMockError(kind: string, raw: string): string | null {
 }
 
 /** A sender as the API returns it: callback_secret is a credential, never returned. */
+function smsConfigMap(v: unknown): SmsSender["config"] | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (!isObj(v) || Array.isArray(v)) throw new HttpError(400, "invalid_request", "config must be a JSON object.");
+  const out: SmsSender["config"] = {};
+  for (const [key, value] of Object.entries(v)) {
+    if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") out[key] = value;
+    else throw new HttpError(400, "invalid_request", "config values must be strings, numbers, booleans or null.");
+  }
+  return out;
+}
+
 function smsSenderView(sender: SmsSender): SmsSender {
   const config = { ...sender.config };
   delete config.callback_secret;
@@ -3293,7 +3304,7 @@ const routes: Route[] = [
       id: newId("smss_"), kind: kind as SmsSender["kind"], name: name.trim(), enabled: true,
       from_number: typeof field(v, "from_number") === "string" ? String(field(v, "from_number")) : null,
       credentials_set: kind === "android" || isObj(field(v, "credentials")),
-      config: stringMap(field(v, "config")) ?? {},
+      config: smsConfigMap(field(v, "config")) ?? {},
       last_seen_at: null, battery_percent: null, signal_dbm: null, app_version: null,
       created_at: now, updated_at: now,
     };
@@ -3340,8 +3351,15 @@ const routes: Route[] = [
       }
       sender.from_number = rawFrom === null ? null : String(rawFrom);
     }
-    const configField = stringMap(field(v, "config"));
-    if (configField) sender.config = { ...sender.config, ...configField };
+    const configField = smsConfigMap(field(v, "config"));
+    if (configField) {
+      const merged: SmsSender["config"] = { ...sender.config };
+      for (const [key, value] of Object.entries(configField)) {
+        if (value === null) delete merged[key];
+        else merged[key] = value;
+      }
+      sender.config = merged;
+    }
     if (isObj(field(v, "credentials"))) sender.credentials_set = true;
     sender.updated_at = iso(Date.now());
     return [200, smsSenderView(sender)];
