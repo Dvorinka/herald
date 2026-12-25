@@ -16,6 +16,10 @@ on:
       - '.github/workflows/ci.yml'
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 # The backend gate, same as `just check` (docs/development.md): format, vet,
 # build, tests against real Postgres (each test makes and drops its own
 # scratch database; the migrations test runs up, down to zero, and up again),

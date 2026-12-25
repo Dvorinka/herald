@@ -11,6 +11,10 @@ on:
       - '.github/workflows/web.yml'
   pull_request:
 
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
 # The dashboard and the landing page: generated client in sync with
 # api/openapi.yaml, lint, types, unit tests, both builds, then the e2e suite
 # against the production builds (the dashboard served with the dev mock).
