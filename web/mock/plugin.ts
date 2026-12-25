@@ -4467,7 +4467,7 @@ const routes: Route[] = [
     const scoped = storeFor(req).suppressions.filter(
       (s) => q === "" || [s.address ?? "", s.domain ?? "", s.reason].some((v) => v.toLowerCase().includes(q)),
     );
-    const type_counts: Record<typeof scoped[number]["type"], number> = { bounce: 0, complaint: 0, manual: 0, sms: 0 };
+    const type_counts: Record<typeof scoped[number]["type"], number> = { bounce: 0, complaint: 0, manual: 0, sms: 0, voice: 0 };
     for (const s of scoped) type_counts[s.type] += 1;
     const list = scoped.filter((s) => type === null || s.type === type);
     if (format === "csv") {

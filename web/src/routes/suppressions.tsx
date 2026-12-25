@@ -34,8 +34,9 @@ const TYPE_META: Record<SuppressionType, { status: string; label: string; help: 
   complaint: { status: "complained", label: "Complaint", help: "The recipient reported the mail as spam." },
   manual: { status: "suppressed", label: "Manual", help: "An operator added this entry." },
   sms: { status: "suppressed", label: "SMS", help: "An SMS provider permanently rejected this number." },
+  voice: { status: "suppressed", label: "Voice DNC", help: "A voice call must never dial this number." },
 };
-const TYPES: SuppressionType[] = ["bounce", "complaint", "manual"];
+const TYPES: SuppressionType[] = ["bounce", "complaint", "manual", "sms", "voice"];
 const isType = (v: string | null): v is SuppressionType => TYPES.some((x) => x === v);
 const targetOf = (s: Suppression) => s.address ?? s.domain ?? "";
 const errorText = (err: unknown) => (err instanceof ApiError ? `${err.message} (${err.code})` : t("The request failed."));
@@ -361,8 +362,8 @@ export default function Suppressions() {
   // complete beyond loaded pages); the import-skip set still covers loaded pages.
   const allList = useMemo(() => all.data?.pages.flatMap((pg) => pg.data) ?? [], [all.data]);
   const rows = useMemo(() => filtered.data?.pages.flatMap((pg) => pg.data) ?? [], [filtered.data]);
-  const counts: Record<SuppressionType, number> = { bounce: 0, complaint: 0, manual: 0, sms: 0, ...all.data?.pages[0]?.type_counts };
-  const total = counts.bounce + counts.complaint + counts.manual + counts.sms;
+  const counts: Record<SuppressionType, number> = { bounce: 0, complaint: 0, manual: 0, sms: 0, voice: 0, ...all.data?.pages[0]?.type_counts };
+  const total = counts.bounce + counts.complaint + counts.manual + counts.sms + counts.voice;
 
   // J/K selection mirrors the other lists (#119 hook); Enter opens the
   // remove dialog, the only per-row action. Reset when the filters change,

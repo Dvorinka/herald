@@ -57,6 +57,21 @@ const SUMMARY: Record<Ev["type"], [summary: string, status: string]> = {
   "push_sender.created": ["Push sender created", "neutral"],
   "push_sender.updated": ["Push sender updated", "neutral"],
   "push_sender.deleted": ["Push sender deleted", "neutral"],
+  "voice.queued": ["Voice call accepted from the API", "queued"],
+  "voice.scheduled": ["Voice call scheduled", "scheduled"],
+  "voice.dialing": ["Dialing the destination", "sending"],
+  "voice.ringing": ["Ringing", "sending"],
+  "voice.in_progress": ["Call answered", "sent"],
+  "voice.completed": ["Voice call completed", "delivered"],
+  "voice.busy": ["Line busy", "delayed"],
+  "voice.no_answer": ["No answer", "delayed"],
+  "voice.failed": ["Voice call failed", "failed"],
+  "voice.suppressed": ["Not dialed: the number is on the voice DNC list", "suppressed"],
+  "voice.canceled": ["Voice call canceled before dial", "canceled"],
+  "voice.inbound": ["Inbound voice call received", "received"],
+  "voice_sender.created": ["Voice sender created", "neutral"],
+  "voice_sender.updated": ["Voice sender updated", "neutral"],
+  "voice_sender.deleted": ["Voice sender deleted", "neutral"],
 };
 
 // Routine bookkeeping reads quieter than the steps that matter.
