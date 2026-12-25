@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/emersion/go-msgauth/dkim"
+	"github.com/Dvorinka/herald/internal/mailproto/dkim"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"

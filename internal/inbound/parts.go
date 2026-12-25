@@ -10,6 +10,8 @@ import (
 	"net/mail"
 	"net/textproto"
 	"strings"
+
+	"github.com/Dvorinka/herald/internal/mailproto/authres"
 )
 
 // Part is one node of a message's MIME tree, derived from the stored raw
@@ -99,17 +101,17 @@ func AuthResults(raw []byte) (spf, dkim, dmarc string) {
 	}
 	seen := map[string]bool{}
 	for _, v := range msg.Header["Authentication-Results"] {
-		for _, tok := range strings.FieldsFunc(v, func(r rune) bool { return r == ';' || r == ' ' || r == '\t' }) {
-			k, val, ok := strings.Cut(tok, "=")
-			if !ok {
-				continue
-			}
-			k = strings.ToLower(k)
+		parsed, err := authres.Parse(v)
+		if err != nil {
+			continue
+		}
+		for _, res := range parsed.Results {
+			k := strings.ToLower(res.Method)
 			if seen[k] || (k != "spf" && k != "dkim" && k != "dmarc") {
 				continue
 			}
 			seen[k] = true
-			val = strings.ToLower(val)
+			val := strings.ToLower(res.Result)
 			if val != "pass" && val != "fail" && val != "softfail" {
 				val = "none"
 			}

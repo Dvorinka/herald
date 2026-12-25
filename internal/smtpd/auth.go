@@ -10,8 +10,9 @@ import (
 	"net/netip"
 	"strings"
 
-	"github.com/emersion/go-msgauth/dkim"
-	"github.com/emersion/go-msgauth/dmarc"
+	"github.com/Dvorinka/herald/internal/mailproto/authres"
+	"github.com/Dvorinka/herald/internal/mailproto/dkim"
+	"github.com/Dvorinka/herald/internal/mailproto/dmarc"
 	"golang.org/x/net/publicsuffix"
 
 	"github.com/Dvorinka/herald/internal/dnscheck"
@@ -497,6 +498,11 @@ func verifyDKIMLive(ctx context.Context, look dnsLookup, raw []byte) (string, []
 	if len(domains) > 0 {
 		return "pass", domains
 	}
+	for _, v := range verifications {
+		if v.Err != nil && dkim.IsTempFail(v.Err) {
+			return "temperror", nil
+		}
+	}
 	return "fail", nil
 }
 
@@ -599,5 +605,9 @@ func (r AuthenticationResults) header(domain string) string {
 	if domain == "" {
 		domain = "herald"
 	}
-	return fmt.Sprintf("%s; spf=%s; dkim=%s; dmarc=%s", domain, r.SPF, r.DKIM, r.DMARC)
+	return authres.Format(domain,
+		authres.Result{Method: "spf", Result: r.SPF},
+		authres.Result{Method: "dkim", Result: r.DKIM},
+		authres.Result{Method: "dmarc", Result: r.DMARC},
+	)
 }

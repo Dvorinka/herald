@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	gosmtp "github.com/emersion/go-smtp"
+	"github.com/Dvorinka/herald/internal/mailproto/smtp"
 
 	"github.com/Dvorinka/herald/internal/inbound"
 	"github.com/Dvorinka/herald/internal/netguard"
@@ -87,7 +87,7 @@ type backend struct {
 	conns map[string]int
 }
 
-func New(st *store.Store, log *slog.Logger, opts Options) *gosmtp.Server {
+func New(st *store.Store, log *slog.Logger, opts Options) *smtp.Server {
 	maxMessage := opts.MaxMessageBytes
 	if maxMessage <= 0 {
 		maxMessage = defaultMaxMessageBytes
@@ -120,7 +120,7 @@ func New(st *store.Store, log *slog.Logger, opts Options) *gosmtp.Server {
 		rspamdURL:  opts.RspamdURL, rspamdPassword: opts.RspamdPassword,
 		rspamdTimeout: rspamdTimeout, rspamdClient: rspamdClient, enrichTimeout: enrichTimeout,
 	}
-	s := gosmtp.NewServer(b)
+	s := smtp.NewServer(b)
 	s.Domain = opts.Domain
 	s.TLSConfig = opts.TLSConfig
 	s.MaxMessageBytes = maxMessage
@@ -156,7 +156,7 @@ func Serve(ctx context.Context, st *store.Store, log *slog.Logger, opts Options)
 }
 
 func smtpError(code int, enhanced [3]int, msg string) error {
-	return &gosmtp.SMTPError{Code: code, EnhancedCode: gosmtp.EnhancedCode(enhanced), Message: msg}
+	return &smtp.SMTPError{Code: code, EnhancedCode: smtp.EnhancedCode(enhanced), Message: msg}
 }
 
 type recipient struct {
@@ -175,7 +175,7 @@ type session struct {
 	releaseOnce sync.Once
 }
 
-func remoteKey(c *gosmtp.Conn) string {
+func remoteKey(c *smtp.Conn) string {
 	addr := c.Conn().RemoteAddr()
 	if tcp, ok := addr.(*net.TCPAddr); ok {
 		return tcp.IP.String()
@@ -183,7 +183,7 @@ func remoteKey(c *gosmtp.Conn) string {
 	return addr.String()
 }
 
-func (b *backend) NewSession(c *gosmtp.Conn) (gosmtp.Session, error) {
+func (b *backend) NewSession(c *smtp.Conn) (smtp.Session, error) {
 	key := remoteKey(c)
 	b.mu.Lock()
 	if b.conns[key] >= b.maxPerIP {
@@ -211,7 +211,7 @@ func recipientDomain(address string) string {
 	return strings.ToLower(address[strings.LastIndexByte(address, '@')+1:])
 }
 
-func (s *session) Mail(from string, _ *gosmtp.MailOptions) error {
+func (s *session) Mail(from string, _ *smtp.MailOptions) error {
 	s.mailFrom = from
 	if from == "" {
 		s.rcpts = nil
@@ -224,7 +224,7 @@ func (s *session) Mail(from string, _ *gosmtp.MailOptions) error {
 	return nil
 }
 
-func (s *session) Rcpt(to string, _ *gosmtp.RcptOptions) error {
+func (s *session) Rcpt(to string, _ *smtp.RcptOptions) error {
 	if len(s.rcpts) >= s.b.maxRcpts {
 		return smtpError(452, [3]int{4, 5, 3}, "Too many recipients.")
 	}
@@ -257,7 +257,7 @@ func (s *session) Data(r io.Reader) error {
 	}
 	raw, err := io.ReadAll(io.LimitReader(r, s.b.maxMessage+1))
 	if err != nil {
-		if errors.Is(err, gosmtp.ErrDataTooLarge) {
+		if errors.Is(err, smtp.ErrDataTooLarge) {
 			return smtpError(552, [3]int{5, 3, 4}, "Message exceeds the size limit.")
 		}
 		return smtpError(451, [3]int{4, 3, 0}, "Temporary local problem; try again later.")
@@ -325,9 +325,9 @@ func (s *session) Data(r io.Reader) error {
 		}
 	}
 	if len(order) == 1 {
-		return &gosmtp.SMTPError{Code: 250, EnhancedCode: gosmtp.EnhancedCode{2, 0, 0}, Message: "stored as " + firstID}
+		return &smtp.SMTPError{Code: 250, EnhancedCode: smtp.EnhancedCode{2, 0, 0}, Message: "stored as " + firstID}
 	}
-	return &gosmtp.SMTPError{Code: 250, EnhancedCode: gosmtp.EnhancedCode{2, 0, 0}, Message: fmt.Sprintf("stored for %d projects as %s", len(order), firstID)}
+	return &smtp.SMTPError{Code: 250, EnhancedCode: smtp.EnhancedCode{2, 0, 0}, Message: fmt.Sprintf("stored for %d projects as %s", len(order), firstID)}
 }
 
 func (s *session) Reset() {
