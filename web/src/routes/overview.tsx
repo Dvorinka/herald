@@ -11,6 +11,7 @@ import { Gauge, Meter, Swatch } from "@/components/brand/devices";
 import { Glyph, Mark } from "@/components/brand/marks";
 import { VolumeChart } from "@/components/brand/volume-chart";
 import { ErrorState, PageHead, Seg } from "@/components/common";
+import { LiveOpsPulse } from "@/components/live-ops-pulse";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCountdown, formatHour, formatNumber, formatPercent } from "@/lib/format";
@@ -412,6 +413,9 @@ export default function Overview() {
       ) : (
         <Hero stats={stats.data} range={range} />
       )}
+      <div className="mt-8">
+        <LiveOpsPulse />
+      </div>
       <Attention />
       {stats.data && stats.data.totals.sent > 0 && (
         <>

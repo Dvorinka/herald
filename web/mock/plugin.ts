@@ -14,8 +14,9 @@ import type { components } from "../src/api/schema";
 import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/contacts.ts";
 import { slugifyProjectName } from "../src/lib/project.ts";
 
-import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, evaluateInboundRoutes, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, PUSH_VAPID_PUBLIC_KEY, reprocess, segmentMatches, segmentOut, SES_PROVIDER_ID, settle, SMTP_PROVIDER_ID, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, tlsrptReports, simulateSandboxEmail, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, evaluateInboundRoutes, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, PUSH_VAPID_PUBLIC_KEY, reprocess, segmentMatches, segmentOut, SES_PROVIDER_ID, settle, SMTP_PROVIDER_ID, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, tlsrptReports, simulateSandboxEmail, type MockVoiceCall, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 import type { SmsBroadcast, SmsMessage, SmsSender, SmsTemplate } from "../src/lib/sms.ts";
+import { createVoiceRoutes, normalizeE164 } from "./voice.ts";
 
 type S = components["schemas"];
 
@@ -413,7 +414,7 @@ function apiKeyFields(v: unknown): S["CreateApiKeyRequest"] {
   const name = field(v, "name");
   const scopes = field(v, "scopes");
   if (typeof name !== "string" || name.trim() === "" || [...name].length > 120) throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
-  const valid = ["send", "read", "inbound", "admin", "emails:read", "emails:send", "emails:admin", "domains:read", "domains:write", "providers:read", "providers:admin", "webhooks:read", "webhooks:write", "inbound:read", "inbound:write", "inbound:admin", "contacts:read", "contacts:write", "suppressions:read", "suppressions:write", "templates:read", "templates:write", "templates:send", "events:read", "events:send", "triggers:read", "triggers:write", "broadcasts:read", "broadcasts:write", "stats:read", "search:read", "dmarc:read", "tlsrpt:read", "instance:read", "audit:admin", "settings:admin", "projects:admin", "members:admin", "apikeys:admin", "sms:read", "sms:send", "sms:admin", "push:read", "push:send", "push:write", "verifications:read", "verifications:write"];
+  const valid = ["send", "read", "inbound", "admin", "emails:read", "emails:send", "emails:admin", "domains:read", "domains:write", "providers:read", "providers:admin", "webhooks:read", "webhooks:write", "inbound:read", "inbound:write", "inbound:admin", "contacts:read", "contacts:write", "suppressions:read", "suppressions:write", "templates:read", "templates:write", "templates:send", "events:read", "events:send", "triggers:read", "triggers:write", "broadcasts:read", "broadcasts:write", "stats:read", "search:read", "dmarc:read", "tlsrpt:read", "instance:read", "audit:admin", "settings:admin", "projects:admin", "members:admin", "apikeys:admin", "sms:read", "sms:send", "sms:admin", "push:read", "push:send", "push:write", "verifications:read", "verifications:write", "voice:read", "voice:send", "voice:admin"];
   if (!Array.isArray(scopes) || scopes.length === 0 || scopes.some((s) => typeof s !== "string" || !valid.includes(s))) {
     throw new HttpError(400, "invalid_request", "scopes must be a non-empty list of known legacy or granular scopes.");
   }
@@ -447,9 +448,10 @@ function suppressionFields(v: unknown): S["CreateSuppressionRequest"] {
     throw new HttpError(400, "invalid_json", "The request body is not valid suppression JSON.");
   }
   const type = typeof rawType === "string" && rawType !== "" ? rawType : "manual";
-  if (type !== "bounce" && type !== "complaint" && type !== "manual") {
-    throw new HttpError(400, "invalid_request", "type must be bounce, complaint or manual.");
+  if (type !== "bounce" && type !== "complaint" && type !== "manual" && type !== "sms" && type !== "voice") {
+    throw new HttpError(400, "invalid_request", "type must be bounce, complaint, manual, sms or voice.");
   }
+  const phoneType = type === "sms" || type === "voice";
   const rawAddress = field(v, "address");
   const rawDomain = field(v, "domain");
   const rawReason = field(v, "reason");
@@ -467,12 +469,19 @@ function suppressionFields(v: unknown): S["CreateSuppressionRequest"] {
   };
   if (rawAddress != null) {
     if (typeof rawAddress !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid suppression JSON.");
-    const input = rawAddress.trim().toLowerCase();
-    if (input.length > 320) throw new HttpError(400, "invalid_request", "address must be at most 320 characters.");
-    const box = input.replace(/^.*<([^<>]+)>$/, "$1").trim();
-    if (!/^[^@\s]+@[^@\s]+$/.test(box)) throw new HttpError(400, "invalid_request", "address must be a valid email address.");
-    out.address = box;
+    if (phoneType) {
+      const normalized = normalizeE164(rawAddress);
+      if (normalized === null) throw new HttpError(400, "invalid_request", "address must be a valid E.164 phone number for sms or voice suppressions.");
+      out.address = normalized;
+    } else {
+      const input = rawAddress.trim().toLowerCase();
+      if (input.length > 320) throw new HttpError(400, "invalid_request", "address must be at most 320 characters.");
+      const box = input.replace(/^.*<([^<>]+)>$/, "$1").trim();
+      if (!/^[^@\s]+@[^@\s]+$/.test(box)) throw new HttpError(400, "invalid_request", "address must be a valid email address.");
+      out.address = box;
+    }
   } else {
+    if (phoneType) throw new HttpError(400, "invalid_request", "sms and voice suppressions require a phone address, not a domain.");
     if (typeof rawDomain !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid suppression JSON.");
     const domain = rawDomain.trim().toLowerCase();
     if (domain.length > 253 || !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/.test(domain)) {
@@ -612,8 +621,28 @@ function contactEvent(store: ProjectStore, c: S["Contact"], type: string, detail
   store.events.set(c.id, evs);
 }
 
-const suppressionTarget = (s: { address?: string | null; domain?: string | null }) =>
-  s.address ? `a:${s.address}` : `d:${s.domain ?? ""}`;
+const suppressionTarget = (s: { address?: string | null; domain?: string | null; type?: string | null }) => {
+  if (s.address) {
+    if (s.type === "sms" || s.type === "voice" || /^[+\d]/.test(s.address.trim())) {
+      return `a:${normalizeE164(s.address) ?? s.address.trim().toLowerCase()}`;
+    }
+    return `a:${s.address.trim().toLowerCase()}`;
+  }
+  return `d:${(s.domain ?? "").trim().toLowerCase()}`;
+};
+
+function suppressedFor(s: ProjectStore, channel: "email" | "sms" | "voice", target: string): boolean {
+  const lower = target.toLowerCase();
+  return s.suppressions.some((sup) => {
+    if (channel === "email") {
+      if (sup.type === "sms" || sup.type === "voice") return false;
+      if (sup.address && sup.address.toLowerCase() === lower) return true;
+      const domain = lower.split("@")[1] ?? "";
+      return Boolean(sup.domain && domain !== "" && sup.domain.toLowerCase() === domain);
+    }
+    return sup.type === channel && Boolean(sup.address) && normalizeE164(sup.address ?? "") === target;
+  });
+}
 
 const suppressionCsvCell = (v: string) => (/[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
 
@@ -2080,6 +2109,27 @@ const routes: Route[] = [
     const pushKinds = [...new Set(s.pushSenders.filter((x) => x.enabled).map((x) => x.kind))];
     const hasPushSelf = pushKinds.some((k) => k === "gotify");
     const hasPushExt = pushKinds.some((k) => k !== "gotify");
+    const voiceKinds = [...new Set(s.voiceSenders.filter((x) => x.enabled).map((x) => x.kind))];
+    const voiceExtLabels: string[] = [];
+    let hasVoiceSelf = false;
+    for (const kind of voiceKinds) {
+      if (kind === "twilio") voiceExtLabels.push("api.twilio.com");
+      else if (kind === "telnyx") voiceExtLabels.push("api.telnyx.com");
+      else if (kind === "plivo") voiceExtLabels.push("api.plivo.com");
+      else if (kind === "http") {
+        const sender = s.voiceSenders.find((x) => x.kind === "http" && x.enabled);
+        const endpoint = sender?.config?.endpoint;
+        let host = "";
+        try {
+          host = endpoint ? new URL(endpoint).hostname : "";
+        } catch {
+          host = "";
+        }
+        if (host && !/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) voiceExtLabels.push(host);
+        else hasVoiceSelf = true;
+      }
+    }
+    const hasVoiceExt = voiceExtLabels.length > 0;
     const stateOf = postureStateOf;
     const subsystems: S["PostureSubsystem"][] = [
       { id: "database", name: "Database & job queue", status: "self_hosted", active: ["postgres"], external_services: [], self_hosted_option: "PostgreSQL handles storage, outbox queues, rate limits, sessions, and event streams with zero external brokers.", manage_path: "settings" },
@@ -2089,7 +2139,7 @@ const routes: Route[] = [
       { id: "inbound_mail", name: "Inbound email", status: stateOf(hasInSelf, hasInExt), active: inTypes, external_services: inTypes.filter((k) => k !== "push" && k !== "smtp" && k !== "webhook"), self_hosted_option: "Built-in SMTP MX listener (HERALD_SMTP_MX_ADDR) with self-provided TLS certs, or HTTPS push from your own relay.", manage_path: "providers?tab=inbound" },
       { id: "sms", name: "SMS & MMS", status: stateOf(hasSmsSelf, hasSmsExt), active: smsKinds, external_services: smsKinds.filter((k) => k !== "android"), self_hosted_option: "Built-in Android SMS gateway agent (android/sms-agent) using your own SIM hardware.", manage_path: "sms/senders" },
       { id: "push", name: "Push notifications", status: stateOf(hasPushSelf, hasPushExt), active: pushKinds, external_services: pushKinds.filter((k) => k !== "gotify"), self_hosted_option: "Self-hosted Gotify or ntfy server on your own infrastructure.", manage_path: "push/senders" },
-      { id: "voice", name: "Voice calls", status: "disabled", active: [], external_services: [], self_hosted_option: "Generic HTTP voice gateway pointing to a self-hosted SIP/Asterisk/FreeSWITCH bridge.", manage_path: "" },
+      { id: "voice", name: "Voice calls", status: stateOf(hasVoiceSelf, hasVoiceExt), active: voiceKinds, external_services: voiceExtLabels, self_hosted_option: "Generic HTTP voice gateway pointing to a self-hosted SIP/Asterisk/FreeSWITCH bridge.", manage_path: "voice/senders" },
       { id: "observability", name: "Observability & metrics", status: "self_hosted", active: ["slog", "prometheus"], external_services: [], self_hosted_option: "Structured JSON logs and /metrics Prometheus scraping stay local; point OTLP at a self-hosted collector.", manage_path: "events" },
       { id: "network_helpers", name: "DNSBL & preflight helpers", status: "external", active: ["dnsbl"], external_services: ["dbl.spamhaus.org", "zen.spamhaus.org"], self_hosted_option: "Set HERALD_DNSBL_DOMAIN_ZONES=none and HERALD_DNSBL_IP_ZONES=none (and --ip for doctor direct) to run fully offline.", manage_path: "domains" },
     ];
@@ -5065,7 +5115,7 @@ const routes: Route[] = [
     const slug = field(body, "slug");
     const name = field(body, "name");
     const scopes = field(body, "scopes");
-    const validScopes = Array.isArray(scopes) && scopes.length > 0 && scopes.every((x) => ["send", "read", "inbound", "admin", "emails:read", "emails:send", "emails:admin", "domains:read", "domains:write", "providers:read", "providers:admin", "webhooks:read", "webhooks:write", "inbound:read", "inbound:write", "inbound:admin", "contacts:read", "contacts:write", "suppressions:read", "suppressions:write", "templates:read", "templates:write", "templates:send", "events:read", "events:send", "triggers:read", "triggers:write", "broadcasts:read", "broadcasts:write", "stats:read", "search:read", "dmarc:read", "tlsrpt:read", "instance:read", "audit:admin", "settings:admin", "projects:admin", "members:admin", "apikeys:admin", "sms:read", "sms:send", "sms:admin", "push:read", "push:send", "push:write", "verifications:read", "verifications:write"].includes(String(x)));
+    const validScopes = Array.isArray(scopes) && scopes.length > 0 && scopes.every((x) => ["send", "read", "inbound", "admin", "emails:read", "emails:send", "emails:admin", "domains:read", "domains:write", "providers:read", "providers:admin", "webhooks:read", "webhooks:write", "inbound:read", "inbound:write", "inbound:admin", "contacts:read", "contacts:write", "suppressions:read", "suppressions:write", "templates:read", "templates:write", "templates:send", "events:read", "events:send", "triggers:read", "triggers:write", "broadcasts:read", "broadcasts:write", "stats:read", "search:read", "dmarc:read", "tlsrpt:read", "instance:read", "audit:admin", "settings:admin", "projects:admin", "members:admin", "apikeys:admin", "sms:read", "sms:send", "sms:admin", "push:read", "push:send", "push:write", "verifications:read", "verifications:write", "voice:read", "voice:send", "voice:admin"].includes(String(x)));
     if (scopes !== undefined && !validScopes) throw new HttpError(400, "invalid_request", "scopes must contain at least one valid scope.");
     if (typeof slug !== "string" || !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(slug) || typeof name !== "string" || name.trim() === "" || [...name].length > 120) {
       throw new HttpError(400, "invalid_request", "slug must be lowercase letters, digits and hyphens, and name is required.");
@@ -5138,18 +5188,19 @@ const routes: Route[] = [
     }
     const rawTo = String(field(body, "to") ?? "").trim();
     if (!rawTo) throw new HttpError(400, "invalid_request", "to is required.");
-    const to = channel === "email" ? rawTo.toLowerCase() : rawTo;
-    if (channel === "voice") {
-      throw new HttpError(422, "voice_not_configured", "Voice verification is not enabled yet. Configure a voice sender or use email/sms.");
+    let to = rawTo.toLowerCase();
+    if (channel !== "email") {
+      const normalized = normalizeE164(rawTo);
+      if (!normalized) throw new HttpError(400, "invalid_request", "to must be an E.164 number like +14155550132.");
+      to = normalized;
     }
-    const activeRecent = s.verifications.filter(
-      (v) => v.mode === mode && v.channel === channel && v.to === to && v.status === "pending" && Date.parse(v.expires_at) > Date.now(),
+    const recent = s.verifications.filter(
+      (v) => v.mode === mode && v.channel === channel && v.to === to && Date.parse(v.created_at) >= Date.now() - 10 * 60_000,
     );
-    if (activeRecent.length >= 5) {
+    if (recent.length >= 5) {
       throw new HttpError(429, "verification_rate_limited", "Too many active verification codes for that destination. Wait before requesting another.");
     }
-    const suppressed = s.suppressions.find((sup) => (sup.address ?? "").toLowerCase() === to.toLowerCase());
-    if (suppressed && ((channel === "email" && suppressed.type !== "sms") || (channel === "sms" && suppressed.type === "sms"))) {
+    if (suppressedFor(s, channel, to)) {
       throw new HttpError(422, "recipient_suppressed", "That destination is suppressed for this channel.");
     }
     const codeLength = Number(field(body, "code_length") ?? 6);
@@ -5168,6 +5219,42 @@ const routes: Route[] = [
         text: `Your ${brand} verification code is ${code}.`,
       }, mode);
       messageId = em.id;
+    } else if (channel === "voice") {
+      const senderId = String(field(body, "sender_id") ?? "").trim();
+      const sender = senderId ? s.voiceSenders.find((x) => x.id === senderId) : s.voiceSenders.find((x) => x.enabled);
+      if (senderId && !sender) throw new HttpError(404, "voice_sender_not_found", "No such voice sender in this project.");
+      if (mode === "live" && !sender) throw new HttpError(400, "no_voice_sender", "This project has no enabled voice sender; create one at POST /v1/voice/senders first.");
+      if (mode === "live" && sender && !sender.enabled) throw new HttpError(400, "invalid_request", "That voice sender is disabled.");
+      const brand = String(field(body, "brand_name") ?? "Herald").trim() || "Herald";
+      const spaced = code.split("").join(", ");
+      const now = Date.now();
+      const call: MockVoiceCall = {
+        id: newId("vc_"), mode, sender_id: sender?.id ?? null, to, from: sender?.from_number ?? "",
+        tts_text: `Your ${brand} verification code is ${spaced}. Repeated: ${spaced}.`, tts_voice: null, tts_language: "en-US",
+        audio_url: null, record: false, status: mode === "test" ? "test" : "queued", attempts: 0, scheduled_at: null,
+        provider_call_id: null, duration_seconds: null, recording_url: null, last_error: null, started_at: null,
+        answered_at: null, ended_at: null, metadata: { purpose: "verification" }, created_at: iso(now), updated_at: iso(now),
+      };
+      s.voiceCalls.unshift(call);
+      const evs = s.events.get(call.id) ?? [];
+      // SAFETY: voice.test is documented in v1.8 and joins the generated EventType enum after schema generation.
+      const voiceEventType = (mode === "test" ? "voice.test" : "voice.queued") as S["Event"]["type"];
+      const voiceEvent: S["Event"] = {
+        id: newId("ev_"),
+        type: voiceEventType,
+        subject_type: "voice_call",
+        subject_id: call.id,
+        created_at: iso(now),
+        detail: mode === "test" ? "Accepted with a test-mode key; recorded in the sandbox and never dialed" : "Accepted by the API",
+        response: null,
+        actor_api_key_id: null,
+        actor_api_key_name: null,
+        actor_user_id: null,
+        actor_user_name: null,
+      };
+      evs.push(voiceEvent);
+      s.events.set(call.id, evs);
+      messageId = call.id;
     }
     const now = Date.now();
     const record: S["Verification"] & { secretCode: string } = {
@@ -5187,6 +5274,21 @@ const routes: Route[] = [
       ...(mode === "test" ? { test_code: code } : {}),
     };
     s.verifications.unshift(record);
+    // SAFETY: verification.* event names are emitted by the API; they join the generated enum with the v1.8 schema update.
+    const createdType = "verification.created" as S["Event"]["type"];
+    s.events.set(record.id, [{
+      id: newId("ev_"),
+      type: createdType,
+      subject_type: "verification",
+      subject_id: record.id,
+      created_at: record.created_at,
+      detail: `Verification code created for ${record.to} over ${record.channel}`,
+      response: null,
+      actor_api_key_id: null,
+      actor_api_key_name: null,
+      actor_user_id: null,
+      actor_user_name: null,
+    }]);
     const { secretCode: _sc, ...pub } = record;
     return [201, pub];
   }],
@@ -5221,6 +5323,25 @@ const routes: Route[] = [
       remaining_attempts: found.status === "pending" ? Math.max(0, found.max_attempts - found.attempts) : 0,
       verified_at: found.verified_at,
     };
+    if (valid || found.status === "failed" || found.status === "expired" || found.status === "canceled") {
+      // SAFETY: verification outcome event names are emitted by the API and join the generated enum with v1.8.
+      const outcomeType = (valid ? "verification.verified" : found.status === "failed" ? "verification.failed" : found.status === "expired" ? "verification.expired" : "verification.canceled") as S["Event"]["type"];
+      const evs = s.events.get(found.id) ?? [];
+      evs.push({
+        id: newId("ev_"),
+        type: outcomeType,
+        subject_type: "verification",
+        subject_id: found.id,
+        created_at: new Date().toISOString(),
+        detail: valid ? "Verification code matched" : "Verification code rejected",
+        response: null,
+        actor_api_key_id: null,
+        actor_api_key_name: null,
+        actor_user_id: null,
+        actor_user_name: null,
+      });
+      s.events.set(found.id, evs);
+    }
     return [200, out];
   }],
   ["POST", /^\/v1\/verifications\/([\w-]+)\/cancel$/, ([, id = ""], req) => {
@@ -5231,9 +5352,27 @@ const routes: Route[] = [
     if (!found) throw new HttpError(404, "not_found", "There is no verification with that id in this project.");
     if (found.status !== "pending") throw new HttpError(409, "verification_not_pending", "Only pending verifications can be canceled.");
     found.status = "canceled";
+    // SAFETY: verification.canceled is emitted by the API and joins the generated enum with v1.8.
+    const cancelType = "verification.canceled" as S["Event"]["type"];
+    const evs = s.events.get(found.id) ?? [];
+    evs.push({
+      id: newId("ev_"),
+      type: cancelType,
+      subject_type: "verification",
+      subject_id: found.id,
+      created_at: new Date().toISOString(),
+      detail: "Verification canceled",
+      response: null,
+      actor_api_key_id: null,
+      actor_api_key_name: null,
+      actor_user_id: null,
+      actor_user_name: null,
+    });
+    s.events.set(found.id, evs);
     const { secretCode: _sc, test_code: _tc, ...rest } = found;
     return [200, rest];
   }],
+  ...createVoiceRoutes({ storeFor, readJson, HttpError, newId, iso, page }),
 ];
 
 /** GET /v1/events/stream: SSE tail over the in-memory log, mirroring the
@@ -5256,7 +5395,7 @@ function streamEvents(req: IncomingMessage, res: ServerResponse, url: URL) {
   };
   const subject = url.searchParams.get("subject_id") ?? "";
   const type = url.searchParams.get("type") ?? "";
-  const catalog = ["email.scheduled","email.queued","email.attempted","email.suppression_checked","email.sent","email.delayed","email.delivered","email.bounced","email.complained","email.failed","email.suppressed","email.test","email.canceled","inbound.received","inbound.stored","inbound.duplicate","inbound.failed","inbound.routed","inbound.route_failed","domain.verified","domain.failed","domain.degraded","webhook.test","webhook.endpoint_disabled","contact.created","contact.updated","contact.deleted","broadcast.started","broadcast.completed","member.invited","member.invite_revoked","member.joined","member.role_changed","member.removed"];
+  const catalog = ["email.scheduled","email.queued","email.attempted","email.suppression_checked","email.sent","email.delayed","email.delivered","email.bounced","email.complained","email.failed","email.suppressed","email.test","email.canceled","inbound.received","inbound.stored","inbound.duplicate","inbound.failed","inbound.routed","inbound.route_failed","domain.verified","domain.failed","domain.degraded","webhook.test","webhook.endpoint_disabled","contact.created","contact.updated","contact.deleted","broadcast.started","broadcast.completed","member.invited","member.invite_revoked","member.joined","member.role_changed","member.removed","voice.queued","voice.scheduled","voice.dialing","voice.ringing","voice.in_progress","voice.completed","voice.busy","voice.no_answer","voice.failed","voice.suppressed","voice.canceled","voice.inbound","voice.test","voice_sender.created","voice_sender.updated","voice_sender.deleted","verification.created","verification.verified","verification.failed","verification.expired","verification.canceled"];
   const reserved = ["email", "inbound", "domain", "webhook", "contact", "broadcast", "member"];
   const validType = type === "" || type.endsWith(".*") ? type === "" || !type.slice(0, -2).includes(".") : catalog.includes(type) || (type.includes(".") && !reserved.includes(type.split(".")[0] ?? ""));
   if (!validType) {

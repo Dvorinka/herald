@@ -86,16 +86,31 @@ function isTyping(target: EventTarget | null) {
   return target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 }
 
-const SHORTCUTS: { keys: string[]; action: string }[] = [
-  { keys: ["Ctrl", "K"], action: "Command palette (Ctrl K / Cmd K)" },
-  { keys: ["/"], action: "Focus the list filter field, where the list has one" },
-  { keys: ["J", "K"], action: "Next / previous row in a list" },
-  { keys: ["Enter"], action: "Open the selected row" },
-  { keys: ["R"], action: "Refresh a list; on Emails and Inbound it inserts held arrivals" },
-  { keys: ["[", "]"], action: "Previous / next item on a detail page" },
-  { keys: ["Esc"], action: "Back to the list from a detail page, row still selected" },
-  { keys: ["C", "I"], action: "Copy the id of the current item" },
-  { keys: ["?"], action: "This sheet" },
+const SHORTCUT_GROUPS: { title: string; rows: { keys: string[]; action: string }[] }[] = [
+  {
+    title: "Global",
+    rows: [
+      { keys: ["Ctrl", "K"], action: "Command palette (Ctrl K / Cmd K)" },
+      { keys: ["?"], action: "This sheet" },
+    ],
+  },
+  {
+    title: "Lists",
+    rows: [
+      { keys: ["/"], action: "Focus the list filter field, where the list has one" },
+      { keys: ["J", "K"], action: "Next / previous row in a list" },
+      { keys: ["Enter"], action: "Open the selected row" },
+      { keys: ["R"], action: "Refresh a list; on Emails and Inbound it inserts held arrivals" },
+    ],
+  },
+  {
+    title: "Detail pages",
+    rows: [
+      { keys: ["[", "]"], action: "Previous / next item on a detail page" },
+      { keys: ["Esc"], action: "Back to the list from a detail page, row still selected" },
+      { keys: ["C", "I"], action: "Copy the id of the current item" },
+    ],
+  },
 ];
 
 export function AppShell() {
@@ -170,6 +185,11 @@ export function AppShell() {
         case "templates": return t("Template");
         case "organizations": return t("Organization");
         case "segments": return t("Segment");
+        case "verifications": return t("Verification");
+        case "playground": return t("Playground");
+        case "voice": return t("Voice call");
+        case "voice/senders": return t("Voice senders");
+        case "voice/inbound": return t("Inbound voice calls");
         case "projects": return t("Project");
         default: return undefined;
       }
@@ -239,27 +259,42 @@ export function AppShell() {
           </SheetContent>
         </Sheet>
         <Dialog open={shortcuts} onOpenChange={setShortcuts}>
-          <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md">
+          <DialogContent className="max-h-[calc(100dvh-2rem)] gap-5 overflow-y-auto rounded-[20px] p-6 sm:max-w-lg">
             <div data-testid="shortcuts-sheet">
               <DialogHeader>
                 <DialogTitle className="text-lg font-semibold">{t("Keyboard shortcuts")}</DialogTitle>
                 <DialogDescription>{t("Single-letter shortcuts are off while typing in a field.")}</DialogDescription>
               </DialogHeader>
-              <dl className="mt-4 grid gap-2.5 text-sm">
-                {SHORTCUTS.map((s) => (
-                  <div key={s.action} className="flex items-baseline justify-between gap-4">
-                    <dt className="min-w-0">{tText(s.action)}</dt>
-                    <dd className="flex shrink-0 gap-1">
-                      {s.keys.map((k) => <Kbd key={k}>{k}</Kbd>)}
-                    </dd>
-                  </div>
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                {SHORTCUT_GROUPS.map((group) => (
+                  <section key={group.title} aria-label={tText(group.title)}>
+                    <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-fg-subtle">{tText(group.title)}</h3>
+                    <dl className="grid gap-2 text-sm">
+                      {group.rows.map((s) => (
+                        <div key={s.action} className="flex items-baseline justify-between gap-4">
+                          <dt className="min-w-0">{tText(s.action)}</dt>
+                          <dd className="flex shrink-0 gap-1">
+                            {s.keys.map((k) => <Kbd key={k}>{k}</Kbd>)}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </section>
                 ))}
-                <div className="flex items-baseline justify-between gap-4">
-                  <dt className="min-w-0">{t("Go to a screen: {list}", { list: ALL_NAV.map((n) => `${n.hotkey.toUpperCase()} ${tText(n.label)}`).join(" · ") })}</dt>
-                  <dd className="flex shrink-0 gap-1"><Kbd>G</Kbd><Kbd>{t("then a letter")}</Kbd></dd>
+              </div>
+              <section className="mt-5" aria-label={t("Go to a screen")}>
+                <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-fg-subtle">{t("Go to a screen")}</h3>
+                <div className="grid gap-1.5 text-sm sm:grid-cols-2">
+                  {ALL_NAV.filter((n) => n.hotkey !== "").map((n) => (
+                    <div key={n.key} className="flex items-center justify-between gap-3 rounded-md px-1.5 py-1 hover:bg-bg-hover" data-testid={`shortcut-g-${n.hotkey}`}>
+                      <span className="min-w-0 truncate">{tText(n.label)}</span>
+                      <span className="flex shrink-0 gap-1"><Kbd>G</Kbd><Kbd>{n.hotkey.toUpperCase()}</Kbd></span>
+                    </div>
+                  ))}
                 </div>
-              </dl>
-              <DialogFooter showCloseButton className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0" />
+                <p className="mt-2 text-xs text-fg-subtle">{t("Press G, then the letter. The chord resets after 1.2 seconds.")}</p>
+              </section>
+              <DialogFooter showCloseButton className="mx-0 mb-0 mt-4 rounded-none border-0 bg-transparent p-0" />
             </div>
           </DialogContent>
         </Dialog>

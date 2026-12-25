@@ -2106,3 +2106,6 @@ export function useCancelVerification() {
     onSuccess: () => qc.invalidateQueries({ queryKey: [p, "verifications"] }),
   });
 }
+
+// Programmable Voice (v1.7): sender CRUD, calls, cancellation, recordings and inbound logs.
+export * from "./queries/voice";

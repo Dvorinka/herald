@@ -40,6 +40,10 @@ const routeLoaders = {
   "push/subscriptions": () => import("@/routes/push-subscriptions"),
   "push/senders": () => import("@/routes/push-senders"),
   verifications: () => import("@/routes/verifications"),
+  voice: () => import("@/routes/voice"),
+  "voice/senders": () => import("@/routes/voice-senders"),
+  "voice/inbound": () => import("@/routes/voice-inbound"),
+  playground: () => import("@/routes/playground"),
 };
 
 const routeLoaderMap = new Map<string, () => Promise<unknown>>(Object.entries(routeLoaders));
@@ -97,6 +101,11 @@ const PushMessageDetail = lazy(() => import("@/routes/push-message"));
 const PushSubscriptions = lazy(routeLoaders["push/subscriptions"]);
 const PushSenders = lazy(routeLoaders["push/senders"]);
 const Verifications = lazy(routeLoaders.verifications);
+const VoiceCalls = lazy(routeLoaders.voice);
+const VoiceCallDetail = lazy(() => import("@/routes/voice-call"));
+const VoiceSenders = lazy(routeLoaders["voice/senders"]);
+const VoiceInbound = lazy(routeLoaders["voice/inbound"]);
+const Playground = lazy(routeLoaders.playground);
 const Setup = lazy(() => import("@/routes/setup"));
 const Login = lazy(() => import("@/routes/login"));
 const Bootstrap = lazy(() => import("@/routes/bootstrap"));
@@ -195,6 +204,9 @@ export const router = createBrowserRouter([
     "/push",
     "/push/*",
     "/verifications",
+    "/voice",
+    "/voice/*",
+    "/playground",
     "/setup",
   ].map((path) => ({ path, element: <WorkspaceRedirect /> })),
   { path: "/login", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Login /></Suspense>, errorElement: <Crashed /> },
@@ -257,6 +269,11 @@ export const router = createBrowserRouter([
           { path: "push/senders", element: <PushSenders /> },
           { path: "push/:id", element: <PushMessageDetail /> },
           { path: "verifications", element: <Verifications /> },
+          { path: "voice", element: <VoiceCalls /> },
+          { path: "voice/senders", element: <VoiceSenders /> },
+          { path: "voice/inbound", element: <VoiceInbound /> },
+          { path: "voice/:id", element: <VoiceCallDetail /> },
+          { path: "playground", element: <Playground /> },
           { path: "*", element: <NotFound /> },
         ],
       },

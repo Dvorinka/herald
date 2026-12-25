@@ -4,15 +4,24 @@ import { Link } from "react-router";
 
 import type { Schemas } from "@/api/client";
 import { usePosture } from "@/api/queries";
+import { CopyButton } from "@/components/brand/copy-button";
 import { Meter, Seal } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
 import { ErrorState, Loading } from "@/components/common";
+import { selfHostingAdvice } from "@/lib/advisor";
 import { formatNumber } from "@/lib/format";
-import { t, tn, useLocale } from "@/lib/i18n";
+import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 
 type PostureStatus = Schemas["PostureStatus"];
 type Filter = "all" | PostureStatus;
+
+type ObservedHost = string | { host: string; requests?: number; last_seen_at?: string; last_seen?: string };
+
+type PostureExtra = {
+  airgap?: boolean;
+  observed_external_hosts?: ObservedHost[];
+};
 
 const STATUS_MARK: Record<PostureStatus, string> = {
   self_hosted: "verified",
@@ -30,6 +39,37 @@ const STATUS_LABEL: Record<PostureStatus, "Self-hosted" | "Hybrid" | "External" 
 
 const BORDURE_TINCTURES = ["sable", "argent", "azure", "vert", "or", "gules", "purpure"] as const;
 
+function observedHostName(entry: ObservedHost): string {
+  return typeof entry === "string" ? entry : entry.host;
+}
+
+function observedHostRequests(entry: ObservedHost): number | null {
+  return typeof entry === "string" ? null : (entry.requests ?? null);
+}
+
+/** One subsystem's concrete path from an external service to a self-hosted one. */
+function Advisor({ id, status }: { id: string; status: PostureStatus }) {
+  useLocale();
+  const advice = selfHostingAdvice(id);
+  const disconnected = status === "disabled";
+  return (
+    <details className="advisor" data-testid={`advisor-${id}`}>
+      <summary>{disconnected ? t("Enable with self-hosted steps") : t("Self-hosting steps")}</summary>
+      <ol>
+        {advice.steps.map((step) => (
+          <li key={step}>{tText(step)}</li>
+        ))}
+      </ol>
+      {advice.env && (
+        <div className="advisor-env">
+          <code className="mono">{advice.env}</code>
+          <CopyButton value={advice.env} label={t("Copy environment hint")} />
+        </div>
+      )}
+    </details>
+  );
+}
+
 export function PosturePanel() {
   useLocale();
   const project = useProject();
@@ -40,6 +80,9 @@ export function PosturePanel() {
   if (!posture.data) return <Loading rows={4} />;
 
   const { summary, subsystems } = posture.data;
+  // SAFETY: v1.8 adds optional posture fields (airgap, observed_external_hosts); they are read defensively below.
+  const extra = posture.data as typeof posture.data & PostureExtra;
+  const observed = extra.observed_external_hosts ?? [];
   const shown = filter === "all" ? subsystems : subsystems.filter((s) => s.status === filter);
   const sealTincture = summary.sovereignty_pct >= 80 ? "vert" : summary.sovereignty_pct >= 50 ? "or" : "azure";
 
@@ -59,6 +102,14 @@ export function PosturePanel() {
 
   return (
     <div className="stack" data-testid="posture-panel">
+      {extra.airgap && (
+        <div className="notice t-argent" role="status" data-testid="airgap-banner">
+          <div className="title"><Mark status="disabled" label="" /> {t("Air-gap mode is enabled")}</div>
+          <div className="text">
+            {t("HERALD_AIRGAP=true disables optional external helpers such as DNSBL checks and public-IP discovery. Configured mail, SMS, push, voice and webhook transports still run only where you point them.")}
+          </div>
+        </div>
+      )}
       <section className="card card-flush" aria-label={t("Platform sovereignty summary")}>
         <div className="bordure" aria-hidden="true">
           {BORDURE_TINCTURES.map((tnName) => (
@@ -163,6 +214,8 @@ export function PosturePanel() {
 
             <p className="text-xs text-fg-muted">{sub.self_hosted_option}</p>
 
+            <Advisor id={sub.id} status={sub.status} />
+
             {sub.manage_path !== "" && (
               <div className="mt-auto pt-1">
                 <Link
@@ -177,6 +230,29 @@ export function PosturePanel() {
           </article>
         ))}
       </div>
+
+      <section className="card" aria-label={t("Observed outbound hosts")} data-testid="observed-external-hosts">
+        <div className="card-head">
+          <h2>{t("Observed outbound hosts")}</h2>
+          <span className="meta">{t("live egress from this project and instance helpers")}</span>
+        </div>
+        {observed.length === 0 ? (
+          <p className="text-sm text-fg-muted">{t("No external hosts observed yet. Send mail, place a call, or trigger a webhook to populate this list.")}</p>
+        ) : (
+          <ul className="flex flex-wrap gap-2">
+            {observed.map((entry) => {
+              const host = observedHostName(entry);
+              const requests = observedHostRequests(entry);
+              return (
+                <li key={host} className="inline-flex items-center gap-2 rounded-full border border-border bg-bg-sunken px-3 py-1 font-mono text-xs">
+                  <span>{host}</span>
+                  {requests !== null && <span className="tabular text-fg-subtle">{tn(requests, "{count} request")}</span>}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

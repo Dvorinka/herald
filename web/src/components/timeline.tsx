@@ -7,7 +7,7 @@ import { statusOf } from "@/lib/status";
 type Ev = Schemas["Event"];
 
 // One line in plain words per event type, and the mark it wears on the rail.
-const SUMMARY: Record<Ev["type"], [summary: string, status: string]> = {
+const SUMMARY: Record<Ev["type"] | "voice.test", [summary: string, status: string]> = {
   "email.scheduled": ["Scheduled", "scheduled"],
   "email.queued": ["Accepted from the API", "queued"],
   "email.attempted": ["Provider handoff attempt", "sending"],
@@ -68,6 +68,7 @@ const SUMMARY: Record<Ev["type"], [summary: string, status: string]> = {
   "voice.failed": ["Voice call failed", "failed"],
   "voice.suppressed": ["Not dialed: the number is on the voice DNC list", "suppressed"],
   "voice.canceled": ["Voice call canceled before dial", "canceled"],
+  "voice.test": ["Accepted in test mode, never dialed", "test"],
   "voice.inbound": ["Inbound voice call received", "received"],
   "voice_sender.created": ["Voice sender created", "neutral"],
   "voice_sender.updated": ["Voice sender updated", "neutral"],

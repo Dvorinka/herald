@@ -363,4 +363,47 @@ export class Herald {
         }),
     };
   }
+
+  get voice() {
+    return {
+      senders: {
+        list: () => this.#req<components["schemas"]["VoiceSenderList"]>("/v1/voice/senders"),
+        create: (req: components["schemas"]["CreateVoiceSenderRequest"]) =>
+          this.#req<components["schemas"]["VoiceSender"]>("/v1/voice/senders", {
+            method: "POST",
+            body: JSON.stringify(req),
+          }),
+        get: (id: string) => this.#req<components["schemas"]["VoiceSender"]>(`/v1/voice/senders/${encodeURIComponent(id)}`),
+        update: (id: string, req: components["schemas"]["UpdateVoiceSenderRequest"]) =>
+          this.#req<components["schemas"]["VoiceSender"]>(`/v1/voice/senders/${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            body: JSON.stringify(req),
+          }),
+        remove: (id: string) =>
+          this.#req<Record<string, never>>(`/v1/voice/senders/${encodeURIComponent(id)}`, { method: "DELETE" }),
+      },
+      calls: {
+        create: (req: components["schemas"]["CreateVoiceCallRequest"], opts?: { idempotencyKey?: string }) =>
+          this.#req<components["schemas"]["VoiceCall"]>("/v1/voice/calls", {
+            method: "POST",
+            body: JSON.stringify(req),
+            headers: this.#idem(opts?.idempotencyKey),
+          }),
+        list: (params?: Params) =>
+          this.#req<components["schemas"]["VoiceCallList"]>(`/v1/voice/calls${this.#qs(params)}`),
+        get: (id: string) => this.#req<components["schemas"]["VoiceCall"]>(`/v1/voice/calls/${encodeURIComponent(id)}`),
+        cancel: (id: string) =>
+          this.#req<components["schemas"]["VoiceCall"]>(`/v1/voice/calls/${encodeURIComponent(id)}/cancel`, {
+            method: "POST",
+          }),
+        recording: (id: string) => this.#reqBytes(`/v1/voice/calls/${encodeURIComponent(id)}/recording`),
+      },
+      inbound: {
+        list: (params?: Params) =>
+          this.#req<components["schemas"]["VoiceInboundCallList"]>(`/v1/voice/inbound${this.#qs(params)}`),
+        get: (id: string) =>
+          this.#req<components["schemas"]["VoiceInboundCall"]>(`/v1/voice/inbound/${encodeURIComponent(id)}`),
+      },
+    };
+  }
 }

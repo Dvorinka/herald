@@ -1,4 +1,4 @@
-import { Ban, Bell, BellRing, Building2, ChartColumn, Coins, Filter, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, MessagesSquare, MessageSquareText, Route, ScrollText, Search, Send, Server, Settings as SettingsIcon, Share2, ShieldCheck, Smartphone, Users, Webhook, Zap, type LucideIcon } from "lucide-react";
+import { Ban, Bell, BellRing, Building2, ChartColumn, Coins, Filter, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, MessagesSquare, MessageSquareText, PhoneCall, PhoneIncoming, PhoneOutgoing, Route, ScrollText, Search, Send, Server, Settings as SettingsIcon, Share2, ShieldCheck, Smartphone, Terminal, Users, Webhook, Zap, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -51,6 +51,14 @@ export const NAV: NavGroup[] = [
     ],
   },
   {
+    label: "Voice",
+    items: [
+      { key: "voice", label: "Calls", path: "voice", icon: PhoneCall, hotkey: "z" },
+      { key: "voice-senders", label: "Senders", path: "voice/senders", icon: PhoneOutgoing, hotkey: "" },
+      { key: "voice-inbound", label: "Inbound calls", path: "voice/inbound", icon: PhoneIncoming, hotkey: "" },
+    ],
+  },
+  {
     label: "Audience",
     items: [
       { key: "contacts", label: "Contacts", path: "contacts", icon: Users, hotkey: "c" },
@@ -75,6 +83,7 @@ export const NAV: NavGroup[] = [
     items: [
       { key: "api-keys", label: "API keys", path: "api-keys", icon: KeyRound, hotkey: "k" },
       { key: "verifications", label: "Verifications", path: "verifications", icon: ShieldCheck, hotkey: "y" },
+      { key: "playground", label: "Playground", path: "playground", icon: Terminal, hotkey: "q" },
       { key: "webhooks", label: "Webhooks", path: "webhooks", icon: Webhook, hotkey: "w" },
       { key: "events", label: "Event log", path: "events", icon: ScrollText, hotkey: "l" },
       { key: "settings", label: "Settings", path: "settings", icon: SettingsIcon, hotkey: "s" },
@@ -122,6 +131,9 @@ export function routeForId(id: string): string | null {
   if (/^pushsub_[A-Za-z0-9]{4,}$/.test(id)) return `push/subscriptions`;
   if (/^push_[A-Za-z0-9]{4,}$/.test(id)) return `push/${id}`;
   if (/^ver_[A-Za-z0-9]{4,}$/.test(id)) return `verifications`;
+  if (/^vc_[A-Za-z0-9]{4,}$/.test(id)) return `voice/${id}`;
+  if (/^vcs_[A-Za-z0-9]{4,}$/.test(id)) return `voice/senders`;
+  if (/^vcin_[A-Za-z0-9]{4,}$/.test(id)) return `voice/inbound`;
   if (/^ct_[A-Za-z0-9]{4,}$/.test(id)) return `contacts`;
   if (/^org_[A-Za-z0-9]{4,}$/.test(id)) return `organizations/${id}`;
   return null;

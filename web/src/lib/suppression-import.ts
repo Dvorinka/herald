@@ -1,6 +1,7 @@
 import type { Schemas } from "@/api/client";
 
 import { t } from "./i18n";
+import { normalizeE164 } from "./voice";
 
 export type SuppressionEntry = Schemas["CreateSuppressionRequest"];
 export type SuppressionType = Schemas["SuppressionType"];
@@ -18,7 +19,8 @@ export interface ParsedSuppressionRow {
 }
 
 const DOMAIN = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
-const TYPES: SuppressionType[] = ["bounce", "complaint", "manual"];
+const TYPES: SuppressionType[] = ["bounce", "complaint", "manual", "sms", "voice"];
+const PHONE_TYPES: readonly string[] = ["sms", "voice"];
 const HEADER_WORDS = ["address", "domain", "type", "reason", "notes"];
 
 /** Split CSV text into records, honouring quoted fields, "" escapes and CRLF. */
@@ -119,9 +121,16 @@ export function parseSuppressionCsv(text: string, defaultReason = "Imported from
     if (address !== "" && domain !== "") return reject(t("Give exactly one of address or domain."));
     if (address === "" && domain === "") return reject(t("Give exactly one of address or domain."));
     const type = TYPES.find((x) => x === typeRaw);
-    if (typeRaw !== "" && type === undefined) return reject(t("type must be bounce, complaint or manual."));
+    if (typeRaw !== "" && type === undefined) return reject(t("type must be bounce, complaint, manual, sms or voice."));
 
     const base: SuppressionEntry = { type: type ?? "manual", reason, ...(notes ? { notes } : {}) };
+    const phone = type !== undefined && PHONE_TYPES.includes(type);
+    if (phone) {
+      if (domain !== "") return reject(t("sms and voice suppressions require a phone address, not a domain."));
+      const normalized = normalizeE164(address);
+      if (normalized === null) return reject(t("address must be a valid E.164 phone number for sms or voice suppressions."));
+      return { line, entry: { ...base, address: normalized }, error: null, target: `a:${normalized}` };
+    }
     if (address !== "") {
       const box = mailbox(address);
       if (box.length > 320) return reject(t("address must be at most 320 characters."));
@@ -147,12 +156,15 @@ export interface SuppressionImportPreview {
 /** Classify parsed rows against the suppressions already in the project. */
 export function previewSuppressionImport(
   rows: ParsedSuppressionRow[],
-  existing: readonly Pick<Schemas["Suppression"], "address" | "domain">[],
+  existing: readonly (Pick<Schemas["Suppression"], "address" | "domain"> & { type?: string })[],
 ): SuppressionImportPreview {
   const known = new Set<string>();
   for (const s of existing) {
-    if (s.address) known.add(`a:${mailbox(s.address)}`);
-    else if (s.domain) known.add(`d:${s.domain.trim().toLowerCase()}`);
+    if (s.address) {
+      const phone = s.type === "sms" || s.type === "voice";
+      const key = phone ? normalizeE164(s.address) ?? mailbox(s.address) : mailbox(s.address);
+      known.add(`a:${key}`);
+    } else if (s.domain) known.add(`d:${s.domain.trim().toLowerCase()}`);
   }
   const seen = new Set<string>();
   const toAdd: ParsedSuppressionRow[] = [];

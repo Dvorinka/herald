@@ -9,7 +9,7 @@ describe("scope vocabulary", () => {
   });
 
   it("has exactly the documented granular scopes, no wildcards or duplicates", () => {
-    expect(ALL_SCOPES.length).toBe(47);
+    expect(ALL_SCOPES.length).toBe(50);
     expect(new Set(ALL_SCOPES).size).toBe(ALL_SCOPES.length);
     for (const group of SCOPE_GROUPS) {
       for (const scope of group.scopes) {

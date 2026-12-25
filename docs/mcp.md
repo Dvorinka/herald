@@ -66,7 +66,7 @@ base64 (`encoding: "base64"`, `raw_base64`).
 
 Arguments mirror `api/openapi.yaml` exactly; `limit` is 1–200 everywhere
 the API paginates. `readOnlyHint` is advisory — the API key's scopes decide
-server-side. 45 tools:
+server-side. 71 tools:
 
 | Tool | API call | Arguments |
 |---|---|---|
@@ -120,6 +120,12 @@ server-side. 45 tools:
 | `create_verification` | `POST /v1/verifications` | `channel`, `to`, `from?`, `sender_id?`, `template_id?`, `code_length?`, `ttl_seconds?`, `max_attempts?`, `subject?`, `brand_name?`, `metadata?`, `idempotency_key?` |
 | `check_verification` | `POST /v1/verifications/{id}/check` | `id`, `code` |
 | `cancel_verification` | `POST /v1/verifications/{id}/cancel` | `id` |
+| `list_voice_senders` | `GET /v1/voice/senders` | — |
+| `create_voice_call` | `POST /v1/voice/calls` | `to`, `from?`, `sender_id?`, `tts_text?`, `tts_voice?`, `tts_language?`, `audio_url?`, `record?`, `scheduled_at?`, `metadata?`, `idempotency_key?` |
+| `list_voice_calls` | `GET /v1/voice/calls` | `status?`, `sender_id?`, `to?`, `limit?`, `cursor?` |
+| `get_voice_call` | `GET /v1/voice/calls/{id}` | `id` |
+| `cancel_voice_call` | `POST /v1/voice/calls/{id}/cancel` | `id` |
+| `list_voice_inbound` | `GET /v1/voice/inbound` | `sender_id?`, `from_number?`, `limit?`, `cursor?` |
 
 Notes:
 

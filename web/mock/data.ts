@@ -10,6 +10,11 @@ import type { SmsBroadcast, SmsInboundMessage, SmsMessage, SmsSender, SmsTemplat
 
 type S = components["schemas"];
 
+export type MockVoiceCall = Omit<S["VoiceCall"], "status"> & {
+  mode?: "live" | "test";
+  status: S["VoiceCall"]["status"] | "test";
+};
+
 const T0 = Date.now();
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -58,6 +63,10 @@ export interface ProjectStore {
   pushSubscriptions: PushSubscription[];
   pushMessages: PushMessage[];
   pushSenders: PushSender[];
+  voiceSenders: S["VoiceSender"][];
+  voiceCalls: MockVoiceCall[];
+  voiceInbound: S["VoiceInboundCall"][];
+  voiceIdempotency: Map<string, { hash: string; callId: string }>;
   verifications: (S["Verification"] & { secretCode: string })[];
   /** Mock-only device tokens: the API returns a token only on create/rotate. */
   smsDeviceTokens: Map<string, string>;
@@ -1422,6 +1431,10 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     pushSubscriptions: [],
     pushMessages: [],
     pushSenders: [],
+    voiceSenders: [],
+    voiceCalls: [],
+    voiceInbound: [],
+    voiceIdempotency: new Map(),
     verifications: [],
     smsDeviceTokens: new Map(),
     providerCreds: new Map(),
@@ -2018,6 +2031,92 @@ function seedPush(store: ProjectStore) {
   );
 }
 
+export const VOICE_TWILIO_ID = "vcs_7TwilioVoice1";
+export const VOICE_HTTP_ID = "vcs_9HttpBridge1";
+
+/** Voice fixtures: programmable voice senders, mixed-status calls, and inbound calls. */
+function seedVoice(store: ProjectStore) {
+  store.voiceSenders.push(
+    {
+      id: VOICE_TWILIO_ID, kind: "twilio", name: "Twilio Voice (US)", enabled: true,
+      from_number: "+14155550100", credentials_set: true, config: {},
+      created_at: iso(T0 - 9 * DAY), updated_at: iso(T0 - 9 * DAY),
+    },
+    {
+      id: "vcs_8TelnyxVoice1", kind: "telnyx", name: "Telnyx SIP (EU)", enabled: true,
+      from_number: "+420777555010", credentials_set: true, config: {},
+      created_at: iso(T0 - 6 * DAY), updated_at: iso(T0 - 6 * DAY),
+    },
+    {
+      id: VOICE_HTTP_ID, kind: "http", name: "Office SIP bridge", enabled: true,
+      from_number: "+14155550101", credentials_set: true,
+      config: { endpoint: "https://bridge.acme.test/dial", auth_style: "bearer" },
+      created_at: iso(T0 - 3 * DAY), updated_at: iso(T0 - 3 * DAY),
+    },
+  );
+  const base = (over: Partial<MockVoiceCall>): MockVoiceCall => ({
+    id: newId("vc_"), mode: "live", sender_id: VOICE_TWILIO_ID, to: "+14155550122",
+    from: "+14155550100", tts_text: "Your invoice INV-2026-0142 is ready.", tts_voice: null,
+    tts_language: "en-US", audio_url: null, record: false, status: "queued", attempts: 0,
+    scheduled_at: null, provider_call_id: null, duration_seconds: null, recording_url: null,
+    last_error: null, started_at: null, answered_at: null, ended_at: null,
+    metadata: {}, created_at: iso(T0 - 2 * HOUR), updated_at: iso(T0 - 2 * HOUR),
+    ...over,
+  });
+  store.voiceCalls.push(
+    base({
+      id: "vc_2DoneMock1234", to: "+14155550122", record: true, status: "completed", attempts: 1,
+      provider_call_id: "CA_mock_done_1", duration_seconds: 42,
+      recording_url: "https://recordings.acme.test/vc_2DoneMock1234.mp3",
+      started_at: iso(T0 - 2 * HOUR + 2_000), answered_at: iso(T0 - 2 * HOUR + 8_000), ended_at: iso(T0 - 2 * HOUR + 50_000),
+      created_at: iso(T0 - 2 * HOUR), updated_at: iso(T0 - 2 * HOUR + 50_000),
+      metadata: { kind: "invoice", invoice_id: "INV-2026-0142" },
+    }),
+    base({
+      id: "vc_3QueuedMock12", to: "+14155550133", tts_text: "Your verification code is 482 913. Repeated: 482 913.",
+      created_at: iso(T0 - 4 * MIN), updated_at: iso(T0 - 4 * MIN),
+    }),
+    base({
+      id: "vc_4SchedMock123", to: "+14155550144", tts_text: "Reminder: your appointment is tomorrow at 9:00.",
+      status: "scheduled", scheduled_at: iso(T0 + HOUR), created_at: iso(T0 - 30 * MIN), updated_at: iso(T0 - 30 * MIN),
+    }),
+    base({
+      id: "vc_5FailedMock1", to: "+14155550155", tts_text: "Your order has shipped.", status: "failed", attempts: 3,
+      sender_id: VOICE_HTTP_ID, from: "+14155550101", last_error: "Twilio 13224: the destination number is invalid",
+      started_at: iso(T0 - 5 * HOUR + 2_000), ended_at: iso(T0 - 5 * HOUR + 4_000),
+      created_at: iso(T0 - 5 * HOUR), updated_at: iso(T0 - 5 * HOUR + 4_000),
+    }),
+    base({
+      id: "vc_6BusyMock1234", to: "+14155550166", tts_text: "Your delivery is at the front desk.", status: "busy",
+      attempts: 1, sender_id: VOICE_HTTP_ID, from: "+14155550101", provider_call_id: "sip-busy-1",
+      started_at: iso(T0 - HOUR + 2_000), ended_at: iso(T0 - HOUR + 5_000),
+      created_at: iso(T0 - HOUR), updated_at: iso(T0 - HOUR + 5_000),
+    }),
+    base({
+      id: "vc_7TtsAudio1", to: "+14155550177", tts_text: null,
+      audio_url: "https://static.acme.test/audio/notice.mp3", record: true,
+      status: "completed", attempts: 1, sender_id: "vcs_8TelnyxVoice1", from: "+420777555010",
+      provider_call_id: "v3:mock-audio-1", duration_seconds: 18,
+      started_at: iso(T0 - 3 * HOUR + 2_000), answered_at: iso(T0 - 3 * HOUR + 7_000), ended_at: iso(T0 - 3 * HOUR + 25_000),
+      created_at: iso(T0 - 3 * HOUR), updated_at: iso(T0 - 3 * HOUR + 25_000),
+    }),
+  );
+  store.voiceInbound.push(
+    {
+      id: "vcin_2DoneMock1234", sender_id: VOICE_TWILIO_ID, from_number: "+14155550177", to_number: "+14155550100",
+      provider_call_id: "CA_inbound_1", status: "completed", duration_seconds: 65,
+      recording_url: null, digits: "123", raw_payload: { Direction: "inbound", CallStatus: "completed", Digits: "123" },
+      created_at: iso(T0 - 45 * MIN),
+    },
+    {
+      id: "vcin_3MissedMock1", sender_id: VOICE_HTTP_ID, from_number: "+14155550188", to_number: "+14155550101",
+      provider_call_id: "sip-in-missed-1", status: "no_answer", duration_seconds: 0,
+      recording_url: null, digits: null, raw_payload: { direction: "inbound", status: "no-answer" },
+      created_at: iso(T0 - 4 * HOUR),
+    },
+  );
+}
+
 function seedAcme(): ProjectStore {
   const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4, created_at: iso(T0 - 200 * DAY), joined_at: iso(T0 - 200 * DAY) }, iso(T0 - 200 * DAY));
   seedEmails(s);
@@ -2028,6 +2127,7 @@ function seedAcme(): ProjectStore {
   seedProviders(s);
   seedSms(s);
   seedPush(s);
+  seedVoice(s);
   seedInboundSources(s);
   s.members = [
     { ...member("Sam Ortiz", "sam.ortiz@example.com", "owner", 200), id: me.user.id },
