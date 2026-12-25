@@ -3,96 +3,63 @@ package provider
 import (
 	"context"
 
-	"github.com/hashicorp/terraform-plugin-framework/path"
-	"github.com/hashicorp/terraform-plugin-framework/resource"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/Dvorinka/herald/integrations/terraform-provider-herald/internal/tfplugin6"
 )
 
-type inboundRouteResource struct{ client *Client }
+type inboundRouteResource struct{}
 
-func newInboundRouteResource() resource.Resource { return &inboundRouteResource{} }
+func newInboundRouteResource() resource { return &inboundRouteResource{} }
 
-type inboundRouteModel struct {
-	ID                       types.String `tfsdk:"id"`
-	Name                     types.String `tfsdk:"name"`
-	Position                 types.Int64  `tfsdk:"position"`
-	Enabled                  types.Bool   `tfsdk:"enabled"`
-	ConditionRecipient       types.String `tfsdk:"condition_recipient"`
-	ConditionSender          types.String `tfsdk:"condition_sender"`
-	ConditionSenderDomain    types.String `tfsdk:"condition_sender_domain"`
-	ConditionSubjectContains types.String `tfsdk:"condition_subject_contains"`
-	ConditionHeaderName      types.String `tfsdk:"condition_header_name"`
-	ConditionHeaderValue     types.String `tfsdk:"condition_header_value_contains"`
-	Action                   types.String `tfsdk:"action"`
-	EndpointID               types.String `tfsdk:"endpoint_id"`
-	ForwardTo                types.String `tfsdk:"forward_to"`
-	CreatedAt                types.String `tfsdk:"created_at"`
-	UpdatedAt                types.String `tfsdk:"updated_at"`
-}
+func (r *inboundRouteResource) typeName() string { return "herald_inbound_route" }
 
-func (r *inboundRouteResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_inbound_route"
-}
+var inboundRouteSchema = newBlockSchema(
+	"An ordered inbound routing rule. Conditions are ANDed; an empty condition set matches every message.",
+	[]schemaAttr{
+		{Name: "id", Type: typeString, Computed: true, UseState: true},
+		{Name: "name", Type: typeString, Required: true},
+		{Name: "position", Type: typeInt, Optional: true, Computed: true, UseState: true},
+		{Name: "enabled", Type: typeBool, Optional: true, Computed: true, UseState: true},
+		{Name: "condition_recipient", Type: typeString, Optional: true},
+		{Name: "condition_sender", Type: typeString, Optional: true},
+		{Name: "condition_sender_domain", Type: typeString, Optional: true},
+		{Name: "condition_subject_contains", Type: typeString, Optional: true},
+		{Name: "condition_header_name", Type: typeString, Optional: true},
+		{Name: "condition_header_value_contains", Type: typeString, Optional: true},
+		{Name: "action", Type: typeString, Required: true},
+		{Name: "endpoint_id", Type: typeString, Optional: true},
+		{Name: "forward_to", Type: typeString, Optional: true},
+		{Name: "created_at", Type: typeString, Computed: true},
+		{Name: "updated_at", Type: typeString, Computed: true},
+	},
+)
 
-func (r *inboundRouteResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
-	resp.Schema = schema.Schema{
-		Description: "An ordered inbound routing rule. Conditions are ANDed; an empty condition set matches every message.",
-		Attributes: map[string]schema.Attribute{
-			"id":                              schema.StringAttribute{Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-			"name":                            schema.StringAttribute{Required: true},
-			"position":                        schema.Int64Attribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()}},
-			"enabled":                         schema.BoolAttribute{Optional: true, Computed: true, PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()}},
-			"condition_recipient":             schema.StringAttribute{Optional: true},
-			"condition_sender":                schema.StringAttribute{Optional: true},
-			"condition_sender_domain":         schema.StringAttribute{Optional: true},
-			"condition_subject_contains":      schema.StringAttribute{Optional: true},
-			"condition_header_name":           schema.StringAttribute{Optional: true},
-			"condition_header_value_contains": schema.StringAttribute{Optional: true},
-			"action":                          schema.StringAttribute{Required: true},
-			"endpoint_id":                     schema.StringAttribute{Optional: true},
-			"forward_to":                      schema.StringAttribute{Optional: true},
-			"created_at":                      schema.StringAttribute{Computed: true},
-			"updated_at":                      schema.StringAttribute{Computed: true},
-		},
-	}
-}
+func (r *inboundRouteResource) schema() blockSchema { return inboundRouteSchema }
 
-func (r *inboundRouteResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData != nil {
-		r.client, _ = req.ProviderData.(*Client)
-	}
-}
-
-func nonEmpty(v types.String) (string, bool) {
-	if v.IsNull() || v.IsUnknown() {
+func nonEmpty(m object, name string) (string, bool) {
+	if !m.known(name) {
 		return "", false
 	}
-	s := v.ValueString()
+	s := m.str(name)
 	return s, s != ""
 }
 
-func routeConditions(m inboundRouteModel) map[string]any {
+func routeConditions(m object) map[string]any {
 	cond := map[string]any{}
-	if v, ok := nonEmpty(m.ConditionRecipient); ok {
+	if v, ok := nonEmpty(m, "condition_recipient"); ok {
 		cond["recipient"] = v
 	}
-	if v, ok := nonEmpty(m.ConditionSender); ok {
+	if v, ok := nonEmpty(m, "condition_sender"); ok {
 		cond["sender"] = v
 	}
-	if v, ok := nonEmpty(m.ConditionSenderDomain); ok {
+	if v, ok := nonEmpty(m, "condition_sender_domain"); ok {
 		cond["sender_domain"] = v
 	}
-	if v, ok := nonEmpty(m.ConditionSubjectContains); ok {
+	if v, ok := nonEmpty(m, "condition_subject_contains"); ok {
 		cond["subject_contains"] = v
 	}
-	if name, ok := nonEmpty(m.ConditionHeaderName); ok {
+	if name, ok := nonEmpty(m, "condition_header_name"); ok {
 		header := map[string]any{"name": name}
-		if v, ok := nonEmpty(m.ConditionHeaderValue); ok {
+		if v, ok := nonEmpty(m, "condition_header_value_contains"); ok {
 			header["value_contains"] = v
 		}
 		cond["header"] = header
@@ -100,32 +67,32 @@ func routeConditions(m inboundRouteModel) map[string]any {
 	return cond
 }
 
-func routeActionConfig(m inboundRouteModel) map[string]any {
+func routeActionConfig(m object) map[string]any {
 	cfg := map[string]any{}
-	switch m.Action.ValueString() {
+	switch m.str("action") {
 	case "webhook":
-		if v, ok := nonEmpty(m.EndpointID); ok {
+		if v, ok := nonEmpty(m, "endpoint_id"); ok {
 			cfg["endpoint_id"] = v
 		}
 	case "forward":
-		if v, ok := nonEmpty(m.ForwardTo); ok {
+		if v, ok := nonEmpty(m, "forward_to"); ok {
 			cfg["forward_to"] = v
 		}
 	}
 	return cfg
 }
 
-func (r *inboundRouteResource) routeBody(m inboundRouteModel, create bool) map[string]any {
+func routeBody(m object, create bool) map[string]any {
 	body := map[string]any{
-		"name":       m.Name.ValueString(),
+		"name":       m.str("name"),
 		"conditions": routeConditions(m),
-		"action":     m.Action.ValueString(),
+		"action":     m.str("action"),
 	}
-	if create || (!m.Position.IsNull() && !m.Position.IsUnknown()) {
-		optInt(body, "position", m.Position)
+	if create || m.known("position") {
+		m.optInt(body, "position", "position")
 	}
-	if create || (!m.Enabled.IsNull() && !m.Enabled.IsUnknown()) {
-		optBool(body, "enabled", m.Enabled)
+	if create || m.known("enabled") {
+		m.optBool(body, "enabled", "enabled")
 	}
 	if cfg := routeActionConfig(m); len(cfg) > 0 || !create {
 		body["action_config"] = cfg
@@ -141,105 +108,75 @@ func (r *inboundRouteResource) routeBody(m inboundRouteModel, create bool) map[s
 	return body
 }
 
-func fillInboundRoute(m map[string]any, out *inboundRouteModel) {
-	out.ID = decodeString(m, "id")
-	out.Name = decodeString(m, "name")
-	out.Position = decodeInt(m, "position")
-	out.Enabled = decodeBool(m, "enabled")
+func fillInboundRoute(m map[string]any, out object) {
+	out.setField("id", decodeString(m, "id"))
+	out.setField("name", decodeString(m, "name"))
+	out.setField("position", decodeInt(m, "position"))
+	out.setField("enabled", decodeBool(m, "enabled"))
 	cond := nestedMap(m, "conditions")
-	out.ConditionRecipient = decodeString(cond, "recipient")
-	out.ConditionSender = decodeString(cond, "sender")
-	out.ConditionSenderDomain = decodeString(cond, "sender_domain")
-	out.ConditionSubjectContains = decodeString(cond, "subject_contains")
+	out.setField("condition_recipient", decodeString(cond, "recipient"))
+	out.setField("condition_sender", decodeString(cond, "sender"))
+	out.setField("condition_sender_domain", decodeString(cond, "sender_domain"))
+	out.setField("condition_subject_contains", decodeString(cond, "subject_contains"))
 	header := nestedMap(cond, "header")
-	out.ConditionHeaderName = decodeString(header, "name")
-	out.ConditionHeaderValue = decodeString(header, "value_contains")
-	out.Action = decodeString(m, "action")
+	out.setField("condition_header_name", decodeString(header, "name"))
+	out.setField("condition_header_value_contains", decodeString(header, "value_contains"))
+	out.setField("action", decodeString(m, "action"))
 	cfg := nestedMap(m, "action_config")
-	out.EndpointID = decodeString(cfg, "endpoint_id")
-	out.ForwardTo = decodeString(cfg, "forward_to")
-	out.CreatedAt = decodeString(m, "created_at")
-	out.UpdatedAt = decodeString(m, "updated_at")
+	out.setField("endpoint_id", decodeString(cfg, "endpoint_id"))
+	out.setField("forward_to", decodeString(cfg, "forward_to"))
+	out.setField("created_at", decodeString(m, "created_at"))
+	out.setField("updated_at", decodeString(m, "updated_at"))
 }
 
-func (r *inboundRouteResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	var plan inboundRouteModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	raw, err := r.client.post(ctx, "/v1/inbound-routes", r.routeBody(plan, true))
+func (r *inboundRouteResource) Create(ctx context.Context, client *Client, plan object) (object, []tfplugin6.Diagnostic) {
+	raw, err := client.post(ctx, "/v1/inbound-routes", routeBody(plan, true))
 	if err != nil {
-		addDiag(&resp.Diagnostics, "Create inbound route failed", err)
-		return
+		return nil, []tfplugin6.Diagnostic{diagFromErr("Create inbound route failed", err)}
 	}
 	m, err := decodeMap(raw)
 	if err != nil {
-		addDiag(&resp.Diagnostics, "Decode inbound route", err)
-		return
+		return nil, []tfplugin6.Diagnostic{diagFromErr("Decode inbound route", err)}
 	}
-	out := plan
-	fillInboundRoute(m, &out)
-	resp.Diagnostics.Append(resp.State.Set(ctx, &out)...)
+	out := cloneObject(plan)
+	fillInboundRoute(m, out)
+	return out, nil
 }
 
-func (r *inboundRouteResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
-	var state inboundRouteModel
-	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	raw, err := r.client.get(ctx, "/v1/inbound-routes/"+escapePath(state.ID.ValueString()))
+func (r *inboundRouteResource) Read(ctx context.Context, client *Client, state object) (*object, []tfplugin6.Diagnostic) {
+	raw, err := client.get(ctx, "/v1/inbound-routes/"+escapePath(state.str("id")))
 	if isNotFound(err) {
-		resp.State.RemoveResource(ctx)
-		return
+		return nil, nil
 	}
 	if err != nil {
-		addDiag(&resp.Diagnostics, "Read inbound route", err)
-		return
+		return nil, []tfplugin6.Diagnostic{diagFromErr("Read inbound route", err)}
 	}
 	m, err := decodeMap(raw)
 	if err != nil {
-		addDiag(&resp.Diagnostics, "Decode inbound route", err)
-		return
+		return nil, []tfplugin6.Diagnostic{diagFromErr("Decode inbound route", err)}
 	}
-	fillInboundRoute(m, &state)
-	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
+	out := cloneObject(state)
+	fillInboundRoute(m, out)
+	return &out, nil
 }
 
-func (r *inboundRouteResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan inboundRouteModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	raw, err := r.client.patch(ctx, "/v1/inbound-routes/"+escapePath(plan.ID.ValueString()), r.routeBody(plan, false))
+func (r *inboundRouteResource) Update(ctx context.Context, client *Client, plan, _ object) (object, []tfplugin6.Diagnostic) {
+	raw, err := client.patch(ctx, "/v1/inbound-routes/"+escapePath(plan.str("id")), routeBody(plan, false))
 	if err != nil {
-		addDiag(&resp.Diagnostics, "Update inbound route failed", err)
-		return
+		return nil, []tfplugin6.Diagnostic{diagFromErr("Update inbound route failed", err)}
 	}
 	m, err := decodeMap(raw)
 	if err != nil {
-		addDiag(&resp.Diagnostics, "Decode inbound route", err)
-		return
+		return nil, []tfplugin6.Diagnostic{diagFromErr("Decode inbound route", err)}
 	}
-	fillInboundRoute(m, &plan)
-	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	out := cloneObject(plan)
+	fillInboundRoute(m, out)
+	return out, nil
 }
 
-func (r *inboundRouteResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
-	var state inboundRouteModel
-	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-	if resp.Diagnostics.HasError() {
-		return
+func (r *inboundRouteResource) Delete(ctx context.Context, client *Client, state object) []tfplugin6.Diagnostic {
+	if err := client.del(ctx, "/v1/inbound-routes/"+escapePath(state.str("id"))); err != nil && !isNotFound(err) {
+		return []tfplugin6.Diagnostic{diagFromErr("Delete inbound route", err)}
 	}
-	if err := r.client.del(ctx, "/v1/inbound-routes/"+escapePath(state.ID.ValueString())); err != nil && !isNotFound(err) {
-		addDiag(&resp.Diagnostics, "Delete inbound route", err)
-	}
+	return nil
 }
-
-func (r *inboundRouteResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
-}
-
-var _ resource.ResourceWithImportState = (*inboundRouteResource)(nil)

@@ -2,164 +2,110 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 
-	"github.com/hashicorp/terraform-plugin-framework/path"
-	"github.com/hashicorp/terraform-plugin-framework/resource"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/Dvorinka/herald/integrations/terraform-provider-herald/internal/tfplugin6"
+	"github.com/zclconf/go-cty/cty"
 )
 
-type apiKeyResource struct{ client *Client }
+type apiKeyResource struct{}
 
-func newAPIKeyResource() resource.Resource { return &apiKeyResource{} }
+func newAPIKeyResource() resource { return &apiKeyResource{} }
 
-type apiKeyModel struct {
-	ID           types.String `tfsdk:"id"`
-	Name         types.String `tfsdk:"name"`
-	Scopes       types.List   `tfsdk:"scopes"`
-	Mode         types.String `tfsdk:"mode"`
-	ExpiresAt    types.String `tfsdk:"expires_at"`
-	AllowedCIDRs types.List   `tfsdk:"allowed_cidrs"`
-	Key          types.String `tfsdk:"key"`
-	Prefix       types.String `tfsdk:"prefix"`
-	CreatedAt    types.String `tfsdk:"created_at"`
-	LastUsedAt   types.String `tfsdk:"last_used_at"`
-	RevokedAt    types.String `tfsdk:"revoked_at"`
-}
+func (r *apiKeyResource) typeName() string { return "herald_api_key" }
 
-func (r *apiKeyResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_api_key"
-}
+var apiKeySchema = newBlockSchema(
+	"A herald API key. The secret key is returned once at creation and stored in state; changing name, scopes, mode, expiry or CIDRs replaces the key.",
+	[]schemaAttr{
+		{Name: "id", Type: typeString, Computed: true, UseState: true},
+		{Name: "name", Type: typeString, Required: true, Replace: true},
+		{Name: "scopes", Type: typeStringList, Required: true, Replace: true},
+		{Name: "mode", Type: typeString, Optional: true, Computed: true, Replace: true, UseState: true},
+		{Name: "expires_at", Type: typeString, Optional: true, Replace: true},
+		{Name: "allowed_cidrs", Type: typeStringList, Optional: true, Computed: true, Replace: true, UseState: true},
+		{Name: "key", Type: typeString, Computed: true, Sensitive: true},
+		{Name: "prefix", Type: typeString, Computed: true},
+		{Name: "created_at", Type: typeString, Computed: true},
+		{Name: "last_used_at", Type: typeString, Computed: true},
+		{Name: "revoked_at", Type: typeString, Computed: true},
+	},
+)
 
-func (r *apiKeyResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
-	replaceString := []planmodifier.String{stringplanmodifier.RequiresReplace()}
-	replaceList := []planmodifier.List{listplanmodifier.RequiresReplace()}
-	resp.Schema = schema.Schema{
-		Description: "A herald API key. The secret key is returned once at creation and stored in state; changing name, scopes, mode, expiry or CIDRs replaces the key.",
-		Attributes: map[string]schema.Attribute{
-			"id":            schema.StringAttribute{Computed: true, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-			"name":          schema.StringAttribute{Required: true, PlanModifiers: replaceString},
-			"scopes":        schema.ListAttribute{ElementType: types.StringType, Required: true, PlanModifiers: replaceList},
-			"mode":          schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: append(replaceString, stringplanmodifier.UseStateForUnknown())},
-			"expires_at":    schema.StringAttribute{Optional: true, PlanModifiers: replaceString},
-			"allowed_cidrs": schema.ListAttribute{ElementType: types.StringType, Optional: true, Computed: true, PlanModifiers: append(replaceList, listplanmodifier.UseStateForUnknown())},
-			"key":           schema.StringAttribute{Computed: true, Sensitive: true},
-			"prefix":        schema.StringAttribute{Computed: true},
-			"created_at":    schema.StringAttribute{Computed: true},
-			"last_used_at":  schema.StringAttribute{Computed: true},
-			"revoked_at":    schema.StringAttribute{Computed: true},
-		},
-	}
-}
+func (r *apiKeyResource) schema() blockSchema { return apiKeySchema }
 
-func (r *apiKeyResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	if req.ProviderData != nil {
-		r.client, _ = req.ProviderData.(*Client)
-	}
-}
-
-func fillAPIKey(ctx context.Context, m map[string]any, out *apiKeyModel) {
-	out.ID = decodeString(m, "id")
-	out.Name = decodeString(m, "name")
-	out.Scopes = fillStringList(ctx, m, "scopes")
-	out.Mode = decodeString(m, "mode")
-	out.AllowedCIDRs = fillStringList(ctx, m, "allowed_cidrs")
-	if out.Key.IsNull() || out.Key.IsUnknown() {
+func fillAPIKey(m map[string]any, out object) {
+	out.setField("id", decodeString(m, "id"))
+	out.setField("name", decodeString(m, "name"))
+	out.setField("scopes", decodeStringList(m, "scopes"))
+	out.setField("mode", decodeString(m, "mode"))
+	out.setField("allowed_cidrs", decodeStringList(m, "allowed_cidrs"))
+	if out.isNull("key") {
 		if k, ok := m["key"].(string); ok {
-			out.Key = types.StringValue(k)
+			out.setField("key", cty.StringVal(k))
 		}
 	}
-	out.Prefix = decodeString(m, "prefix")
-	out.CreatedAt = decodeString(m, "created_at")
-	out.LastUsedAt = decodeString(m, "last_used_at")
-	out.ExpiresAt = decodeString(m, "expires_at")
-	out.RevokedAt = decodeString(m, "revoked_at")
+	out.setField("prefix", decodeString(m, "prefix"))
+	out.setField("created_at", decodeString(m, "created_at"))
+	out.setField("last_used_at", decodeString(m, "last_used_at"))
+	out.setField("expires_at", decodeString(m, "expires_at"))
+	out.setField("revoked_at", decodeString(m, "revoked_at"))
 }
 
-func (r *apiKeyResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	var plan apiKeyModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	if resp.Diagnostics.HasError() {
-		return
+func (r *apiKeyResource) Create(ctx context.Context, client *Client, plan object) (object, []tfplugin6.Diagnostic) {
+	body := map[string]any{"name": plan.str("name")}
+	if err := plan.optList(body, "scopes", "scopes"); err != nil {
+		return nil, []tfplugin6.Diagnostic{diagFromErr("Encode scopes", err)}
 	}
-	body := map[string]any{"name": plan.Name.ValueString()}
-	if err := optList(ctx, body, "scopes", plan.Scopes); err != nil {
-		addDiag(&resp.Diagnostics, "Encode scopes", err)
-		return
+	plan.optString(body, "mode", "mode")
+	plan.optString(body, "expires_at", "expires_at")
+	if err := plan.optList(body, "allowed_cidrs", "allowed_cidrs"); err != nil {
+		return nil, []tfplugin6.Diagnostic{diagFromErr("Encode allowed_cidrs", err)}
 	}
-	optString(body, "mode", plan.Mode)
-	optString(body, "expires_at", plan.ExpiresAt)
-	if err := optList(ctx, body, "allowed_cidrs", plan.AllowedCIDRs); err != nil {
-		addDiag(&resp.Diagnostics, "Encode allowed_cidrs", err)
-		return
-	}
-	raw, err := r.client.post(ctx, "/v1/api-keys", body)
+	raw, err := client.post(ctx, "/v1/api-keys", body)
 	if err != nil {
-		addDiag(&resp.Diagnostics, "Create API key failed", err)
-		return
+		return nil, []tfplugin6.Diagnostic{diagFromErr("Create API key failed", err)}
 	}
 	m, err := decodeMap(raw)
 	if err != nil {
-		addDiag(&resp.Diagnostics, "Decode API key", err)
-		return
+		return nil, []tfplugin6.Diagnostic{diagFromErr("Decode API key", err)}
 	}
-	out := plan
-	fillAPIKey(ctx, m, &out)
-	resp.Diagnostics.Append(resp.State.Set(ctx, &out)...)
+	out := cloneObject(plan)
+	fillAPIKey(m, out)
+	return out, nil
 }
 
-func (r *apiKeyResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
-	var state apiKeyModel
-	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	raw, err := r.client.get(ctx, "/v1/api-keys")
+func (r *apiKeyResource) Read(ctx context.Context, client *Client, state object) (*object, []tfplugin6.Diagnostic) {
+	raw, err := client.get(ctx, "/v1/api-keys")
 	if err != nil {
-		addDiag(&resp.Diagnostics, "List API keys", err)
-		return
+		return nil, []tfplugin6.Diagnostic{diagFromErr("List API keys", err)}
 	}
 	var list struct {
 		Data []map[string]any `json:"data"`
 	}
-	if err := jsonUnmarshal(raw, &list); err != nil {
-		addDiag(&resp.Diagnostics, "Decode API keys", err)
-		return
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, []tfplugin6.Diagnostic{diagFromErr("Decode API keys", err)}
 	}
 	for _, m := range list.Data {
-		if id, _ := m["id"].(string); id == state.ID.ValueString() {
+		if id, _ := m["id"].(string); id == state.str("id") {
 			if revoked, _ := m["revoked_at"].(string); revoked != "" {
-				resp.State.RemoveResource(ctx)
-				return
+				return nil, nil
 			}
-			fillAPIKey(ctx, m, &state)
-			resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
-			return
+			out := cloneObject(state)
+			fillAPIKey(m, out)
+			return &out, nil
 		}
 	}
-	resp.State.RemoveResource(ctx)
+	return nil, nil
 }
 
-func (r *apiKeyResource) Update(_ context.Context, _ resource.UpdateRequest, _ *resource.UpdateResponse) {
+func (r *apiKeyResource) Update(_ context.Context, _ *Client, plan, _ object) (object, []tfplugin6.Diagnostic) {
 	// All mutable attributes require replacement.
+	return cloneObject(plan), nil
 }
 
-func (r *apiKeyResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
-	var state apiKeyModel
-	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-	if resp.Diagnostics.HasError() {
-		return
+func (r *apiKeyResource) Delete(ctx context.Context, client *Client, state object) []tfplugin6.Diagnostic {
+	if err := client.del(ctx, "/v1/api-keys/"+escapePath(state.str("id"))); err != nil && !isNotFound(err) {
+		return []tfplugin6.Diagnostic{diagFromErr("Revoke API key", err)}
 	}
-	if err := r.client.del(ctx, "/v1/api-keys/"+escapePath(state.ID.ValueString())); err != nil && !isNotFound(err) {
-		addDiag(&resp.Diagnostics, "Revoke API key", err)
-	}
+	return nil
 }
-
-func (r *apiKeyResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
-}
-
-var _ resource.ResourceWithImportState = (*apiKeyResource)(nil)
