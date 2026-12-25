@@ -463,9 +463,12 @@ email. The Sandbox screen's *Clear sandbox* action is this call, behind a
 confirmation. It requires the `admin` scope of a live key.
 
 Test-mode keys keep their scopes for sending and reading, but they cannot
-manage API keys, push inbound mail or clear the sandbox: all answer
-`403 test_mode_forbidden`, so a sandbox credential cannot mint a live key or
-inject mail into the live inbound log.
+manage API keys, push inbound mail, clear the sandbox, or dispatch live
+SMS/push traffic (SMS send, resend, batch, sender probe, carrier lookup and
+broadcast create/send; push send and sender probe): all answer `403 test_mode_forbidden`, so a
+sandbox credential cannot mint a live key, inject mail into the live inbound
+log, or trigger real SMS/push handoffs. Test-mode OTP challenges over email,
+SMS and voice still work and return `test_code` without sending.
 
 ### Sandbox simulation (`POST /v1/sandbox/simulate`, v1.5)
 

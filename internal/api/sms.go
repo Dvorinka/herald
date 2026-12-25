@@ -875,11 +875,11 @@ func (h *handlers) heartbeatSMS(c *gin.Context) {
 }
 
 func (h *handlers) registerSMSRoutes(v1 *gin.RouterGroup) {
-	v1.POST("/sms/messages", need(apikey.SMSSend), h.sendSMS)
+	v1.POST("/sms/messages", need(apikey.SMSSend), needLiveKey(), h.sendSMS)
 	v1.GET("/sms/messages", need(apikey.SMSRead), h.listSMSMessages)
 	v1.GET("/sms/messages/:id", need(apikey.SMSRead), h.getSMSMessage)
 	v1.POST("/sms/messages/:id/cancel", need(apikey.SMSSend), h.cancelSMSMessage)
-	v1.POST("/sms/messages/:id/resend", need(apikey.SMSSend), h.resendSMSMessage)
+	v1.POST("/sms/messages/:id/resend", need(apikey.SMSSend), needLiveKey(), h.resendSMSMessage)
 	v1.GET("/sms/inbound", need(apikey.SMSRead), h.listSMSInbound)
 	v1.GET("/sms/inbound/:id", need(apikey.SMSRead), h.getSMSInbound)
 	v1.GET("/sms/conversations", need(apikey.SMSRead), h.listSMSConversations)
@@ -890,9 +890,9 @@ func (h *handlers) registerSMSRoutes(v1 *gin.RouterGroup) {
 	v1.PATCH("/sms/senders/:id", need(apikey.SMSAdmin), h.updateSMSSender)
 	v1.DELETE("/sms/senders/:id", need(apikey.SMSAdmin), h.deleteSMSSender)
 	v1.POST("/sms/senders/:id/rotate-token", need(apikey.SMSAdmin), h.rotateSMSToken)
-	v1.POST("/sms/senders/:id/test", need(apikey.SMSAdmin), h.testSMSSender)
-	v1.POST("/sms/batch", need(apikey.SMSSend), h.sendSMSBatch)
-	v1.POST("/sms/lookup", need(apikey.SMSRead), h.lookupSMSNumber)
+	v1.POST("/sms/senders/:id/test", need(apikey.SMSAdmin), needLiveKey(), h.testSMSSender)
+	v1.POST("/sms/batch", need(apikey.SMSSend), needLiveKey(), h.sendSMSBatch)
+	v1.POST("/sms/lookup", need(apikey.SMSRead), needLiveKey(), h.lookupSMSNumber)
 	v1.POST("/sms/templates", need(apikey.SMSAdmin), h.createSMSTemplate)
 	v1.GET("/sms/templates", need(apikey.SMSRead), h.listSMSTemplates)
 	v1.GET("/sms/templates/:id", need(apikey.SMSRead), h.getSMSTemplate)
@@ -900,11 +900,11 @@ func (h *handlers) registerSMSRoutes(v1 *gin.RouterGroup) {
 	v1.DELETE("/sms/templates/:id", need(apikey.SMSAdmin), h.deleteSMSTemplate)
 	v1.GET("/sms/templates/:id/versions", need(apikey.SMSRead), h.listSMSTemplateVersions)
 	v1.POST("/sms/templates/:id/preview", need(apikey.SMSRead), h.previewSMSTemplate)
-	v1.POST("/sms/broadcasts", need(apikey.SMSAdmin), h.createSMSBroadcast)
+	v1.POST("/sms/broadcasts", need(apikey.SMSAdmin), needLiveKey(), h.createSMSBroadcast)
 	v1.GET("/sms/broadcasts", need(apikey.SMSRead), h.listSMSBroadcasts)
 	v1.GET("/sms/broadcasts/:id", need(apikey.SMSRead), h.getSMSBroadcast)
 	v1.DELETE("/sms/broadcasts/:id", need(apikey.SMSAdmin), h.deleteSMSBroadcast)
-	v1.POST("/sms/broadcasts/:id/send", need(apikey.SMSSend), h.sendSMSBroadcast)
+	v1.POST("/sms/broadcasts/:id/send", need(apikey.SMSSend), needLiveKey(), h.sendSMSBroadcast)
 	v1.POST("/sms/broadcasts/:id/cancel", need(apikey.SMSAdmin), h.cancelSMSBroadcast)
 }
 

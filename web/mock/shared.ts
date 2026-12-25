@@ -134,6 +134,17 @@ export function smsInboundKeyword(body: string): SmsInboundKeyword {
   return { keyword: null, action: "ignored" };
 }
 
+/** True when the request carries a test-mode API key (hk_test_*). */
+export function isTestKeyRequest(req: IncomingMessage): boolean {
+  const auth = req.headers.authorization;
+  return typeof auth === "string" && auth.startsWith("Bearer hk_test_");
+}
+
+/** Reject live SMS/Push dispatch and provider probes for test-mode keys. */
+export function forbidTestMode(req: IncomingMessage): void {
+  if (isTestKeyRequest(req)) throw new HttpError(403, "test_mode_forbidden", "A test-mode key cannot do this; use a live key.");
+}
+
 export function storeFor(req: IncomingMessage): ProjectStore {
   const slug = req.headers["herald-project"];
   if (typeof slug === "string") {

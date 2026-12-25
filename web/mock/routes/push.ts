@@ -1,6 +1,6 @@
 import type { Route } from "../shared.ts";
 import { PUSH_VAPID_PUBLIC_KEY, iso, newId } from "../data.ts";
-import { HttpError, field, find, isObj, page, readJson, storeFor } from "../shared.ts";
+import { HttpError, field, find, forbidTestMode, isObj, page, readJson, storeFor } from "../shared.ts";
 
 export const routes: Route[] = [
   // --- Push channel (WebPush contract) ---
@@ -102,6 +102,7 @@ export const routes: Route[] = [
     return [204, "", "text/plain"];
   }],
   ["POST", /^\/v1\/push\/senders\/([\w-]+)\/test$/, ([, id = ""], req) => {
+    forbidTestMode(req);
     const s = storeFor(req);
     const snd = find(s.pushSenders, id, "Push sender");
     if (!snd.credentials_set) throw new HttpError(502, "push_probe_rejected", "The provider probe failed: no credentials stored.");
@@ -183,6 +184,7 @@ export const routes: Route[] = [
     return [200, page(items, url)];
   }],
   ["POST", /^\/v1\/push\/messages$/, async (_m, req) => {
+    forbidTestMode(req);
     const s = storeFor(req);
     const v = await readJson(req);
     if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");

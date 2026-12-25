@@ -2,7 +2,7 @@ import type { SmsBroadcast, SmsMessage, SmsSender, SmsTemplate } from "../../src
 import type { Route } from "../shared.ts";
 import { asJsonObject } from "../../src/lib/contacts.ts";
 import { iso, newId, templateVariables } from "../data.ts";
-import { HttpError, digitsOnly, field, find, isObj, mockE164, page, readJson, readText, renderSmsMock, smsConfigMap, smsFromMockError, smsSenderView, storeFor, strValue, stripSpaces } from "../shared.ts";
+import { HttpError, digitsOnly, field, find, forbidTestMode, isObj, mockE164, page, readJson, readText, renderSmsMock, smsConfigMap, smsFromMockError, smsSenderView, storeFor, strValue, stripSpaces } from "../shared.ts";
 import { randomBytes } from "node:crypto";
 
 export const routes: Route[] = [
@@ -73,6 +73,7 @@ export const routes: Route[] = [
     return [200, { body: rendered, version: tpl.version, chars: [...rendered].length }];
   }],
   ["POST", /^\/v1\/sms\/lookup$/, async (_m, req) => {
+    forbidTestMode(req);
     const s = storeFor(req);
     const v = await readJson(req);
     if (!isObj(v)) throw new HttpError(400, "invalid_json", "Expected a JSON object.");
@@ -90,6 +91,7 @@ export const routes: Route[] = [
     return [200, { input: raw, valid: true, e164: norm, country_code: null, carrier: null, line_type: null, source: "validation" }];
   }],
   ["POST", /^\/v1\/sms\/batch$/, async (_m, req) => {
+    forbidTestMode(req);
     const s = storeFor(req);
     const v = await readJson(req);
     if (!isObj(v)) throw new HttpError(400, "invalid_json", "Expected a JSON object.");
@@ -137,6 +139,7 @@ export const routes: Route[] = [
     return [200, { data: s.smsBroadcasts }];
   }],
   ["POST", /^\/v1\/sms\/broadcasts$/, async (_m, req) => {
+    forbidTestMode(req);
     const s = storeFor(req);
     const v = await readJson(req);
     if (!isObj(v)) throw new HttpError(400, "invalid_json", "Expected a JSON object.");
@@ -189,6 +192,7 @@ export const routes: Route[] = [
     return [204, ""];
   }],
   ["POST", /^\/v1\/sms\/broadcasts\/([\w-]+)\/send$/, ([, id = ""], req) => {
+    forbidTestMode(req);
     const s = storeFor(req);
     const bc = find(s.smsBroadcasts, id, "SMS broadcast");
     if (bc.status !== "draft" && bc.status !== "scheduled") throw new HttpError(409, "sms_broadcast_not_sendable", "Only a draft or scheduled broadcast can be sent.");
@@ -324,6 +328,7 @@ export const routes: Route[] = [
     return [200, { ...sender, token }];
   }],
   ["POST", /^\/v1\/sms\/senders\/([\w-]+)\/test$/, ([, id = ""], req) => {
+    forbidTestMode(req);
     const s = storeFor(req);
     const sender = find(s.smsSenders, id, "SMS sender");
     if (sender.kind === "android") throw new HttpError(400, "invalid_request", "Android devices are tested by sending them a message.");
@@ -419,6 +424,7 @@ export const routes: Route[] = [
     return [200, page(items, url)];
   }],
   ["POST", /^\/v1\/sms\/messages$/, async (_m, req) => {
+    forbidTestMode(req);
     const s = storeFor(req);
     const v = await readJson(req);
     if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
@@ -497,6 +503,7 @@ export const routes: Route[] = [
     return [201, m];
   }],
   ["POST", /^\/v1\/sms\/messages\/([\w-]+)\/resend$/, ([, id = ""], req) => {
+    forbidTestMode(req);
     const s = storeFor(req);
     const src = find(s.smsMessages, id, "SMS message");
     if (src.status !== "sent" && src.status !== "delivered" && src.status !== "failed") {
