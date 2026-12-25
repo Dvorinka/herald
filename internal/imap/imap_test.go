@@ -22,12 +22,17 @@ import (
 	"time"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/egress"
 	"github.com/Dvorinka/herald/internal/inbound"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/testdb"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func rawMessage(subject, messageID string, extraHeaders ...string) []byte {
 	var b strings.Builder
@@ -616,6 +621,7 @@ func TestPollOAuth2XOAUTH2IngestsAndPersistsRotatedRefresh(t *testing.T) {
 	srv.msgs[71] = rawMessage("oauth", "oauth@example.com", "To: rcpt@example.com")
 
 	var tokenForm url.Values
+	tokenScope := ""
 	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseForm(); err != nil {
 			t.Errorf("token form: %v", err)
@@ -636,7 +642,10 @@ func TestPollOAuth2XOAUTH2IngestsAndPersistsRotatedRefresh(t *testing.T) {
 	})
 	p := New(st, key, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	p.AllowLoopbackPlaintext = true
-	p.HTTPClient = tokenSrv.Client()
+	p.HTTPClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		tokenScope = egress.ScopeFromContext(req.Context())
+		return tokenSrv.Client().Transport.RoundTrip(req)
+	})}
 	p.OAuthTokenURL = tokenSrv.URL
 
 	stats, err := p.PollOnce(context.Background())
@@ -645,6 +654,9 @@ func TestPollOAuth2XOAUTH2IngestsAndPersistsRotatedRefresh(t *testing.T) {
 	}
 	if stats.Ingested != 1 || stats.Skipped != 0 {
 		t.Fatalf("stats = %+v, want 1 ingested via XOAUTH2", stats)
+	}
+	if tokenScope != projectID {
+		t.Fatalf("token request egress scope = %q, want project %q", tokenScope, projectID)
 	}
 	if tokenForm["grant_type"] == nil || tokenForm.Get("grant_type") != "refresh_token" ||
 		tokenForm.Get("refresh_token") != "old-refresh" || tokenForm.Get("client_id") != "cid" || tokenForm.Get("client_secret") != "csecret" {
