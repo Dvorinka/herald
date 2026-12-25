@@ -1,10 +1,11 @@
 # Herald documentation
 
-Herald is self-hosted email: send transactional and bulk mail through SES,
-any SMTP relay, or a provider API; receive inbound mail as raw RFC822 —
+Herald is self-hosted messaging: send transactional and bulk email through SES,
+any SMTP relay, or a provider API; receive inbound mail as raw RFC822 -
 pushed over HTTPS with port 25 closed, or straight to herald on port 25;
-track every delivery transition; and notify your app with signed webhooks.
-One Go binary and PostgreSQL, nothing else.
+run two-way SMS and MMS conversations across seven sender kinds; deliver
+push notifications; track every transition; and notify your app with signed
+webhooks. One Go binary and PostgreSQL, nothing else.
 
 This site is built from the markdown guides in `docs/` plus an API
 reference generated from the machine-readable contract in
@@ -34,6 +35,8 @@ reference generated from the machine-readable contract in
   transports, and the clean-room policy.
 - [Design](../design/system.md) — the dashboard's design system and UI notes;
   the source of truth stays in `docs/design/`.
+- [MCP server](../mcp.md) - 45 scoped stdio JSON-RPC 2.0 tools for AI agents.
+- [Changelog](../../CHANGELOG.md) - release history from v0.1.0 through v1.6.0.
 - [Threat model](../threat-model.md) — assets, adversaries, and the controls
   actually implemented today, with accepted risks stated plainly.
 - [Load testing](../load-testing.md) — the section 7.4 targets, how they are

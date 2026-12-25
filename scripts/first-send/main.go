@@ -102,7 +102,7 @@ func run(ctx context.Context, getenv func(string) string, stdout, stderr io.Writ
 	fmt.Fprintf(stdout, "  mailpit:  %s\n", mailpitURL)
 	fmt.Fprintf(stdout, "  email:    %s status=%s provider=%s provider_message_id=%s\n", sent.ID, sent.Status, deref(sent.Provider), deref(sent.ProviderMessageID))
 	fmt.Fprintf(stdout, "  elapsed:  %s\n", time.Since(started).Round(time.Millisecond))
-	fmt.Fprintln(stdout, "this proves herald's outbound path to a real SMTP acceptor; it is not mailbox delivery or the Invico production proof.")
+	fmt.Fprintln(stdout, "this proves herald's outbound path to a real SMTP acceptor; it is not mailbox delivery or the production dogfood proof.")
 	fmt.Fprintln(stdout, "stop the stack with: docker compose -p "+composeProject+" -f docker-compose.yml -f docker-compose.dev.yml --profile dev down")
 	return nil
 }

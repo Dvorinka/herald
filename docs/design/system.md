@@ -1,9 +1,9 @@
 # Dashboard design system
 
-Status: **shipped** - the system the v0.2+ React dashboard in `web/` is built from (kept current per ROADMAP §6). It covers the visual language, the
+Status: **shipped** - the system the React dashboard in `web/` is built from (kept current per ROADMAP §6). It covers the visual language, the
 tokens, and the components the React app is built from. The screens themselves
-are in [ui.md](ui.md). A working static prototype is in
-[prototype/](prototype/index.html), and renders are in [screens/](screens/).
+are in [ui.md](ui.md), and live renders live under `docs/web/screens/` and
+`docs/web/showcase/`.
 
 Contents:
 [Direction](#1-direction) ·
@@ -265,11 +265,8 @@ Rules:
   rail, a journey node, a sidebar counter); there the SVG carries `role="img"`
   and an `aria-label`.
 - Status text stays `fg`. Only the mark is coloured.
-- The mapping lives in one place (`STATUS` in `prototype/js/shell.js`; a
+- The mapping lives in one place (a single status table in `web/src/components/brand/marks.tsx`; a
   `statusMeta` record in the app) so a new status is one line.
-
-See it rendered: [screens/system-light.png](screens/system-light.png),
-[screens/system-dark.png](screens/system-dark.png).
 
 ## 5. Devices
 
@@ -566,7 +563,7 @@ pick them up unchanged; hatches become utilities:
   --color-primary-foreground: var(--fg-inverse);
   --color-vert: var(--vert);
   --color-gules: var(--gules);
-  /* ...one line per token in prototype/css/tokens.css */
+  /* ...one line per token in web/src/styles/tokens.css */
   --radius-xl: 16px;
 }
 
@@ -577,9 +574,8 @@ pick them up unchanged; hatches become utilities:
 }
 ```
 
-The prototype's [tokens.css](prototype/css/tokens.css) is the copy-paste
-source for the variable values in both themes, and
-[brand.js](prototype/js/brand.js) is the reference for the dither, gauge,
-seal and blazon drawing. Theme preference is stored per user through the API (so it
+The token values live in `web/src/styles/` for both themes, and
+`web/src/lib/dither.ts` plus `web/src/components/brand/` implement the dither,
+gauge, seal and blazon drawing. Theme preference is stored per user through the API (so it
 follows the person between machines), with the OS preference as default and a
 `<head>` script applying it before first paint.

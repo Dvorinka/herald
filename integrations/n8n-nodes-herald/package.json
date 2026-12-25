@@ -39,7 +39,7 @@
     ]
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   },
   "devDependencies": {
     "@types/node": "^24.10.0",

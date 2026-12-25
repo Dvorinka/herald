@@ -1,8 +1,7 @@
 // The call: the trumpet's sound as an ordered (Bayer 8x8) dither, concentric
 // wavefronts leaving the bell inside a cone at the mark's -9 degree pose.
-// Ported from docs/design/prototype/js/brand.js. The field is precomputed once
-// per size; a frame only thresholds it, so animating costs a few thousand
-// cells per frame (system.md section 9).
+// The field is precomputed once per size; a frame only thresholds it, so
+// animating costs a few thousand cells per frame (system.md section 9).
 
 const BAYER = [
   0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28,

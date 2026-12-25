@@ -1694,14 +1694,19 @@ below.
   owner/admin membership and have that role in the target project.
 
 
-## SMS (v1.0-v1.3)
+## SMS (v1.0-v1.6)
 
 SMS is a separate channel behind the same suppression and event model:
 senders at `/v1/sms/senders` (`twilio`, `sns`, `vonage`, `plivo`, `telnyx`,
 `http`, `android`), messages at `/v1/sms/messages` (send, cancel, resend),
-inbound at `GET /v1/sms/inbound`, delivery-receipt callbacks under
-`/v1/sms-gateway/*`, and replies/MMS via `in_reply_to` / `media_urls`.
-Scopes are `sms:read` / `sms:send` / `sms:admin`. Full detail:
+inbound at `GET /v1/sms/inbound` (with optional `?wait=0..30` long-poll),
+two-way merged conversations at `GET /v1/sms/conversations` and
+`GET /v1/sms/conversations/{number}`, inbound and delivery-receipt webhooks
+under `/v1/sms-gateway/{twilio,vonage,plivo,telnyx,http}/{sender_id}` (and
+`/status`), `sms.received` event emission on every inbound message, and
+replies/MMS via `in_reply_to` / `media_urls` (MMS supported on `twilio`,
+`plivo`, `telnyx`, and `http`). Scopes are `sms:read` / `sms:send` /
+`sms:admin`. Full detail:
 [transports.md](transports.md#sms-text-messages-out-v10) and the spec
 operations under `api/openapi.yaml`.
 

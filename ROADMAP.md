@@ -25,24 +25,24 @@ Contents:
 
 ## 1. Vision
 
-**Herald is the email platform you run yourself.** One Go binary and one
-Postgres database give an application everything a hosted email API gives it —
-send, receive, track, suppress, notify — plus the things hosted APIs never
-give: the raw data, the event log, and the keys.
+**Herald is the self-hosted messaging platform you run yourself.** One Go
+binary and one Postgres database give an application transactional email, raw
+inbound MIME, two-way SMS, push notifications, tracking, suppression, and
+signed webhooks - plus the things hosted APIs never give: the raw data, the
+event log, and the keys.
 
-What it combines, and from where (ideas only — see the
-[clean-room policy](docs/architecture.md#clean-room-policy)):
+Designed from first principles under the MIT license (see the
+[clean-room policy](docs/architecture.md#clean-room-policy)), herald combines:
 
-| From | The idea herald takes |
-|---|---|
-| Resend | The API contract developers already know, plus its workspace-first dashboard UX (no forced project creation gate); a migration path that is a base-URL change |
-| useSend | Scope discipline: a lean sender that does a few things completely |
-| Plunk | The audience layer later on: contacts, segments, broadcasts, event-triggered sends |
-| Nightmail | Inbound as a first-class product: raw MIME pushed to you, Standard Webhooks signatures |
-| Reloop | Bring-your-own provider per domain; `GET /:id/raw` as the inbound read primitive |
-| Invico's Cloudflare Worker | Store-before-acknowledge durability: herald being down never bounces a sender |
-
-The whole field, and where herald differs from each: [docs/competitors](docs/competitors/README.md).
+- **Predictable API-first contract** - OpenAPI 3.1 drives backend validation,
+  the dashboard client, Go/TS/Python SDKs, CLI, and 45 MCP tools.
+- **Store-before-acknowledge durability** - raw inbound email and inbound SMS
+  are persisted in Postgres (or S3-compatible storage) before returning 2xx.
+- **Any transport, one core** - swap providers per domain, run direct port 25
+  delivery, or stay HTTPS-only behind Cloudflare Workers.
+- **Unified multi-channel engine** - transactional email, audiences,
+  broadcasts, two-way SMS/MMS conversations, and push share one event log and
+  suppression system.
 
 **North star:** a team replaces Resend with herald in an afternoon, and a year
 later still has every message, every event, and no surprise invoice.
@@ -69,7 +69,7 @@ one wins.
 4. **API first, UI second, both complete.** Every UI action is an API call a
    user could make themselves. Nothing is UI-only.
 5. **Dogfood before release.** Every release is proven in a production app
-   (Invico first) before it is tagged.
+   before it is tagged.
 6. **Clean room, permissive license.** Original code, MIT licensed,
    permissive dependencies only. See [CONTRIBUTING.md](CONTRIBUTING.md).
 7. **Boring and complete beats clever and partial.** A feature ships with
@@ -313,7 +313,7 @@ upgrade path is River (Postgres-native) before anything external.
 ### v0.1 — Core pipeline ✓
 
 The smallest thing that replaces a hosted email API for a real app.
-Shipped on `main` (PRs #15–#44). The 14-day Invico dogfood is deferred
+Shipped on `main` (PRs #15–#44). The 14-day production dogfood is deferred
 past v0.1 by decision (#39, see exit criteria below).
 
 **Skeleton**
@@ -352,7 +352,7 @@ past v0.1 by decision (#39, see exit criteria below).
 - [x] `go vet`, `go test -race` green in CI against real Postgres; goose up/down clean
 - [x] `docker compose up` to first sent email in under 10 minutes following the README
 
-Invico production dogfood (14-day outbound, `in.invico.org` inbound) is deferred
+Production dogfood (14-day outbound and inbound run) is deferred
 until after v0.1; it is not a v0.1 exit criterion.
 
 ### v0.2 — Operator experience
@@ -366,7 +366,7 @@ retention and its blob GC, SMTP submission and the MX listener, the local
 MTA profile, CLI/SDKs, stats, alert thresholds, the stored-fact reads, the
 SSE event stream, email-detail completion, and packaging. Exit criteria
 below are post-release verification (docs-only operator run with real DNS,
-Resend swap test, 14-day Invico run on the tagged release).
+Resend swap test, 14-day production dogfood run on the tagged release).
 
 **Dashboard (first version — see §6)**
 - [x] Users, email+password login with sessions, invite flow, optional TOTP 2FA (TOTP enrollment and login shipped; password change and session revoke shipped; invites remain; `GET /v1/me` carries user and per-project `created_at` and per-membership `joined_at`)
@@ -423,7 +423,7 @@ Resend swap test, 14-day Invico run on the tagged release).
 **Exit criteria**
 - [ ] A new operator goes from zero to verified domain + sent email using only the docs and UI (walkthrough written: `docs/first-send.md`; 2026-12-24 scratch walkthrough completed bootstrap -> provider -> domain verified against live DNS -> test send via Cloudflare Email Service with `sent` status; inbox receipt and a human new-operator run remain)
 - [x] An existing Resend integration works against `/resend/*` with only base URL and key changed
-- [ ] Invico runs on the tagged release for 14 days
+- [ ] First production deployment runs on the tagged release for 14 days
 
 ### v0.3 — Audience
 
@@ -476,7 +476,7 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 - [x] Inbound authentication results: parse `Authentication-Results` (SPF/DKIM/DMARC pass/fail) into metadata
 
 **Exit criteria**
-- [ ] Invico's supplier-invoice intake runs entirely on herald routing rules, no app-side mail parsing
+- [ ] Production supplier-invoice intake runs entirely on herald routing rules, no app-side mail parsing
 
 ### v0.5 — Deliverability and insight
 
@@ -618,7 +618,7 @@ slice queue and the remaining external/measurement gates.
 Do **not** fake-tick these items or start demand-gated work without explicit
 direction from the maintainer:
 
-- External/operator exit criteria: real-DNS walkthrough (`v0.2`; live-DNS UI send done 2026-12-24, inbox receipt + human new-operator run pending), 14-day Invico production dogfood (`v0.2`), Invico supplier-invoice routing cut-over (`v0.4`), external third-party security review (`v1.0`).
+- External/operator exit criteria: real-DNS walkthrough (`v0.2`; live-DNS UI send done 2026-12-24, inbox receipt + human new-operator run pending), 14-day production dogfood (`v0.2`), production supplier-invoice routing cut-over (`v0.4`), external third-party security review (`v1.0`).
 - Deferred / demand-gated: Sinch legacy SMS API (end-of-sale for new integrations; Conversation API is the replacement), optional chat channel (Telegram, WhatsApp, Slack, Discord - only if a named deployment asks).
 
 ### v1.5 - Competitive edge *(shipped in v1.5.0)*
@@ -627,6 +627,24 @@ direction from the maintainer:
 - [x] Provider cost estimator page (real `/v1/stats?group_by=provider` volumes with editable per-provider rates and a hosted-benchmark comparison)
 - [x] Deeper analytics grouping (provider, template and topic) and API-key filter on the email log
 - [x] Inbound long-poll (`GET /v1/inbound?wait=`) and expiring agent inbox addresses
+
+### v1.6 - Two-way SMS parity, showcase, and documentation overhaul *(shipped in v1.6.0)*
+
+- [x] `sms.received` event emission for all inbound SMS sources (alongside `sms.opted_out` / `sms.opted_in`) and bounded `?wait=0..30` long-poll on `GET /v1/sms/inbound`
+- [x] Two-way SMS conversations API (`GET /v1/sms/conversations`, `GET /v1/sms/conversations/{number}`) merging outbound and inbound history with suppression state, plus responsive `/sms/conversations` inbox UI with inline reply
+- [x] Verified inbound and DLR webhook routes for Vonage, Plivo (V2/V3 HMAC + MMS), Telnyx (Ed25519 + optional callback secret + MMS), and HTTP gateways
+- [x] Expanded MMS support across `twilio`, `plivo`, `telnyx`, and `http` senders
+- [x] Dashboard SMS sender upgrades (Telnyx form, HTTP auth/callback secret fixes, Edit Sender and copyable Webhook URLs dialogs) and live GSM-7/UCS-2 segment counter
+- [x] Six new MCP SMS tools (`cmd/herald-mcp` expanded from 39 to 45 tools)
+- [x] Studio-framed heraldic showcase graphics (`assets/hero-showcase-*.webp`, `docs/web/showcase/*`), `README.md` showcase overhaul, `CHANGELOG.md`, stale docs cleanup, and zero-finding `docsync check`
+
+### v1.7 - Scale, SMS phase 2, voice, verification, and clean-room ownership *(queued)*
+
+- [ ] Close §7.4 10M-row `GET /v1/emails?q=` search miss (pg_trgm/tsvector search index without weakening durability)
+- [ ] SMS phase 2: SMS templates/variables, scheduled SMS (`scheduled_at`), bulk/batch SMS (`POST /v1/sms/batch`), SMS broadcasts, quiet hours and per-sender throughput pacing, carrier number lookup
+- [ ] Voice / programmable phone calls (`/v1/voice/*`): outbound TTS/audio playback, call state webhooks (Twilio/Telnyx/Plivo/HTTP), inbound call logs, recording retrieval, DNC suppression check before every dial, dashboard Calls UI, MCP tools, and SDKs
+- [ ] Cross-channel verification / OTP (`/v1/verifications`): unified send + verify over Email, SMS, or Voice with rate limiting, attempt tracking, expiry, and dashboard inspector
+- [ ] Clean-room module ownership: replace MPL-2.0 Terraform framework deps with a zero-MPL tfplugin6 gRPC server and replace `github.com/emersion/{go-sasl,go-msgauth,go-smtp}` with `internal/mailproto`
 
 ### Beyond 1.x (v2.0 - do not start until explicitly opened)
 

@@ -26,12 +26,9 @@ you're trying to do is a contribution.
 
 Herald is MIT-licensed and stays that way. That imposes one hard rule:
 
-- **Never copy code** from AGPL-3.0 projects (Plunk, useSend), clause-restricted
-  projects (Reloop — Apache-2.0 plus use restrictions), or proprietary products
-  (Resend). Nightmail is MIT, but herald's code stays original too. API shapes
-  may follow de-facto conventions; implementations must be original. What each
-  of these is, and what herald may learn from it, is in
-  [docs/competitors/](docs/competitors/README.md).
+- **Never copy code** from AGPL-3.0, clause-restricted, or proprietary mail
+  projects. API shapes may follow de-facto conventions; implementations must
+  be original and written clean-room.
 - Dependencies must be permissively licensed (MIT, Apache-2.0, BSD, ISC).
   If you want to add one, name it in the PR description and justify why the
   standard library doesn't cover it.

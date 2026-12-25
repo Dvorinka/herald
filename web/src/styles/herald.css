@@ -1,6 +1,5 @@
 /*
- * herald devices and component styles, ported from the prototype
- * (docs/design/prototype/css/app.css). Plain CSS because the devices
+ * herald devices and component styles. Plain CSS because the devices
  * (hatches, pennants, seals, journeys) are built from custom properties;
  * Tailwind utilities handle layout glue in the components.
  */

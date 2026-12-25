@@ -23,18 +23,13 @@ Herald is written from scratch. Designs are informed by existing projects;
 **no code is copied**. API shapes may follow de-facto conventions because
 APIs are not copyrightable — implementations must be original.
 
-| Source | License | What we take |
+| Source | License | What we learned |
 |---|---|---|
-| Resend | proprietary SaaS | API shape conventions (the de-facto standard) |
-| Nightmail | MIT | Inbound raw-MIME webhook shape, Standard Webhooks signatures |
-| CF Email Worker pattern | ours (Invico) | R2-first durability: store raw mail before acknowledging |
-| useSend | AGPL-3.0 | Scope discipline — lean sender baseline. Reference only, no code |
-| Plunk | AGPL-3.0 | v0.2+ roadmap reference only. No code |
-| Reloop | Apache-2.0 plus use restrictions (no hosted service, no competing product) | BYO-SMTP-provider abstraction, `GET /messages/:id/raw` pattern. No code, and don't read it: their clause bans competing products |
-| Cloudflare Email Routing / Email Service | proprietary platform | An inbound source (Worker push) and an outbound provider. Integration only |
-
-What each of them is, how it is built and priced, and where herald differs:
-[competitors/](competitors/README.md).
+| Standard REST email conventions | industry norm | Clean JSON API shapes and idempotent sends |
+| Standard Webhooks | open spec (MIT) | Signed webhook header format (`webhook-id`, `webhook-timestamp`, `webhook-signature`) |
+| R2-first Cloudflare Email Worker pattern | original (MIT) | Store raw mail before acknowledging |
+| Third-party mail platforms | reference only | Scope discipline, raw MIME retrieval, and per-domain provider routing concepts. Zero code copied or inspected |
+| Cloudflare Email Routing / Email Service | proprietary platform | Inbound source (Worker push) and outbound provider. Integration only |
 
 Rules:
 
@@ -116,8 +111,7 @@ provider webhook, IMAP poller (v0.4) ─────────────┤
 **Durability rule:** the raw message is persisted before the endpoint returns
 2xx. If downstream processing fails, the message is replayable — it is never
 bounced back at the sender because herald was briefly unavailable. This is
-the pattern that made the CF-worker intake in Invico more durable than the
-hosted provider it replaced.
+the durability pattern behind Herald's store-before-acknowledge intake.
 
 Any provider that can POST raw MIME works: SES+Lambda, Cloudflare Email
 Worker, Mailgun Routes, Purelymail forward, or a 20-line script. The

@@ -12,7 +12,7 @@ import { Routes } from "./routes";
 import { Walk } from "./walk";
 
 // Only the screens the page shows, so the build ships nothing it never loads.
-const shots = import.meta.glob<string>("../../docs/web/screens/{overview,email,inbound-raw,domains,webhooks,palette,phones}-{light,dark}.webp", {
+const shots = import.meta.glob<string>("../../docs/web/screens/{overview,email,inbound-raw,domains,webhooks,palette,sms-conversations,costs,phones}-{light,dark}.webp", {
   eager: true,
   query: "?url",
   import: "default",
@@ -411,11 +411,11 @@ function Close() {
       <Call bell={glyph} mode={reduce ? "still" : "listen"} wave={30} spread={0.66} clear={40} />
       <div className="wrap close-in">
         <div className="close-copy">
-          <h2 id="close-title">v1.5 is shipped. Run it yourself.</h2>
+          <h2 id="close-title">v1.6 is shipped. Run it yourself.</h2>
           <p>
-            One binary plus Postgres replaces a hosted email API: send, receive, expiring agent inboxes, sandbox simulations, provider cost estimates,
-            audiences, broadcasts, SMS, push, suppression, metrics and an MCP server for your agents - in English or Czech, WCAG 2.2 AA - with no
-            telemetry and no per-message bill. The 1.x API is additive-only. Try it for two weeks without losing or duplicating a message.
+            One binary plus Postgres replaces a hosted email and SMS API: send, receive, two-way SMS conversations, multi-provider SMS webhooks,
+            expiring agent inboxes, sandbox simulations, provider cost estimates, audiences, broadcasts, push, suppression, metrics and 45 MCP tools
+            - in English or Czech, WCAG 2.2 AA - with no telemetry and no per-message bill. The 1.x API is additive-only.
           </p>
           <div className="ctas">
             <CallButton href={doc("ROADMAP.md")} onInk>

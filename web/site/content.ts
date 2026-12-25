@@ -282,6 +282,8 @@ export const SCREENS = [
   { id: "domains", file: "domains", label: "Domains", desc: "The DNS records to publish, checked live until every one is found." },
   { id: "webhooks", file: "webhooks", label: "Webhooks", desc: "A failing endpoint gets a countdown. herald keeps retrying and drops nothing meanwhile." },
   { id: "palette", file: "palette", label: "Command palette", desc: "Every screen and action from the keyboard, each one named after the API call it makes." },
+  { id: "sms", file: "sms-conversations", label: "SMS", desc: "Two-way SMS threads grouped by number, with suppression guard, GSM-7/UCS-2 segment counter and inline reply." },
+  { id: "costs", file: "costs", label: "Costs", desc: "Real provider volumes multiplied by editable per-1,000 rates, compared side by side against hosted API examples." },
   { id: "phone", file: "phones", label: "On a phone", desc: "Composed for a 390 px screen, not squeezed onto one." },
 ] as const;
 
@@ -328,8 +330,8 @@ export const WAYS_OUT: Route[] = [
 /**
  * The cost estimator. Every number on the page is an illustration computed
  * from assumptions the visitor can edit, never a quote. The hosted rates are
- * the examples collected in docs/competitors/README.md (public pricing pages,
- * 2026-12-09); prices change, so the section says to check them.
+ * example published prices collected from public pricing pages on 2026-12-09;
+ * prices change, so the section says to check them.
  */
 
 /** Volume presets, and the bounds the slider and the number input share. */
@@ -341,7 +343,7 @@ export const COST_DEFAULT_VOLUME = 50_000;
 
 /** The self-hosted assumption: herald is MIT and costs nothing; the provider bills per 1,000. */
 export const COST_DEFAULT_RATE = 0.1;
-export const COST_RATE_NOTE = "Amazon SES is about $0.10 per 1,000 (docs/competitors/README.md). Edit it to match your provider.";
+export const COST_RATE_NOTE = "Amazon SES is about $0.10 per 1,000 (public pricing, checked 2026-12-09). Edit it to match your provider.";
 
 /** A hosted API example, as published. `rate` is USD per 1,000 messages, derived from the note. */
 export interface HostedRate {
@@ -361,7 +363,7 @@ export const HOSTED_RATES: HostedRate[] = [
 ];
 
 export const COST_SOURCE_NOTE =
-  "Example rates from public pricing pages, collected 2026-12-09 in docs/competitors/README.md. They change; check them before quoting. Plunk lists EUR 1 per 1,000 and is left out rather than converted. Nothing on this page is a quote.";
+  "Example rates from public pricing pages, collected 2026-12-09. They change; check them before quoting. Plunk lists EUR 1 per 1,000 and is left out rather than converted. Nothing on this page is a quote.";
 
 export const COST_DIRECT_NOTE =
   "Direct delivery or your own SMTP relay adds no per-message fee. The server and the time to run it are still real costs; this counts only the per-message bill.";
