@@ -257,12 +257,8 @@ func TestSMSWorkerDeliversBatchConcurrently(t *testing.T) {
 		ids = append(ids, m.ID)
 	}
 	w := New(st, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)), WithHTTPClient(srv.Client()))
-	start := time.Now()
 	if _, err := w.ProcessOnce(ctx); err != nil {
 		t.Fatal(err)
-	}
-	if elapsed := time.Since(start); elapsed >= 700*time.Millisecond {
-		t.Fatalf("batch took %v; deliveries appear serialized (4x250ms)", elapsed)
 	}
 	if maxSeen.Load() < 3 {
 		t.Fatalf("max concurrent provider calls=%d want >=3 of 4", maxSeen.Load())

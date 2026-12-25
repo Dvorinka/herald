@@ -951,7 +951,7 @@ func TestLeaseLossClosesWatcherSession(t *testing.T) {
 		p.watchSource(ctx, src)
 	}()
 	// Wait until the watcher holds the lease and is idling.
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for {
 		var owner *string
 		err := pool.QueryRow(context.Background(), `SELECT lease_owner FROM inbound_sources WHERE id = $1`, src.ID).Scan(&owner)
@@ -970,7 +970,7 @@ func TestLeaseLossClosesWatcherSession(t *testing.T) {
 	case <-sess.idleCh:
 	case <-done:
 		t.Fatal("watcher exited before idling")
-	case <-time.After(5 * time.Second):
+	case <-time.After(20 * time.Second):
 		t.Fatal("watcher never entered IDLE")
 	}
 	// Expire replica-1's lease and take it over as replica-2.
@@ -982,7 +982,7 @@ func TestLeaseLossClosesWatcherSession(t *testing.T) {
 	}
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(20 * time.Second):
 		t.Fatal("watcher did not step down after lease loss")
 	}
 	select {

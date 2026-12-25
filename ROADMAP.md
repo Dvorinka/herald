@@ -662,6 +662,7 @@ Exit criteria: every checked line is proven by a test or a command recorded in t
 - [x] P0 land: merge `origin/main` without rewriting history, push, open PR #412.
 - [x] P0 CI root causes: concurrent organization owner-removal loser now re-checks membership and answers 404 (`organizations.go`); `cmd/herald` e2e HTTP client timeout raised from 2 s to 15 s under race/Postgres contention; both fixes cherry-picked to #411's branch.
 - [x] P0 test runtime: `internal/testdb` reuses scratch databases through FK-ordered deletes, embedded dashboard assets are gzipped once per process, and `migrations.Pending` reads goose state directly; `internal/api -race` measured 997 s in #411 CI / 604 s timeout locally before -> 283 s locally after (-72% vs the 997 s CI reading).
+- [x] P0 CI stability: wall-clock concurrency assertions in alerts/pushworker/smsworker/store-retention/domainhealth tests replaced by their existing structural max-in-flight checks; IMAP lease-loss test waits up to 20 s for lease acquisition/IDLE and explicitly waits for IDLE entry; e2e template assertions scoped to the create dialog or editor and sandbox preview console-block line ignored as the expected sandbox guard.
 - [x] P1 OTP abuse: burst check moved inside the create transaction under a per-destination advisory lock, plus a 24 h per-recipient cap; concurrent burst and daily-cap tests.
 - [x] P1 toll fraud: `HERALD_ALLOWED_DESTINATION_PREFIXES` allowlist for live SMS/voice/OTP; `HERALD_SMS_DAILY_CAP` (default 5000/project/UTC day) and `HERALD_VOICE_DAILY_CAP` (default 500) enforced at accept and before worker handoff (over-cap SMS deferred, over-cap voice calls requeued to the next UTC day); config/API/worker tests.
 - [x] P1 recording access: provider/bridge credentials are attached only when the recording URL matches the configured base origin or an official HTTPS provider domain; other hosts get an unauthenticated GET; test.
@@ -678,7 +679,7 @@ Exit criteria: every checked line is proven by a test or a command recorded in t
 - [x] P2 message detail: provider/SMTP conversation panel, plain-language failure reason from SMTP codes, and localized strings; unit test `email-reason.test.ts` and fresh screenshots.
 - [x] P2 first-send walkthrough: run from an empty scratch database through migrate/init/serve/domain/verify/send with a local SMTP sink (DKIM-signed delivery, full event chain), recorded in `docs/first-send.md`.
 - [x] P2 external dependencies page (`docs/dependencies.md`) covering required Postgres, optional transports, build-time images, third-party endpoints, what leaves, failure mode and off switch; README refreshed (current screenshot, MCP tool count, quick start); air-gap zero optional outbound calls covered by `TestAirgapEnvMakesZeroOptionalOutboundCalls` and existing config/doctor/DNSBL/posture tests.
-- [ ] Full gates: backend `go build`/tests, SDKs, `just web-check`, `just docs-build`, PR checks green.
+- [x] Full gates: local `just check` (format, vet, build, full `-race` test suite), Go/TypeScript/Python SDK tests, `just web-check` (generated client, oxlint, types, Vitest 280, production build, Playwright 368), `just docs-build` and `git diff --check` all pass; PR checks green except the known Mira service failure.
 
 ### Beyond 1.x (v2.0 - do not start until explicitly opened)
 

@@ -359,12 +359,8 @@ func TestCheckOnceRunsDomainsConcurrently(t *testing.T) {
 		LookupA:  func(_ context.Context, _ string) ([]net.IP, error) { return nil, &net.DNSError{IsNotFound: true} },
 	}
 	c := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), "", lookup, br)
-	start := time.Now()
 	if err := c.CheckOnce(ctx, time.Now()); err != nil {
 		t.Fatal(err)
-	}
-	if elapsed := time.Since(start); elapsed > 1500*time.Millisecond {
-		t.Fatalf("pass took %v for %d slow domains; want concurrent (sequential would be >2.4s)", elapsed, n)
 	}
 	if got := maxInflight.Load(); got < 3 {
 		t.Fatalf("max inflight TXT lookups = %d, want >=3", got)
