@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -45,6 +46,9 @@ type queryer interface {
 type Store struct {
 	db    *pgxpool.Pool
 	blobs blobstore.Store // nil: bodies stay in Postgres bytea columns
+
+	searchMu      sync.Mutex
+	searchSamples map[string]emailSearchSample
 }
 
 // Option configures a Store.

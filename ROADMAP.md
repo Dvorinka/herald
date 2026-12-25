@@ -510,7 +510,7 @@ Stable promises, not new surface.
 - [ ] External security review; published threat model (threat model published; external review pending - see [docs/threat-model.md](docs/threat-model.md))
 - [x] Docs site with guides, API reference from OpenAPI, recipes - [docs/site/README.md](docs/site/README.md); build with `just docs-build`
 - [x] UI accessibility (WCAG 2.2 AA) and i18n (English + Czech first)
-- [ ] Load-tested targets met (see §7.4 - all five pass in the 2026-12-24 Proxmox CT constrained 3-rep full suite; 10M lists measured: first/deep/status p95 3.9-4.1 ms pass, `q` search p95 9.2 s miss)
+- [x] Load-tested targets met (see §7.4 - all five pass in the 2026-12-25 Proxmox CT constrained 3-rep full suite; 10M lists pass with first/deep/status p95 4.9-8.0 ms and `q` search p95 140.6 ms)
 
 ### v1.0.x - Multi-channel expansion (shipped)
 
@@ -611,7 +611,7 @@ slice queue and the remaining external/measurement gates.
 
 **Performance (§7.4 closure)**
 
-- [ ] Optimize `POST /v1/emails` send-accept p99 below 50 ms on 2 vCPU / 4 GB (`just load-test-constrained`) without weakening durability, and record a calm multi-rep pass + 10M-row list evidence in `docs/load-testing.md` (send-accept passes 3/3 calm reps: p99 23.7-26.1 ms, and all five targets pass 3/3 on Proxmox CT; 10M list measured with `q` search p95 9.2 s, so the item stays open on that miss)
+- [x] Optimize `POST /v1/emails` send-accept p99 below 50 ms on 2 vCPU / 4 GB (`just load-test-constrained`) without weakening durability, and record a calm multi-rep pass + 10M-row list evidence in `docs/load-testing.md` (2026-12-25 Proxmox CT 903 constrained 3-rep suite: all five targets pass in all 3 reps, send-accept p99 21.8-45.2 ms; 10M list all four subpaths pass, `q` search p95 140.6 ms)
 
 ### External / Operator Verification & Demand-Gated Items
 
@@ -640,7 +640,7 @@ direction from the maintainer:
 
 ### v1.7 - Scale, SMS phase 2, voice, verification, and clean-room ownership *(queued)*
 
-- [ ] Close §7.4 10M-row `GET /v1/emails?q=` search miss (pg_trgm/tsvector search index without weakening durability)
+- [x] Close §7.4 10M-row `GET /v1/emails?q=` search miss (sampled trigram-window prefilter on the existing pg_trgm indexes; no schema or durability change; 10M list `q` search p95 140.6 ms)
 - [ ] SMS phase 2: SMS templates/variables, scheduled SMS (`scheduled_at`), bulk/batch SMS (`POST /v1/sms/batch`), SMS broadcasts, quiet hours and per-sender throughput pacing, carrier number lookup
 - [ ] Voice / programmable phone calls (`/v1/voice/*`): outbound TTS/audio playback, call state webhooks (Twilio/Telnyx/Plivo/HTTP), inbound call logs, recording retrieval, DNC suppression check before every dial, dashboard Calls UI, MCP tools, and SDKs
 - [ ] Cross-channel verification / OTP (`/v1/verifications`): unified send + verify over Email, SMS, or Voice with rate limiting, attempt tracking, expiry, and dashboard inspector
@@ -771,6 +771,16 @@ send-accept p99 21.0-49.3 ms, inbound 1 MiB p99 75.0-82.3 ms, outbound at
 deep cursor and status filter p95 3.9-4.1 ms (PASS) but `q` search p95
 9234.8 ms (MISS). The checkbox stays unticked on that 10M `q` miss; raw
 lines and host details are in [docs/load-testing.md](docs/load-testing.md).
+
+Latest run (2026-12-25, sampled trigram-window prefilter for `q`, no schema
+or durability change): on Proxmox CT 903 (CPUs 6,10 pinned, 3 GiB Postgres
++ 1 GiB harness) the constrained 3-rep full suite **passes all five §7.4
+targets in every rep** (send-accept p99 21.8-45.2 ms, inbound 1 MiB p99
+73.8-83.6 ms, outbound at 1 worker steady 611.3-648.6/s, webhook p95
+0.34-1.36 s, 1M lists all subpaths p95 <= 32.6 ms) and the separate
+10M-row list run **passes all four subpaths** (first/deep/status p95
+4.9-8.0 ms, `q` search p95 140.6 ms). Raw lines and method are in
+[docs/load-testing.md](docs/load-testing.md).
 
 ### 7.5 Developer experience
 
