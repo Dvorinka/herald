@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -999,37 +1001,229 @@ func qFallsBackToScan(q string) bool {
 	return false
 }
 
-// emailQUnion reports whether the q candidate UNION (one trigram-indexed
-// branch per searched column, deduped by UNION) is cheaper than the legacy
-// OR predicate for this q. A capped per-branch probe decides: if any
-// branch alone reaches the cap the matches are dense, the ordered PK walk
-// behind the legacy predicate finds a page faster than materialising the
-// candidate set, and the legacy shape wins. The probe only chooses the
-// access path; both shapes return exactly the legacy matches.
-func (s *Store) emailQUnion(ctx context.Context, projectID, mode, q string) bool {
-	if qFallsBackToScan(q) {
-		return false
+const (
+	// emailSearchSampleMinRows is the estimated table size below which the q
+	// path keeps the exact ordered scan: small projects do not need a
+	// sample-driven trigram prefilter.
+	emailSearchSampleMinRows = 5000
+	// emailSearchSampleTarget is roughly how many rows the TABLESAMPLE
+	// refresh reads. Sample rows are cached per project/mode for
+	// emailSearchSampleTTL and only choose an access path; exact ILIKE
+	// predicates still decide every result.
+	emailSearchSampleTarget = 4000
+	// emailSearchSampleMinRowsRead skips the prefilter when sampling a
+	// large shared table returned too few rows for this project to estimate
+	// selectivity reliably.
+	emailSearchSampleMinRowsRead = 100
+	// emailSearchSampleMaxCandidates bounds the estimated prefilter
+	// candidate set (rows matching the chosen window's trigrams in any
+	// searched field). Denser q values keep the ordered legacy scan, which
+	// finds a page near the newest rows quickly; sparse ones use the
+	// index-backed prefilter.
+	emailSearchSampleMaxCandidates = 50000
+	emailSearchSampleTTL           = 30 * time.Second
+	emailSearchSampleCacheCap      = 16
+)
+
+// emailSearchSample is a cached random row sample used only to pick which
+// substring window of q drives the trigram prefilter. Each row keeps its
+// searched values as separate lowercased fields, mirroring the separate
+// trigram indexes (sender, subject, provider_message_id, id, tags text and
+// each recipient address).
+type emailSearchSample struct {
+	rows []emailSearchSampleRow
+	at   time.Time
+}
+
+type emailSearchSampleRow struct {
+	fields []string
+}
+
+// emailQPlan is the chosen access path for a q filter. An empty window is
+// the legacy exact predicate with an ordered PK walk; a non-empty window
+// adds a trigram-indexed candidate prefilter built from that substring of q
+// (and still rechecks the exact q predicate).
+type emailQPlan struct {
+	window string
+}
+
+// emailQPlan picks the access path for q. For large tables it samples rows
+// and picks the 3-to-8-rune window of q whose trigrams yield the smallest
+// estimated candidate set across the searched fields. Every window is a
+// substring of q, so its trigrams are present in every row the exact q
+// predicate matches: the prefilter is a superset and never changes results.
+// When even the best window is dense (or no sample is available), it keeps
+// the legacy ordered scan, which is fast for dense matches because it finds
+// results near the newest ids.
+func (s *Store) emailQPlan(ctx context.Context, projectID, mode, q string) emailQPlan {
+	if q == "" || qFallsBackToScan(q) {
+		return emailQPlan{}
 	}
-	pattern := likeContains(q)
-	var counts [6]int
-	err := s.db.QueryRow(ctx, `
-		SELECT
-			(SELECT count(*) FROM (SELECT 1 FROM emails WHERE project_id = $1 AND mode = $2 AND sender ILIKE $3 LIMIT `+fmt.Sprint(StatusCountCap)+`) t),
-			(SELECT count(*) FROM (SELECT 1 FROM emails WHERE project_id = $1 AND mode = $2 AND subject ILIKE $3 LIMIT `+fmt.Sprint(StatusCountCap)+`) t),
-			(SELECT count(*) FROM (SELECT 1 FROM emails WHERE project_id = $1 AND mode = $2 AND provider_message_id ILIKE $3 LIMIT `+fmt.Sprint(StatusCountCap)+`) t),
-			(SELECT count(*) FROM (SELECT 1 FROM emails WHERE project_id = $1 AND mode = $2 AND length($3) > 6 AND id ILIKE $3 LIMIT `+fmt.Sprint(StatusCountCap)+`) t),
-			(SELECT count(*) FROM (SELECT 1 FROM emails WHERE project_id = $1 AND mode = $2 AND tags::text ILIKE $3 LIMIT `+fmt.Sprint(StatusCountCap)+`) t),
-			(SELECT count(*) FROM (SELECT 1 FROM email_recipients r JOIN emails e ON e.id = r.email_id WHERE e.project_id = $1 AND e.mode = $2 AND r.address ILIKE $3 LIMIT `+fmt.Sprint(StatusCountCap)+`) t)`,
-		projectID, mode, pattern).Scan(&counts[0], &counts[1], &counts[2], &counts[3], &counts[4], &counts[5])
-	if err != nil {
-		return false // the real query below surfaces any database error
+	var reltuples float64
+	if err := s.db.QueryRow(ctx, `SELECT reltuples FROM pg_class WHERE oid = 'emails'::regclass`).Scan(&reltuples); err != nil {
+		return emailQPlan{}
 	}
-	for _, c := range counts {
-		if c >= StatusCountCap {
-			return false
+	if reltuples < emailSearchSampleMinRows {
+		return emailQPlan{}
+	}
+	sample := s.emailSearchSample(ctx, projectID, mode, reltuples)
+	if len(sample.rows) < emailSearchSampleMinRowsRead {
+		return emailQPlan{}
+	}
+	runes := []rune(q)
+	evalRows := sample.rows
+	if len(runes) > 32 && len(evalRows) > 1000 {
+		// Long q values have many candidate windows; a 1,000-row
+		// subset still separates rare windows (the max-candidate cut
+		// corresponds to a handful of sample hits) without paying a
+		// quadratic sample scan on the dashboard request.
+		evalRows = evalRows[:1000]
+	}
+	bestWindow := ""
+	bestCount := -1
+search:
+	for length := 3; length <= 8 && length <= len(runes); length++ {
+		for i := 0; i+length <= len(runes); i++ {
+			window := string(runes[i : i+length])
+			count := emailSampleCandidateCount(evalRows, window)
+			if bestCount < 0 || count < bestCount {
+				bestCount = count
+				bestWindow = window
+				if count == 0 {
+					break search
+				}
+			}
 		}
 	}
-	return true
+	if bestCount < 0 {
+		return emailQPlan{}
+	}
+	estimate := float64(bestCount) / float64(len(evalRows)) * reltuples
+	if estimate > emailSearchSampleMaxCandidates {
+		return emailQPlan{}
+	}
+	return emailQPlan{window: bestWindow}
+}
+
+// emailSampleCandidateCount estimates how many rows the trigram indexes
+// would return for a window pattern: a row matches when one of its searched
+// fields contains every distinct 3-rune trigram of the window (Postgres
+// rechecks the full ILIKE window after the bitmap heap fetch, so the
+// prefilter's heap work tracks the trigram intersection, not just the exact
+// substring count).
+func emailSampleCandidateCount(rows []emailSearchSampleRow, window string) int {
+	runes := []rune(strings.ToLower(window))
+	if len(runes) < 3 {
+		return len(rows)
+	}
+	seen := make(map[string]bool, len(runes)-2)
+	trigrams := make([]string, 0, len(runes)-2)
+	for i := 0; i+3 <= len(runes); i++ {
+		t := string(runes[i : i+3])
+		if !seen[t] {
+			seen[t] = true
+			trigrams = append(trigrams, t)
+		}
+	}
+	count := 0
+	for _, row := range rows {
+		matched := false
+		for _, field := range row.fields {
+			all := true
+			for _, t := range trigrams {
+				if !strings.Contains(field, t) {
+					all = false
+					break
+				}
+			}
+			if all {
+				matched = true
+				break
+			}
+		}
+		if matched {
+			count++
+		}
+	}
+	return count
+}
+
+// emailSearchSample returns the cached per-project/mode row sample,
+// refreshing it with a page-based TABLESAMPLE when stale. Only the access
+// path depends on it; query correctness never does.
+func (s *Store) emailSearchSample(ctx context.Context, projectID, mode string, reltuples float64) emailSearchSample {
+	key := projectID + "\x00" + mode
+	s.searchMu.Lock()
+	if entry, ok := s.searchSamples[key]; ok && time.Since(entry.at) < emailSearchSampleTTL {
+		s.searchMu.Unlock()
+		return entry
+	}
+	s.searchMu.Unlock()
+
+	pct := emailSearchSampleTarget / reltuples * 100
+	if pct < 0.01 {
+		pct = 0.01
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	query := fmt.Sprintf(`
+		SELECT concat_ws(E'\x1f',
+			coalesce(e.sender, ''), coalesce(e.subject, ''), coalesce(e.provider_message_id, ''),
+			e.id, e.tags::text,
+			coalesce((SELECT string_agg(r.address, E'\x1f') FROM email_recipients r WHERE r.email_id = e.id), ''))
+		FROM emails e TABLESAMPLE SYSTEM (%s)
+		WHERE e.project_id = $1 AND e.mode = $2
+		LIMIT %d`, strconv.FormatFloat(pct, 'f', -1, 64), emailSearchSampleTarget)
+	rows, err := s.db.Query(ctx, query, projectID, mode)
+	if err != nil {
+		return emailSearchSample{}
+	}
+	defer rows.Close()
+	var sampled []emailSearchSampleRow
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			continue
+		}
+		parts := strings.Split(text, "\x1f")
+		fields := make([]string, 0, len(parts))
+		for _, part := range parts {
+			if part == "" {
+				continue
+			}
+			fields = append(fields, strings.ToLower(part))
+		}
+		sampled = append(sampled, emailSearchSampleRow{fields: fields})
+	}
+	if rows.Err() != nil || len(sampled) == 0 {
+		return emailSearchSample{}
+	}
+	entry := emailSearchSample{rows: sampled, at: time.Now()}
+	s.searchMu.Lock()
+	if s.searchSamples == nil {
+		s.searchSamples = make(map[string]emailSearchSample)
+	}
+	if len(s.searchSamples) >= emailSearchSampleCacheCap {
+		for k, v := range s.searchSamples {
+			if time.Since(v.at) >= emailSearchSampleTTL {
+				delete(s.searchSamples, k)
+			}
+		}
+		if len(s.searchSamples) >= emailSearchSampleCacheCap {
+			var oldestKey string
+			var oldest time.Time
+			for k, v := range s.searchSamples {
+				if oldestKey == "" || v.at.Before(oldest) {
+					oldestKey, oldest = k, v.at
+				}
+			}
+			delete(s.searchSamples, oldestKey)
+		}
+	}
+	s.searchSamples[key] = entry
+	s.searchMu.Unlock()
+	return entry
 }
 
 // CancelScheduledEmail moves a scheduled email to canceled in one transaction,
@@ -1118,11 +1312,13 @@ const StatusCountCap = 10001
 
 // emailListWhere builds the shared list filter clause. Cursor and limit are
 // list-only concerns handled by ListEmails; includeStatus=false serves the
-// facet counts, which respect every filter except status itself. unionQ
-// selects the trigram candidate-UNION q shape (see emailQUnion); the
-// branches reference $1/$2 because project and mode are always the first
-// two args.
-func emailListWhere(projectID string, filter EmailFilter, includeStatus, unionQ bool) (string, []any) {
+// facet counts, which respect every filter except status. plan.window adds
+// the trigram-indexed candidate prefilter built from a selective substring
+// of q (see emailQPlan); the exact q predicate is always present too, so
+// the prefilter only narrows the index candidates and never changes which
+// rows match. Both shapes reference $1/$2 because project and mode are
+// always the first two args.
+func emailListWhere(projectID string, filter EmailFilter, includeStatus bool, plan emailQPlan) (string, []any) {
 	args := []any{projectID}
 	where := "project_id = $1"
 	args = append(args, emailMode(filter.Mode))
@@ -1174,28 +1370,36 @@ func emailListWhere(projectID string, filter EmailFilter, includeStatus, unionQ 
 		where += fmt.Sprintf(" AND created_at < $%d", len(args))
 	}
 	if filter.Q != "" {
-		args = append(args, likeContains(filter.Q))
-		n := len(args)
-		if unionQ {
-			// One trigram-indexed branch per searched column, deduped by
-			// UNION, so the planner bitmap-scans candidates instead of
-			// walking the PK and filtering every row. The tags branch
-			// prefilters on tags::text (a superset of "some tag value
-			// contains q" for q without JSON-escaped characters, see
-			// qFallsBackToScan) and rechecks with the exact EXISTS, so
-			// key names still never match. The recipients branch is the
-			// legacy EXISTS rewritten as an uncorrelated IN.
-			where += fmt.Sprintf(` AND id IN (
-				SELECT id FROM emails WHERE project_id = $1 AND mode = $2 AND sender ILIKE $%d
-				UNION SELECT id FROM emails WHERE project_id = $1 AND mode = $2 AND subject ILIKE $%d
-				UNION SELECT id FROM emails WHERE project_id = $1 AND mode = $2 AND provider_message_id ILIKE $%d
-				UNION SELECT id FROM emails WHERE project_id = $1 AND mode = $2 AND length($%d) > 6 AND id ILIKE $%d
-				UNION SELECT id FROM emails e2 WHERE e2.project_id = $1 AND e2.mode = $2 AND e2.tags::text ILIKE $%d AND EXISTS (
-					SELECT 1 FROM jsonb_each_text(e2.tags) kv WHERE kv.value ILIKE $%d
-				)
-				UNION SELECT r.email_id FROM email_recipients r JOIN emails e3 ON e3.id = r.email_id WHERE e3.project_id = $1 AND e3.mode = $2 AND r.address ILIKE $%d
-			)`, n, n, n, n, n, n, n, n)
+		pattern := likeContains(filter.Q)
+		if plan.window != "" {
+			// The sampled window is a substring of q, so every row the
+			// exact q predicate matches contains the window in the same
+			// field. Push both the window and the exact field predicate
+			// into each trigram-indexed branch: the window narrows the
+			// index candidates and the branch's own exact check decides
+			// membership, so no per-candidate cross-field OR with tag
+			// and recipient subplans is needed. UNION dedupes rows that
+			// match more than one field.
+			args = append(args, pattern, likeContains(plan.window))
+			n, w := len(args)-1, len(args)
+			branches := []string{
+				fmt.Sprintf("SELECT id FROM emails WHERE project_id = $1 AND mode = $2 AND sender ILIKE $%d AND sender ILIKE $%d", w, n),
+				fmt.Sprintf("SELECT id FROM emails WHERE project_id = $1 AND mode = $2 AND subject ILIKE $%d AND subject ILIKE $%d", w, n),
+				fmt.Sprintf("SELECT id FROM emails WHERE project_id = $1 AND mode = $2 AND provider_message_id ILIKE $%d AND provider_message_id ILIKE $%d", w, n),
+			}
+			if utf8.RuneCountInString(pattern) > 6 {
+				branches = append(branches, fmt.Sprintf("SELECT id FROM emails WHERE project_id = $1 AND mode = $2 AND id ILIKE $%d AND id ILIKE $%d", w, n))
+			}
+			branches = append(branches,
+				fmt.Sprintf(`SELECT id FROM emails WHERE project_id = $1 AND mode = $2 AND tags::text ILIKE $%d AND EXISTS (
+					SELECT 1 FROM jsonb_each_text(emails.tags) kv WHERE kv.value ILIKE $%d
+				)`, w, n),
+				fmt.Sprintf("SELECT r.email_id FROM email_recipients r JOIN emails e3 ON e3.id = r.email_id WHERE e3.project_id = $1 AND e3.mode = $2 AND r.address ILIKE $%d AND r.address ILIKE $%d", w, n),
+			)
+			where += fmt.Sprintf(" AND id IN (%s)", strings.Join(branches, " UNION "))
 		} else {
+			args = append(args, pattern)
+			n := len(args)
 			where += fmt.Sprintf(` AND (sender ILIKE $%d OR subject ILIKE $%d OR provider_message_id ILIKE $%d OR (length($%d) > 6 AND id ILIKE $%d) OR EXISTS (
 				SELECT 1 FROM jsonb_each_text(emails.tags) kv WHERE kv.value ILIKE $%d
 			) OR EXISTS (
@@ -1221,17 +1425,18 @@ func (s *Store) CountEmailsByStatus(ctx context.Context, projectID string, filte
 		// free to use the filter's own access path.
 		return s.countEmailsByStatusCapped(ctx, projectID, emailMode(filter.Mode))
 	}
-	unionQ := filter.Q != "" && s.emailQUnion(ctx, projectID, emailMode(filter.Mode), filter.Q)
-	if unionQ {
-		// The probe proved every branch matches < StatusCountCap
-		// rows, so the candidate union is bounded (< 6x cap): count
-		// it once, materialized, instead of re-evaluating the whole
-		// six-branch UNION inside each of the per-status probes
-		// below (13x candidate materialization measured ~500ms at
-		// 1M rows vs ~15ms for the candidates themselves). Counts
-		// stay exact and clamp to the same StatusCountCap semantics
-		// via LEAST.
-		where, args := emailListWhere(projectID, filter, false, true)
+	plan := emailQPlan{}
+	if filter.Q != "" {
+		plan = s.emailQPlan(ctx, projectID, emailMode(filter.Mode), filter.Q)
+	}
+	if plan.window != "" {
+		// The window prefilter bounds the candidate set to a small
+		// multiple of the estimated selectivity: count it once,
+		// materialized, instead of re-evaluating the prefilter and
+		// exact predicate inside each of the per-status probes below.
+		// Counts stay exact and clamp to the same StatusCountCap
+		// semantics via LEAST.
+		where, args := emailListWhere(projectID, filter, false, plan)
 		rows, err := s.db.Query(ctx, fmt.Sprintf(
 			`WITH cand AS MATERIALIZED (SELECT status FROM emails WHERE %s) SELECT status, LEAST(COUNT(*), %d) FROM cand GROUP BY status`, where, StatusCountCap), args...)
 		if err != nil {
@@ -1251,7 +1456,7 @@ func (s *Store) CountEmailsByStatus(ctx context.Context, projectID string, filte
 		}
 		return out, rows.Err()
 	}
-	where, args := emailListWhere(projectID, filter, false, unionQ)
+	where, args := emailListWhere(projectID, filter, false, plan)
 	// One capped probe per status, the cap inside each branch, instead of
 	// a GROUP BY that counts every matching row just to clamp it: a
 	// status whose filtered set runs past the cap stops at the cap
@@ -1324,8 +1529,11 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	unionQ := filter.Q != "" && s.emailQUnion(ctx, projectID, emailMode(filter.Mode), filter.Q)
-	where, args := emailListWhere(projectID, filter, true, unionQ)
+	plan := emailQPlan{}
+	if filter.Q != "" {
+		plan = s.emailQPlan(ctx, projectID, emailMode(filter.Mode), filter.Q)
+	}
+	where, args := emailListWhere(projectID, filter, true, plan)
 	if filter.Cursor != "" {
 		var exists bool
 		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM emails WHERE project_id = $1 AND id = $2)`, projectID, filter.Cursor).Scan(&exists); err != nil {
