@@ -324,12 +324,12 @@ export default function VoiceCalls() {
           <table className="table table-stack" aria-label={t("Voice calls")} data-testid="voice-calls-table">
             <thead>
               <tr>
-                <th>{t("Status")}</th>
-                <th>{t("To")}</th>
-                <th>{t("Playback")}</th>
-                <th>{t("Sender")}</th>
-                <th className="num">{t("Attempts")}</th>
-                <th>{t("Created")}</th>
+                <th scope="col">{t("Status")}</th>
+                <th scope="col">{t("To")}</th>
+                <th scope="col">{t("Playback")}</th>
+                <th scope="col">{t("Sender")}</th>
+                <th scope="col" className="num">{t("Attempts")}</th>
+                <th scope="col">{t("Created")}</th>
               </tr>
             </thead>
             <tbody>

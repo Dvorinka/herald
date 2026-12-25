@@ -391,12 +391,12 @@ export default function VoiceSenders() {
           <table className="table table-stack" aria-label={t("Voice senders")} data-testid="voice-senders-table">
             <thead>
               <tr>
-                <th>{t("Name")}</th>
-                <th>{t("Kind")}</th>
-                <th>{t("From")}</th>
-                <th>{t("State")}</th>
-                <th>{t("Updated")}</th>
-                <th>{t("Actions")}</th>
+                <th scope="col">{t("Name")}</th>
+                <th scope="col">{t("Kind")}</th>
+                <th scope="col">{t("From")}</th>
+                <th scope="col">{t("State")}</th>
+                <th scope="col">{t("Updated")}</th>
+                <th scope="col">{t("Actions")}</th>
               </tr>
             </thead>
             <tbody>

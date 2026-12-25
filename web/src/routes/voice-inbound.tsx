@@ -124,12 +124,12 @@ export default function VoiceInbound() {
           <table className="table table-stack" aria-label={t("Inbound voice calls")} data-testid="voice-inbound-table">
             <thead>
               <tr>
-                <th>{t("Status")}</th>
-                <th>{t("From")}</th>
-                <th>{t("To")}</th>
-                <th>{t("Digits")}</th>
-                <th className="num">{t("Duration")}</th>
-                <th>{t("Received")}</th>
+                <th scope="col">{t("Status")}</th>
+                <th scope="col">{t("From")}</th>
+                <th scope="col">{t("To")}</th>
+                <th scope="col">{t("Digits")}</th>
+                <th scope="col" className="num">{t("Duration")}</th>
+                <th scope="col">{t("Received")}</th>
               </tr>
             </thead>
             <tbody>

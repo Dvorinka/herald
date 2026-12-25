@@ -29,13 +29,13 @@ async function playgroundRequest<T>(
 ): Promise<T> {
   const headers = new Headers();
   if (body !== undefined) headers.set("Content-Type", "application/json");
+  headers.set("Herald-Project", project);
   if (sandboxKey !== "") {
     if (!sandboxKey.startsWith("hk_test_")) {
       throw new ApiError(0, "invalid_key", t("Test-mode keys start with hk_test_."));
     }
     headers.set("Authorization", `Bearer ${sandboxKey}`);
   } else {
-    headers.set("Herald-Project", project);
     const csrf = csrfToken();
     if (csrf && method !== "GET") headers.set("X-Herald-CSRF", csrf);
   }
@@ -276,7 +276,7 @@ export default function Playground() {
         actions={
           <>
             <CurlButton method="POST" path="/v1/emails" body={{ from: "herald@example.com", to: ["you@example.com"], subject: "Test from herald", text: "Hello" }} />
-            <Link className="link inline-flex items-center gap-1 text-sm" to={`/p/${project}/voice`}>
+            <Link className="link inline-flex min-h-6 items-center gap-1 text-sm" to={`/p/${project}/voice`}>
               {t("Voice calls")}
             </Link>
           </>
@@ -522,7 +522,7 @@ export default function Playground() {
               <h2>{t("Live event stream")}</h2>
               <span className="meta inline-flex items-center gap-2">
                 <LiveIndicator state={streamState} testId="playground-live" />
-                <button type="button" className="link text-xs" onClick={() => setEvents([])}>{t("Clear feed")}</button>
+                <button type="button" className="link inline-flex min-h-6 items-center text-xs" onClick={() => setEvents([])}>{t("Clear feed")}</button>
               </span>
             </div>
             {events.length === 0 ? (

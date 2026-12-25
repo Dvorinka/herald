@@ -163,7 +163,7 @@ export default function VoiceCallDetail() {
   return (
     <div className="grid gap-5">
       <nav className="text-sm text-fg-subtle">
-        <Link className="link" to={`/p/${project}/voice`} data-testid="voice-back">{t("Voice calls")}</Link>
+        <Link className="link inline-flex min-h-6 items-center" to={`/p/${project}/voice`} data-testid="voice-back">{t("Voice calls")}</Link>
         {" / "}
         <span className="font-mono">{call.id}</span>
       </nav>
@@ -215,7 +215,7 @@ export default function VoiceCallDetail() {
             ) : call.audio_url ? (
               <div className="grid gap-2">
                 <span className="text-sm text-fg-muted break-all font-mono">{call.audio_url}</span>
-                <a className="link text-sm" href={call.audio_url} target="_blank" rel="noreferrer">{t("Open audio URL")}</a>
+                <a className="link inline-flex min-h-6 items-center text-sm" href={call.audio_url} target="_blank" rel="noreferrer">{t("Open audio URL")}</a>
               </div>
             ) : (
               <p className="text-sm text-fg-subtle">{t("No script or audio URL was stored.")}</p>
@@ -246,7 +246,7 @@ export default function VoiceCallDetail() {
                   <track kind="captions" label={t("Call recording")} />
                 </audio>
                 <div className="flex flex-wrap items-center gap-2">
-                  <a className="link text-sm" href={recording.url} download={`call-${call.id}.mp3`} data-testid="voice-recording-download">
+                  <a className="link inline-flex min-h-6 items-center text-sm" href={recording.url} download={`call-${call.id}.mp3`} data-testid="voice-recording-download">
                     {t("Download recording")}
                   </a>
                 </div>
