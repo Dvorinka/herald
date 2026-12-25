@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"path"
@@ -25,12 +26,14 @@ var gzipWriterPool = sync.Pool{
 	},
 }
 
-// acceptsGzip checks whether the client's Accept-Encoding header permits gzip,
-// honoring explicit gzip;q=0 exclusions.
+// acceptsGzip reports whether Accept-Encoding permits gzip. An explicit
+// gzip entry wins over "*", q=0 excludes, invalid q values are treated as 0,
+// and matching is token-based (gzip;q=0, *;q=1 is false).
 func acceptsGzip(header string) bool {
 	if header == "" {
 		return false
 	}
+	var gzipQ, starQ *float64
 	for _, part := range strings.Split(header, ",") {
 		tok := strings.TrimSpace(strings.ToLower(part))
 		if tok == "" {
@@ -42,20 +45,38 @@ func acceptsGzip(header string) bool {
 			continue
 		}
 		q := 1.0
+		valid := true
 		for _, p := range strings.Split(params, ";") {
-			k, v, ok := strings.Cut(strings.TrimSpace(p), "=")
-			if ok && strings.TrimSpace(k) == "q" {
-				if parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
-					q = parsed
-				}
+			p = strings.TrimSpace(p)
+			if p == "" {
+				continue
 			}
+			k, v, ok := strings.Cut(p, "=")
+			if !ok || strings.TrimSpace(k) != "q" {
+				continue
+			}
+			parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			if err != nil || math.IsNaN(parsed) || parsed < 0 || parsed > 1 {
+				valid = false
+				break
+			}
+			q = parsed
 		}
-		if q > 0 {
-			return true
+		if !valid {
+			q = 0
 		}
+		qq := q
 		if enc == "gzip" {
-			return false
+			gzipQ = &qq
+		} else {
+			starQ = &qq
 		}
+	}
+	if gzipQ != nil {
+		return *gzipQ > 0
+	}
+	if starQ != nil {
+		return *starQ > 0
 	}
 	return false
 }
@@ -96,17 +117,35 @@ func isCompressibleType(ct string) bool {
 	return strings.HasSuffix(media, "+json") || strings.HasSuffix(media, "+xml")
 }
 
+// addVary appends one Vary token unless it is already present (case-insensitive).
+func addVary(h http.Header, value string) {
+	for _, existing := range h.Values("Vary") {
+		for _, tok := range strings.Split(existing, ",") {
+			if strings.EqualFold(strings.TrimSpace(tok), value) {
+				return
+			}
+		}
+	}
+	h.Add("Vary", value)
+}
+
 // gzipMiddleware compresses eligible 2xx responses >= 512 bytes with gzip
 // (BestSpeed) while bypassing SSE streams, raw MIME/attachment downloads,
-// pre-compressed assets, and already-encoded responses.
+// pre-compressed assets, and already-encoded responses. Compressible
+// responses always carry Vary: Accept-Encoding, including identity answers
+// and HEAD requests.
 func gzipMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if c.Request.Method == http.MethodHead || skipGzipPath(c.Request.URL.Path) || !acceptsGzip(c.GetHeader("Accept-Encoding")) {
+		if skipGzipPath(c.Request.URL.Path) {
 			c.Next()
 			return
 		}
 		orig := c.Writer
-		gw := &gzipResponseWriter{ResponseWriter: orig}
+		gw := &gzipResponseWriter{
+			ResponseWriter: orig,
+			acceptGzip:     acceptsGzip(c.GetHeader("Accept-Encoding")),
+			head:           c.Request.Method == http.MethodHead,
+		}
 		c.Writer = gw
 		defer func() {
 			_ = gw.finish()
@@ -118,6 +157,8 @@ func gzipMiddleware() gin.HandlerFunc {
 
 type gzipResponseWriter struct {
 	gin.ResponseWriter
+	acceptGzip  bool
+	head        bool
 	buf         bytes.Buffer
 	gz          *gzip.Writer
 	decided     bool
@@ -127,7 +168,7 @@ type gzipResponseWriter struct {
 }
 
 func (w *gzipResponseWriter) WriteHeader(code int) {
-	if w.wroteHeader {
+	if code <= 0 || w.wroteHeader {
 		return
 	}
 	w.wroteHeader = true
@@ -137,6 +178,9 @@ func (w *gzipResponseWriter) WriteHeader(code int) {
 	if code < 200 || code >= 300 || code == http.StatusNoContent || w.Header().Get("Content-Encoding") != "" {
 		w.decided = true
 		w.compressing = false
+		if isCompressibleType(w.Header().Get("Content-Type")) {
+			addVary(w.Header(), "Accept-Encoding")
+		}
 		w.ResponseWriter.WriteHeader(code)
 	}
 }
@@ -160,8 +204,8 @@ func (w *gzipResponseWriter) startBypass() {
 	if w.status == 0 {
 		w.status = http.StatusOK
 	}
-	if w.buf.Len() > 0 && w.Header().Get("Content-Length") == "" {
-		// Leave Content-Length untouched when caller set it or let net/http handle it.
+	if isCompressibleType(w.Header().Get("Content-Type")) {
+		addVary(w.Header(), "Accept-Encoding")
 	}
 	w.ResponseWriter.WriteHeader(w.status)
 	if w.buf.Len() > 0 {
@@ -177,7 +221,7 @@ func (w *gzipResponseWriter) startCompress() {
 		w.status = http.StatusOK
 	}
 	h := w.Header()
-	h.Add("Vary", "Accept-Encoding")
+	addVary(h, "Accept-Encoding")
 	h.Set("Content-Encoding", "gzip")
 	h.Del("Content-Length")
 	w.ResponseWriter.WriteHeader(w.status)
@@ -195,6 +239,12 @@ func (w *gzipResponseWriter) Write(p []byte) (int, error) {
 	if !w.wroteHeader {
 		w.WriteHeader(http.StatusOK)
 	}
+	if w.head {
+		if !w.decided {
+			w.startBypass()
+		}
+		return len(p), nil
+	}
 	if w.decided {
 		if w.compressing {
 			return w.gz.Write(p)
@@ -203,6 +253,10 @@ func (w *gzipResponseWriter) Write(p []byte) (int, error) {
 	}
 	// Re-check Content-Type in case Gin set it lazily just before Write.
 	if w.Header().Get("Content-Encoding") != "" || !isCompressibleType(w.Header().Get("Content-Type")) {
+		w.startBypass()
+		return w.ResponseWriter.Write(p)
+	}
+	if !w.acceptGzip {
 		w.startBypass()
 		return w.ResponseWriter.Write(p)
 	}
@@ -239,6 +293,8 @@ func (w *gzipResponseWriter) finish() error {
 		// Response ended below gzipMinBytes (or empty): send uncompressed.
 		if w.wroteHeader || w.buf.Len() > 0 {
 			w.startBypass()
+		} else if isCompressibleType(w.Header().Get("Content-Type")) {
+			addVary(w.Header(), "Accept-Encoding")
 		}
 		return nil
 	}

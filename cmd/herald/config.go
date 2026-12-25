@@ -91,6 +91,8 @@ type config struct {
 	vapidPrivateKey string // HERALD_VAPID_PRIVATE_KEY: WebPush VAPID private key (PEM or raw base64url), never logged; must be set together with the public key (keys must be stable - never generated)
 	vapidSubject    string // HERALD_VAPID_SUBJECT: mailto:/https `sub` claim; default HERALD_PUBLIC_URL, else mailto:herald@localhost
 
+	airgap bool // HERALD_AIRGAP=true: disables DNSBL lookups and public-IP discovery
+
 	otel telemetry.Config // HERALD_OTLP_ENDPOINT (fallback OTEL_EXPORTER_OTLP_*), HERALD_OTLP_SAMPLE_RATIO; empty endpoint disables tracing
 }
 
@@ -169,11 +171,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 		awsAccess: getenv("AWS_ACCESS_KEY_ID"), awsSecret: getenv("AWS_SECRET_ACCESS_KEY"),
 		smtpHost: getenv("HERALD_SMTP_HOST"), smtpUser: getenv("HERALD_SMTP_USERNAME"), smtpPass: getenv("HERALD_SMTP_PASSWORD"),
 		smtpSecurity: strings.ToLower(getenv("HERALD_SMTP_SECURITY")), directHELO: strings.TrimSpace(getenv("HERALD_DIRECT_HELO")), directProxy: strings.TrimSpace(getenv("HERALD_DIRECT_PROXY_URL")), directBind: strings.TrimSpace(getenv("HERALD_DIRECT_LOCAL_ADDR")),
-		directBinds: splitCSV(getenv("HERALD_DIRECT_LOCAL_ADDRS")),
-		dnsblDomainZones: splitZones(getenv("HERALD_DNSBL_DOMAIN_ZONES")),
-		dnsblIPZones: splitZones(getenv("HERALD_DNSBL_IP_ZONES")),
+		directBinds:             splitCSV(getenv("HERALD_DIRECT_LOCAL_ADDRS")),
+		dnsblDomainZones:        splitZones(getenv("HERALD_DNSBL_DOMAIN_ZONES")),
+		dnsblIPZones:            splitZones(getenv("HERALD_DNSBL_IP_ZONES")),
 		webhookPrivateAllowlist: getenv("HERALD_WEBHOOK_PRIVATE_ALLOWLIST"),
-		storage: strings.ToLower(getenv("HERALD_STORAGE")), s3Endpoint: strings.TrimRight(getenv("HERALD_S3_ENDPOINT"), "/"),
+		storage:                 strings.ToLower(getenv("HERALD_STORAGE")), s3Endpoint: strings.TrimRight(getenv("HERALD_S3_ENDPOINT"), "/"),
 		s3Region: getenv("HERALD_S3_REGION"), s3Bucket: getenv("HERALD_S3_BUCKET"), s3Prefix: getenv("HERALD_S3_PREFIX"),
 		s3AccessKey: getenv("HERALD_S3_ACCESS_KEY_ID"), s3SecretKey: getenv("HERALD_S3_SECRET_ACCESS_KEY"),
 		resendAPIKey: getenv("RESEND_API_KEY"), resendBaseURL: getenv("HERALD_RESEND_BASE_URL"),
@@ -205,6 +207,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}{
 		{"HERALD_SMTP_MX_ACME", &c.mxACME},
 		{"HERALD_SMTP_MX_VERIFY_AUTH", &c.mxVerifyAuth},
+		{"HERALD_AIRGAP", &c.airgap},
 	} {
 		if v := strings.TrimSpace(getenv(tc.env)); v != "" {
 			b, err := strconv.ParseBool(v)
@@ -213,6 +216,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 			}
 			*tc.dst = b
 		}
+	}
+	if c.airgap {
+		// Air-gap mode always disables DNSBL lookups regardless of zone env.
+		c.dnsblDomainZones = []string{}
+		c.dnsblIPZones = []string{}
 	}
 	if c.mxACME && c.mxTLSCertFile != "" {
 		return config{}, errors.New("HERALD_SMTP_MX_ACME and HERALD_SMTP_MX_TLS_CERT_FILE are mutually exclusive; pick file certificates or ACME")

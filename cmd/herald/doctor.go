@@ -22,14 +22,18 @@ import (
 // outbound port 25, reverse DNS, HELO, SPF, then blocklists (DKIM sits
 // with SPF: herald signs direct mail itself).
 //
-//	herald doctor direct [--json] [--domain D] [--selector S]
+//	herald doctor direct [--json] [--offline] [--domain D] [--selector S]
 //	                     [--helo H] [--ip IP] [--probe-domain D]
 //	                     [--probe-addr host:port] [--timeout 5s]
 //
 // Env defaults: HERALD_BOUNCE_DOMAIN (domain), HERALD_DIRECT_HELO,
 // HERALD_DIRECT_PUBLIC_IP, HERALD_DIRECT_PROBE_DOMAIN (gmail.com).
+// --offline (or HERALD_AIRGAP=true) skips api.ipify.org public-IP discovery
+// and DNSBL queries; pass --ip / HERALD_DIRECT_PUBLIC_IP / HERALD_PUBLIC_IP
+// to still check reverse DNS and SPF offline.
 type doctorOptions struct {
 	asJSON      bool
+	offline     bool
 	domain      string
 	selector    string
 	helo        string
@@ -236,7 +240,7 @@ func runDoctorChecks(ctx context.Context, opts doctorOptions, deps doctorDeps) d
 		deps.timeout = 5 * time.Second
 	}
 	ip := strings.TrimSpace(opts.publicIP)
-	if ip == "" && deps.discoverIP != nil {
+	if ip == "" && !opts.offline && deps.discoverIP != nil {
 		if discovered, err := deps.discoverIP(ctx); err == nil {
 			ip = discovered
 		}
@@ -258,7 +262,7 @@ func runDoctorChecks(ctx context.Context, opts doctorOptions, deps doctorDeps) d
 	checks = append(checks, doctorReverseDNSCheck(ctx, ip, deps))
 	checks = append(checks, doctorSPFCheck(ctx, opts, ip, deps))
 	checks = append(checks, doctorDKIMCheck(ctx, opts, deps))
-	checks = append(checks, doctorBlocklistCheck(ctx, opts.domain, ip, deps))
+	checks = append(checks, doctorBlocklistCheck(ctx, opts.domain, ip, opts.offline, deps))
 	rep := doctorReport{Checks: checks}
 	rep.OK = rep.failed() == 0
 	return rep
@@ -316,7 +320,7 @@ func doctorHELOCheck(ctx context.Context, opts doctorOptions, deps doctorDeps, i
 func doctorReverseDNSCheck(ctx context.Context, ip string, deps doctorDeps) doctorCheck {
 	name := "reverse DNS"
 	if ip == "" {
-		return doctorCheck{Name: name, Status: doctorWarn, Detail: "public IP not known (api.ipify.org skipped or unreachable): pass --ip or set HERALD_DIRECT_PUBLIC_IP (or HERALD_PUBLIC_IP) so reverse DNS can be checked offline"}
+		return doctorCheck{Name: name, Status: doctorWarn, Detail: "public IP not known (api.ipify.org discovery is skipped offline/airgap or unreachable): pass --ip or set HERALD_DIRECT_PUBLIC_IP (or HERALD_PUBLIC_IP) so reverse DNS can be checked offline"}
 	}
 	cctx, cancel := context.WithTimeout(ctx, deps.timeout)
 	defer cancel()
@@ -410,8 +414,11 @@ func doctorDKIMCheck(ctx context.Context, opts doctorOptions, deps doctorDeps) d
 	return doctorCheck{Name: name, Status: doctorFail, Detail: fmt.Sprintf("no DKIM key record at %s; publish the herald DKIM record from the domain screen", host)}
 }
 
-func doctorBlocklistCheck(ctx context.Context, domain, ip string, deps doctorDeps) doctorCheck {
+func doctorBlocklistCheck(ctx context.Context, domain, ip string, offline bool, deps doctorDeps) doctorCheck {
 	name := "blocklists"
+	if offline {
+		return doctorCheck{Name: name, Status: doctorWarn, Detail: "not checked: offline mode (or HERALD_AIRGAP=true) skips DNSBL queries"}
+	}
 	// The zones are the daily domain-health checker's (exported from
 	// internal/domainhealth): IP zones query the reversed IPv4, domain
 	// zones query the sending domain itself. Any answer is a listing.
@@ -487,6 +494,15 @@ func parseDoctorArgs(args []string, getenv func(string) string) (doctorOptions, 
 		probeDomain: strings.TrimSpace(getenv("HERALD_DIRECT_PROBE_DOMAIN")),
 		timeout:     5 * time.Second,
 	}
+	if v := strings.TrimSpace(getenv("HERALD_AIRGAP")); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return opts, fmt.Errorf("HERALD_AIRGAP %q is not a boolean", v)
+		}
+		if b {
+			opts.offline = true
+		}
+	}
 	if opts.helo == "" {
 		opts.helo = "localhost"
 	}
@@ -518,6 +534,11 @@ func parseDoctorArgs(args []string, getenv func(string) string) (doctorOptions, 
 				return opts, fmt.Errorf("--json takes no value\n%s", usage)
 			}
 			opts.asJSON = true
+		case "offline":
+			if hasVal {
+				return opts, fmt.Errorf("--offline takes no value\n%s", usage)
+			}
+			opts.offline = true
 		case "domain":
 			v, err := take()
 			if err != nil {
@@ -608,7 +629,7 @@ func doctorCLIWithDeps(ctx context.Context, args []string, getenv func(string) s
 		if len(args) > 0 {
 			return fmt.Errorf("unknown doctor command %q\n%s", args[0], usage)
 		}
-		return fmt.Errorf("usage: herald doctor direct [--json] [--domain D] [--helo H] [--ip IP]\n%s", usage)
+		return fmt.Errorf("usage: herald doctor direct [--json] [--offline] [--domain D] [--helo H] [--ip IP]\n%s", usage)
 	}
 	opts, err := parseDoctorArgs(args[1:], getenv)
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -769,6 +770,215 @@ func (c *Client) CheckVerification(ctx context.Context, id, code string) (CheckV
 func (c *Client) CancelVerification(ctx context.Context, id string) (Verification, error) {
 	var out Verification
 	err := c.do(ctx, http.MethodPost, "/v1/verifications/"+url.PathEscape(id)+"/cancel", nil, nil, &out)
+	return out, err
+}
+
+// --- Voice calls ---
+
+type VoiceSenderConfig struct {
+	BaseURL   string `json:"base_url,omitempty"`
+	Endpoint  string `json:"endpoint,omitempty"`
+	AuthStyle string `json:"auth_style,omitempty"`
+	AnswerURL string `json:"answer_url,omitempty"`
+}
+
+type VoiceSender struct {
+	ID             string         `json:"id"`
+	Kind           string         `json:"kind"`
+	Name           string         `json:"name"`
+	Enabled        bool           `json:"enabled"`
+	FromNumber     string         `json:"from_number"`
+	CredentialsSet bool           `json:"credentials_set"`
+	Config         map[string]any `json:"config"`
+	CreatedAt      string         `json:"created_at"`
+	UpdatedAt      string         `json:"updated_at"`
+}
+
+type VoiceSenderList struct {
+	Data []VoiceSender `json:"data"`
+}
+
+type CreateVoiceSenderRequest struct {
+	Kind        string             `json:"kind"`
+	Name        string             `json:"name"`
+	Enabled     *bool              `json:"enabled,omitempty"`
+	FromNumber  string             `json:"from_number"`
+	Credentials map[string]any     `json:"credentials,omitempty"`
+	Config      *VoiceSenderConfig `json:"config,omitempty"`
+}
+
+type UpdateVoiceSenderRequest struct {
+	Name        *string            `json:"name,omitempty"`
+	Enabled     *bool              `json:"enabled,omitempty"`
+	FromNumber  *string            `json:"from_number,omitempty"`
+	Credentials map[string]any     `json:"credentials,omitempty"`
+	Config      *VoiceSenderConfig `json:"config,omitempty"`
+}
+
+type VoiceCall struct {
+	ID              string         `json:"id"`
+	Mode            string         `json:"mode"`
+	SenderID        *string        `json:"sender_id"`
+	To              string         `json:"to"`
+	From            string         `json:"from"`
+	TTSText         *string        `json:"tts_text"`
+	TTSVoice        *string        `json:"tts_voice"`
+	TTSLanguage     *string        `json:"tts_language"`
+	AudioURL        *string        `json:"audio_url"`
+	Record          bool           `json:"record"`
+	Status          string         `json:"status"`
+	Attempts        int            `json:"attempts"`
+	ScheduledAt     *string        `json:"scheduled_at"`
+	ProviderCallID  *string        `json:"provider_call_id"`
+	DurationSeconds *int           `json:"duration_seconds"`
+	RecordingURL    *string        `json:"recording_url"`
+	HasRecording    bool           `json:"has_recording"`
+	LastError       *string        `json:"last_error"`
+	StartedAt       *string        `json:"started_at"`
+	AnsweredAt      *string        `json:"answered_at"`
+	EndedAt         *string        `json:"ended_at"`
+	Metadata        map[string]any `json:"metadata"`
+	CreatedAt       string         `json:"created_at"`
+	UpdatedAt       string         `json:"updated_at"`
+}
+
+type VoiceCallList struct {
+	Data       []VoiceCall `json:"data"`
+	NextCursor *string     `json:"next_cursor"`
+}
+
+type CreateVoiceCallRequest struct {
+	To          string         `json:"to"`
+	From        string         `json:"from,omitempty"`
+	SenderID    string         `json:"sender_id,omitempty"`
+	TTSText     string         `json:"tts_text,omitempty"`
+	TTSVoice    string         `json:"tts_voice,omitempty"`
+	TTSLanguage string         `json:"tts_language,omitempty"`
+	AudioURL    string         `json:"audio_url,omitempty"`
+	Record      bool           `json:"record,omitempty"`
+	ScheduledAt *time.Time     `json:"scheduled_at,omitempty"`
+	Metadata    map[string]any `json:"metadata,omitempty"`
+}
+
+type VoiceInboundCall struct {
+	ID              string         `json:"id"`
+	SenderID        *string        `json:"sender_id"`
+	FromNumber      string         `json:"from_number"`
+	ToNumber        string         `json:"to_number"`
+	ProviderCallID  *string        `json:"provider_call_id"`
+	Status          string         `json:"status"`
+	DurationSeconds *int           `json:"duration_seconds"`
+	RecordingURL    *string        `json:"recording_url"`
+	Digits          *string        `json:"digits"`
+	RawPayload      map[string]any `json:"raw_payload"`
+	CreatedAt       string         `json:"created_at"`
+}
+
+type VoiceInboundCallList struct {
+	Data       []VoiceInboundCall `json:"data"`
+	NextCursor *string            `json:"next_cursor"`
+}
+
+func (c *Client) ListVoiceSenders(ctx context.Context) (VoiceSenderList, error) {
+	var out VoiceSenderList
+	err := c.do(ctx, http.MethodGet, "/v1/voice/senders", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) GetVoiceSender(ctx context.Context, id string) (VoiceSender, error) {
+	var out VoiceSender
+	err := c.do(ctx, http.MethodGet, "/v1/voice/senders/"+url.PathEscape(id), nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) CreateVoiceSender(ctx context.Context, req CreateVoiceSenderRequest) (VoiceSender, error) {
+	var out VoiceSender
+	err := c.do(ctx, http.MethodPost, "/v1/voice/senders", req, nil, &out)
+	return out, err
+}
+
+func (c *Client) UpdateVoiceSender(ctx context.Context, id string, req UpdateVoiceSenderRequest) (VoiceSender, error) {
+	var out VoiceSender
+	err := c.do(ctx, http.MethodPatch, "/v1/voice/senders/"+url.PathEscape(id), req, nil, &out)
+	return out, err
+}
+
+func (c *Client) DeleteVoiceSender(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/voice/senders/"+url.PathEscape(id), nil, nil, nil)
+}
+
+func (c *Client) CreateVoiceCall(ctx context.Context, req CreateVoiceCallRequest, idempotencyKey string) (VoiceCall, error) {
+	var out VoiceCall
+	err := c.do(ctx, http.MethodPost, "/v1/voice/calls", req, idemExtra(idempotencyKey), &out)
+	return out, err
+}
+
+func (c *Client) ListVoiceCalls(ctx context.Context, params url.Values) (VoiceCallList, error) {
+	var out VoiceCallList
+	err := c.do(ctx, http.MethodGet, "/v1/voice/calls"+query(params), nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) GetVoiceCall(ctx context.Context, id string) (VoiceCall, error) {
+	var out VoiceCall
+	err := c.do(ctx, http.MethodGet, "/v1/voice/calls/"+url.PathEscape(id), nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) CancelVoiceCall(ctx context.Context, id string) (VoiceCall, error) {
+	var out VoiceCall
+	err := c.do(ctx, http.MethodPost, "/v1/voice/calls/"+url.PathEscape(id)+"/cancel", nil, nil, &out)
+	return out, err
+}
+
+// GetVoiceCallRecording fetches the proxied audio recording bytes
+// (GET /v1/voice/calls/{id}/recording).
+func (c *Client) GetVoiceCallRecording(ctx context.Context, id string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/v1/voice/calls/"+url.PathEscape(id)+"/recording", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	if c.Project != "" {
+		req.Header.Set("Herald-Project", c.Project)
+	}
+	hc := c.HTTPClient
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var wrap struct {
+			Error Error `json:"error"`
+		}
+		_ = json.Unmarshal(data, &wrap)
+		wrap.Error.Status = resp.StatusCode
+		if wrap.Error.Code == "" {
+			wrap.Error.Code = "unknown"
+			wrap.Error.Message = strings.TrimSpace(string(data))
+		}
+		return nil, &wrap.Error
+	}
+	return data, nil
+}
+
+func (c *Client) ListVoiceInbound(ctx context.Context, params url.Values) (VoiceInboundCallList, error) {
+	var out VoiceInboundCallList
+	err := c.do(ctx, http.MethodGet, "/v1/voice/inbound"+query(params), nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) GetVoiceInbound(ctx context.Context, id string) (VoiceInboundCall, error) {
+	var out VoiceInboundCall
+	err := c.do(ctx, http.MethodGet, "/v1/voice/inbound/"+url.PathEscape(id), nil, nil, &out)
 	return out, err
 }
 

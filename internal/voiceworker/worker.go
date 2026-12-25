@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Dvorinka/herald/internal/egress"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
@@ -34,6 +35,7 @@ type Worker struct {
 	lease       time.Duration
 	publicURL   string
 	httpClient  *http.Client
+	guard       *netguard.Guard
 	newSender   func(store.VoiceSender, voiceprovider.Credentials, voiceprovider.Config) (voiceprovider.Sender, error)
 }
 
@@ -48,18 +50,44 @@ func WithPublicURL(u string) Option {
 }
 
 func WithHTTPClient(c *http.Client) Option {
-	return func(w *Worker) { w.httpClient = c }
+	return func(w *Worker) {
+		if c != nil {
+			w.httpClient = c
+		}
+	}
+}
+
+// WithGuard sets the netguard policy re-checked for attachment/audio URLs
+// immediately before provider handoff.
+func WithGuard(g *netguard.Guard) Option {
+	return func(w *Worker) {
+		if g != nil {
+			w.guard = g
+		}
+	}
+}
+
+// WithConcurrency bounds how many claimed voice calls are dialed at once.
+func WithConcurrency(n int) Option {
+	return func(w *Worker) {
+		if n < 1 {
+			n = 1
+		}
+		w.concurrency = n
+	}
 }
 
 func New(st *store.Store, key secret.Key, log *slog.Logger, opts ...Option) *Worker {
 	w := &Worker{
-		store:      st,
-		secretKey:  key,
-		log:        log,
-		interval:   time.Second,
-		batch:      10,
-		lease:      Lease,
-		httpClient: netguard.NewDefault().HTTPClient(30 * time.Second),
+		store:       st,
+		secretKey:   key,
+		log:         log,
+		interval:    time.Second,
+		batch:       10,
+		concurrency: 4,
+		lease:       Lease,
+		guard:       netguard.NewDefault(),
+		httpClient:  netguard.NewDefault().HTTPClient(30 * time.Second),
 	}
 	w.newSender = func(snd store.VoiceSender, creds voiceprovider.Credentials, cfg voiceprovider.Config) (voiceprovider.Sender, error) {
 		return voiceprovider.New(snd.Kind, creds, cfg, snd.FromNumber, w.httpClient)
@@ -90,7 +118,8 @@ func (w *Worker) Run(ctx context.Context) {
 }
 
 func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
-	if _, err := w.store.ReclaimExpiredVoiceCalls(ctx, w.lease); err != nil {
+	reclaimed, err := w.store.ReclaimExpiredVoiceCalls(ctx, w.lease)
+	if err != nil {
 		return false, err
 	}
 	promoted, err := w.store.PromoteDueScheduledVoiceCalls(ctx)
@@ -102,10 +131,16 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	n := w.concurrency
-	if n <= 0 || n > len(calls) {
+	if n < 1 {
+		n = 1
+	}
+	if n > len(calls) {
 		n = len(calls)
 	}
-	sem := make(chan struct{}, max(n, 1))
+	if n < 1 {
+		n = 1
+	}
+	sem := make(chan struct{}, n)
 	var wg sync.WaitGroup
 	for _, call := range calls {
 		wg.Add(1)
@@ -119,10 +154,15 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 		}(call)
 	}
 	wg.Wait()
-	return len(calls) > 0 || promoted > 0, nil
+	return len(calls) > 0 || promoted > 0 || reclaimed > 0, nil
 }
 
 func (w *Worker) dial(ctx context.Context, call store.VoiceCall) error {
+	ctx = egress.WithScope(ctx, call.ProjectID)
+	if call.Mode == "test" {
+		// Defense in depth: test-mode rows are never claimed, never dialed.
+		return nil
+	}
 	// Always re-check DNC voice suppression before dialing a provider.
 	hits, err := w.store.SuppressedAddresses(ctx, call.ProjectID, []string{call.ToNumber})
 	if err != nil {
@@ -182,11 +222,19 @@ func (w *Worker) dial(ctx context.Context, call store.VoiceCall) error {
 	if call.AudioURL != nil {
 		req.AudioURL = *call.AudioURL
 	}
+	// Re-validate the caller-supplied audio URL against current egress
+	// policy before handing it to the provider: policy may have changed
+	// after accept, or the row may pre-date the check.
+	if req.AudioURL != "" {
+		if err := w.guard.ValidateURL(ctx, req.AudioURL); err != nil {
+			return w.store.MarkVoiceCallFailed(ctx, call.ID, "audio_url rejected by egress policy: "+err.Error())
+		}
+	}
 	res, derr := adapter.Dial(ctx, req)
 	if derr == nil {
 		status := res.Status
 		switch status {
-		case "queued", "dialing", "ringing", "in_progress", "completed":
+		case "ringing", "in_progress", "completed":
 		default:
 			status = "dialing"
 		}

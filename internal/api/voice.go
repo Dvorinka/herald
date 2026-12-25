@@ -1,9 +1,12 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -13,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/smsprovider"
 	"github.com/Dvorinka/herald/internal/store"
@@ -25,10 +29,79 @@ func validVoiceSenderKind(k string) bool {
 
 func validVoiceCallStatus(s string) bool {
 	switch s {
-	case "queued", "scheduled", "dialing", "ringing", "in_progress", "completed", "busy", "no_answer", "failed", "suppressed", "canceled":
+	case "queued", "scheduled", "dialing", "ringing", "in_progress", "completed", "busy", "no_answer", "failed", "suppressed", "canceled", "test":
 		return true
 	}
 	return false
+}
+
+func validateVoiceConfigURL(ctx context.Context, guard *netguard.Guard, raw, field string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return fmt.Errorf("%s must be an http(s) URL", field)
+	}
+	if guard != nil {
+		if err := guard.ValidateURL(ctx, raw); err != nil {
+			return fmt.Errorf("%s rejected by egress policy: %w", field, err)
+		}
+	}
+	return nil
+}
+
+func validateVoiceSenderConfig(ctx context.Context, guard *netguard.Guard, kind string, cfg *voiceprovider.Config) error {
+	if cfg == nil {
+		cfg = &voiceprovider.Config{}
+	}
+	if err := validateVoiceConfigURL(ctx, guard, cfg.BaseURL, "config.base_url"); err != nil {
+		return err
+	}
+	if err := validateVoiceConfigURL(ctx, guard, cfg.Endpoint, "config.endpoint"); err != nil {
+		return err
+	}
+	if err := validateVoiceConfigURL(ctx, guard, cfg.AnswerURL, "config.answer_url"); err != nil {
+		return err
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.AuthStyle)) {
+	case "", "bearer", "basic", "none":
+	default:
+		return errors.New("config.auth_style must be bearer, basic or none")
+	}
+	if kind == "http" && strings.TrimSpace(cfg.Endpoint) == "" {
+		return errors.New("config.endpoint is required for http voice senders")
+	}
+	return nil
+}
+
+func validateVoiceSenderCredentials(kind string, creds *voiceprovider.Credentials) error {
+	if creds == nil {
+		creds = &voiceprovider.Credentials{}
+	}
+	switch kind {
+	case "twilio":
+		if strings.TrimSpace(creds.AccountSID) == "" || strings.TrimSpace(creds.AuthToken) == "" {
+			return errors.New("twilio voice senders require credentials.account_sid and credentials.auth_token")
+		}
+	case "telnyx":
+		if strings.TrimSpace(creds.APIKey) == "" || strings.TrimSpace(creds.ConnectionID) == "" {
+			return errors.New("telnyx voice senders require credentials.api_key and credentials.connection_id")
+		}
+		if strings.TrimSpace(creds.PublicKey) == "" && strings.TrimSpace(creds.CallbackSecret) == "" {
+			return errors.New("telnyx voice senders require credentials.public_key or credentials.callback_secret so webhooks fail closed")
+		}
+	case "plivo":
+		if strings.TrimSpace(creds.AuthID) == "" || strings.TrimSpace(creds.AuthToken) == "" {
+			return errors.New("plivo voice senders require credentials.auth_id and credentials.auth_token")
+		}
+	case "http":
+		if strings.TrimSpace(creds.CallbackSecret) == "" {
+			return errors.New("http voice senders require credentials.callback_secret so webhooks fail closed")
+		}
+	}
+	return nil
 }
 
 func voiceSenderJSON(s store.VoiceSender) gin.H {
@@ -62,6 +135,7 @@ func voiceCallJSON(c store.VoiceCall) gin.H {
 	}
 	return gin.H{
 		"id":               c.ID,
+		"mode":             c.Mode,
 		"sender_id":        c.SenderID,
 		"to":               c.ToNumber,
 		"from":             c.FromNumber,
@@ -194,14 +268,23 @@ func (h *handlers) createVoiceSender(c *gin.Context) {
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
-	var cfgRaw json.RawMessage = json.RawMessage("{}")
+	if err := validateVoiceSenderConfig(c.Request.Context(), h.webhookGuard, kind, req.Config); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if err := validateVoiceSenderCredentials(kind, req.Credentials); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
 	if req.Config != nil {
-		if req.Config.Endpoint != "" {
-			if err := h.webhookGuard.ValidateURL(c.Request.Context(), req.Config.Endpoint); err != nil {
-				fail(c, http.StatusBadRequest, "invalid_url", "Voice HTTP endpoint rejected by egress policy: "+err.Error())
-				return
+		if raw, err := json.Marshal(req.Config); err == nil {
+			if _, err := json.Marshal(req.Config); err == nil {
+				_ = raw
 			}
 		}
+	}
+	var cfgRaw json.RawMessage = json.RawMessage("{}")
+	if req.Config != nil {
 		if b, err := json.Marshal(req.Config); err == nil {
 			cfgRaw = b
 		}
@@ -241,6 +324,17 @@ func (h *handlers) updateVoiceSender(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid voice sender JSON.")
 		return
 	}
+	ctx := c.Request.Context()
+	projectID := keyOf(c).ProjectID
+	existing, err := h.store.GetVoiceSender(ctx, projectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no voice sender with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read voice sender.")
+		return
+	}
 	var in store.UpdateVoiceSenderInput
 	if req.Name != nil {
 		n := strings.TrimSpace(*req.Name)
@@ -260,6 +354,10 @@ func (h *handlers) updateVoiceSender(c *gin.Context) {
 		in.FromNumber = &from
 	}
 	if req.Credentials != nil {
+		if err := validateVoiceSenderCredentials(existing.Kind, req.Credentials); err != nil {
+			fail(c, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
 		sealed, err := h.sealVoiceCreds(req.Credentials)
 		if err != nil {
 			fail(c, http.StatusInternalServerError, "internal_error", "Could not seal voice sender credentials.")
@@ -268,17 +366,15 @@ func (h *handlers) updateVoiceSender(c *gin.Context) {
 		in.CredentialsEncrypted = sealed
 	}
 	if req.Config != nil {
-		if req.Config.Endpoint != "" {
-			if err := h.webhookGuard.ValidateURL(c.Request.Context(), req.Config.Endpoint); err != nil {
-				fail(c, http.StatusBadRequest, "invalid_url", "Voice HTTP endpoint rejected by egress policy: "+err.Error())
-				return
-			}
+		if err := validateVoiceSenderConfig(ctx, h.webhookGuard, existing.Kind, req.Config); err != nil {
+			fail(c, http.StatusBadRequest, "invalid_request", err.Error())
+			return
 		}
 		if b, err := json.Marshal(req.Config); err == nil {
 			in.ConfigJSON = b
 		}
 	}
-	snd, err := h.store.UpdateVoiceSender(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), in, actorOf(c))
+	snd, err := h.store.UpdateVoiceSender(ctx, projectID, c.Param("id"), in, actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no voice sender with that id in this project.")
 		return
@@ -329,9 +425,27 @@ func (h *handlers) createVoiceCall(c *gin.Context) {
 		return
 	}
 	ttsText := strings.TrimSpace(req.TTSText)
+	ttsVoice := strings.TrimSpace(req.TTSVoice)
+	ttsLanguage := strings.TrimSpace(req.TTSLanguage)
 	audioURL := strings.TrimSpace(req.AudioURL)
 	if ttsText == "" && audioURL == "" {
 		fail(c, http.StatusBadRequest, "invalid_request", "Provide either tts_text or audio_url.")
+		return
+	}
+	if len(ttsText) > 4000 {
+		fail(c, http.StatusBadRequest, "invalid_request", "tts_text must be at most 4000 characters.")
+		return
+	}
+	if len(ttsVoice) > 80 {
+		fail(c, http.StatusBadRequest, "invalid_request", "tts_voice must be at most 80 characters.")
+		return
+	}
+	if len(ttsLanguage) > 20 {
+		fail(c, http.StatusBadRequest, "invalid_request", "tts_language must be at most 20 characters.")
+		return
+	}
+	if len(audioURL) > 2048 {
+		fail(c, http.StatusBadRequest, "invalid_request", "audio_url must be at most 2048 characters.")
 		return
 	}
 	if audioURL != "" {
@@ -340,14 +454,35 @@ func (h *handlers) createVoiceCall(c *gin.Context) {
 			return
 		}
 	}
-	if len(ttsText) > 4000 {
-		fail(c, http.StatusBadRequest, "invalid_request", "tts_text must be at most 4000 characters.")
-		return
-	}
 	ctx := c.Request.Context()
-	projectID := keyOf(c).ProjectID
+	key := keyOf(c)
+	projectID := key.ProjectID
+	mode := string(key.Mode)
+	if mode != string(apikey.Test) {
+		mode = string(apikey.Live)
+	}
+
+	var meta json.RawMessage
+	if len(req.Metadata) > 0 {
+		if len(req.Metadata) > 16<<10 {
+			fail(c, http.StatusBadRequest, "invalid_request", "metadata must be at most 16 KiB.")
+			return
+		}
+		var obj map[string]any
+		if err := json.Unmarshal(req.Metadata, &obj); err != nil || obj == nil {
+			fail(c, http.StatusBadRequest, "invalid_request", "metadata must be a JSON object.")
+			return
+		}
+		canonical, err := json.Marshal(obj)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_request", "metadata must be a JSON object.")
+			return
+		}
+		meta = canonical
+	}
 
 	var snd store.VoiceSender
+	var senderID *string
 	var err error
 	if sid := strings.TrimSpace(req.SenderID); sid != "" {
 		snd, err = h.store.GetVoiceSender(ctx, projectID, sid)
@@ -363,7 +498,8 @@ func (h *handlers) createVoiceCall(c *gin.Context) {
 			fail(c, http.StatusBadRequest, "invalid_request", "That voice sender is disabled.")
 			return
 		}
-	} else {
+		senderID = &snd.ID
+	} else if mode != string(apikey.Test) {
 		snd, err = h.store.FirstEnabledVoiceSender(ctx, projectID)
 		if errors.Is(err, store.ErrNotFound) {
 			fail(c, http.StatusBadRequest, "no_voice_sender", "This project has no enabled voice sender; create one at POST /v1/voice/senders first.")
@@ -373,8 +509,12 @@ func (h *handlers) createVoiceCall(c *gin.Context) {
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not assign a voice sender.")
 			return
 		}
+		senderID = &snd.ID
 	}
 	from := snd.FromNumber
+	if mode == string(apikey.Test) && senderID == nil {
+		from = ""
+	}
 	if strings.TrimSpace(req.From) != "" {
 		n, ok := normalizeE164(req.From)
 		if !ok {
@@ -396,22 +536,27 @@ func (h *handlers) createVoiceCall(c *gin.Context) {
 	if idemKey == "" {
 		idemKey = strings.TrimSpace(req.IdempotencyKey)
 	}
+	if len(idemKey) > 255 {
+		fail(c, http.StatusBadRequest, "invalid_request", "Idempotency-Key may be at most 255 characters.")
+		return
+	}
 	var ttsPtr, voicePtr, langPtr, audioPtr *string
 	if ttsText != "" {
 		ttsPtr = &ttsText
 	}
-	if v := strings.TrimSpace(req.TTSVoice); v != "" {
-		voicePtr = &v
+	if ttsVoice != "" {
+		voicePtr = &ttsVoice
 	}
-	if l := strings.TrimSpace(req.TTSLanguage); l != "" {
-		langPtr = &l
+	if ttsLanguage != "" {
+		langPtr = &ttsLanguage
 	}
 	if audioURL != "" {
 		audioPtr = &audioURL
 	}
 	call, replayed, err := h.store.CreateVoiceCall(ctx, store.CreateVoiceCallInput{
 		ProjectID:      projectID,
-		SenderID:       &snd.ID,
+		Mode:           mode,
+		SenderID:       senderID,
 		ToNumber:       to,
 		FromNumber:     from,
 		TTSText:        ttsPtr,
@@ -422,7 +567,7 @@ func (h *handlers) createVoiceCall(c *gin.Context) {
 		ScheduledAt:    req.ScheduledAt,
 		Suppressed:     suppressed,
 		IdempotencyKey: idemKey,
-		Metadata:       req.Metadata,
+		Metadata:       meta,
 		Actor:          actorOf(c),
 	})
 	if errors.Is(err, store.ErrIdempotencyConflict) {
@@ -442,6 +587,7 @@ func (h *handlers) createVoiceCall(c *gin.Context) {
 
 func (h *handlers) listVoiceCalls(c *gin.Context) {
 	f := store.VoiceCallFilter{
+		Mode:     keyOf(c).Mode,
 		Status:   strings.TrimSpace(c.Query("status")),
 		SenderID: strings.TrimSpace(c.Query("sender_id")),
 		To:       strings.TrimSpace(c.Query("to")),
@@ -467,7 +613,7 @@ func (h *handlers) listVoiceCalls(c *gin.Context) {
 }
 
 func (h *handlers) getVoiceCall(c *gin.Context) {
-	call, err := h.store.GetVoiceCall(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	call, err := h.store.GetVoiceCall(c.Request.Context(), keyOf(c).ProjectID, keyOf(c).Mode, c.Param("id"))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no voice call with that id in this project.")
 		return
@@ -480,7 +626,7 @@ func (h *handlers) getVoiceCall(c *gin.Context) {
 }
 
 func (h *handlers) cancelVoiceCall(c *gin.Context) {
-	call, err := h.store.CancelVoiceCall(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), actorOf(c))
+	call, err := h.store.CancelVoiceCall(c.Request.Context(), keyOf(c).ProjectID, keyOf(c).Mode, c.Param("id"), actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no voice call with that id in this project.")
 		return
@@ -496,10 +642,39 @@ func (h *handlers) cancelVoiceCall(c *gin.Context) {
 	c.JSON(http.StatusOK, voiceCallJSON(call))
 }
 
+// safeRecordingContentType reflects only audio types from the provider (or
+// application/octet-stream when unnamed/unsafe); an active origin's
+// text/html response is never passed through verbatim.
+func safeRecordingContentType(raw string) string {
+	media, _, err := mime.ParseMediaType(raw)
+	if err != nil {
+		return "application/octet-stream"
+	}
+	switch strings.ToLower(media) {
+	case "audio/mpeg", "audio/wav", "audio/x-wav", "audio/ogg", "audio/mp4", "audio/aac", "audio/webm", "application/octet-stream":
+		return strings.ToLower(media)
+	default:
+		return "application/octet-stream"
+	}
+}
+
+func safeRecordingFilename(callID string) string {
+	var b strings.Builder
+	for _, r := range callID {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "recording.bin"
+	}
+	return b.String() + ".audio"
+}
+
 func (h *handlers) getVoiceCallRecording(c *gin.Context) {
 	ctx := c.Request.Context()
 	projectID := keyOf(c).ProjectID
-	call, err := h.store.GetVoiceCall(ctx, projectID, c.Param("id"))
+	call, err := h.store.GetVoiceCall(ctx, projectID, keyOf(c).Mode, c.Param("id"))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no voice call with that id in this project.")
 		return
@@ -541,7 +716,9 @@ func (h *handlers) getVoiceCallRecording(c *gin.Context) {
 		fail(c, http.StatusBadGateway, "recording_unavailable", "Could not fetch the call recording.")
 		return
 	}
-	c.Data(http.StatusOK, ct, data)
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Disposition", `inline; filename="`+safeRecordingFilename(call.ID)+`"`)
+	c.Data(http.StatusOK, safeRecordingContentType(ct), data)
 }
 
 func (h *handlers) listVoiceInbound(c *gin.Context) {
@@ -585,24 +762,28 @@ func mapVoiceStatus(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "queued":
 		return "queued"
+	case "scheduled":
+		return "scheduled"
 	case "initiated", "dialing", "call.initiated":
 		return "dialing"
 	case "ringing", "call.ringing":
 		return "ringing"
-	case "in-progress", "in_progress", "answered", "call.answered":
+	case "in-progress", "in_progress", "answered", "bridged", "active", "call.answered", "call.bridged":
 		return "in_progress"
-	case "completed", "hangup", "call.hangup":
+	case "completed", "hangup", "ended", "call.hangup", "call.completed":
 		return "completed"
-	case "busy":
+	case "busy", "call.busy":
 		return "busy"
-	case "no-answer", "no_answer", "timeout":
+	case "no-answer", "no_answer", "timeout", "call.no_answer", "call.timeout":
 		return "no_answer"
-	case "canceled", "cancelled":
+	case "canceled", "cancelled", "call.canceled", "call.cancelled":
 		return "canceled"
-	case "failed":
+	case "failed", "error", "call.failed":
 		return "failed"
+	case "suppressed":
+		return "suppressed"
 	default:
-		return "completed"
+		return ""
 	}
 }
 
@@ -639,29 +820,23 @@ func (h *handlers) lookupEnabledVoiceSender(c *gin.Context, kind string) (store.
 func (h *handlers) applyVoiceWebhookEvent(c *gin.Context, snd store.VoiceSender, providerCallID, direction, from, to, rawStatus string, duration *int, recordingURL, digits string, rawPayload json.RawMessage) {
 	ctx := c.Request.Context()
 	status := mapVoiceStatus(rawStatus)
+	if status == "" {
+		h.log.WarnContext(ctx, "ignored voice callback with unknown status",
+			"sender_id", snd.ID, "provider_call_id", providerCallID, "status", rawStatus)
+		c.Status(http.StatusOK)
+		return
+	}
 	var recPtr *string
 	if strings.TrimSpace(recordingURL) != "" {
 		r := strings.TrimSpace(recordingURL)
 		recPtr = &r
 	}
-	if direction != "inbound" && providerCallID != "" {
-		found, err := h.store.ApplyVoiceCallStatus(ctx, store.VoiceStatusUpdate{
-			SenderID:        snd.ID,
-			ProviderCallID:  providerCallID,
-			Status:          status,
-			DurationSeconds: duration,
-			RecordingURL:    recPtr,
-		})
-		if err != nil {
-			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not apply voice status update.")
+	dir := strings.ToLower(strings.TrimSpace(direction))
+	if dir == "inbound" {
+		if strings.TrimSpace(from) == "" || strings.TrimSpace(to) == "" {
+			fail(c, http.StatusBadRequest, "invalid_request", "Inbound voice callbacks need from and to numbers.")
 			return
 		}
-		if found {
-			c.Status(http.StatusOK)
-			return
-		}
-	}
-	if direction == "inbound" || from != "" {
 		var pCallID, digPtr *string
 		if providerCallID != "" {
 			pCallID = &providerCallID
@@ -684,6 +859,28 @@ func (h *handlers) applyVoiceWebhookEvent(c *gin.Context, snd store.VoiceSender,
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not store inbound voice call.")
 			return
 		}
+		c.Status(http.StatusOK)
+		return
+	}
+	if providerCallID == "" {
+		h.log.InfoContext(ctx, "ignored voice callback without call id", "sender_id", snd.ID, "direction", direction)
+		c.Status(http.StatusOK)
+		return
+	}
+	found, err := h.store.ApplyVoiceCallStatus(ctx, store.VoiceStatusUpdate{
+		SenderID:        snd.ID,
+		ProviderCallID:  providerCallID,
+		Status:          status,
+		DurationSeconds: duration,
+		RecordingURL:    recPtr,
+	})
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not apply voice status update.")
+		return
+	}
+	if !found {
+		h.log.InfoContext(ctx, "ignored voice callback for unknown outbound call",
+			"sender_id", snd.ID, "provider_call_id", providerCallID, "direction", direction)
 	}
 	c.Status(http.StatusOK)
 }
@@ -774,11 +971,13 @@ func (h *handlers) httpVoiceFeedback(c *gin.Context) {
 		return
 	}
 	body, _ := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
-	if creds.CallbackSecret != "" {
-		if !voiceprovider.VerifyHTTPSignature(creds.CallbackSecret, body, c.GetHeader("X-Herald-Signature")) {
-			fail(c, http.StatusUnauthorized, "invalid_signature", "Invalid HTTP voice webhook signature.")
-			return
-		}
+	if strings.TrimSpace(creds.CallbackSecret) == "" {
+		fail(c, http.StatusUnauthorized, "webhook_unconfigured", "Configure callback_secret on this HTTP voice sender.")
+		return
+	}
+	if !voiceprovider.VerifyHTTPSignature(creds.CallbackSecret, body, c.GetHeader("X-Herald-Signature")) {
+		fail(c, http.StatusUnauthorized, "invalid_signature", "Invalid HTTP voice webhook signature.")
+		return
 	}
 	var payload struct {
 		ProviderCallID  string `json:"provider_call_id"`

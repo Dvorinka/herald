@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Dvorinka/herald/internal/egress"
 	"github.com/Dvorinka/herald/internal/pushprovider"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
@@ -143,6 +144,7 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 }
 
 func (w *Worker) deliver(ctx context.Context, m store.PushMessage) error {
+	ctx = egress.WithScope(ctx, m.ProjectID)
 	if m.SubscriptionID == nil {
 		return w.store.RecordPushOutcome(ctx, store.PushOutcome{MessageID: m.ID, Permanent: true, ErrorDetail: "push message has no subscription"})
 	}

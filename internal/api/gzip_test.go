@@ -18,8 +18,12 @@ func TestGzipMiddleware(t *testing.T) {
 	bigJSON := `{"data":"` + strings.Repeat("herald-message-payload-", 80) + `"}`
 	r.GET("/big.json", func(c *gin.Context) { c.Data(http.StatusOK, "application/json; charset=utf-8", []byte(bigJSON)) })
 	r.GET("/small.json", func(c *gin.Context) { c.Data(http.StatusOK, "application/json", []byte(`{"ok":true}`)) })
-	r.GET("/v1/inbound/in_1/raw", func(c *gin.Context) { c.Data(http.StatusOK, "text/plain", []byte(strings.Repeat("From: a@b.test\r\n", 80))) })
-	r.GET("/v1/events/stream", func(c *gin.Context) { c.Data(http.StatusOK, "text/event-stream", []byte(strings.Repeat(": ok\n\n", 150))) })
+	r.GET("/v1/inbound/in_1/raw", func(c *gin.Context) {
+		c.Data(http.StatusOK, "text/plain", []byte(strings.Repeat("From: a@b.test\r\n", 80)))
+	})
+	r.GET("/v1/events/stream", func(c *gin.Context) {
+		c.Data(http.StatusOK, "text/event-stream", []byte(strings.Repeat(": ok\n\n", 150)))
+	})
 	r.GET("/assets/font.woff2", func(c *gin.Context) { c.Data(http.StatusOK, "font/woff2", []byte(strings.Repeat("0", 1024))) })
 
 	t.Run("compresses large JSON when accepted", func(t *testing.T) {

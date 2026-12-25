@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/domainhealth"
+	"github.com/Dvorinka/herald/internal/egress"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -18,16 +19,17 @@ import (
 // cmd/herald so GET /v1/instance/posture reports external dependencies
 // accurately without ever inspecting or returning credentials.
 type PostureConfig struct {
-	StorageBackend   string   // "postgres" | "s3"
-	S3EndpointHost   string   // sanitized hostname only; empty means AWS S3
-	OIDCIssuerHost   string   // sanitized hostname only; empty means local auth only
-	OTLPEndpointHost string   // sanitized hostname only; empty means disabled
+	StorageBackend   string // "postgres" | "s3"
+	S3EndpointHost   string // sanitized hostname only; empty means AWS S3
+	OIDCIssuerHost   string // sanitized hostname only; empty means local auth only
+	OTLPEndpointHost string // sanitized hostname only; empty means disabled
 	MXEnabled        bool
 	MXACME           bool
 	MXRspamdHost     string   // sanitized hostname only; empty means disabled
 	DNSBLDomainZones []string // nil = defaults, empty non-nil = disabled
 	DNSBLIPZones     []string // nil = defaults, empty non-nil = disabled
 	VAPIDEnabled     bool
+	Airgap           bool // HERALD_AIRGAP=true: DNSBL off, doctor direct offline
 }
 
 type postureSubsystem struct {
@@ -556,13 +558,17 @@ func (h *handlers) getInstancePosture(c *gin.Context) {
 	if len(netExt) > 0 {
 		netActive = append(netActive, "dnsbl")
 	}
+	netSelfHosted := "Set HERALD_DNSBL_DOMAIN_ZONES=none and HERALD_DNSBL_IP_ZONES=none (and --ip for doctor direct) to run fully offline."
+	if pc.Airgap {
+		netSelfHosted = "Air-gap mode is on (HERALD_AIRGAP=true): DNSBL lookups are forced off and `herald doctor direct` skips public-IP discovery; pass --ip for offline checks."
+	}
 	subsystems = append(subsystems, postureSubsystem{
 		ID:               "network_helpers",
 		Name:             "DNSBL & preflight helpers",
 		Status:           classify(false, len(netExt) > 0),
 		Active:           netActive,
 		ExternalServices: netExt,
-		SelfHostedOption: "Set HERALD_DNSBL_DOMAIN_ZONES=none and HERALD_DNSBL_IP_ZONES=none (and --ip for doctor direct) to run fully offline.",
+		SelfHostedOption: netSelfHosted,
 		ManagePath:       "domains",
 	})
 
@@ -588,5 +594,10 @@ func (h *handlers) getInstancePosture(c *gin.Context) {
 		sum.SovereigntyPct = 100
 	}
 
-	c.JSON(http.StatusOK, gin.H{"summary": sum, "subsystems": subsystems})
+	c.JSON(http.StatusOK, gin.H{
+		"summary":                 sum,
+		"subsystems":              subsystems,
+		"airgap":                  pc.Airgap,
+		"observed_external_hosts": egress.ForPosture(projectID),
+	})
 }

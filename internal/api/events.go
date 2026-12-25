@@ -43,6 +43,7 @@ var eventTypes = map[string]bool{
 	"voice.queued": true, "voice.scheduled": true, "voice.dialing": true, "voice.ringing": true,
 	"voice.in_progress": true, "voice.completed": true, "voice.busy": true, "voice.no_answer": true,
 	"voice.failed": true, "voice.suppressed": true, "voice.canceled": true, "voice.inbound": true,
+	"voice.test":           true,
 	"voice_sender.created": true, "voice_sender.updated": true, "voice_sender.deleted": true,
 }
 

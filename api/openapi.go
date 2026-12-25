@@ -18,6 +18,7 @@ var (
 	specJSON     = mustJSON(specYAML)
 	specJSONGzip = mustGzip(specJSON)
 	specETag     = mustETag(specJSON)
+	specETagGzip = mustETag(specJSONGzip)
 )
 
 func mustJSON(raw []byte) []byte {
@@ -57,5 +58,9 @@ func JSONBytes() []byte { return specJSON }
 // JSONGzip returns the pre-compressed gzip representation of openapi.json.
 func JSONGzip() []byte { return specJSONGzip }
 
-// ETag returns the quoted SHA-256 prefix ETag for openapi.json.
+// ETag returns the quoted SHA-256 prefix ETag for the identity openapi.json
+// representation.
 func ETag() string { return specETag }
+
+// ETagGzip returns the ETag for the gzip openapi.json representation.
+func ETagGzip() string { return specETagGzip }

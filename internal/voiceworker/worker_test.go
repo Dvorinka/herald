@@ -72,11 +72,11 @@ func TestWorkerChecksDNCSuppressionBeforeDialAndDialsHTTPBridge(t *testing.T) {
 	if dialed != 1 {
 		t.Fatalf("dialed = %d, want 1", dialed)
 	}
-	gotOK, err := st.GetVoiceCall(ctx, p.ID, callOK.ID)
+	gotOK, err := st.GetVoiceCall(ctx, p.ID, "live", callOK.ID)
 	if err != nil || gotOK.Status != "ringing" || gotOK.ProviderCallID == nil || *gotOK.ProviderCallID != "sip-77" {
 		t.Fatalf("gotOK = %+v, err=%v", gotOK, err)
 	}
-	gotDNC, err := st.GetVoiceCall(ctx, p.ID, callDNC.ID)
+	gotDNC, err := st.GetVoiceCall(ctx, p.ID, "live", callDNC.ID)
 	if err != nil || gotDNC.Status != "suppressed" {
 		t.Fatalf("gotDNC = %+v, err=%v", gotDNC, err)
 	}

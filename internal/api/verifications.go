@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/id"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -165,7 +166,7 @@ func (h *handlers) createVerification(c *gin.Context) {
 		recipient = norm
 	}
 
-	recent, err := h.store.CountRecentPendingVerifications(ctx, projectID, mode, channel, recipient, time.Now().Add(-verificationBurstWindow))
+	recent, err := h.store.CountRecentVerifications(ctx, projectID, mode, channel, recipient, time.Now().Add(-verificationBurstWindow))
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check verification limits. Try again shortly.")
 		return
@@ -207,20 +208,122 @@ func (h *handlers) createVerification(c *gin.Context) {
 	if brand == "" {
 		brand = "Herald"
 	}
+	if len(brand) > 80 || strings.ContainsAny(brand, "\r\n") {
+		fail(c, http.StatusBadRequest, "invalid_request", "brand_name must be one line of at most 80 characters.")
+		return
+	}
 	mins := (ttlSec + 59) / 60
 
-	var messageID *string
+	// Validate channel inputs and resolve senders before persisting the
+	// challenge, so an invalid request never leaves a dangling row.
+	from := strings.TrimSpace(req.From)
+	subject := strings.TrimSpace(req.Subject)
+	var smsSenderID *string
+	var voiceSender store.VoiceSender
 	switch channel {
 	case "email":
-		from := strings.TrimSpace(req.From)
 		if from == "" {
 			fail(c, http.StatusBadRequest, "invalid_request", "from is required for email verifications.")
 			return
 		}
-		subject := strings.TrimSpace(req.Subject)
 		if subject == "" {
 			subject = fmt.Sprintf("Your %s verification code", brand)
 		}
+		if len(subject) > 200 || strings.ContainsAny(subject, "\r\n") {
+			fail(c, http.StatusBadRequest, "invalid_subject", "subject must be one line of at most 200 characters.")
+			return
+		}
+	case "sms":
+		if mode == string(apikey.Live) {
+			if sid := strings.TrimSpace(req.SenderID); sid != "" {
+				snd, err := h.store.GetSMSSender(ctx, projectID, sid)
+				if errors.Is(err, store.ErrNotFound) {
+					fail(c, http.StatusNotFound, "sms_sender_not_found", "No such SMS sender in this project.")
+					return
+				}
+				if err != nil {
+					fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the SMS sender. Try again shortly.")
+					return
+				}
+				if !snd.Enabled {
+					fail(c, http.StatusBadRequest, "invalid_request", "That SMS sender is disabled.")
+					return
+				}
+				smsSenderID = &snd.ID
+			} else {
+				snd, err := h.store.FirstEnabledSMSSender(ctx, projectID)
+				if errors.Is(err, store.ErrNotFound) {
+					fail(c, http.StatusBadRequest, "no_sms_sender", "This project has no enabled SMS sender; create one at POST /v1/sms/senders first.")
+					return
+				}
+				if err != nil {
+					fail(c, http.StatusServiceUnavailable, "unavailable", "Could not assign an SMS sender. Try again shortly.")
+					return
+				}
+				smsSenderID = &snd.ID
+			}
+		}
+	case "voice":
+		if mode == string(apikey.Live) {
+			if sid := strings.TrimSpace(req.SenderID); sid != "" {
+				voiceSender, err = h.store.GetVoiceSender(ctx, projectID, sid)
+				if errors.Is(err, store.ErrNotFound) {
+					fail(c, http.StatusNotFound, "voice_sender_not_found", "No such voice sender in this project.")
+					return
+				}
+				if err != nil {
+					fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the voice sender. Try again shortly.")
+					return
+				}
+				if !voiceSender.Enabled {
+					fail(c, http.StatusBadRequest, "invalid_request", "That voice sender is disabled.")
+					return
+				}
+			} else {
+				voiceSender, err = h.store.FirstEnabledVoiceSender(ctx, projectID)
+				if errors.Is(err, store.ErrNotFound) {
+					fail(c, http.StatusBadRequest, "no_voice_sender", "This project has no enabled voice sender; create one at POST /v1/voice/senders first.")
+					return
+				}
+				if err != nil {
+					fail(c, http.StatusServiceUnavailable, "unavailable", "Could not assign a voice sender. Try again shortly.")
+					return
+				}
+			}
+		}
+	}
+
+	// Persist the pending challenge first; the caller's Idempotency-Key is
+	// never forwarded into the internal dispatch, so a replay can never
+	// return a stale email while a new code is generated.
+	verID := id.New("ver")
+	v, err := h.store.CreateVerification(ctx, store.CreateVerificationInput{
+		ID:          verID,
+		ProjectID:   projectID,
+		Mode:        mode,
+		Channel:     channel,
+		Recipient:   recipient,
+		CodeHash:    digest,
+		CodeSalt:    salt,
+		MaxAttempts: maxAtt,
+		Metadata:    meta,
+		ExpiresAt:   time.Now().Add(time.Duration(ttlSec) * time.Second),
+		Actor:       actorOf(c),
+	})
+	if err != nil {
+		h.log.ErrorContext(ctx, "create verification", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create verification. Try again shortly.")
+		return
+	}
+	failChallenge := func(detail string) {
+		if _, ferr := h.store.FailVerification(ctx, projectID, mode, v.ID, detail, actorOf(c)); ferr != nil {
+			h.log.ErrorContext(ctx, "mark verification failed after dispatch error", "error", ferr, "verification_id", v.ID)
+		}
+	}
+
+	var messageID string
+	switch channel {
+	case "email":
 		textBody := fmt.Sprintf("Your %s verification code is %s. It expires in %d minutes.", brand, code, mins)
 		htmlBody := fmt.Sprintf("<p>Your %s verification code is <strong>%s</strong>.</p><p>It expires in %d minutes.</p>", html.EscapeString(brand), html.EscapeString(code), mins)
 		sendReq := sendEmailRequest{
@@ -239,47 +342,20 @@ func (h *handlers) createVerification(c *gin.Context) {
 			sendReq.Text = &textBody
 			sendReq.HTML = &htmlBody
 		}
-		em, _, rerr := h.queueEmail(ctx, projectID, mode, sendReq, c.GetHeader("Idempotency-Key"), actorOf(c))
+		em, _, rerr := h.queueEmail(ctx, projectID, mode, sendReq, "verification:"+v.ID, actorOf(c))
 		if rerr != nil {
+			failChallenge("Could not dispatch verification email.")
 			fail(c, rerr.status, rerr.code, rerr.msg)
 			return
 		}
-		messageID = &em.ID
+		messageID = em.ID
 
 	case "sms":
 		if mode == string(apikey.Live) {
-			var senderID *string
-			if sid := strings.TrimSpace(req.SenderID); sid != "" {
-				snd, err := h.store.GetSMSSender(ctx, projectID, sid)
-				if errors.Is(err, store.ErrNotFound) {
-					fail(c, http.StatusNotFound, "sms_sender_not_found", "No such SMS sender in this project.")
-					return
-				}
-				if err != nil {
-					fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the SMS sender. Try again shortly.")
-					return
-				}
-				if !snd.Enabled {
-					fail(c, http.StatusBadRequest, "invalid_request", "That SMS sender is disabled.")
-					return
-				}
-				senderID = &snd.ID
-			} else {
-				snd, err := h.store.FirstEnabledSMSSender(ctx, projectID)
-				if errors.Is(err, store.ErrNotFound) {
-					fail(c, http.StatusBadRequest, "no_sms_sender", "This project has no enabled SMS sender; create one at POST /v1/sms/senders first.")
-					return
-				}
-				if err != nil {
-					fail(c, http.StatusServiceUnavailable, "unavailable", "Could not assign an SMS sender. Try again shortly.")
-					return
-				}
-				senderID = &snd.ID
-			}
 			body := fmt.Sprintf("Your %s verification code is %s. Expires in %d min.", brand, code, mins)
 			smsMsg, _, err := h.store.CreateSMSMessage(ctx, store.CreateSMSInput{
 				ProjectID: projectID,
-				SenderID:  senderID,
+				SenderID:  smsSenderID,
 				ToNumber:  recipient,
 				Body:      body,
 				Metadata:  json.RawMessage(`{"purpose":"verification"}`),
@@ -287,78 +363,46 @@ func (h *handlers) createVerification(c *gin.Context) {
 			})
 			if err != nil {
 				h.log.ErrorContext(ctx, "queue verification sms", "error", err)
+				failChallenge("Could not queue verification SMS.")
 				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not queue the verification SMS.")
 				return
 			}
-			messageID = &smsMsg.ID
+			messageID = smsMsg.ID
 		}
 
 	case "voice":
 		if mode == string(apikey.Live) {
-			var snd store.VoiceSender
-			var err error
-			if sid := strings.TrimSpace(req.SenderID); sid != "" {
-				snd, err = h.store.GetVoiceSender(ctx, projectID, sid)
-				if errors.Is(err, store.ErrNotFound) {
-					fail(c, http.StatusNotFound, "voice_sender_not_found", "No such voice sender in this project.")
-					return
-				}
-				if err != nil {
-					fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the voice sender. Try again shortly.")
-					return
-				}
-				if !snd.Enabled {
-					fail(c, http.StatusBadRequest, "invalid_request", "That voice sender is disabled.")
-					return
-				}
-			} else {
-				snd, err = h.store.FirstEnabledVoiceSender(ctx, projectID)
-				if errors.Is(err, store.ErrNotFound) {
-					fail(c, http.StatusBadRequest, "no_voice_sender", "This project has no enabled voice sender; create one at POST /v1/voice/senders first.")
-					return
-				}
-				if err != nil {
-					fail(c, http.StatusServiceUnavailable, "unavailable", "Could not assign a voice sender. Try again shortly.")
-					return
-				}
-			}
 			digits := strings.Join(strings.Split(code, ""), ", ")
 			tts := fmt.Sprintf("Your %s verification code is %s. Repeated: %s.", brand, digits, digits)
 			call, _, err := h.store.CreateVoiceCall(ctx, store.CreateVoiceCallInput{
 				ProjectID:  projectID,
-				SenderID:   &snd.ID,
+				Mode:       mode,
+				SenderID:   &voiceSender.ID,
 				ToNumber:   recipient,
-				FromNumber: snd.FromNumber,
+				FromNumber: voiceSender.FromNumber,
 				TTSText:    &tts,
 				Metadata:   json.RawMessage(`{"purpose":"verification"}`),
 				Actor:      actorOf(c),
 			})
 			if err != nil {
 				h.log.ErrorContext(ctx, "queue verification voice call", "error", err)
+				failChallenge("Could not queue verification voice call.")
 				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not queue the verification voice call.")
 				return
 			}
-			messageID = &call.ID
+			messageID = call.ID
 		}
 	}
 
-	v, err := h.store.CreateVerification(ctx, store.CreateVerificationInput{
-		ProjectID:   projectID,
-		Mode:        mode,
-		Channel:     channel,
-		Recipient:   recipient,
-		CodeHash:    digest,
-		CodeSalt:    salt,
-		MaxAttempts: maxAtt,
-		MessageID:   messageID,
-		Metadata:    meta,
-		ExpiresAt:   time.Now().Add(time.Duration(ttlSec) * time.Second),
-		Actor:       actorOf(c),
-	})
-	if err != nil {
-		h.log.ErrorContext(ctx, "create verification", "error", err)
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create verification. Try again shortly.")
-		return
+	if messageID != "" {
+		updated, err := h.store.SetVerificationMessage(ctx, projectID, mode, v.ID, messageID)
+		if err != nil {
+			h.log.ErrorContext(ctx, "attach verification message", "error", err, "verification_id", v.ID)
+			failChallenge("Could not record the dispatched message id.")
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create verification. Try again shortly.")
+			return
+		}
+		v = updated
 	}
 	testCode := ""
 	if mode == string(apikey.Test) {

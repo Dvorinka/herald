@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/Dvorinka/herald/internal/egress"
 	"github.com/Dvorinka/herald/internal/inbound"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
@@ -221,6 +222,7 @@ func (d *Dispatcher) ProcessOnce(ctx context.Context) (bool, error) {
 }
 
 func (d *Dispatcher) deliverOne(ctx context.Context, delivery store.WebhookDelivery, endpoint store.WebhookEndpoint) error {
+	ctx = egress.WithScope(ctx, delivery.ProjectID)
 	// One span per claimed delivery covers enrichment, signing and the
 	// POST. The no-op tracer (tracing unconfigured) ends spans that
 	// record nothing.

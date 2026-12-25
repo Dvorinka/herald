@@ -876,7 +876,21 @@ provider in between.
   `HERALD_DIRECT_PUBLIC_IP`, or a best-effort discovery lookup. Each
   check prints `PASS`/`WARN`/`FAIL` with operator guidance; any
   `FAIL` exits nonzero. `--json` prints a machine-readable report.
-  The command is read-only and needs no database.
+  `--offline` (or `HERALD_AIRGAP=true`) skips the `api.ipify.org`
+  public-IP discovery and DNSBL queries; supply `--ip` or
+  `HERALD_DIRECT_PUBLIC_IP`/`HERALD_PUBLIC_IP` to still check reverse
+  DNS and SPF offline. The command is read-only and needs no database.
+- **Air-gap mode (`HERALD_AIRGAP=true`):** forces DNSBL domain/IP zones
+  empty even when zone vars are set, makes `herald doctor direct` behave
+  as `--offline`, and surfaces `airgap: true` in
+  `GET /v1/instance/posture` (with `network_helpers` explaining the
+  restricted lookups). Herald itself never phones home; operator-configured
+  providers, webhooks, attachments, OIDC and OTLP remain opt-in and follow
+  their own settings. Egress observed through netguard is summarized per
+  project (plus shared instance helpers) as bounded
+  `observed_external_hosts` in `/v1/instance/posture` and aggregate-only
+  Prometheus egress counters/gauges (hostnames, counts and last-seen only;
+  never URLs, queries, credentials or IP literals).
 - **Proxy/source binding:** instance env `HERALD_DIRECT_PROXY_URL` (a `socks5://` or `http(s)://` proxy for MX connections, stdlib tunnel) and `HERALD_DIRECT_LOCAL_ADDR` (source address to bind dials to) apply to both the instance provider and DB-configured `direct` rows. `HERALD_DIRECT_LOCAL_ADDRS` instead takes a comma-separated source-IP pool that connections round-robin across (overrides the single bind).
 - **Automated warm-up schedules:** opt-in per-source-IP or per-recipient-domain daily caps live at `/v1/direct-warmup-schedules` (and under Deliverability → Providers). Each schedule ramps from `initial_cap` by `daily_increment` per UTC day from `start_date` up to `max_cap`. Every direct handoff atomically reserves one slot against matching domain schedules and picks a source IP with an available IP schedule slot (passing that address to the direct adapter); messages over a cap stay `queued` until the next UTC midnight without failing or consuming an attempt.
 - **Selecting it:** create a `direct` provider row (no credentials —

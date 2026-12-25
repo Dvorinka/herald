@@ -102,17 +102,23 @@ type TXTResolver interface {
 type Direct struct {
 	cfg DirectConfig
 
-	mtastsMu    sync.Mutex
-	mtastsCache map[string]mtastsEntry
-	localAddr   *net.TCPAddr
-	localAddrs  []*net.TCPAddr
-	poolCounter atomic.Uint64
-	proxyURL    *url.URL
+	mtastsMu       sync.Mutex
+	mtastsCache    map[string]mtastsEntry
+	mtastsInflight map[string]*mtastsCall
+	localAddr      *net.TCPAddr
+	localAddrs     []*net.TCPAddr
+	poolCounter    atomic.Uint64
+	proxyURL       *url.URL
 }
 
 type mtastsEntry struct {
 	policy    *mtastsPolicy // nil policy = no policy published (cached negative)
 	expiresAt time.Time
+}
+
+type mtastsCall struct {
+	done   chan struct{}
+	policy *mtastsPolicy
 }
 
 // mtastsPolicy is a parsed RFC 8461 policy file.
@@ -124,6 +130,23 @@ type mtastsPolicy struct {
 
 // maxMTACache bounds cached MTA-STS policies per adapter.
 const maxMTACache = 256
+
+// MTA-STS cache policy: definitive no-policy answers (NXDOMAIN/no TXT,
+// 404, malformed policy) cache for an hour; transient failures (network,
+// timeout, 429, 5xx) cache briefly so a resolver/policy-host hiccup
+// cannot disable enforcement for an hour; context cancellation is never
+// cached; positive policies cache up to their max_age (capped sane max)
+// and max_age 0 is never cached.
+const (
+	mtastsNegativeTTL    = time.Hour
+	mtastsTransientTTL   = 30 * time.Second
+	mtastsMaxPositiveTTL = 7 * 24 * time.Hour
+)
+
+type mtastsFetchResult struct {
+	policy *mtastsPolicy
+	ttl    time.Duration
+}
 
 // NewDirect builds the adapter. A direct provider needs no credentials:
 // any host that can reach port 25 with matching reverse DNS may use it.
@@ -783,42 +806,60 @@ func (d *Direct) txtResolver() TXTResolver {
 	return noTXTResolver{}
 }
 
+func dnsNotFound(err error) bool {
+	var dnsErr *net.DNSError
+	return errors.As(err, &dnsErr) && dnsErr.IsNotFound
+}
+
+// mtastsPolicyFor resolves a domain's policy through the bounded cache
+// with a single-flight fetch per domain (concurrent callers share one
+// discovery/fetch). Cache entries store definitive negatives and short
+// transient negatives separately; canceled contexts are never cached.
 func (d *Direct) mtastsPolicyFor(ctx context.Context, domain string) *mtastsPolicy {
 	domain = strings.ToLower(strings.TrimSpace(domain))
 	now := time.Now()
 	d.mtastsMu.Lock()
-	if d.mtastsCache == nil {
-		d.mtastsCache = map[string]mtastsEntry{}
-	}
-	if e, ok := d.mtastsCache[domain]; ok && now.Before(e.expiresAt) {
-		p := e.policy
-		d.mtastsMu.Unlock()
-		return p
-	}
-	d.mtastsMu.Unlock()
-	policy := d.fetchMTASSPolicy(ctx, domain)
-	if policy != nil && policy.maxAge == 0 {
-		// Apply to this delivery, but never cache: drop any stale
-		// entry so the next send re-fetches instead of honouring a
-		// positive-duration cache entry.
-		d.mtastsMu.Lock()
-		if d.mtastsCache != nil {
-			delete(d.mtastsCache, domain)
+	if d.mtastsCache != nil {
+		if e, ok := d.mtastsCache[domain]; ok && now.Before(e.expiresAt) {
+			p := e.policy
+			d.mtastsMu.Unlock()
+			return p
 		}
+	}
+	if call, ok := d.mtastsInflight[domain]; ok {
 		d.mtastsMu.Unlock()
-		return policy
+		select {
+		case <-call.done:
+			return call.policy
+		case <-ctx.Done():
+			return nil
+		}
 	}
-	ttl := time.Hour // negative-cache TTL when nothing is published
-	if policy != nil {
-		ttl = policy.maxAge
+	if d.mtastsInflight == nil {
+		d.mtastsInflight = map[string]*mtastsCall{}
 	}
-	d.cacheMTASSPolicy(domain, policy, now.Add(ttl))
-	return policy
+	call := &mtastsCall{done: make(chan struct{})}
+	d.mtastsInflight[domain] = call
+	d.mtastsMu.Unlock()
+
+	res := d.fetchMTASSPolicyResult(ctx, domain)
+	now = time.Now()
+	d.mtastsMu.Lock()
+	if res.ttl > 0 {
+		d.cacheMTASSPolicyLocked(domain, res.policy, now.Add(res.ttl))
+	} else if d.mtastsCache != nil {
+		// max_age 0 (or canceled): never cache; drop any stale entry so
+		// the next send re-fetches instead of honoring an older TTL.
+		delete(d.mtastsCache, domain)
+	}
+	delete(d.mtastsInflight, domain)
+	call.policy = res.policy
+	close(call.done)
+	d.mtastsMu.Unlock()
+	return res.policy
 }
 
-func (d *Direct) cacheMTASSPolicy(domain string, policy *mtastsPolicy, expiresAt time.Time) {
-	d.mtastsMu.Lock()
-	defer d.mtastsMu.Unlock()
+func (d *Direct) cacheMTASSPolicyLocked(domain string, policy *mtastsPolicy, expiresAt time.Time) {
 	if d.mtastsCache == nil {
 		d.mtastsCache = map[string]mtastsEntry{}
 	}
@@ -829,23 +870,50 @@ func (d *Direct) cacheMTASSPolicy(domain string, policy *mtastsPolicy, expiresAt
 				delete(d.mtastsCache, k)
 			}
 		}
-		for k := range d.mtastsCache { // still full: evict one arbitrary entry
-			delete(d.mtastsCache, k)
-			break
+		if len(d.mtastsCache) >= maxMTACache {
+			// Still full: evict the entry expiring soonest (deterministic tie by domain).
+			var victim string
+			var victimExp time.Time
+			for k, e := range d.mtastsCache {
+				if victim == "" || e.expiresAt.Before(victimExp) || (e.expiresAt.Equal(victimExp) && k < victim) {
+					victim, victimExp = k, e.expiresAt
+				}
+			}
+			if victim != "" {
+				delete(d.mtastsCache, victim)
+			}
 		}
 	}
 	d.mtastsCache[domain] = mtastsEntry{policy: policy, expiresAt: expiresAt}
 }
 
-// fetchMTASSPolicy discovers and fetches the policy for domain. Any
-// discovery/fetch failure yields nil (no policy): MTA-STS governs only
-// domains that publish one, and a transient policy outage must not
-// hard-fail otherwise-opportunistic delivery. Enforce-mode policies
-// that were fetched successfully are cached and honoured.
+func (d *Direct) cacheMTASSPolicy(domain string, policy *mtastsPolicy, expiresAt time.Time) {
+	d.mtastsMu.Lock()
+	defer d.mtastsMu.Unlock()
+	d.cacheMTASSPolicyLocked(domain, policy, expiresAt)
+}
+
+// fetchMTASSPolicy discovers and fetches the policy for domain, returning
+// only the parsed policy (compatibility wrapper around the result).
 func (d *Direct) fetchMTASSPolicy(ctx context.Context, domain string) *mtastsPolicy {
+	return d.fetchMTASSPolicyResult(ctx, domain).policy
+}
+
+// fetchMTASSPolicyResult discovers and fetches the policy for domain and
+// returns the policy plus how long its answer may be cached. Any
+// discovery/fetch failure yields a nil policy (no policy): MTA-STS governs
+// only domains that publish one, and a transient policy outage must not
+// hard-fail otherwise-opportunistic delivery.
+func (d *Direct) fetchMTASSPolicyResult(ctx context.Context, domain string) mtastsFetchResult {
 	txts, err := d.txtResolver().LookupTXT(ctx, "_mta-sts."+domain)
 	if err != nil {
-		return nil
+		if ctx.Err() != nil {
+			return mtastsFetchResult{ttl: 0}
+		}
+		if dnsNotFound(err) {
+			return mtastsFetchResult{ttl: mtastsNegativeTTL}
+		}
+		return mtastsFetchResult{ttl: mtastsTransientTTL}
 	}
 	var id string
 	for _, txt := range txts {
@@ -856,7 +924,7 @@ func (d *Direct) fetchMTASSPolicy(ctx context.Context, domain string) *mtastsPol
 		}
 	}
 	if id == "" {
-		return nil
+		return mtastsFetchResult{ttl: mtastsNegativeTTL}
 	}
 	fetchURL := "https://mta-sts." + domain + "/.well-known/mta-sts.txt"
 	if d.cfg.MTASTSBaseURL != "" {
@@ -873,21 +941,45 @@ func (d *Direct) fetchMTASSPolicy(ctx context.Context, domain string) *mtastsPol
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, fetchURL, nil)
 	if err != nil {
-		return nil
+		return mtastsFetchResult{ttl: mtastsNegativeTTL}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil
+		if ctx.Err() != nil {
+			return mtastsFetchResult{ttl: 0}
+		}
+		return mtastsFetchResult{ttl: mtastsTransientTTL}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil
+	switch {
+	case resp.StatusCode == http.StatusOK:
+	case resp.StatusCode == http.StatusNotFound:
+		return mtastsFetchResult{ttl: mtastsNegativeTTL}
+	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
+		return mtastsFetchResult{ttl: mtastsTransientTTL}
+	default:
+		// Redirects are not followed; other non-200 answers are not a policy.
+		return mtastsFetchResult{ttl: mtastsNegativeTTL}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
-		return nil
+		if ctx.Err() != nil {
+			return mtastsFetchResult{ttl: 0}
+		}
+		return mtastsFetchResult{ttl: mtastsTransientTTL}
 	}
-	return parseMTASSPolicy(string(body))
+	policy := parseMTASSPolicy(string(body))
+	if policy == nil {
+		return mtastsFetchResult{ttl: mtastsNegativeTTL}
+	}
+	if policy.maxAge == 0 {
+		return mtastsFetchResult{policy: policy, ttl: 0}
+	}
+	ttl := policy.maxAge
+	if ttl > mtastsMaxPositiveTTL {
+		ttl = mtastsMaxPositiveTTL
+	}
+	return mtastsFetchResult{policy: policy, ttl: ttl}
 }
 
 func parseSemicolonKV(s string) map[string]string {

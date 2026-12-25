@@ -343,3 +343,41 @@ class HeraldClient:
 
     def cancel_verification(self, verification_id: str) -> dict:
         return self._request("POST", f"/v1/verifications/{verification_id}/cancel", {})
+
+    # --- Voice calls ---
+
+    def list_voice_senders(self) -> dict:
+        return self._request("GET", "/v1/voice/senders")
+
+    def get_voice_sender(self, sender_id: str) -> dict:
+        return self._request("GET", f"/v1/voice/senders/{urllib.parse.quote(sender_id, safe='')}")
+
+    def create_voice_sender(self, req: dict) -> dict:
+        return self._request("POST", "/v1/voice/senders", req)
+
+    def update_voice_sender(self, sender_id: str, patch: dict) -> dict:
+        return self._request("PATCH", f"/v1/voice/senders/{urllib.parse.quote(sender_id, safe='')}", patch)
+
+    def delete_voice_sender(self, sender_id: str) -> None:
+        self._request("DELETE", f"/v1/voice/senders/{urllib.parse.quote(sender_id, safe='')}")
+
+    def create_voice_call(self, req: dict, idempotency_key: str = "") -> dict:
+        return self._request("POST", "/v1/voice/calls", req, idempotency_key=idempotency_key)
+
+    def list_voice_calls(self, params: dict | None = None) -> dict:
+        return self._request("GET", "/v1/voice/calls", params=params)
+
+    def get_voice_call(self, call_id: str) -> dict:
+        return self._request("GET", f"/v1/voice/calls/{urllib.parse.quote(call_id, safe='')}")
+
+    def cancel_voice_call(self, call_id: str) -> dict:
+        return self._request("POST", f"/v1/voice/calls/{urllib.parse.quote(call_id, safe='')}/cancel", {})
+
+    def get_voice_call_recording(self, call_id: str) -> bytes:
+        return self._request("GET", f"/v1/voice/calls/{urllib.parse.quote(call_id, safe='')}/recording", raw=True)
+
+    def list_voice_inbound(self, params: dict | None = None) -> dict:
+        return self._request("GET", "/v1/voice/inbound", params=params)
+
+    def get_voice_inbound(self, inbound_id: str) -> dict:
+        return self._request("GET", f"/v1/voice/inbound/{urllib.parse.quote(inbound_id, safe='')}")

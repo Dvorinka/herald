@@ -34,6 +34,7 @@ type Verification struct {
 }
 
 type CreateVerificationInput struct {
+	ID          string // optional pre-generated id; empty mints one
 	ProjectID   string
 	Mode        string
 	Channel     string
@@ -65,14 +66,15 @@ func scanVerification(row pgx.Row) (Verification, error) {
 	return v, err
 }
 
-// CountRecentPendingVerifications counts pending challenges created for the
-// same destination inside the burst window.
-func (s *Store) CountRecentPendingVerifications(ctx context.Context, projectID, mode, channel, recipient string, since time.Time) (int, error) {
+// CountRecentVerifications counts every challenge created for the same
+// destination inside the burst window, regardless of status: canceling or
+// resolving a challenge must never reset the burst limit.
+func (s *Store) CountRecentVerifications(ctx context.Context, projectID, mode, channel, recipient string, since time.Time) (int, error) {
 	var count int
 	err := s.db.QueryRow(ctx, `
 		SELECT count(*) FROM verifications
 		WHERE project_id = $1 AND mode = $2 AND channel = $3 AND recipient = $4
-		  AND status = 'pending' AND created_at >= $5 AND expires_at > now()`,
+		  AND created_at >= $5`,
 		projectID, mode, channel, recipient, since,
 	).Scan(&count)
 	if err != nil {
@@ -94,7 +96,10 @@ func (s *Store) CreateVerification(ctx context.Context, in CreateVerificationInp
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	vid := id.New("ver")
+	vid := in.ID
+	if vid == "" {
+		vid = id.New("ver")
+	}
 	v, err := scanVerification(tx.QueryRow(ctx, `
 		INSERT INTO verifications (id, project_id, mode, channel, recipient, code_hash, code_salt, status, attempts, max_attempts, message_id, metadata, expires_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', 0, $8, $9, $10, $11)
@@ -114,6 +119,58 @@ func (s *Store) CreateVerification(ctx context.Context, in CreateVerificationInp
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Verification{}, fmt.Errorf("commit create verification: %w", err)
+	}
+	return v, nil
+}
+
+// SetVerificationMessage attaches the dispatched message/call id to a
+// verification that was persisted before dispatch.
+func (s *Store) SetVerificationMessage(ctx context.Context, projectID, mode, verID, messageID string) (Verification, error) {
+	v, err := scanVerification(s.db.QueryRow(ctx, `
+		UPDATE verifications SET message_id = $4
+		WHERE project_id = $1 AND mode = $2 AND id = $3
+		RETURNING `+verificationCols, projectID, mode, verID, messageID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Verification{}, ErrNotFound
+	}
+	if err != nil {
+		return Verification{}, fmt.Errorf("attach verification message: %w", err)
+	}
+	return v, nil
+}
+
+// FailVerification marks a pending challenge failed (for example when its
+// dispatch could not be queued) and records verification.failed.
+func (s *Store) FailVerification(ctx context.Context, projectID, mode, verID, detail string, actor EventActor) (Verification, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Verification{}, fmt.Errorf("begin fail verification: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	v, err := scanVerification(tx.QueryRow(ctx, `
+		SELECT `+verificationCols+` FROM verifications
+		WHERE project_id = $1 AND mode = $2 AND id = $3 FOR UPDATE`, projectID, mode, verID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Verification{}, ErrNotFound
+	}
+	if err != nil {
+		return Verification{}, err
+	}
+	if v.Status != "pending" {
+		return v, tx.Commit(ctx)
+	}
+	v, err = scanVerification(tx.QueryRow(ctx, `
+		UPDATE verifications SET status = 'failed'
+		WHERE id = $1 RETURNING `+verificationCols, v.ID))
+	if err != nil {
+		return Verification{}, err
+	}
+	if _, err := insertEventActorTx(ctx, tx, v.ProjectID, "verification.failed", "verification", v.ID,
+		map[string]any{"channel": v.Channel, "to": v.Recipient, "detail": detail}, actor); err != nil {
+		return Verification{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Verification{}, err
 	}
 	return v, nil
 }

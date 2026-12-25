@@ -16,6 +16,9 @@ import (
 // ErrVoiceCallNotCancelable signals a cancel attempt after dialing has started.
 var ErrVoiceCallNotCancelable = errors.New("voice call cannot be canceled in its current status")
 
+// ErrVoiceCallTestMode signals a worker attempted to dial a test-mode row.
+var ErrVoiceCallTestMode = errors.New("voice call is in test mode and cannot be dialed")
+
 // VoiceSender is a configured programmable voice transport row.
 type VoiceSender struct {
 	ID                   string
@@ -34,6 +37,7 @@ type VoiceSender struct {
 type VoiceCall struct {
 	ID              string
 	ProjectID       string
+	Mode            string // "live" (default) or "test"
 	SenderID        *string
 	ToNumber        string
 	FromNumber      string
@@ -76,8 +80,57 @@ type VoiceInboundCall struct {
 }
 
 const voiceSenderCols = `id, project_id, kind, name, enabled, from_number, credentials_encrypted, config_json, created_at, updated_at`
-const voiceCallCols = `id, project_id, sender_id, to_number, from_number, tts_text, tts_voice, tts_language, audio_url, record, status, attempts, next_attempt_at, scheduled_at, provider_call_id, duration_seconds, recording_url, last_error, claimed_at, started_at, answered_at, ended_at, metadata, created_at, updated_at`
+const voiceCallCols = `id, project_id, mode, sender_id, to_number, from_number, tts_text, tts_voice, tts_language, audio_url, record, status, attempts, next_attempt_at, scheduled_at, provider_call_id, duration_seconds, recording_url, last_error, claimed_at, started_at, answered_at, ended_at, metadata, created_at, updated_at`
 const voiceInboundCols = `id, project_id, sender_id, from_number, to_number, provider_call_id, status, duration_seconds, recording_url, digits, raw_payload, created_at`
+
+func voiceMode(mode string) string {
+	if mode == "test" {
+		return "test"
+	}
+	return "live"
+}
+
+// Voice status ranks implement the forward-only state machine: callbacks
+// may move a call forward (dialing -> ringing -> in_progress -> terminal)
+// but a late or out-of-order event never regresses a more advanced status.
+var voiceStatusRank = map[string]int{
+	"queued":      1,
+	"scheduled":   1,
+	"dialing":     2,
+	"ringing":     3,
+	"in_progress": 4,
+	"completed":   10,
+	"busy":        10,
+	"no_answer":   10,
+	"failed":      10,
+	"canceled":    10,
+	"suppressed":  10,
+	"test":        10,
+}
+
+func voiceTerminal(status string) bool {
+	return voiceStatusRank[status] >= 10
+}
+
+// VoiceStatusKnown reports whether status is a mapped call status (excludes
+// test, which only the accept path may write).
+func VoiceStatusKnown(status string) bool {
+	_, ok := voiceStatusRank[status]
+	return ok && status != "test"
+}
+
+func advanceVoiceStatus(cur, next string) string {
+	if !VoiceStatusKnown(next) {
+		return cur
+	}
+	if voiceTerminal(cur) {
+		return cur
+	}
+	if voiceStatusRank[next] > voiceStatusRank[cur] {
+		return next
+	}
+	return cur
+}
 
 func scanVoiceSender(row pgx.Row) (VoiceSender, error) {
 	var s VoiceSender
@@ -98,7 +151,7 @@ func scanVoiceCall(row pgx.Row) (VoiceCall, error) {
 	var c VoiceCall
 	var meta []byte
 	err := row.Scan(
-		&c.ID, &c.ProjectID, &c.SenderID, &c.ToNumber, &c.FromNumber,
+		&c.ID, &c.ProjectID, &c.Mode, &c.SenderID, &c.ToNumber, &c.FromNumber,
 		&c.TTSText, &c.TTSVoice, &c.TTSLanguage, &c.AudioURL, &c.Record,
 		&c.Status, &c.Attempts, &c.NextAttemptAt, &c.ScheduledAt,
 		&c.ProviderCallID, &c.DurationSeconds, &c.RecordingURL, &c.LastError,
@@ -298,6 +351,7 @@ func (s *Store) DeleteVoiceSender(ctx context.Context, projectID, senderID strin
 
 type CreateVoiceCallInput struct {
 	ProjectID      string
+	Mode           string // "live" (default) or "test"
 	SenderID       *string
 	ToNumber       string
 	FromNumber     string
@@ -313,22 +367,56 @@ type CreateVoiceCallInput struct {
 	Actor          EventActor
 }
 
+func normalizeVoiceMetadata(raw json.RawMessage) (json.RawMessage, error) {
+	if len(raw) == 0 {
+		return json.RawMessage("{}"), nil
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return nil, errors.New("metadata must be a JSON object")
+	}
+	b, err := json.Marshal(obj)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(b), nil
+}
+
+func voiceCallIdempotencyHash(in CreateVoiceCallInput, mode string, meta json.RawMessage) []byte {
+	var sched any
+	if in.ScheduledAt != nil {
+		t := in.ScheduledAt.UTC()
+		sched = t.Format(time.RFC3339Nano)
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"mode":         mode,
+		"sender_id":    in.SenderID,
+		"to":           in.ToNumber,
+		"from":         in.FromNumber,
+		"tts_text":     in.TTSText,
+		"tts_voice":    in.TTSVoice,
+		"tts_language": in.TTSLanguage,
+		"audio_url":    in.AudioURL,
+		"record":       in.Record,
+		"scheduled_at": sched,
+		"metadata":     json.RawMessage(meta),
+	})
+	sum := sha256.Sum256(raw)
+	return sum[:]
+}
+
 func (s *Store) CreateVoiceCall(ctx context.Context, in CreateVoiceCallInput) (VoiceCall, bool, error) {
-	meta := in.Metadata
-	if len(meta) == 0 {
-		meta = json.RawMessage("{}")
+	mode := voiceMode(in.Mode)
+	meta, err := normalizeVoiceMetadata(in.Metadata)
+	if err != nil {
+		return VoiceCall{}, false, err
 	}
 	var idemKey *string
 	var idemHash []byte
 	if in.IdempotencyKey != "" {
 		k := in.IdempotencyKey
 		idemKey = &k
-		raw, _ := json.Marshal(map[string]any{
-			"sender_id": in.SenderID, "to": in.ToNumber, "from": in.FromNumber,
-			"tts_text": in.TTSText, "audio_url": in.AudioURL, "record": in.Record,
-		})
-		sum := sha256.Sum256(raw)
-		idemHash = sum[:]
+		idemHash = voiceCallIdempotencyHash(in, mode, meta)
 	}
 
 	tx, err := s.db.Begin(ctx)
@@ -341,7 +429,7 @@ func (s *Store) CreateVoiceCall(ctx context.Context, in CreateVoiceCallInput) (V
 		var existingHash []byte
 		existing, gerr := scanVoiceCall(tx.QueryRow(ctx, `
 			SELECT `+voiceCallCols+` FROM voice_calls
-			WHERE project_id = $1 AND idempotency_key = $2`, in.ProjectID, *idemKey))
+			WHERE project_id = $1 AND mode = $2 AND idempotency_key = $3`, in.ProjectID, mode, *idemKey))
 		if gerr == nil {
 			_ = tx.QueryRow(ctx, `SELECT idempotency_hash FROM voice_calls WHERE id = $1`, existing.ID).Scan(&existingHash)
 			if len(existingHash) > 0 && string(existingHash) != string(idemHash) {
@@ -354,28 +442,54 @@ func (s *Store) CreateVoiceCall(ctx context.Context, in CreateVoiceCallInput) (V
 		}
 	}
 
+	now := time.Now()
 	status := "queued"
-	nextAttempt := time.Now()
-	if in.Suppressed {
+	nextAttempt := now
+	if mode == "test" {
+		status = "test"
+		if in.Suppressed {
+			status = "suppressed"
+		}
+	} else if in.Suppressed {
 		status = "suppressed"
-	} else if in.ScheduledAt != nil && in.ScheduledAt.After(nextAttempt) {
+	} else if in.ScheduledAt != nil && in.ScheduledAt.After(now) {
 		status = "scheduled"
 		nextAttempt = *in.ScheduledAt
 	}
 
 	vid := id.New("vc")
 	call, err := scanVoiceCall(tx.QueryRow(ctx, `
-		INSERT INTO voice_calls (id, project_id, sender_id, to_number, from_number, tts_text, tts_voice, tts_language, audio_url, record, status, next_attempt_at, scheduled_at, idempotency_key, idempotency_hash, metadata)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+		INSERT INTO voice_calls (id, project_id, mode, sender_id, to_number, from_number, tts_text, tts_voice, tts_language, audio_url, record, status, next_attempt_at, scheduled_at, idempotency_key, idempotency_hash, metadata)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 		RETURNING `+voiceCallCols,
-		vid, in.ProjectID, in.SenderID, in.ToNumber, in.FromNumber,
+		vid, in.ProjectID, mode, in.SenderID, in.ToNumber, in.FromNumber,
 		in.TTSText, in.TTSVoice, in.TTSLanguage, in.AudioURL, in.Record,
 		status, nextAttempt, in.ScheduledAt, idemKey, idemHash, []byte(meta),
 	))
 	if err != nil {
+		if idemKey != nil && isUniqueViolation(err) {
+			_ = tx.Rollback(ctx)
+			existing, gerr := scanVoiceCall(s.db.QueryRow(ctx, `
+				SELECT `+voiceCallCols+` FROM voice_calls
+				WHERE project_id = $1 AND mode = $2 AND idempotency_key = $3`, in.ProjectID, mode, *idemKey))
+			if gerr != nil {
+				return VoiceCall{}, false, fmt.Errorf("read racing voice idempotency: %w", gerr)
+			}
+			var existingHash []byte
+			_ = s.db.QueryRow(ctx, `SELECT idempotency_hash FROM voice_calls WHERE id = $1`, existing.ID).Scan(&existingHash)
+			if len(existingHash) > 0 && string(existingHash) != string(idemHash) {
+				return VoiceCall{}, false, ErrIdempotencyConflict
+			}
+			return existing, true, nil
+		}
 		return VoiceCall{}, false, fmt.Errorf("insert voice call: %w", err)
 	}
-	if _, err := insertEventActorTx(ctx, tx, call.ProjectID, "voice."+status, "voice_call", call.ID, map[string]any{"to": call.ToNumber, "from": call.FromNumber}, in.Actor); err != nil {
+	eventType := "voice." + status
+	eventData := map[string]any{"to": call.ToNumber, "from": call.FromNumber}
+	if mode == "test" {
+		eventData["mode"] = "test"
+	}
+	if _, err := insertEventActorTx(ctx, tx, call.ProjectID, eventType, "voice_call", call.ID, eventData, in.Actor); err != nil {
 		return VoiceCall{}, false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -384,10 +498,10 @@ func (s *Store) CreateVoiceCall(ctx context.Context, in CreateVoiceCallInput) (V
 	return call, false, nil
 }
 
-func (s *Store) GetVoiceCall(ctx context.Context, projectID, callID string) (VoiceCall, error) {
+func (s *Store) GetVoiceCall(ctx context.Context, projectID, mode, callID string) (VoiceCall, error) {
 	c, err := scanVoiceCall(s.db.QueryRow(ctx, `
 		SELECT `+voiceCallCols+` FROM voice_calls
-		WHERE project_id = $1 AND id = $2`, projectID, callID))
+		WHERE project_id = $1 AND mode = $2 AND id = $3`, projectID, voiceMode(mode), callID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return VoiceCall{}, ErrNotFound
 	}
@@ -398,6 +512,7 @@ func (s *Store) GetVoiceCall(ctx context.Context, projectID, callID string) (Voi
 }
 
 type VoiceCallFilter struct {
+	Mode     string
 	Status   string
 	SenderID string
 	To       string
@@ -407,8 +522,9 @@ func (s *Store) ListVoiceCalls(ctx context.Context, projectID string, f VoiceCal
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	args := []any{projectID}
-	where := "project_id = $1"
+	mode := voiceMode(f.Mode)
+	args := []any{projectID, mode}
+	where := "project_id = $1 AND mode = $2"
 	if f.Status != "" {
 		args = append(args, f.Status)
 		where += fmt.Sprintf(" AND status = $%d", len(args))
@@ -423,7 +539,7 @@ func (s *Store) ListVoiceCalls(ctx context.Context, projectID string, f VoiceCal
 	}
 	if cursor != "" {
 		var cAt time.Time
-		if err := s.db.QueryRow(ctx, `SELECT created_at FROM voice_calls WHERE project_id = $1 AND id = $2`, projectID, cursor).Scan(&cAt); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT created_at FROM voice_calls WHERE project_id = $1 AND mode = $2 AND id = $3`, projectID, mode, cursor).Scan(&cAt); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, "", ErrInvalidCursor
 			}
@@ -459,7 +575,7 @@ func (s *Store) ListVoiceCalls(ctx context.Context, projectID string, f VoiceCal
 	return out, next, nil
 }
 
-func (s *Store) CancelVoiceCall(ctx context.Context, projectID, callID string, actor EventActor) (VoiceCall, error) {
+func (s *Store) CancelVoiceCall(ctx context.Context, projectID, mode, callID string, actor EventActor) (VoiceCall, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return VoiceCall{}, err
@@ -468,7 +584,7 @@ func (s *Store) CancelVoiceCall(ctx context.Context, projectID, callID string, a
 
 	cur, err := scanVoiceCall(tx.QueryRow(ctx, `
 		SELECT `+voiceCallCols+` FROM voice_calls
-		WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, callID))
+		WHERE project_id = $1 AND mode = $2 AND id = $3 FOR UPDATE`, projectID, voiceMode(mode), callID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return VoiceCall{}, ErrNotFound
 	}
@@ -479,7 +595,7 @@ func (s *Store) CancelVoiceCall(ctx context.Context, projectID, callID string, a
 		return VoiceCall{}, ErrVoiceCallNotCancelable
 	}
 	out, err := scanVoiceCall(tx.QueryRow(ctx, `
-		UPDATE voice_calls SET status = 'canceled', updated_at = now()
+		UPDATE voice_calls SET status = 'canceled', ended_at = COALESCE(ended_at, now()), updated_at = now()
 		WHERE id = $1 RETURNING `+voiceCallCols, cur.ID))
 	if err != nil {
 		return VoiceCall{}, err
@@ -494,30 +610,113 @@ func (s *Store) CancelVoiceCall(ctx context.Context, projectID, callID string, a
 }
 
 func (s *Store) ReclaimExpiredVoiceCalls(ctx context.Context, lease time.Duration) (int64, error) {
-	tag, err := s.db.Exec(ctx, `
-		UPDATE voice_calls
-		SET status = 'queued', claimed_at = NULL, next_attempt_at = now(), updated_at = now()
-		WHERE status = 'dialing' AND claimed_at IS NOT NULL AND claimed_at < $1 AND provider_call_id IS NULL`,
-		time.Now().Add(-lease))
-	return tag.RowsAffected(), err
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	type row struct{ id, projectID, to string }
+	rows, err := tx.Query(ctx, `
+		SELECT id, project_id, to_number FROM voice_calls
+		WHERE mode = 'live' AND status = 'dialing' AND claimed_at IS NOT NULL
+		  AND claimed_at < $1 AND provider_call_id IS NULL
+		FOR UPDATE SKIP LOCKED`, time.Now().Add(-lease))
+	if err != nil {
+		return 0, fmt.Errorf("reclaim expired voice calls: %w", err)
+	}
+	var due []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.projectID, &r.to); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		due = append(due, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	for _, r := range due {
+		if _, err := tx.Exec(ctx, `
+			UPDATE voice_calls
+			SET status = 'queued', claimed_at = NULL, next_attempt_at = now(), updated_at = now()
+			WHERE id = $1`, r.id); err != nil {
+			return 0, err
+		}
+		if _, err := insertEventActorTx(ctx, tx, r.projectID, "voice.queued", "voice_call", r.id,
+			map[string]any{"to": r.to, "reason": "lease_expired"}, EventActor{}); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return int64(len(due)), nil
 }
 
 func (s *Store) PromoteDueScheduledVoiceCalls(ctx context.Context) (int64, error) {
-	tag, err := s.db.Exec(ctx, `
-		UPDATE voice_calls
-		SET status = 'queued', next_attempt_at = now(), updated_at = now()
-		WHERE status = 'scheduled' AND scheduled_at IS NOT NULL AND scheduled_at <= now()`)
-	return tag.RowsAffected(), err
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	type row struct{ id, projectID, to string }
+	rows, err := tx.Query(ctx, `
+		SELECT id, project_id, to_number FROM voice_calls
+		WHERE mode = 'live' AND status = 'scheduled' AND scheduled_at IS NOT NULL AND scheduled_at <= now()
+		FOR UPDATE SKIP LOCKED`)
+	if err != nil {
+		return 0, fmt.Errorf("promote scheduled voice calls: %w", err)
+	}
+	var due []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.projectID, &r.to); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		due = append(due, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	for _, r := range due {
+		if _, err := tx.Exec(ctx, `
+			UPDATE voice_calls
+			SET status = 'queued', next_attempt_at = now(), updated_at = now()
+			WHERE id = $1`, r.id); err != nil {
+			return 0, err
+		}
+		if _, err := insertEventActorTx(ctx, tx, r.projectID, "voice.queued", "voice_call", r.id,
+			map[string]any{"to": r.to, "reason": "scheduled_due"}, EventActor{}); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return int64(len(due)), nil
 }
 
 func (s *Store) ClaimVoiceCallBatch(ctx context.Context, limit int) ([]VoiceCall, error) {
 	if limit <= 0 {
 		limit = 10
 	}
-	rows, err := s.db.Query(ctx, `
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	rows, err := tx.Query(ctx, `
 		WITH picked AS (
 			SELECT id FROM voice_calls
-			WHERE status = 'queued' AND next_attempt_at <= now()
+			WHERE mode = 'live' AND status = 'queued' AND next_attempt_at <= now()
 			ORDER BY next_attempt_at, created_at, id
 			FOR UPDATE SKIP LOCKED
 			LIMIT $1
@@ -525,42 +724,79 @@ func (s *Store) ClaimVoiceCallBatch(ctx context.Context, limit int) ([]VoiceCall
 		UPDATE voice_calls v
 		SET status = 'dialing', claimed_at = now(), attempts = v.attempts + 1, updated_at = now()
 		FROM picked WHERE v.id = picked.id
-		RETURNING v.id, v.project_id, v.sender_id, v.to_number, v.from_number, v.tts_text, v.tts_voice, v.tts_language, v.audio_url, v.record, v.status, v.attempts, v.next_attempt_at, v.scheduled_at, v.provider_call_id, v.duration_seconds, v.recording_url, v.last_error, v.claimed_at, v.started_at, v.answered_at, v.ended_at, v.metadata, v.created_at, v.updated_at`, limit)
+		RETURNING `+prefixedVoiceCallCols("v"), limit)
 	if err != nil {
 		return nil, fmt.Errorf("claim voice batch: %w", err)
 	}
-	defer rows.Close()
 	var out []VoiceCall
 	for rows.Next() {
 		c, err := scanVoiceCall(rows)
 		if err != nil {
+			rows.Close()
 			return nil, err
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	for _, c := range out {
+		if _, err := insertEventActorTx(ctx, tx, c.ProjectID, "voice.dialing", "voice_call", c.ID,
+			map[string]any{"to": c.ToNumber, "attempt": c.Attempts}, EventActor{}); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func prefixedVoiceCallCols(alias string) string {
+	return fmt.Sprintf("%[1]s.id, %[1]s.project_id, %[1]s.mode, %[1]s.sender_id, %[1]s.to_number, %[1]s.from_number, %[1]s.tts_text, %[1]s.tts_voice, %[1]s.tts_language, %[1]s.audio_url, %[1]s.record, %[1]s.status, %[1]s.attempts, %[1]s.next_attempt_at, %[1]s.scheduled_at, %[1]s.provider_call_id, %[1]s.duration_seconds, %[1]s.recording_url, %[1]s.last_error, %[1]s.claimed_at, %[1]s.started_at, %[1]s.answered_at, %[1]s.ended_at, %[1]s.metadata, %[1]s.created_at, %[1]s.updated_at", alias)
 }
 
 func (s *Store) MarkVoiceCallDialed(ctx context.Context, callID, providerCallID, status string) error {
-	if status == "" {
-		status = "dialing"
-	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var projectID, to string
+	var projectID, to, curStatus string
 	err = tx.QueryRow(ctx, `
-		UPDATE voice_calls
-		SET provider_call_id = $2, status = $3, started_at = COALESCE(started_at, now()), claimed_at = NULL, updated_at = now()
-		WHERE id = $1
-		RETURNING project_id, to_number`, callID, providerCallID, status).Scan(&projectID, &to)
+		SELECT project_id, to_number, status FROM voice_calls
+		WHERE id = $1 AND mode = 'live' FOR UPDATE`, callID).Scan(&projectID, &to, &curStatus)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return err
 	}
-	if _, err := insertEventActorTx(ctx, tx, projectID, "voice."+status, "voice_call", callID, map[string]any{"to": to, "provider_call_id": providerCallID}, EventActor{}); err != nil {
+	if curStatus == "test" {
+		return ErrVoiceCallTestMode
+	}
+	next := advanceVoiceStatus(curStatus, status)
+	if next == "" || voiceStatusRank[next] == 0 {
+		next = "dialing"
+		if curStatus == "dialing" {
+			next = "dialing"
+		}
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE voice_calls
+		SET provider_call_id = $2, status = $3,
+		    started_at = COALESCE(started_at, now()), claimed_at = NULL, updated_at = now()
+		WHERE id = $1`, callID, providerCallID, next)
+	if err != nil {
 		return err
+	}
+	if next != curStatus {
+		if _, err := insertEventActorTx(ctx, tx, projectID, "voice."+next, "voice_call", callID,
+			map[string]any{"to": to, "provider_call_id": providerCallID}, EventActor{}); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }
@@ -571,12 +807,23 @@ func (s *Store) MarkVoiceCallSuppressed(ctx context.Context, callID string) erro
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var projectID, to string
+	var projectID, to, curStatus string
 	err = tx.QueryRow(ctx, `
+		SELECT project_id, to_number, status FROM voice_calls
+		WHERE id = $1 AND mode = 'live' FOR UPDATE`, callID).Scan(&projectID, &to, &curStatus)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if voiceTerminal(curStatus) {
+		return tx.Commit(ctx)
+	}
+	_, err = tx.Exec(ctx, `
 		UPDATE voice_calls
-		SET status = 'suppressed', claimed_at = NULL, ended_at = now(), updated_at = now()
-		WHERE id = $1
-		RETURNING project_id, to_number`, callID).Scan(&projectID, &to)
+		SET status = 'suppressed', claimed_at = NULL, ended_at = COALESCE(ended_at, now()), updated_at = now()
+		WHERE id = $1`, callID)
 	if err != nil {
 		return err
 	}
@@ -587,11 +834,36 @@ func (s *Store) MarkVoiceCallSuppressed(ctx context.Context, callID string) erro
 }
 
 func (s *Store) MarkVoiceCallRetry(ctx context.Context, callID, detail string, delay time.Duration) error {
-	_, err := s.db.Exec(ctx, `
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var projectID, to, curStatus string
+	var attempts int
+	err = tx.QueryRow(ctx, `
+		SELECT project_id, to_number, status, attempts FROM voice_calls
+		WHERE id = $1 AND mode = 'live' FOR UPDATE`, callID).Scan(&projectID, &to, &curStatus, &attempts)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if voiceTerminal(curStatus) {
+		return tx.Commit(ctx)
+	}
+	if _, err := tx.Exec(ctx, `
 		UPDATE voice_calls
 		SET status = 'queued', claimed_at = NULL, last_error = $2, next_attempt_at = $3, updated_at = now()
-		WHERE id = $1`, callID, detail, time.Now().Add(delay))
-	return err
+		WHERE id = $1`, callID, detail, time.Now().Add(delay)); err != nil {
+		return err
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "voice.queued", "voice_call", callID,
+		map[string]any{"to": to, "detail": detail, "attempts": attempts, "reason": "transient_error"}, EventActor{}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Store) MarkVoiceCallFailed(ctx context.Context, callID, detail string) error {
@@ -600,12 +872,23 @@ func (s *Store) MarkVoiceCallFailed(ctx context.Context, callID, detail string) 
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var projectID, to string
+	var projectID, to, curStatus string
 	err = tx.QueryRow(ctx, `
+		SELECT project_id, to_number, status FROM voice_calls
+		WHERE id = $1 AND mode = 'live' FOR UPDATE`, callID).Scan(&projectID, &to, &curStatus)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if voiceTerminal(curStatus) {
+		return tx.Commit(ctx)
+	}
+	_, err = tx.Exec(ctx, `
 		UPDATE voice_calls
-		SET status = 'failed', claimed_at = NULL, last_error = $2, ended_at = now(), updated_at = now()
-		WHERE id = $1
-		RETURNING project_id, to_number`, callID, detail).Scan(&projectID, &to)
+		SET status = 'failed', claimed_at = NULL, last_error = $2, ended_at = COALESCE(ended_at, now()), updated_at = now()
+		WHERE id = $1`, callID, detail)
 	if err != nil {
 		return err
 	}
@@ -624,35 +907,61 @@ type VoiceStatusUpdate struct {
 }
 
 // ApplyVoiceCallStatus updates an outbound call matched by (sender_id, provider_call_id).
-// Returns (found, error).
+// Status moves forward only: a late or out-of-order callback is recorded as an event
+// and may fill duration/recording metadata, but never regresses a terminal or
+// more-advanced status. Returns (found, error).
 func (s *Store) ApplyVoiceCallStatus(ctx context.Context, u VoiceStatusUpdate) (bool, error) {
+	if !VoiceStatusKnown(u.Status) {
+		return false, nil
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var callID, projectID, to string
+	var callID, projectID, to, curStatus string
 	err = tx.QueryRow(ctx, `
-		UPDATE voice_calls
-		SET status = $3,
-		    duration_seconds = COALESCE($4, duration_seconds),
-		    recording_url = COALESCE($5, recording_url),
-		    started_at = CASE WHEN $3 IN ('dialing','ringing','in_progress','completed') THEN COALESCE(started_at, now()) ELSE started_at END,
-		    answered_at = CASE WHEN $3 IN ('in_progress','completed') THEN COALESCE(answered_at, now()) ELSE answered_at END,
-		    ended_at = CASE WHEN $3 IN ('completed','busy','no_answer','failed','canceled') THEN COALESCE(ended_at, now()) ELSE ended_at END,
-		    updated_at = now()
-		WHERE sender_id = $1 AND provider_call_id = $2
-		RETURNING id, project_id, to_number`,
-		u.SenderID, u.ProviderCallID, u.Status, u.DurationSeconds, u.RecordingURL,
-	).Scan(&callID, &projectID, &to)
+		SELECT id, project_id, to_number, status FROM voice_calls
+		WHERE sender_id = $1 AND provider_call_id = $2 AND mode = 'live'
+		ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE`,
+		u.SenderID, u.ProviderCallID,
+	).Scan(&callID, &projectID, &to, &curStatus)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, tx.Commit(ctx)
 	}
 	if err != nil {
 		return false, err
 	}
-	if _, err := insertEventActorTx(ctx, tx, projectID, "voice."+u.Status, "voice_call", callID, map[string]any{"to": to, "provider_call_id": u.ProviderCallID}, EventActor{}); err != nil {
+	next := advanceVoiceStatus(curStatus, u.Status)
+	rank := voiceStatusRank[next]
+	started := rank >= voiceStatusRank["dialing"]
+	answered := next == "in_progress" || next == "completed"
+	ended := voiceTerminal(next) && next != "test"
+	_, err = tx.Exec(ctx, `
+		UPDATE voice_calls
+		SET status = $2,
+		    duration_seconds = COALESCE($3, duration_seconds),
+		    recording_url = COALESCE($4, recording_url),
+		    started_at = CASE WHEN $5 THEN COALESCE(started_at, now()) ELSE started_at END,
+		    answered_at = CASE WHEN $6 THEN COALESCE(answered_at, now()) ELSE answered_at END,
+		    ended_at = CASE WHEN $7 THEN COALESCE(ended_at, now()) ELSE ended_at END,
+		    updated_at = now()
+		WHERE id = $1`,
+		callID, next, u.DurationSeconds, u.RecordingURL, started, answered, ended)
+	if err != nil {
+		return false, err
+	}
+	data := map[string]any{
+		"to":               to,
+		"provider_call_id": u.ProviderCallID,
+		"applied":          next != curStatus,
+		"status":           next,
+	}
+	if voiceTerminal(curStatus) {
+		data["late"] = true
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "voice."+u.Status, "voice_call", callID, data, EventActor{}); err != nil {
 		return false, err
 	}
 	return true, tx.Commit(ctx)

@@ -3104,7 +3104,7 @@ export interface paths {
         put?: never;
         /**
          * Create a voice sender
-         * @description Requires the `voice:admin` scope. Supports `twilio`, `telnyx`, `plivo`, and generic self-hosted `http` SIP bridges.
+         * @description Requires the `voice:admin` scope. Supports `twilio`, `telnyx`, `plivo`, and generic self-hosted `http` SIP bridges. Provider credentials and any non-default `config` URLs are validated; `http` senders require `config.endpoint` and a `callback_secret`, and Telnyx requires `public_key` or `callback_secret` so callbacks fail closed.
          */
         post: operations["createVoiceSender"];
         delete?: never;
@@ -3150,13 +3150,13 @@ export interface paths {
         };
         /**
          * List outbound voice calls
-         * @description Requires the `voice:read` scope.
+         * @description Requires the `voice:read` scope. Scoped to the calling key's mode (live or test).
          */
         get: operations["listVoiceCalls"];
         put?: never;
         /**
          * Queue a programmable outbound voice call
-         * @description Requires the `voice:send` scope. Accepts TTS text or a `netguard`-validated audio URL, enforces `voice` DNC suppressions at accept and before every dial, and honors `Idempotency-Key`.
+         * @description Requires the `voice:send` scope. Accepts TTS text or a `netguard`-validated audio URL, enforces `voice` DNC suppressions at accept and before every dial, and honors `Idempotency-Key` over the full effective payload (sender, numbers, TTS/audio fields, record, schedule and metadata). Test-mode keys persist a sandbox call with status `test` and never dial a provider; test calls do not require an enabled voice sender.
          */
         post: operations["createVoiceCall"];
         delete?: never;
@@ -3214,7 +3214,7 @@ export interface paths {
         };
         /**
          * Proxy a recorded voice call audio file
-         * @description Requires the `voice:read` scope. Fetches the recording through `netguard` with a 25 MiB cap and sender credentials when required.
+         * @description Requires the `voice:read` scope. Fetches the recording through `netguard` with a 25 MiB cap and sender credentials when required. Only allowlisted audio content types are reflected (default `application/octet-stream`) with `X-Content-Type-Options: nosniff` and a safe inline `Content-Disposition` filename.
          */
         get: operations["getVoiceCallRecording"];
         put?: never;
@@ -3336,7 +3336,7 @@ export interface paths {
         put?: never;
         /**
          * Receive signed generic HTTP voice bridge webhooks
-         * @description Public callback verified with `X-Herald-Signature` HMAC-SHA256 when a callback secret is configured.
+         * @description Public callback verified fail-closed with `X-Herald-Signature` HMAC-SHA256 using the sender's configured `callback_secret` (returns 401 `webhook_unconfigured` when absent).
          */
         post: operations["httpVoiceFeedback"];
         delete?: never;
@@ -5389,6 +5389,22 @@ export interface components {
         InstancePosture: {
             summary: components["schemas"]["PostureSummary"];
             subsystems: components["schemas"]["PostureSubsystem"][];
+            /** @description True when HERALD_AIRGAP=true forced DNSBL lookups off and made `herald doctor direct` offline by default. */
+            airgap?: boolean;
+            /** @description Bounded (up to 64 per scope) external hostnames contacted through netguard for this project plus shared instance-level helpers only. Never contains other tenants' hosts, URLs, queries or IP literals. */
+            observed_external_hosts?: components["schemas"]["EgressHost"][];
+        };
+        EgressHost: {
+            /** @description Lowercase external hostname (never an IP literal or URL). */
+            host: string;
+            /**
+             * @description project = this tenant's traffic; instance = shared instance-level helpers.
+             * @enum {string}
+             */
+            scope?: "project" | "instance";
+            /** Format: date-time */
+            last_seen: string;
+            requests: number;
         };
         /**
          * @default 24h
@@ -6491,7 +6507,7 @@ export interface components {
             brand_name?: string | null;
         };
         /** @enum {string} */
-        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled" | "sms.queued" | "sms.sent" | "sms.delivered" | "sms.failed" | "sms.suppressed" | "sms.canceled" | "sms.opted_out" | "sms.opted_in" | "sms.received" | "sms_sender.created" | "sms_sender.updated" | "sms_sender.deleted" | "sms_sender.token_rotated" | "push.queued" | "push.sent" | "push.failed" | "push.canceled" | "push.subscription_gone" | "push_subscription.created" | "push_subscription.updated" | "push_subscription.deleted" | "push_sender.created" | "push_sender.updated" | "push_sender.deleted" | "voice.queued" | "voice.scheduled" | "voice.dialing" | "voice.ringing" | "voice.in_progress" | "voice.completed" | "voice.busy" | "voice.no_answer" | "voice.failed" | "voice.suppressed" | "voice.canceled" | "voice.inbound" | "voice_sender.created" | "voice_sender.updated" | "voice_sender.deleted";
+        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled" | "sms.queued" | "sms.sent" | "sms.delivered" | "sms.failed" | "sms.suppressed" | "sms.canceled" | "sms.opted_out" | "sms.opted_in" | "sms.received" | "sms_sender.created" | "sms_sender.updated" | "sms_sender.deleted" | "sms_sender.token_rotated" | "push.queued" | "push.sent" | "push.failed" | "push.canceled" | "push.subscription_gone" | "push_subscription.created" | "push_subscription.updated" | "push_subscription.deleted" | "push_sender.created" | "push_sender.updated" | "push_sender.deleted" | "voice.queued" | "voice.scheduled" | "voice.dialing" | "voice.ringing" | "voice.in_progress" | "voice.completed" | "voice.busy" | "voice.no_answer" | "voice.failed" | "voice.suppressed" | "voice.canceled" | "voice.inbound" | "voice.test" | "voice_sender.created" | "voice_sender.updated" | "voice_sender.deleted";
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
@@ -8766,7 +8782,7 @@ export interface components {
         /** @enum {string} */
         VoiceSenderKind: "twilio" | "telnyx" | "plivo" | "http";
         /** @enum {string} */
-        VoiceCallStatus: "queued" | "scheduled" | "dialing" | "ringing" | "in_progress" | "completed" | "busy" | "no_answer" | "failed" | "suppressed" | "canceled";
+        VoiceCallStatus: "queued" | "scheduled" | "dialing" | "ringing" | "in_progress" | "completed" | "busy" | "no_answer" | "failed" | "suppressed" | "canceled" | "test";
         /** @description Write-only provider credentials encrypted at rest and never returned. */
         VoiceSenderCredentials: {
             account_sid?: string;
@@ -8819,6 +8835,11 @@ export interface components {
         };
         VoiceCall: {
             id: string;
+            /**
+             * @description API key mode that created the call; test-mode calls are terminal sandbox records, never handed to a provider, and list/get/cancel are scoped to the caller key's mode.
+             * @enum {string}
+             */
+            mode?: "live" | "test";
             sender_id: string | null;
             to: string;
             from: string;

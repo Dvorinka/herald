@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -169,22 +170,8 @@ func New(d Deps) *gin.Engine {
 
 	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
 	r.GET("/readyz", ready(d))
-	r.GET("/openapi.json", func(c *gin.Context) {
-		etag := openapi.ETag()
-		c.Header("ETag", etag)
-		c.Header("Cache-Control", "public, max-age=300")
-		c.Header("Vary", "Accept-Encoding")
-		if match := c.GetHeader("If-None-Match"); match != "" && (match == "*" || strings.Contains(match, etag)) {
-			c.Status(http.StatusNotModified)
-			return
-		}
-		if acceptsGzip(c.GetHeader("Accept-Encoding")) {
-			c.Header("Content-Encoding", "gzip")
-			c.Data(http.StatusOK, "application/json; charset=utf-8", openapi.JSONGzip())
-			return
-		}
-		c.Data(http.StatusOK, "application/json; charset=utf-8", openapi.JSONBytes())
-	})
+	r.GET("/openapi.json", serveOpenAPI)
+	r.HEAD("/openapi.json", serveOpenAPI)
 	// Prometheus scrape surface (unauthenticated, like /healthz; keep it on
 	// a private network or behind your scraper's own controls).
 	r.GET("/metrics", m.handler())
@@ -325,6 +312,36 @@ func New(d Deps) *gin.Engine {
 	h.registerResendRoutes(resend)
 
 	return r
+}
+
+// serveOpenAPI answers /openapi.json with pre-compressed gzip and identity
+// variants, per-encoding strong ETags, Vary: Accept-Encoding and HEAD/304
+// support (token-wise If-None-Match parsing).
+func serveOpenAPI(c *gin.Context) {
+	data := openapi.JSONBytes()
+	etag := openapi.ETag()
+	gzipEncoded := acceptsGzip(c.GetHeader("Accept-Encoding"))
+	if gzipEncoded {
+		data = openapi.JSONGzip()
+		etag = openapi.ETagGzip()
+	}
+	c.Header("ETag", etag)
+	c.Header("Cache-Control", "public, max-age=300")
+	c.Header("Vary", "Accept-Encoding")
+	if gzipEncoded {
+		c.Header("Content-Encoding", "gzip")
+	}
+	if etagMatches(c.GetHeader("If-None-Match"), etag) {
+		c.Status(http.StatusNotModified)
+		return
+	}
+	c.Header("Content-Type", "application/json; charset=utf-8")
+	if c.Request.Method == http.MethodHead {
+		c.Header("Content-Length", strconv.Itoa(len(data)))
+		c.Status(http.StatusOK)
+		return
+	}
+	c.Data(http.StatusOK, "application/json; charset=utf-8", data)
 }
 
 // ready is 200 when the database answers and is fully migrated, so a load

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Dvorinka/herald/internal/egress"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/smsprovider"
@@ -152,6 +153,7 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 }
 
 func (w *Worker) deliver(ctx context.Context, m store.SMSMessage) error {
+	ctx = egress.WithScope(ctx, m.ProjectID)
 	// Suppression re-check before every provider handoff (always).
 	hits, err := w.store.SuppressedAddresses(ctx, m.ProjectID, []string{m.ToNumber})
 	if err != nil {

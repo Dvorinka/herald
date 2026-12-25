@@ -275,6 +275,19 @@ when the reverse proxy is the only way traffic reaches herald, set
 `HERALD_TRUSTED_PROXIES` to its exact IP or CIDR (for example `127.0.0.1`
 on the same VM) so the real client IP is used instead.
 
+## Air-gap mode
+
+Set `HERALD_AIRGAP=true` for a restricted-egress deployment: DNSBL
+domain/IP lookups are forced off (even if zone vars are set),
+`herald doctor direct` behaves as offline (no `api.ipify.org` discovery,
+no DNSBL queries; pass `--ip` or `HERALD_DIRECT_PUBLIC_IP` for reverse DNS
+and SPF), and `GET /v1/instance/posture` reports `airgap: true`. Herald
+ships no telemetry; outbound provider, webhook, attachment, OIDC and OTLP
+calls remain opt-in and follow their own configuration. See
+[docs/transports.md](transports.md) and
+`deploy/voice-bridge/` for a self-hosted SIP voice bridge behind
+`HERALD_WEBHOOK_PRIVATE_ALLOWLIST`.
+
 ## Traces (OpenTelemetry, opt-in)
 
 Herald can export OpenTelemetry traces over OTLP/HTTP, but tracing is

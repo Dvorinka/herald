@@ -1267,7 +1267,7 @@ func init() {
 				"subject":         stringProp("Optional email subject."),
 				"brand_name":      stringProp("Optional brand label shown in the message."),
 				"metadata":        map[string]any{"type": "object", "description": "Free-form metadata stored with the challenge."},
-				"idempotency_key": stringProp("Idempotency-Key forwarded to the underlying email/SMS send."),
+				"idempotency_key": stringProp("Optional Idempotency-Key header for this request (never forwarded into the internal verification dispatch)."),
 			}, []string{"channel", "to"}),
 			readOnly: false,
 			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
@@ -1342,6 +1342,7 @@ func init() {
 			call:        idOnly("cancel_verification", http.MethodPost, "/v1/verifications/", "/cancel"),
 		},
 	}
+	toolRegistry = append(toolRegistry, voiceToolDefs()...)
 }
 
 // idOnly builds a handler for a tool whose only argument is an id path
