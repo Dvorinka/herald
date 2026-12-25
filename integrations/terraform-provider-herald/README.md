@@ -82,9 +82,8 @@ tenant/header scoping.
 
 ## License hygiene
 
-The core herald repository is MIT. This integration needs the HashiCorp
-`terraform-plugin-framework`, which is MPL-2.0. It is deliberately isolated
-in this nested Go module so the core MIT module, binary and release artifacts
-do not link or vendor MPL-2.0 code. See the open license-boundary note in the
-root [ROADMAP.md](../../ROADMAP.md) before publishing this provider as a
-separately distributed binary.
+The provider speaks Terraform plugin protocol v6 over gRPC through a
+clean-room `tfplugin6` implementation in `internal/tfplugin6/`. It depends only
+on permissively licensed modules (MIT, Apache-2.0, BSD, ISC) and contains no
+MPL-2.0 dependencies, so this module can be built and distributed alongside
+the MIT-licensed core herald repository.

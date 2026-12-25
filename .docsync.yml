@@ -18,6 +18,8 @@ ignore:
   - HERALD_API_KEY
   - HERALD_PROJECT
   - HERALD_URL
+  # Terraform core passes its client certificate to plugins during AutoMTLS.
+  - PLUGIN_CLIENT_CERT
   # Read through loadConfig's getenv parameter rather than os.Getenv directly.
   - HERALD_ADDR
   - HERALD_RATE_LIMIT_KEY_PER_MINUTE
