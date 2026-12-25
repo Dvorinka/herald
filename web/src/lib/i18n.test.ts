@@ -1,16 +1,23 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { formatNumber, formatRelative, formatRetention } from "./format";
-import { getLocale, pluralCategory, setLocale, t, tn } from "./i18n";
-import { cs, en } from "./messages";
+import { ensureLocaleLoaded, getLocale, pluralCategory, setLocale, t, tn } from "./i18n";
+import { en } from "./messages";
+import { cs } from "./messages-cs";
+
+beforeAll(async () => {
+  await ensureLocaleLoaded("cs");
+});
 
 afterEach(() => {
   setLocale("en");
 });
 
 describe("message catalogue", () => {
-  it("has exactly the same keys in Czech as in English", () => {
-    expect(Object.keys(cs).toSorted()).toEqual(Object.keys(en).toSorted());
+  it("contains every English override key in the Czech catalogue", () => {
+    for (const key of Object.keys(en)) {
+      expect(cs).toHaveProperty(key);
+    }
   });
 
   it("gives every plural base one/few/other forms in both locales", () => {

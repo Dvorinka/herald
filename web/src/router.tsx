@@ -7,45 +7,94 @@ import { authGate } from "@/lib/auth";
 import { t, useLocale } from "@/lib/i18n";
 import { AppShell } from "@/shell/app-shell";
 
-const Overview = lazy(() => import("@/routes/overview"));
-const Analytics = lazy(() => import("@/routes/analytics"));
-const Costs = lazy(() => import("@/routes/costs"));
-const Emails = lazy(() => import("@/routes/emails"));
+const routeLoaders = {
+  overview: () => import("@/routes/overview"),
+  analytics: () => import("@/routes/analytics"),
+  costs: () => import("@/routes/costs"),
+  emails: () => import("@/routes/emails"),
+  inbound: () => import("@/routes/inbound"),
+  routes: () => import("@/routes/routes"),
+  sandbox: () => import("@/routes/sandbox"),
+  domains: () => import("@/routes/domains"),
+  suppressions: () => import("@/routes/suppressions"),
+  contacts: () => import("@/routes/contacts"),
+  providers: () => import("@/routes/providers"),
+  projects: () => import("@/routes/projects"),
+  organizations: () => import("@/routes/organizations"),
+  "api-keys": () => import("@/routes/api-keys"),
+  segments: () => import("@/routes/segments"),
+  broadcasts: () => import("@/routes/broadcasts"),
+  triggers: () => import("@/routes/triggers"),
+  webhooks: () => import("@/routes/webhooks"),
+  settings: () => import("@/routes/settings"),
+  events: () => import("@/routes/events"),
+  templates: () => import("@/routes/templates"),
+  sms: () => import("@/routes/sms"),
+  "sms/conversations": () => import("@/routes/sms-conversations"),
+  "sms/senders": () => import("@/routes/sms-senders"),
+  "sms/inbound": () => import("@/routes/sms-inbound"),
+  "sms/templates": () => import("@/routes/sms-templates"),
+  "sms/broadcasts": () => import("@/routes/sms-broadcasts"),
+  "sms/lookup": () => import("@/routes/sms-lookup"),
+  push: () => import("@/routes/push"),
+  "push/subscriptions": () => import("@/routes/push-subscriptions"),
+  "push/senders": () => import("@/routes/push-senders"),
+};
+
+const prefetchedRoutes = new Set<string>();
+
+/** Prefetch a lazy route chunk once on nav hover or focus. */
+export function prefetchRoute(path: string): void {
+  if (prefetchedRoutes.has(path)) return;
+  const loader = Object.hasOwn(routeLoaders, path)
+    ? routeLoaders[path as keyof typeof routeLoaders]
+    : undefined;
+  if (!loader) return;
+  prefetchedRoutes.add(path);
+  void loader().catch(() => {
+    prefetchedRoutes.delete(path);
+  });
+}
+
+const Overview = lazy(routeLoaders.overview);
+const Analytics = lazy(routeLoaders.analytics);
+const Costs = lazy(routeLoaders.costs);
+const Emails = lazy(routeLoaders.emails);
 const EmailDetail = lazy(() => import("@/routes/email"));
-const Inbound = lazy(() => import("@/routes/inbound"));
+const Inbound = lazy(routeLoaders.inbound);
 const InboundMessage = lazy(() => import("@/routes/inbound-message"));
-const Routes = lazy(() => import("@/routes/routes"));
-const Sandbox = lazy(() => import("@/routes/sandbox"));
-const Domains = lazy(() => import("@/routes/domains"));
-const Suppressions = lazy(() => import("@/routes/suppressions"));
-const Contacts = lazy(() => import("@/routes/contacts"));
-const Providers = lazy(() => import("@/routes/providers"));
-const Projects = lazy(() => import("@/routes/projects"));
-const Organizations = lazy(() => import("@/routes/organizations"));
-const ApiKeys = lazy(() => import("@/routes/api-keys"));
-const Segments = lazy(() => import("@/routes/segments"));
+const Routes = lazy(routeLoaders.routes);
+const Sandbox = lazy(routeLoaders.sandbox);
+const Domains = lazy(routeLoaders.domains);
+const Suppressions = lazy(routeLoaders.suppressions);
+const Contacts = lazy(routeLoaders.contacts);
+const Providers = lazy(routeLoaders.providers);
+const Projects = lazy(routeLoaders.projects);
+const Organizations = lazy(routeLoaders.organizations);
+const ApiKeys = lazy(routeLoaders["api-keys"]);
+const Segments = lazy(routeLoaders.segments);
 const SegmentContacts = lazy(() => import("@/routes/segment"));
-const Broadcasts = lazy(() => import("@/routes/broadcasts"));
+const Broadcasts = lazy(routeLoaders.broadcasts);
 const BroadcastNew = lazy(() => import("@/routes/broadcast-new"));
 const BroadcastDetail = lazy(() => import("@/routes/broadcast"));
-const Triggers = lazy(() => import("@/routes/triggers"));
+const Triggers = lazy(routeLoaders.triggers);
 const TriggerDetail = lazy(() => import("@/routes/trigger"));
-const Webhooks = lazy(() => import("@/routes/webhooks"));
-const Settings = lazy(() => import("@/routes/settings"));
-const EventLog = lazy(() => import("@/routes/events"));
-const Templates = lazy(() => import("@/routes/templates"));
-const SmsMessages = lazy(() => import("@/routes/sms"));
-const SmsConversations = lazy(() => import("@/routes/sms-conversations"));
+const Webhooks = lazy(routeLoaders.webhooks);
+const Settings = lazy(routeLoaders.settings);
+const EventLog = lazy(routeLoaders.events);
+const Templates = lazy(routeLoaders.templates);
+const SmsMessages = lazy(routeLoaders.sms);
+const SmsConversations = lazy(routeLoaders["sms/conversations"]);
 const SmsMessageDetail = lazy(() => import("@/routes/sms-message"));
-const SmsSenders = lazy(() => import("@/routes/sms-senders"));
-const SmsInbound = lazy(() => import("@/routes/sms-inbound"));
-const SmsTemplates = lazy(() => import("@/routes/sms-templates"));
-const SmsBroadcasts = lazy(() => import("@/routes/sms-broadcasts"));
-const SmsLookup = lazy(() => import("@/routes/sms-lookup"));
-const PushMessages = lazy(() => import("@/routes/push"));
+const SmsSenders = lazy(routeLoaders["sms/senders"]);
+const SmsInbound = lazy(routeLoaders["sms/inbound"]);
+const SmsTemplates = lazy(routeLoaders["sms/templates"]);
+const SmsBroadcasts = lazy(routeLoaders["sms/broadcasts"]);
+const SmsLookup = lazy(routeLoaders["sms/lookup"]);
+const PushMessages = lazy(routeLoaders.push);
 const PushMessageDetail = lazy(() => import("@/routes/push-message"));
-const PushSubscriptions = lazy(() => import("@/routes/push-subscriptions"));
-const PushSenders = lazy(() => import("@/routes/push-senders"));
+const PushSubscriptions = lazy(routeLoaders["push/subscriptions"]);
+const PushSenders = lazy(routeLoaders["push/senders"]);
 const Setup = lazy(() => import("@/routes/setup"));
 const Login = lazy(() => import("@/routes/login"));
 const Bootstrap = lazy(() => import("@/routes/bootstrap"));

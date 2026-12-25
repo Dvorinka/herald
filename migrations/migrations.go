@@ -18,6 +18,10 @@ import (
 //go:embed *.sql
 var files embed.FS
 
+// FS exposes the embedded migration SQL files (read-only) so test helpers
+// can fingerprint the schema without duplicating the embed directive.
+var FS = files
+
 // Provider runs the embedded migrations against pool. Close it when done;
 // that releases its connections back to the pool, not the pool itself.
 func Provider(pool *pgxpool.Pool) (*goose.Provider, error) {

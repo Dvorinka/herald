@@ -2,6 +2,8 @@ package api
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"io/fs"
 	"net/http"
@@ -70,6 +72,20 @@ func serveDashboardFile(c *gin.Context, f fs.File, info fs.FileInfo, name string
 	switch {
 	case name == "index.html":
 		c.Header("Cache-Control", "no-cache")
+		data, err := io.ReadAll(f)
+		if err != nil {
+			fail(c, http.StatusInternalServerError, "internal_error", "Something went wrong on our side. Quote the request id if you report it.")
+			return
+		}
+		sum := sha256.Sum256(data)
+		etag := `"` + hex.EncodeToString(sum[:8]) + `"`
+		c.Header("ETag", etag)
+		if match := c.GetHeader("If-None-Match"); match != "" && (match == "*" || strings.Contains(match, etag)) {
+			c.Status(http.StatusNotModified)
+			return
+		}
+		http.ServeContent(c.Writer, c.Request, path.Base(name), info.ModTime(), bytes.NewReader(data))
+		return
 	case strings.HasPrefix(name, "assets/"):
 		// Vite fingerprints these names; they can be cached forever.
 		c.Header("Cache-Control", "public, max-age=31536000, immutable")

@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 
 import { api, csrfToken } from "../api/client";
 
-import { cs, en, type MessageKey, type PluralBaseKey } from "./messages";
+import { en, type MessageKey, type PluralBaseKey } from "./messages";
 
 export type Locale = "en" | "cs";
 
@@ -11,6 +11,24 @@ export const LOCALES: readonly Locale[] = ["en", "cs"];
 const KEY = "herald.locale";
 
 const isLocale = (v: string | null | undefined): v is Locale => v === "en" || v === "cs";
+
+let csCatalogue: Record<string, string> | null = null;
+let csLoadPromise: Promise<void> | null = null;
+
+/** Lazily load the Czech catalogue chunk once when Czech is requested. */
+export function ensureLocaleLoaded(locale: Locale = current): Promise<void> {
+  if (locale !== "cs" || csCatalogue) return Promise.resolve();
+  csLoadPromise ??= import("./messages-cs")
+    .then((mod) => {
+      csCatalogue = mod.cs;
+      emit();
+    })
+    .catch((err) => {
+      csLoadPromise = null;
+      throw err;
+    });
+  return csLoadPromise;
+}
 
 /** BCP-47 tag for Intl: English keeps the en-US conventions the UI grew up with. */
 export function intlLocale(locale: Locale = current): string {
@@ -110,6 +128,7 @@ function savePreference(locale: Locale): void {
 export function setLocale(next: Locale): void {
   current = next;
   storeLocal(next);
+  if (next === "cs") void ensureLocaleLoaded("cs");
   emit();
   savePreference(next);
 }
@@ -125,6 +144,7 @@ export function applyServerLocale(server: string | undefined): void {
   if (langParam()) return;
   current = server;
   storeLocal(server);
+  if (server === "cs") void ensureLocaleLoaded("cs");
   emit();
 }
 
@@ -142,7 +162,7 @@ function lookup(locale: Locale, key: string): string | undefined {
   // or runtime label values already used as catalogue keys; a miss is
   // handled by the en/key fallbacks in t/tn.
   const k = key as MessageKey;
-  if (locale === "cs") return cs[k] ?? en[k];
+  if (locale === "cs") return csCatalogue?.[k] ?? en[k];
   return en[k];
 }
 

@@ -149,7 +149,7 @@ func New(d Deps) *gin.Engine {
 	if d.TracerProvider != nil {
 		mw = append(mw, traceMiddleware(d.TracerProvider))
 	}
-	mw = append(mw, accessLog(d.Log), recovery(d.Log), m.middleware())
+	mw = append(mw, accessLog(d.Log), recovery(d.Log), m.middleware(), gzipMiddleware())
 	r.Use(mw...)
 	webFS := d.WebFS
 	if webFS == nil {
@@ -166,7 +166,22 @@ func New(d Deps) *gin.Engine {
 
 	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
 	r.GET("/readyz", ready(d))
-	r.GET("/openapi.json", func(c *gin.Context) { c.Data(http.StatusOK, "application/json; charset=utf-8", openapi.JSON()) })
+	r.GET("/openapi.json", func(c *gin.Context) {
+		etag := openapi.ETag()
+		c.Header("ETag", etag)
+		c.Header("Cache-Control", "public, max-age=300")
+		c.Header("Vary", "Accept-Encoding")
+		if match := c.GetHeader("If-None-Match"); match != "" && (match == "*" || strings.Contains(match, etag)) {
+			c.Status(http.StatusNotModified)
+			return
+		}
+		if acceptsGzip(c.GetHeader("Accept-Encoding")) {
+			c.Header("Content-Encoding", "gzip")
+			c.Data(http.StatusOK, "application/json; charset=utf-8", openapi.JSONGzip())
+			return
+		}
+		c.Data(http.StatusOK, "application/json; charset=utf-8", openapi.JSONBytes())
+	})
 	// Prometheus scrape surface (unauthenticated, like /healthz; keep it on
 	// a private network or behind your scraper's own controls).
 	r.GET("/metrics", m.handler())

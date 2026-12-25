@@ -1952,10 +1952,11 @@ export function useOrganization(id: string) {
 }
 
 /** Every org detail in one query, for the project switcher grouping and the Projects screen's org pills; costs one list call when the user has no organizations. */
-export function useOrganizationDetails() {
+export function useOrganizationDetails(enabled = true) {
   return useQuery({
     queryKey: ["organizations", "details"],
     staleTime: 60_000,
+    enabled,
     queryFn: async (): Promise<Schemas["OrganizationDetail"][]> => {
       const list = await unwrap(api.GET("/v1/organizations"));
       return Promise.all(list.organizations.map((o) => unwrap(api.GET("/v1/organizations/{orgId}", { params: { path: { orgId: o.id } } }))));
