@@ -575,6 +575,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/instance/posture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Self-hosted sovereignty posture and external service dependencies
+         * @description Inspects the instance configuration and the caller project's configured
+         *     transports without exposing secrets or credential-bearing URLs. Each
+         *     subsystem is classified as `self_hosted`, `external`, `hybrid`, or
+         *     `disabled`, alongside sanitized external service labels and the
+         *     built-in self-hosted option.
+         */
+        get: operations["getInstancePosture"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/stats": {
         parameters: {
             query?: never;
@@ -5001,6 +5025,30 @@ export interface components {
             };
             queue_depth: number;
             oldest_job_seconds: number;
+        };
+        /** @enum {string} */
+        PostureStatus: "self_hosted" | "external" | "hybrid" | "disabled";
+        PostureSubsystem: {
+            /** @enum {string} */
+            id: "database" | "storage" | "auth" | "outbound_mail" | "inbound_mail" | "sms" | "push" | "voice" | "observability" | "network_helpers";
+            name: string;
+            status: components["schemas"]["PostureStatus"];
+            active: string[];
+            external_services: string[];
+            self_hosted_option: string;
+            manage_path: string;
+        };
+        PostureSummary: {
+            self_hosted: number;
+            external: number;
+            hybrid: number;
+            disabled: number;
+            total_active: number;
+            sovereignty_pct: number;
+        };
+        InstancePosture: {
+            summary: components["schemas"]["PostureSummary"];
+            subsystems: components["schemas"]["PostureSubsystem"][];
         };
         /**
          * @default 24h
@@ -9648,6 +9696,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstanceHealth"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getInstancePosture: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstancePosture"];
                 };
             };
             default: components["responses"]["Error"];

@@ -315,6 +315,9 @@ class HeraldClient:
     def delete_sms_broadcast(self, broadcast_id: str) -> None:
         self._request("DELETE", f"/v1/sms/broadcasts/{broadcast_id}")
 
+    def get_instance_posture(self) -> dict:
+        return self._request("GET", "/v1/instance/posture")
+
     def send_push(self, req: dict, idempotency_key: str = "") -> dict:
         return self._request("POST", "/v1/push/messages", req, idempotency_key=idempotency_key)
 

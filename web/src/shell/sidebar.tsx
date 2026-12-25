@@ -158,15 +158,29 @@ function SetupCounter() {
   );
 }
 
-function Health() {
+function Health({ onNavigate }: { onNavigate?: () => void }) {
   useLocale();
   const h = useHealth();
+  const project = useProject();
+  const navigate = useNavigate();
   if (!h.data) return <div className="health"><span className="subtle">{t("Checking workers")}</span></div>;
   const { status, version, workers, queue_depth, oldest_job_seconds } = h.data;
   const word = status === "healthy" ? t("Workers healthy") : status === "degraded" ? t("Workers degraded") : t("Workers down");
   return (
     <Tooltip>
-      <TooltipTrigger render={<button type="button" className="health" data-testid="health" />}>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            className="health"
+            data-testid="health"
+            onClick={() => {
+              onNavigate?.();
+              void navigate(`/p/${project}/settings?tab=sovereignty`);
+            }}
+          />
+        }
+      >
         <Mark status={status} label="" />
         <span>{word}</span>
         <span className="v"><Glyph className="mr-1 size-4" />v{version.split("-")[0]}</span>
@@ -230,7 +244,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         ))}
       </div>
       <div className="side-foot">
-        <Health />
+        <Health onNavigate={onNavigate} />
         {user && (
           <div className="me">
             <span className="avatar">{user.name.split(" ").map((s) => s[0]).join("").slice(0, 2)}</span>

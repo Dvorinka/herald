@@ -24,6 +24,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -417,6 +418,21 @@ func serveFlags(args []string) (noWorker bool, err error) {
 	return noWorker, nil
 }
 
+func hostOnly(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if !strings.Contains(s, "://") {
+		s = "https://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
+}
+
 func warnPending(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) {
 	if pending, err := migrations.Pending(ctx, pool); err == nil && pending {
 		log.Warn("database needs migrating; run `herald migrate up`")
@@ -599,9 +615,21 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	} else {
 		log.Warn("no instance outbound provider configured (HERALD_OUTBOUND_PROVIDER); domains must select a provider row")
 	}
+	posture := api.PostureConfig{
+		StorageBackend:   cfg.storage,
+		S3EndpointHost:   hostOnly(cfg.s3Endpoint),
+		OIDCIssuerHost:   hostOnly(cfg.oidcIssuer),
+		OTLPEndpointHost: hostOnly(cfg.otel.Endpoint),
+		MXEnabled:        cfg.mxAddr != "",
+		MXACME:           cfg.mxACME,
+		MXRspamdHost:     hostOnly(cfg.mxRspamdURL),
+		DNSBLDomainZones: cfg.dnsblDomainZones,
+		DNSBLIPZones:     cfg.dnsblIPZones,
+		VAPIDEnabled:     cfg.vapidPublicKey != "",
+	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: backgroundLoops, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: backgroundLoops, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg, Posture: posture}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

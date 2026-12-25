@@ -1123,6 +1123,28 @@ paths:
               schema: { $ref: "#/components/schemas/InstanceHealth" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/instance/posture:
+    get:
+      tags: [session]
+      operationId: getInstancePosture
+      summary: Self-hosted sovereignty posture and external service dependencies
+      description: |
+        Inspects the instance configuration and the caller project's configured
+        transports without exposing secrets or credential-bearing URLs. Each
+        subsystem is classified as `self_hosted`, `external`, `hybrid`, or
+        `disabled`, alongside sanitized external service labels and the
+        built-in self-hosted option.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstancePosture" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/stats:
     get:
       tags: [stats]
@@ -9148,6 +9170,48 @@ components:
             total: { type: integer }
         queue_depth: { type: integer }
         oldest_job_seconds: { type: integer }
+
+    PostureStatus:
+      type: string
+      enum: [self_hosted, external, hybrid, disabled]
+
+    PostureSubsystem:
+      type: object
+      required: [id, name, status, active, external_services, self_hosted_option, manage_path]
+      properties:
+        id:
+          type: string
+          enum: [database, storage, auth, outbound_mail, inbound_mail, sms, push, voice, observability, network_helpers]
+        name: { type: string }
+        status: { $ref: "#/components/schemas/PostureStatus" }
+        active:
+          type: array
+          items: { type: string }
+        external_services:
+          type: array
+          items: { type: string }
+        self_hosted_option: { type: string }
+        manage_path: { type: string }
+
+    PostureSummary:
+      type: object
+      required: [self_hosted, external, hybrid, disabled, total_active, sovereignty_pct]
+      properties:
+        self_hosted: { type: integer }
+        external: { type: integer }
+        hybrid: { type: integer }
+        disabled: { type: integer }
+        total_active: { type: integer }
+        sovereignty_pct: { type: integer, minimum: 0, maximum: 100 }
+
+    InstancePosture:
+      type: object
+      required: [summary, subsystems]
+      properties:
+        summary: { $ref: "#/components/schemas/PostureSummary" }
+        subsystems:
+          type: array
+          items: { $ref: "#/components/schemas/PostureSubsystem" }
 
     StatsRange:
       type: string

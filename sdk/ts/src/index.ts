@@ -130,6 +130,10 @@ export class Herald {
     return this.#req<InstanceHealth>("/v1/instance/health");
   }
 
+  getInstancePosture() {
+    return this.#req<components["schemas"]["InstancePosture"]>("/v1/instance/posture");
+  }
+
   // -- Resource groups (same /v1 operations, grouped for discoverability) --
 
   get emails() {

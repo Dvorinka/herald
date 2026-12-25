@@ -664,6 +664,13 @@ func init() {
 			call:        noArgsCall(http.MethodGet, "/v1/broadcasts"),
 		},
 		{
+			name:        "get_instance_posture",
+			description: "Inspect self-hosted sovereignty posture and external service dependencies without exposing secrets (GET /v1/instance/posture).",
+			schema:      objectSchema(map[string]any{}, nil),
+			readOnly:    true,
+			call:        noArgsCall(http.MethodGet, "/v1/instance/posture"),
+		},
+		{
 			name:        "get_stats",
 			description: "Delivery/receive totals, buckets and thresholds for a range (GET /v1/stats).",
 			schema: objectSchema(map[string]any{

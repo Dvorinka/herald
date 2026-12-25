@@ -168,6 +168,15 @@ export function useHealth() {
   });
 }
 
+export function usePosture() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "posture"],
+    queryFn: () => unwrap(api.GET("/v1/instance/posture", { params: { header: scoped(p) } })),
+    staleTime: 30_000,
+  });
+}
+
 export function useStats(range: Schemas["StatsRange"], filter: { domain?: string | undefined; tag?: string | undefined; groupBy?: "domain" | "tag" | "provider" | "template" | "topic" | undefined } = {}) {
   const p = useProject();
   return useQuery({

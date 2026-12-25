@@ -18,6 +18,9 @@ export type MessageKey = keyof typeof csCatalogue;
 export type PluralBaseKey = MessageKey extends infer K ? (K extends `${infer B}#one` ? B : never) : never;
 
 export const en: Partial<Record<MessageKey, string>> = {
+  "{count} active subsystem relies on an external service.#one": "{count} active subsystem relies on an external service.",
+  "{count} active subsystem relies on an external service.#few": "{count} active subsystems rely on external services.",
+  "{count} active subsystem relies on an external service.#other": "{count} active subsystems rely on external services.",
   "All {count} header#few": "All {count} headers",
   "All {count} header#one": "All {count} header",
   "All {count} header#other": "All {count} headers",

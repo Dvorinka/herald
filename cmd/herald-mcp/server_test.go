@@ -345,7 +345,7 @@ func TestToolsList(t *testing.T) {
 		"update_sms_template": true, "delete_sms_template": true, "preview_sms_template": true,
 		"send_sms_batch": true, "lookup_sms_number": true, "list_sms_broadcasts": true,
 		"get_sms_broadcast": true, "create_sms_broadcast": true, "send_sms_broadcast": true,
-		"cancel_sms_broadcast": true, "delete_sms_broadcast": true,
+		"cancel_sms_broadcast": true, "delete_sms_broadcast": true, "get_instance_posture": true,
 	}
 	wantReadOnly := map[string]bool{
 		"list_emails": true, "get_email": true, "list_inbound": true, "get_inbound": true,
@@ -353,7 +353,7 @@ func TestToolsList(t *testing.T) {
 		"list_events": true, "list_domains": true, "get_domain_records": true,
 		"get_domain_health_history": true, "list_suppressions": true, "list_webhooks": true,
 		"list_webhook_deliveries": true, "list_templates": true, "preview_template": true,
-		"list_contacts": true, "list_broadcasts": true, "get_stats": true, "get_audit_log": true,
+		"list_contacts": true, "list_broadcasts": true, "get_stats": true, "get_instance_posture": true, "get_audit_log": true,
 		"search": true, "list_sms": true, "list_sms_inbound": true, "get_sms": true,
 		"list_sms_senders": true, "list_sms_conversations": true, "get_sms_conversation": true,
 		"list_push_messages":     true,

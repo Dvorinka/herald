@@ -1444,6 +1444,8 @@ const stripSpaces = (v: string) => v.replaceAll(" ", "");
 
 const normSmsPeer = (x: string) => x.replace(/[\s\-().]/g, "").toLowerCase();
 
+const postureStateOf = (self: boolean, ext: boolean): S["PostureStatus"] => (self && ext ? "hybrid" : ext ? "external" : self ? "self_hosted" : "disabled");
+
 function newSourceToken() {
   const token = `ins_${randomBytes(24).toString("base64url")}`;
   return { token, prefix: token.slice(0, 8) };
@@ -2062,7 +2064,43 @@ const routes: Route[] = [
   }],
   ["GET", /^\/v1\/me\/preferences$/, (_m, req) => [200, prefsFor(req)]],
   ["PUT", /^\/v1\/me\/preferences$/, async (_m, req) => [200, preferencesUpdate(await readJson(req), prefsFor(req))]],
-  ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "1.6.0", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
+  ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "1.7.0", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
+  ["GET", /^\/v1\/instance\/posture$/, (_m, req) => {
+    const s = storeFor(req);
+    const outTypes = [...new Set(s.providers.map((p) => p.type))];
+    const hasOutSelf = outTypes.some((kind) => kind === "direct" || kind === "smtp");
+    const hasOutExt = outTypes.some((kind) => kind !== "direct" && kind !== "smtp");
+    const outExt = outTypes.filter((kind) => kind !== "direct" && kind !== "smtp");
+    const inTypes = [...new Set(s.inboundSources.filter((src) => src.enabled).map((src) => src.type))];
+    const hasInSelf = inTypes.some((kind) => kind === "push" || kind === "smtp" || kind === "webhook");
+    const hasInExt = inTypes.some((kind) => kind !== "push" && kind !== "smtp" && kind !== "webhook");
+    const smsKinds = [...new Set(s.smsSenders.filter((x) => x.enabled).map((x) => x.kind))];
+    const hasSmsSelf = smsKinds.includes("android");
+    const hasSmsExt = smsKinds.some((k) => k !== "android");
+    const pushKinds = [...new Set(s.pushSenders.filter((x) => x.enabled).map((x) => x.kind))];
+    const hasPushSelf = pushKinds.some((k) => k === "gotify");
+    const hasPushExt = pushKinds.some((k) => k !== "gotify");
+    const stateOf = postureStateOf;
+    const subsystems: S["PostureSubsystem"][] = [
+      { id: "database", name: "Database & job queue", status: "self_hosted", active: ["postgres"], external_services: [], self_hosted_option: "PostgreSQL handles storage, outbox queues, rate limits, sessions, and event streams with zero external brokers.", manage_path: "settings" },
+      { id: "storage", name: "MIME & attachment storage", status: "self_hosted", active: ["postgres"], external_services: [], self_hosted_option: "Store raw MIME and attachments inside PostgreSQL bytea or a self-hosted MinIO S3 endpoint.", manage_path: "settings?tab=retention" },
+      { id: "auth", name: "Dashboard authentication", status: "self_hosted", active: ["sessions", "totp"], external_services: [], self_hosted_option: "Local Argon2id passwords, Postgres-backed sessions, and TOTP 2FA require no external identity provider.", manage_path: "settings?tab=members" },
+      { id: "outbound_mail", name: "Outbound email", status: stateOf(hasOutSelf, hasOutExt), active: outTypes, external_services: outExt, self_hosted_option: "Built-in direct MX delivery (port 25) or a local SMTP relay (Postfix/Stalwart).", manage_path: "providers" },
+      { id: "inbound_mail", name: "Inbound email", status: stateOf(hasInSelf, hasInExt), active: inTypes, external_services: inTypes.filter((k) => k !== "push" && k !== "smtp" && k !== "webhook"), self_hosted_option: "Built-in SMTP MX listener (HERALD_SMTP_MX_ADDR) with self-provided TLS certs, or HTTPS push from your own relay.", manage_path: "providers?tab=inbound" },
+      { id: "sms", name: "SMS & MMS", status: stateOf(hasSmsSelf, hasSmsExt), active: smsKinds, external_services: smsKinds.filter((k) => k !== "android"), self_hosted_option: "Built-in Android SMS gateway agent (android/sms-agent) using your own SIM hardware.", manage_path: "sms/senders" },
+      { id: "push", name: "Push notifications", status: stateOf(hasPushSelf, hasPushExt), active: pushKinds, external_services: pushKinds.filter((k) => k !== "gotify"), self_hosted_option: "Self-hosted Gotify or ntfy server on your own infrastructure.", manage_path: "push/senders" },
+      { id: "voice", name: "Voice calls", status: "disabled", active: [], external_services: [], self_hosted_option: "Generic HTTP voice gateway pointing to a self-hosted SIP/Asterisk/FreeSWITCH bridge.", manage_path: "" },
+      { id: "observability", name: "Observability & metrics", status: "self_hosted", active: ["slog", "prometheus"], external_services: [], self_hosted_option: "Structured JSON logs and /metrics Prometheus scraping stay local; point OTLP at a self-hosted collector.", manage_path: "events" },
+      { id: "network_helpers", name: "DNSBL & preflight helpers", status: "external", active: ["dnsbl"], external_services: ["dbl.spamhaus.org", "zen.spamhaus.org"], self_hosted_option: "Set HERALD_DNSBL_DOMAIN_ZONES=none and HERALD_DNSBL_IP_ZONES=none (and --ip for doctor direct) to run fully offline.", manage_path: "domains" },
+    ];
+    const selfHosted = subsystems.filter((x) => x.status === "self_hosted").length;
+    const external = subsystems.filter((x) => x.status === "external").length;
+    const hybrid = subsystems.filter((x) => x.status === "hybrid").length;
+    const disabled = subsystems.filter((x) => x.status === "disabled").length;
+    const totalActive = selfHosted + external + hybrid;
+    const sovereigntyPct = totalActive > 0 ? Math.floor((selfHosted * 100 + hybrid * 50) / totalActive) : 100;
+    return [200, { summary: { self_hosted: selfHosted, external, hybrid, disabled, total_active: totalActive, sovereignty_pct: sovereigntyPct }, subsystems } satisfies S["InstancePosture"]];
+  }],
   ["GET", /^\/v1\/stats$/, (_m, req, url) => {
     const r = url.searchParams.get("range");
     const range = r === "7d" || r === "30d" ? r : "24h";
