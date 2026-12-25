@@ -26,8 +26,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/emersion/go-sasl"
-	gosmtp "github.com/emersion/go-smtp"
+	"github.com/Dvorinka/herald/internal/mailproto/sasl"
+	"github.com/Dvorinka/herald/internal/mailproto/smtp"
 
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/provider"
@@ -56,7 +56,7 @@ type backend struct {
 	maxRcpts   int
 }
 
-func New(st *store.Store, log *slog.Logger, opts Options) *gosmtp.Server {
+func New(st *store.Store, log *slog.Logger, opts Options) *smtp.Server {
 	maxMessage := opts.MaxMessageBytes
 	if maxMessage <= 0 {
 		maxMessage = defaultMaxMessageBytes
@@ -66,7 +66,7 @@ func New(st *store.Store, log *slog.Logger, opts Options) *gosmtp.Server {
 		maxRcpts = defaultMaxRecipients
 	}
 	b := &backend{st: st, log: log, maxMessage: maxMessage, maxRcpts: maxRcpts}
-	s := gosmtp.NewServer(b)
+	s := smtp.NewServer(b)
 	s.Domain = opts.Domain
 	s.TLSConfig = opts.TLSConfig
 	s.MaxMessageBytes = maxMessage
@@ -112,7 +112,7 @@ func Serve(ctx context.Context, st *store.Store, log *slog.Logger, opts Options)
 // --- backend ---------------------------------------------------------------
 
 func smtpError(code int, enhanced [3]int, msg string) error {
-	return &gosmtp.SMTPError{Code: code, EnhancedCode: gosmtp.EnhancedCode(enhanced), Message: msg}
+	return &smtp.SMTPError{Code: code, EnhancedCode: smtp.EnhancedCode(enhanced), Message: msg}
 }
 
 type session struct {
@@ -125,7 +125,7 @@ type session struct {
 	rcpts     []string
 }
 
-func (b *backend) NewSession(*gosmtp.Conn) (gosmtp.Session, error) {
+func (b *backend) NewSession(*smtp.Conn) (smtp.Session, error) {
 	return &session{b: b}, nil
 }
 
@@ -139,14 +139,14 @@ func (s *session) AuthMechanisms() []string { return []string{sasl.Plain, sasl.L
 func (s *session) Auth(mech string) (sasl.Server, error) {
 	authenticate := func(password string) error {
 		if !apikey.Plausible(password) {
-			return gosmtp.ErrAuthFailed
+			return smtp.ErrAuthFailed
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		key, err := s.b.st.Authenticate(ctx, apikey.Hash(password))
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				return gosmtp.ErrAuthFailed
+				return smtp.ErrAuthFailed
 			}
 			return err
 		}
@@ -154,7 +154,7 @@ func (s *session) Auth(mech string) (sasl.Server, error) {
 		// leaked app config cannot read mail (docs/transports.md). The
 		// granular emails:send alone is the same privilege as send alone.
 		if !apikey.SendOnly(key.Scopes) {
-			return gosmtp.ErrAuthFailed
+			return smtp.ErrAuthFailed
 		}
 		s.projectID = key.ProjectID
 		s.apiKeyID = key.ID
@@ -168,41 +168,11 @@ func (s *session) Auth(mech string) (sasl.Server, error) {
 			return authenticate(password)
 		}), nil
 	case sasl.Login:
-		return &loginServer{authenticate: authenticate}, nil
+		return sasl.NewLoginServer(func(_, password string) error {
+			return authenticate(password)
+		}), nil
 	default:
 		return nil, fmt.Errorf("unsupported auth mechanism %q", mech)
-	}
-}
-
-// loginServer is the server half of the LOGIN SASL mechanism
-// (draft-murchison-sasl-login): the client sends its username (as
-// the initial response or after a "Username:" prompt), then answers
-// the "Password:" prompt. go-sasl ships only the client side, hence
-// this small state machine. The username is accepted and ignored.
-type loginServer struct {
-	authenticate func(password string) error
-	stage        int
-	username     string
-}
-
-func (s *loginServer) Next(response []byte) (challenge []byte, done bool, err error) {
-	switch s.stage {
-	case 0:
-		// Initial response carries the username when the client
-		// sends one up front; otherwise prompt for it.
-		if len(response) > 0 {
-			s.username = string(response)
-			s.stage = 2
-			return []byte("Password:"), false, nil
-		}
-		s.stage = 1
-		return []byte("Username:"), false, nil
-	case 1:
-		s.username = string(response)
-		s.stage = 2
-		return []byte("Password:"), false, nil
-	default:
-		return nil, true, s.authenticate(string(response))
 	}
 }
 
@@ -218,9 +188,9 @@ func parseMailbox(arg string) (string, error) {
 	return strings.ToLower(addr.Address), nil
 }
 
-func (s *session) Mail(from string, _ *gosmtp.MailOptions) error {
+func (s *session) Mail(from string, _ *smtp.MailOptions) error {
 	if s.projectID == "" {
-		return gosmtp.ErrAuthRequired
+		return smtp.ErrAuthRequired
 	}
 	address, err := parseMailbox(from)
 	if err != nil {
@@ -242,9 +212,9 @@ func (s *session) Mail(from string, _ *gosmtp.MailOptions) error {
 	return nil
 }
 
-func (s *session) Rcpt(to string, _ *gosmtp.RcptOptions) error {
+func (s *session) Rcpt(to string, _ *smtp.RcptOptions) error {
 	if s.projectID == "" {
-		return gosmtp.ErrAuthRequired
+		return smtp.ErrAuthRequired
 	}
 	if s.from == "" {
 		return smtpError(503, [3]int{5, 5, 1}, "Send MAIL FROM first.")
@@ -438,7 +408,7 @@ func parseMessage(raw []byte) (parsed, error) {
 
 func (s *session) Data(r io.Reader) error {
 	if s.projectID == "" {
-		return gosmtp.ErrAuthRequired
+		return smtp.ErrAuthRequired
 	}
 	// Re-authenticate against the stored hash so a key revoked (or no
 	// longer send-only) mid-session cannot queue further mail.
@@ -562,9 +532,9 @@ func (s *session) Data(r io.Reader) error {
 		s.b.log.Error("submission create email", "error", err)
 		return smtpError(451, [3]int{4, 3, 0}, "Temporary local problem; try again later.")
 	}
-	// go-smtp replies "250 OK: queued" on nil; a 250 SMTPError carries
-	// the email id in the reply text, as the transports contract asks.
-	return &gosmtp.SMTPError{Code: 250, EnhancedCode: gosmtp.EnhancedCode{2, 0, 0}, Message: "queued as " + e.ID}
+	// The SMTP server replies "250 OK" on nil; a 250 SMTPError carries the
+	// email id in the reply text, as the transports contract asks.
+	return &smtp.SMTPError{Code: 250, EnhancedCode: smtp.EnhancedCode{2, 0, 0}, Message: "queued as " + e.ID}
 }
 
 func (s *session) Reset()        { s.from, s.rcpts = "", nil }

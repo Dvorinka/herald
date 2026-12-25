@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/emersion/go-msgauth/dkim"
+	"github.com/Dvorinka/herald/internal/mailproto/dkim"
 
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/testdb"
@@ -175,7 +175,7 @@ func TestDKIMValidAndTampered(t *testing.T) {
 
 	tampered := bytes.Replace(signed, []byte("Hello."), []byte("Forged"), 1)
 	if res, _ := verifyDKIMLive(context.Background(), look, tampered); res != "fail" {
-		// Body hash fails: go-msgauth reports a failed verification.
+		// Body hash fails: verification reports a failed signature.
 		t.Fatalf("tampered dkim: res=%s, want fail", res)
 	}
 
