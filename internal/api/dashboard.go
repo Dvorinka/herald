@@ -134,7 +134,10 @@ func (a dashboardAsset) serve(c *gin.Context, name string) {
 	}
 	if c.Request.Method == http.MethodHead {
 		c.Header("Content-Length", strconv.Itoa(len(data)))
+		c.Status(http.StatusOK)
+		return
 	}
+	c.Header("Content-Length", strconv.Itoa(len(data)))
 	http.ServeContent(c.Writer, c.Request, path.Base(name), a.modTime, bytes.NewReader(data))
 }
 

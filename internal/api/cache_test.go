@@ -186,8 +186,8 @@ func TestDashboardPrecompressedVariantsETagVaryHeadAnd304(t *testing.T) {
 	if gzETag == "" || gzETag == idETag {
 		t.Fatalf("per-encoding ETags: identity=%q gzip=%q", idETag, gzETag)
 	}
-	if recGz.Header().Get("Content-Length") != "" && recGz.Header().Get("Content-Length") != itoa(recGz.Body.Len()) {
-		t.Fatalf("Content-Length=%q body=%d", recGz.Header().Get("Content-Length"), recGz.Body.Len())
+	if recGz.Header().Get("Content-Length") != itoa(recGz.Body.Len()) {
+		t.Fatalf("gzip Content-Length=%q body=%d", recGz.Header().Get("Content-Length"), recGz.Body.Len())
 	}
 	zr, err := gzip.NewReader(recGz.Body)
 	if err != nil {
