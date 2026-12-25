@@ -1,0 +1,532 @@
+import { Plus, RotateCw, Trash2, Pencil } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { useNavigate, useParams } from "react-router";
+import { toast } from "sonner";
+
+import type { Schemas } from "@/api/client";
+import { useCreateInboundSource, useDeleteInboundSource, useInboundSources, useRotateInboundSourceToken, useUpdateInboundSource } from "@/api/queries";
+import { Empty, ErrorState, Loading, Seg } from "@/components/common";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { formatRelative } from "@/lib/format";
+import { t, tn, useLocale } from "@/lib/i18n";
+import { useProject } from "@/lib/project";
+
+import { errText, Field, portOf, selectClass } from "./providers-shared";
+
+type InboundSource = Schemas["InboundSource"];
+type InboundSourceType = Schemas["InboundSourceType"];
+
+export interface InboundSourceForm {
+  name: string;
+  type: InboundSourceType;
+  domainId: string;
+  enabled: boolean;
+  host: string;
+  port: string;
+  username: string;
+  password: string;
+  folder: string;
+  moveToFolder: string;
+  deleteAfter: boolean;
+  apiKey: string;
+  signingSecret: string;
+  accessToken: string;
+  mailboxId: string;
+  accountId: string;
+  mapperJSON: string;
+}
+
+export const emptyInboundSourceForm: InboundSourceForm = {
+  name: "", type: "push", domainId: "", enabled: true,
+  host: "", port: "", username: "", password: "", folder: "", moveToFolder: "", deleteAfter: false, apiKey: "", signingSecret: "", accessToken: "", mailboxId: "", accountId: "", mapperJSON: "",
+};
+
+/** One-line routing summary: a push source's token prefix, or host:port for the configured transports. */
+export function inboundSummary(src: InboundSource): string {
+  if (src.type === "push") return src.token_prefix ? t("Push token {prefix}...", { prefix: src.token_prefix }) : t("Push token");
+  if (!src.host) return t("No host set");
+  return src.port ? `${src.host}:${src.port}` : src.host;
+}
+
+function inboundCreds(f: InboundSourceForm): Schemas["InboundSourceCredentials"] | undefined {
+  const creds: Schemas["InboundSourceCredentials"] = {};
+  if (f.type === "provider") {
+    if (f.apiKey !== "") creds.api_key = f.apiKey;
+    if (f.signingSecret !== "") creds.signing_secret = f.signingSecret;
+  } else if (f.type === "webhook") {
+    if (f.mapperJSON.trim() !== "") creds.mapper_json = f.mapperJSON;
+  } else if (f.type === "graph" || f.type === "gmail") {
+    if (f.accessToken !== "") creds.access_token = f.accessToken;
+  } else if (f.type === "imap") {
+    if (f.password !== "") creds.password = f.password;
+    if (f.folder.trim() !== "") creds.folder = f.folder.trim();
+    if (f.moveToFolder.trim() !== "") creds.move_to_folder = f.moveToFolder.trim();
+    if (f.deleteAfter) creds.delete_after = true;
+  } else if (f.type === "jmap") {
+    if (f.accessToken !== "") creds.access_token = f.accessToken;
+    if (f.password !== "") creds.password = f.password;
+    if (f.mailboxId.trim() !== "") creds.mailbox_id = f.mailboxId.trim();
+    if (f.accountId.trim() !== "") creds.account_id = f.accountId.trim();
+  } else if (f.password !== "") {
+    creds.password = f.password;
+  }
+  return Object.keys(creds).length > 0 ? creds : undefined;
+}
+
+/** Create payload: push sources carry no routing or credentials (herald generates their token). */
+export function createInboundSourceBody(f: InboundSourceForm): Schemas["CreateInboundSourceRequest"] {
+  const port = portOf(f.port);
+  const creds = f.type === "push" ? undefined : inboundCreds(f);
+  return {
+    name: f.name.trim(),
+    type: f.type,
+    enabled: f.enabled,
+    ...(f.domainId !== "" ? { domain_id: f.domainId } : {}),
+    ...(f.type !== "push" && f.host.trim() !== "" ? { host: f.host.trim() } : {}),
+    ...(f.type !== "push" && port !== undefined ? { port } : {}),
+    ...(f.type !== "push" && f.username.trim() !== "" ? { username: f.username.trim() } : {}),
+    ...(creds ? { credentials: creds } : {}),
+  };
+}
+
+/** Partial update payload: only changed fields; blank credential fields mean keep the stored ones. */
+export function updateInboundSourceBody(src: InboundSource, f: InboundSourceForm): Schemas["UpdateInboundSourceRequest"] {
+  const out: Schemas["UpdateInboundSourceRequest"] = {};
+  if (f.name.trim() !== "" && f.name.trim() !== src.name) out.name = f.name.trim();
+  if (f.domainId !== (src.domain_id ?? "")) out.domain_id = f.domainId;
+  if (f.enabled !== src.enabled) out.enabled = f.enabled;
+  if (src.type !== "push") {
+    if (f.host.trim() !== (src.host ?? "")) out.host = f.host.trim();
+    const port = portOf(f.port);
+    if (port !== undefined && port !== src.port) out.port = port;
+    if (f.username.trim() !== (src.username ?? "")) out.username = f.username.trim();
+    const creds = inboundCreds({ ...f, type: src.type });
+    if (creds) out.credentials = creds;
+  }
+  return out;
+}
+
+export function formFromInboundSource(src: InboundSource): InboundSourceForm {
+  return {
+    ...emptyInboundSourceForm,
+    name: src.name,
+    type: src.type,
+    domainId: src.domain_id ?? "",
+    enabled: src.enabled,
+    host: src.host ?? "",
+    port: src.port ? String(src.port) : "",
+    username: src.username ?? "",
+  };
+}
+
+
+function InboundTokenDialog({ token, title, sourceId, onClose }: { token: string; title: string; sourceId: string; onClose: () => void }) {
+  useLocale();
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="inbound-token-dialog">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">{title}</DialogTitle>
+          <DialogDescription>
+            {t("Shown once. Store it in the pusher now - herald keeps only its hash, and this token is the only credential the push endpoint accepts for this source.")}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3">
+          <code className="block rounded-md border border-border bg-bg-subtle px-3 py-2 font-mono text-sm break-all select-all" data-testid="inbound-token-value">{token}</code>
+          <p className="text-sm text-fg-muted">
+            {t("Push raw mail to ")}<code className="font-mono">POST /v1/inbound-sources/{sourceId}/push</code> {t("with")}{" "}
+            <code className="font-mono">Authorization: Bearer ins_...</code>.
+          </p>
+        </div>
+        <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+          <Button
+            variant="secondary"
+            onClick={() => {
+              void navigator.clipboard.writeText(token);
+              toast.success(t("Token copied"));
+            }}
+          >
+            {t("Copy token")}
+          </Button>
+          <Button onClick={onClose} data-testid="inbound-token-done">{t("Done")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function InboundSourceDialog({
+  source,
+  domains,
+  open,
+  onClose,
+  onToken,
+}: {
+  source: InboundSource | null;
+  domains: Schemas["Domain"][];
+  open: boolean;
+  onClose: () => void;
+  onToken: (token: string, source: InboundSource) => void;
+}) {
+  useLocale();
+  const create = useCreateInboundSource();
+  const update = useUpdateInboundSource();
+  const editing = source !== null;
+  const [form, setForm] = useState<InboundSourceForm>(() => (source ? formFromInboundSource(source) : emptyInboundSourceForm));
+  const [error, setError] = useState<string | null>(null);
+  const set = (patch: Partial<InboundSourceForm>) => setForm((f) => ({ ...f, ...patch }));
+  const pending = create.isPending || update.isPending;
+  const type = source?.type ?? form.type;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      if (source) {
+        const body = updateInboundSourceBody(source, form);
+        if (Object.keys(body).length === 0) {
+          toast(t("No changes to save"));
+          onClose();
+          return;
+        }
+        const saved = await update.mutateAsync({ id: source.id, body });
+        toast.success(t("Inbound source updated"), { description: `${saved.name} - ${inboundSummary(saved)}` });
+      } else {
+        const saved = await create.mutateAsync(createInboundSourceBody(form));
+        if (saved.token) {
+          onToken(saved.token, saved);
+        } else {
+          toast.success(t("Inbound source created"), { description: `${saved.name} - ${inboundSummary(saved)}` });
+        }
+      }
+      onClose();
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+
+  const canSubmit = !pending && form.name.trim() !== "" && ((type !== "imap" && type !== "jmap") || form.host.trim() !== "") && (form.port.trim() === "" || portOf(form.port) !== undefined);
+  const credHelp = editing ? t("Leave blank to keep the stored credentials. Filling any field replaces the stored set.") : undefined;
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="inbound-source-dialog">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">{editing ? t("Edit {name}", { name: source?.name ?? "" }) : t("Add an inbound source")}</DialogTitle>
+          <DialogDescription>
+            {t("Credentials are encrypted with the instance key and write-only: herald never returns them after this.")}
+          </DialogDescription>
+        </DialogHeader>
+        <form id="inbound-source-form" className="grid gap-4" onSubmit={(e) => void submit(e)}>
+          <Field id="inbound-source-name" label={t("Name")}>
+            <Input id="inbound-source-name" required maxLength={120} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Cloudflare Worker push" data-testid="inbound-source-name" />
+          </Field>
+          {editing ? (
+            <p className="text-sm text-fg-muted">{t("Type ")}<b>{source.type.toUpperCase()}</b>{t(" - a source's type cannot be changed; create a new source instead.")}</p>
+          ) : (
+            <div className="field">
+              <span className="field-label">{t("Type")}</span>
+              <Seg
+                label={t("Inbound source type")}
+                value={form.type}
+                onChange={(next) => set({ type: next })}
+                options={[
+                  { value: "push", label: "Push" },
+                  { value: "smtp", label: "SMTP" },
+                  { value: "provider", label: t("Provider") },
+                  { value: "imap", label: "IMAP" },
+                  { value: "jmap", label: "JMAP" },
+                  { value: "graph", label: "Microsoft Graph" },
+                  { value: "gmail", label: "Gmail API" },
+                  { value: "webhook", label: "Webhook mapper" },
+                ]}
+              />
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-4">
+            <Field id="inbound-source-domain" label={t("Domain (optional)")}>
+              <select id="inbound-source-domain" className={selectClass} value={form.domainId} onChange={(e) => set({ domainId: e.target.value })} data-testid="inbound-source-domain">
+                <option value="">{t("Whole project")}</option>
+                {domains.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+            </Field>
+            <Field id="inbound-source-enabled" label={t("State")}>
+              <select id="inbound-source-enabled" className={selectClass} value={form.enabled ? "enabled" : "disabled"} onChange={(e) => set({ enabled: e.target.value === "enabled" })} data-testid="inbound-source-enabled">
+                <option value="enabled">{t("Enabled")}</option>
+                <option value="disabled">{t("Disabled")}</option>
+              </select>
+            </Field>
+          </div>
+          {type === "push" ? (
+            <p className="text-sm text-fg-muted">
+              {t("Push sources post raw mail to herald's HTTP endpoint. Herald generates a token for this source and shows it once, when the source is created.")}
+            </p>
+          ) : (
+            <>
+              <Field id="inbound-source-host" label={type === "imap" || type === "jmap" ? t("Host") : t("Host (optional)")} help={type === "imap" ? t("An IMAP source polls this mailbox host.") : type === "jmap" ? t("A JMAP source needs its server base URL over HTTPS.") : undefined}>
+                <Input id="inbound-source-host" required={type === "imap" || type === "jmap"} maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder={type === "jmap" ? "https://mail.example.com" : type === "graph" ? "https://graph.microsoft.com" : type === "gmail" ? "https://gmail.googleapis.com" : "imap.example.net"} data-testid="inbound-source-host" />
+              </Field>
+              <div className="grid grid-cols-2 gap-4">
+                {type !== "jmap" && type !== "graph" && type !== "gmail" && (
+                  <Field id="inbound-source-port" label={t("Port (optional)")}>
+                    <Input id="inbound-source-port" inputMode="numeric" value={form.port} onChange={(e) => set({ port: e.target.value })} data-testid="inbound-source-port" />
+                  </Field>
+                )}
+                <Field id="inbound-source-username" label={t("Username (optional)")}>
+                  <Input id="inbound-source-username" autoComplete="off" value={form.username} onChange={(e) => set({ username: e.target.value })} data-testid="inbound-source-username" />
+                </Field>
+              </div>
+              {type === "imap" && (
+                <>
+                  <div className="grid grid-cols-2 gap-4">
+                    <Field id="inbound-source-folder" label={t("Folder (optional)")} help={t("Blank polls the INBOX.")}>
+                      <Input id="inbound-source-folder" maxLength={512} value={form.folder} onChange={(e) => set({ folder: e.target.value })} placeholder="INBOX" data-testid="inbound-source-folder" />
+                    </Field>
+                    <Field id="inbound-source-move-to" label={t("Move stored mail to (optional)")}>
+                      <Input id="inbound-source-move-to" maxLength={512} value={form.moveToFolder} onChange={(e) => set({ moveToFolder: e.target.value })} placeholder="Archive" data-testid="inbound-source-move-to" />
+                    </Field>
+                  </div>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" className="size-4 accent-current" checked={form.deleteAfter} onChange={(e) => set({ deleteAfter: e.target.checked })} data-testid="inbound-source-delete-after" />
+                    {t("Delete messages after storing them")}
+                  </label>
+                </>
+              )}
+              {type === "webhook" && (
+                <div className="field">
+                  <Label htmlFor="inbound-source-mapper">{t("Field mapping (JSON)")}</Label>
+                  <Textarea id="inbound-source-mapper" value={form.mapperJSON} onChange={(e) => set({ mapperJSON: e.target.value })} rows={5} className="font-mono text-xs" placeholder={'{"from":"sender","to":"recipients","subject":"title","text":"body"}'} data-testid="inbound-source-mapper" aria-describedby="inbound-source-mapper-hint" />
+                  <p id="inbound-source-mapper-hint" className="field-help">{t("Dotted field paths into the posted JSON: raw, or from+to plus optional cc, subject, text, html, message_id, headers.")}</p>
+                </div>
+              )}
+              {type === "jmap" || type === "graph" || type === "gmail" ? (
+                <>
+                  <Field id="inbound-source-access-token" label={t("Access token")} help={credHelp}>
+                    <Input id="inbound-source-access-token" type="password" autoComplete="new-password" value={form.accessToken} onChange={(e) => set({ accessToken: e.target.value })} data-testid="inbound-source-access-token" />
+                  </Field>
+                  {type === "jmap" && (
+                    <Field id="inbound-source-password" label={t("Password (Basic auth alternative)")} help={credHelp}>
+                      <Input id="inbound-source-password" type="password" autoComplete="new-password" value={form.password} onChange={(e) => set({ password: e.target.value })} data-testid="inbound-source-password" />
+                    </Field>
+                  )}
+                  {type === "jmap" && (
+                  <div className="grid grid-cols-2 gap-4">
+                    <Field id="inbound-source-mailbox-id" label={t("Mailbox ID (optional)")} help={t("Blank syncs the whole account.")}>
+                      <Input id="inbound-source-mailbox-id" maxLength={253} value={form.mailboxId} onChange={(e) => set({ mailboxId: e.target.value })} data-testid="inbound-source-mailbox-id" />
+                    </Field>
+                    <Field id="inbound-source-account-id" label={t("Account ID (optional)")}>
+                      <Input id="inbound-source-account-id" maxLength={253} value={form.accountId} onChange={(e) => set({ accountId: e.target.value })} data-testid="inbound-source-account-id" />
+                    </Field>
+                  </div>
+                  )}
+                </>
+              ) : type === "provider" ? (
+                <>
+                  <Field id="inbound-source-api-key" label={t("API key")} help={credHelp}>
+                    <Input id="inbound-source-api-key" type="password" autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="inbound-source-api-key" />
+                  </Field>
+                  <Field id="inbound-source-signing-secret" label={t("Signing secret")} help={credHelp}>
+                    <Input id="inbound-source-signing-secret" type="password" autoComplete="new-password" value={form.signingSecret} onChange={(e) => set({ signingSecret: e.target.value })} data-testid="inbound-source-signing-secret" />
+                  </Field>
+                </>
+              ) : (
+                <Field id="inbound-source-password" label={t("Password")} help={credHelp}>
+                  <Input id="inbound-source-password" type="password" autoComplete="new-password" value={form.password} onChange={(e) => set({ password: e.target.value })} data-testid="inbound-source-password" />
+                </Field>
+              )}
+            </>
+          )}
+          {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
+        </form>
+        <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+          <Button variant="secondary" onClick={onClose}>{t("Cancel")}</Button>
+          <Button type="submit" form="inbound-source-form" disabled={!canSubmit} data-testid={editing ? "save-inbound-source-submit" : "create-inbound-source-submit"}>
+            {pending ? t("Saving") : editing ? t("Save changes") : t("Add source")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DeleteInboundSourceDialog({ source, onClose }: { source: InboundSource | null; onClose: () => void }) {
+  useLocale();
+  const del = useDeleteInboundSource();
+  const [error, setError] = useState<string | null>(null);
+  const submit = async () => {
+    if (!source) return;
+    setError(null);
+    try {
+      await del.mutateAsync(source.id);
+      toast.success(t("Inbound source deleted"), { description: source.name });
+      onClose();
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+  return (
+    <Dialog open={source !== null} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="delete-inbound-source-dialog">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">{t("Delete {name}", { name: source?.name ?? "" })}</DialogTitle>
+          <DialogDescription>
+            {source?.type === "push"
+              ? t("Deleting revokes this source's push token at once. Messages it already delivered stay stored.")
+              : t("Deleting removes the source and its stored credentials. Messages it already delivered stay stored.")}
+          </DialogDescription>
+        </DialogHeader>
+        {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
+        <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+          <Button variant="secondary" onClick={onClose}>{t("Cancel")}</Button>
+          <Button variant="danger" onClick={() => void submit()} disabled={del.isPending} data-testid="confirm-delete-inbound-source">
+            {del.isPending ? t("Deleting") : t("Delete source")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function InboundSourcesTab({
+  domains,
+  creating,
+  onCloseCreating,
+}: {
+  domains: Schemas["Domain"][];
+  creating: boolean;
+  onCloseCreating: () => void;
+}) {
+  useLocale();
+  const project = useProject();
+  const navigate = useNavigate();
+  const { id } = useParams();
+  const sources = useInboundSources();
+  const rotate = useRotateInboundSourceToken();
+  const [creatingLocal, setCreatingLocal] = useState(false);
+  const [editing, setEditing] = useState<InboundSource | null>(null);
+  const [deleting, setDeleting] = useState<InboundSource | null>(null);
+  const [tokenDialog, setTokenDialog] = useState<{ token: string; title: string; sourceId: string } | null>(null);
+  const [dismissedId, setDismissedId] = useState<string | null>(null);
+
+  const list = sources.data?.data ?? [];
+  const domainName = (src: InboundSource) => domains.find((d) => d.id === src.domain_id)?.name;
+  const onToken = (token: string, src: InboundSource) => setTokenDialog({ token, title: t("{name} token", { name: src.name }), sourceId: src.id });
+
+  const onRotate = async (src: InboundSource) => {
+    try {
+      const r = await rotate.mutateAsync(src.id);
+      setTokenDialog({ token: r.token, title: t("{name} token rotated", { name: src.name }), sourceId: src.id });
+    } catch (err) {
+      toast.error(t("Token rotation failed"), { description: errText(err) });
+    }
+  };
+
+  // A src_ id from the palette lands here with its edit dialog open.
+  const deepLinked = id && dismissedId !== id ? list.find((s) => s.id === id) : undefined;
+  const activeEditing = editing ?? deepLinked ?? null;
+  const closeEditing = () => {
+    setEditing(null);
+    if (id) {
+      setDismissedId(id);
+      void navigate(`/p/${project}/providers?tab=inbound`, { replace: true });
+    }
+  };
+
+  const closeCreating = () => {
+    setCreatingLocal(false);
+    onCloseCreating();
+  };
+
+  if (sources.isError) return <ErrorState error={sources.error} retry={() => void sources.refetch()} />;
+  if (!sources.data) return <Loading rows={4} />;
+
+  return (
+    <>
+      {list.length === 0 ? (
+        <Empty title={t("No inbound sources yet")} action={<Button onClick={() => setCreatingLocal(true)}><Plus />{t("Add inbound source")}</Button>}>
+          {t("A push source gives one pusher its own token and endpoint; SMTP, provider and IMAP sources hold the encrypted configuration their transports use to deliver mail into this project.")}
+        </Empty>
+      ) : (
+        <section className="section" aria-labelledby="inbound-sources-heading">
+          <div className="section-head">
+            <h2 id="inbound-sources-heading">{t("Inbound sources")}</h2>
+            <span className="meta">{tn(list.length, "{count} configured")}</span>
+          </div>
+          <table className="table table-stack" aria-label={t("Inbound sources")} data-testid="inbound-sources-table">
+            <colgroup>
+              <col />
+              <col style={{ width: 90 }} />
+              <col style={{ width: 150 }} />
+              <col style={{ width: 190 }} />
+              <col style={{ width: 100 }} />
+              <col style={{ width: 250 }} />
+            </colgroup>
+            <thead>
+              <tr>
+                <th scope="col">{t("Source")}</th>
+                <th scope="col">{t("Type")}</th>
+                <th scope="col" data-sm="hide">{t("Domain")}</th>
+                <th scope="col" data-sm="hide">{t("Routing")}</th>
+                <th scope="col" data-sm="hide">{t("Credentials")}</th>
+                <th scope="col" className="num" data-sm="end"><span className="sr-only">{t("Actions")}</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((src) => (
+                <tr key={src.id} data-testid="inbound-source-row">
+                  <td>
+                    <div className="two">
+                      <span>{src.name}</span>
+                      <span className="s mono" title={src.id}>{src.id}</span>
+                    </div>
+                  </td>
+                  <td>
+                    <div className="two">
+                      <span className="tag">{src.type.toUpperCase()}</span>
+                      {!src.enabled && <span className="s subtle">{t("Disabled")}</span>}
+                    </div>
+                  </td>
+                  <td data-sm="hide">{domainName(src) ?? <span className="subtle">{t("Whole project")}</span>}</td>
+                  <td data-sm="hide">
+                    <div className="two">
+                      <span className="mono subtle">{inboundSummary(src)}</span>
+                      <span className="s subtle">{src.last_used_at ? t("Used {when}", { when: formatRelative(src.last_used_at) }) : t("Never used")}</span>
+                    </div>
+                  </td>
+                  <td data-sm="hide">{src.type === "push" ? <span className="subtle">{t("Token")}</span> : src.credentials_set ? <span className="tag">{t("Set")}</span> : <span className="subtle">{t("Not set")}</span>}</td>
+                  <td className="num" data-sm="end">
+                    <span className="flex justify-end gap-2">
+                      {src.type === "push" && (
+                        <Button variant="secondary" size="sm" onClick={() => void onRotate(src)} aria-label={t("Rotate token for {name}", { name: src.name })} title={t("Rotate token - the old token stops working at once")} data-testid={`rotate-${src.id}`}><RotateCw />{t("Rotate")}</Button>
+                      )}
+                      <Button variant="secondary" size="sm" onClick={() => setEditing(src)} data-testid={`edit-${src.id}`}><Pencil />{t("Edit")}</Button>
+                      <Button variant="danger" size="sm" onClick={() => setDeleting(src)} data-testid={`delete-${src.id}`}><Trash2 />{t("Delete")}</Button>
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="list-foot">
+            <span>{t("A push source receives raw mail at ")}<code className="font-mono">POST /v1/inbound-sources/{"{id}"}/push</code>{t(" with its token as a bearer credential. SMTP, provider and IMAP sources hold encrypted configuration for their transports.")}</span>
+          </div>
+        </section>
+      )}
+      {(creating || creatingLocal) && (
+        <InboundSourceDialog key="new" source={null} domains={domains} open onClose={closeCreating} onToken={onToken} />
+      )}
+      {activeEditing && <InboundSourceDialog key={activeEditing.id} source={activeEditing} domains={domains} open onClose={closeEditing} onToken={onToken} />}
+      <DeleteInboundSourceDialog source={deleting} onClose={() => setDeleting(null)} />
+      {tokenDialog && (
+        <InboundTokenDialog token={tokenDialog.token} title={tokenDialog.title} sourceId={tokenDialog.sourceId} onClose={() => setTokenDialog(null)} />
+      )}
+    </>
+  );
+}
+

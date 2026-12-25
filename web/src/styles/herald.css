@@ -131,7 +131,9 @@ svg.mark { color: var(--hue, var(--argent)); }
 .page-head .actions { margin-left: auto; display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .eyebrow-st { margin-bottom: var(--space-3); display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; }
 
-.card { border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--bg); padding: var(--space-6); min-width: 0; }
+.card { border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--bg); padding: var(--space-6); min-width: 0; transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
+:root[data-theme="dark"] .card { background: #141414; border-color: #282828; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.03); }
+:root[data-theme="dark"] .card-sunken { background: var(--bg-sunken); border-color: transparent; box-shadow: none; }
 .card-flush { padding: 0; overflow: hidden; }
 .card-head { display: flex; align-items: baseline; gap: var(--space-3); margin-bottom: var(--space-5); }
 .card-flush > .card-head { padding: var(--space-6) var(--space-6) 0; }
@@ -139,6 +141,10 @@ svg.mark { color: var(--hue, var(--argent)); }
 .card-head .meta { color: var(--fg-subtle); font-size: var(--text-sm); }
 .card-head .actions { margin-left: auto; display: flex; gap: var(--space-2); align-items: center; }
 .card-sunken { background: var(--bg-sunken); border-color: transparent; }
+
+/* Heraldic bordure: one cell per Petra Sancta tincture hatch (system.md section 5). */
+.bordure { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); height: 8px; overflow: hidden; border-radius: var(--radius-xs); border: 1px solid var(--border); }
+.bordure > i { display: block; height: 100%; }
 
 .section { margin-top: var(--space-10); }
 .section-head { display: flex; align-items: baseline; gap: var(--space-3); margin-bottom: var(--space-4); }

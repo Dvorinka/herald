@@ -436,9 +436,11 @@ type background struct {
 	publicURL       string
 	directHELO      string
 	directProxy     string
-	directBind      string
-	directBinds     []string
-	inboundMaxBytes int64
+	directBind       string
+	directBinds      []string
+	dnsblDomainZones []string
+	dnsblIPZones     []string
+	inboundMaxBytes  int64
 	vapid           pushprovider.Config
 	// pushClient rides the SSRF guard for subscription endpoints.
 	pushClient *http.Client
@@ -469,7 +471,7 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 		return background{}, err
 	}
 	pushClient := guard.HTTPClient(15 * time.Second)
-	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, inboundMaxBytes: cfg.inboundMaxBytes, vapid: vapidConfigFrom(cfg), pushClient: pushClient}, nil
+	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, dnsblDomainZones: cfg.dnsblDomainZones, dnsblIPZones: cfg.dnsblIPZones, inboundMaxBytes: cfg.inboundMaxBytes, vapid: vapidConfigFrom(cfg), pushClient: pushClient}, nil
 }
 
 // backgroundLoops is how many background goroutines start runs:
@@ -490,7 +492,7 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 	if b.provider != nil {
 		instanceProvider = b.provider.Name()
 	}
-	go domainhealth.New(b.store, log, instanceProvider, nil, domainhealth.BlocklistResolver{}).Run(ctx)
+	go domainhealth.New(b.store, log, instanceProvider, nil, domainhealth.BlocklistResolver{}, domainhealth.WithBlocklistZones(b.dnsblDomainZones, b.dnsblIPZones)).Run(ctx)
 	poller := imapSource.New(b.store, b.secret, log)
 	poller.MaxMessageBytes = b.inboundMaxBytes
 	if b.guard != nil {

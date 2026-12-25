@@ -275,13 +275,13 @@ func TestCheckOnceWritesHealthHistorySnapshots(t *testing.T) {
 	resolver.failAll = false
 	resolver.failBlocklist = false
 	resolver.values["mail.acme.test"] = []string{"v=spf1 mx ~all"}
-	resolver.a["mail.acme.test.bl.spamhaus.org"] = []net.IP{net.ParseIP("127.0.0.2")}
+	resolver.a["mail.acme.test.dbl.spamhaus.org"] = []net.IP{net.ParseIP("127.0.0.2")}
 	listedAt := later.Add(48 * time.Hour)
 	if err := c.CheckOnce(ctx, listedAt); err != nil {
 		t.Fatal(err)
 	}
 	got = history(d.ID)
-	if len(got) != 3 || got[0].DNSDrift || len(got[0].Blocklisted) != 1 || got[0].Blocklisted[0] != "bl.spamhaus.org" {
+	if len(got) != 3 || got[0].DNSDrift || len(got[0].Blocklisted) != 1 || got[0].Blocklisted[0] != "dbl.spamhaus.org" {
 		t.Fatalf("history after listing+recovery = %+v, want newest recovered-but-listed", got)
 	}
 	resolver.failBlocklist = true
@@ -293,7 +293,7 @@ func TestCheckOnceWritesHealthHistorySnapshots(t *testing.T) {
 	if len(got) != 4 {
 		t.Fatalf("history after blocklist outage = %d rows, want 4 (DNS succeeded)", len(got))
 	}
-	if got[0].RecordsFound == nil || len(got[0].Blocklisted) != 1 || got[0].Blocklisted[0] != "bl.spamhaus.org" {
+	if got[0].RecordsFound == nil || len(got[0].Blocklisted) != 1 || got[0].Blocklisted[0] != "dbl.spamhaus.org" {
 		t.Fatalf("partial snapshot = %+v, want previous listing carried forward", got[0])
 	}
 	resolver.failBlocklist = false

@@ -543,7 +543,7 @@ export function stats(store: ProjectStore, range: S["StatsRange"], domain?: stri
     received,
     thresholds: { bounce_rate: store.thresholds.bounce_rate, complaint_rate: store.thresholds.complaint_rate },
     buckets,
-    ...(groupBy === undefined ? {} : { groups: [...groupsByKey.values()].sort((a, b) => a.key.localeCompare(b.key)) }),
+    ...(groupBy === undefined ? {} : { groups: [...groupsByKey.values()].toSorted((a, b) => a.key.localeCompare(b.key)) }),
   };
 }
 
@@ -681,8 +681,8 @@ function routeConditionMatches(
   headers: { name: string; value: string }[],
 ): boolean {
   const c = r.conditions;
-  const recipient = c.recipient?.toLowerCase();
-  if (recipient && !who.some((x) => x.toLowerCase() === recipient)) return false;
+  const condRecipient = c.recipient?.toLowerCase();
+  if (condRecipient && !who.some((x) => x.toLowerCase() === condRecipient)) return false;
   if (c.sender && sender !== c.sender.toLowerCase()) return false;
   if (c.sender_domain && sender.slice(sender.lastIndexOf("@") + 1) !== c.sender_domain.toLowerCase()) return false;
   if (c.subject_contains && !subject.toLowerCase().includes(c.subject_contains.toLowerCase())) return false;
@@ -705,7 +705,7 @@ export function evaluateInboundRoutes(
   const sender = routeMailbox(sample.from);
   const enabled = [...store.inboundRoutes]
     .filter((r) => r.enabled)
-    .sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    .toSorted((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
   const evaluated = enabled.map((r) => ({
     rule_id: r.id,
     name: r.name,
@@ -1504,8 +1504,8 @@ function deepEq(a: unknown, b: unknown): boolean {
   if (Array.isArray(a) || Array.isArray(b)) {
     return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => deepEq(v, b[i]));
   }
-  const ak = Object.keys(a).sort();
-  const bk = Object.keys(b).sort();
+  const ak = Object.keys(a).toSorted();
+  const bk = Object.keys(b).toSorted();
   return ak.length === bk.length && ak.every((k, i) => k === bk[i] && deepEq(Reflect.get(a, k), Reflect.get(b, k)));
 }
 
@@ -1548,7 +1548,7 @@ export function matchesSegment(store: ProjectStore, contact: S["Contact"], def: 
 }
 
 export function segmentMatches(store: ProjectStore, def: S["SegmentDefinition"]): S["Contact"][] {
-  return store.contacts.filter((c) => matchesSegment(store, c, def)).sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+  return store.contacts.filter((c) => matchesSegment(store, c, def)).toSorted((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
 }
 
 export function segmentOut(store: ProjectStore, seg: S["Segment"]): S["Segment"] {
@@ -1657,17 +1657,18 @@ export function fanOut(store: ProjectStore, b: S["Broadcast"]) {
 }
 
 /** The audience fixtures' templates, as versioned records alongside the seeded dashboard templates. */
+const makeAudienceTemplate = (id: string, name: string, version: number, subject: string, variables: string[], created: number, updated: number): TemplateRecord => ({
+  id,
+  name,
+  created_at: iso(created),
+  versions: [{ version, subject, format: "html", html: `<p>${subject}</p>`, text: subject, blocks: null, variables, created_at: iso(updated) }],
+});
+
 function seedAudienceTemplates(store: ProjectStore) {
-  const rec = (id: string, name: string, version: number, subject: string, variables: string[], created: number, updated: number): TemplateRecord => ({
-    id,
-    name,
-    created_at: iso(created),
-    versions: [{ version, subject, format: "html", html: `<p>${subject}</p>`, text: subject, blocks: null, variables, created_at: iso(updated) }],
-  });
   store.templates.push(
-    rec("tp_2xK9fQ7mRw4k", "Welcome email", 2, "Welcome to Acme", ["first_name"], T0 - 200 * DAY, T0 - 30 * DAY),
-    rec("tp_2xK9fQ7mRw4l", "Invoice reminder", 1, "Your invoice is overdue", ["first_name", "invoice"], T0 - 90 * DAY, T0 - 90 * DAY),
-    rec("tp_2xK9fQ7mRw4m", "Product news", 3, "What is new this month", ["first_name"], T0 - 60 * DAY, T0 - 6 * DAY),
+    makeAudienceTemplate("tp_2xK9fQ7mRw4k", "Welcome email", 2, "Welcome to Acme", ["first_name"], T0 - 200 * DAY, T0 - 30 * DAY),
+    makeAudienceTemplate("tp_2xK9fQ7mRw4l", "Invoice reminder", 1, "Your invoice is overdue", ["first_name", "invoice"], T0 - 90 * DAY, T0 - 90 * DAY),
+    makeAudienceTemplate("tp_2xK9fQ7mRw4m", "Product news", 3, "What is new this month", ["first_name"], T0 - 60 * DAY, T0 - 6 * DAY),
   );
 }
 

@@ -316,7 +316,7 @@ func doctorHELOCheck(ctx context.Context, opts doctorOptions, deps doctorDeps, i
 func doctorReverseDNSCheck(ctx context.Context, ip string, deps doctorDeps) doctorCheck {
 	name := "reverse DNS"
 	if ip == "" {
-		return doctorCheck{Name: name, Status: doctorWarn, Detail: "public IP not known: pass --ip or set HERALD_DIRECT_PUBLIC_IP so reverse DNS can be checked"}
+		return doctorCheck{Name: name, Status: doctorWarn, Detail: "public IP not known (api.ipify.org skipped or unreachable): pass --ip or set HERALD_DIRECT_PUBLIC_IP (or HERALD_PUBLIC_IP) so reverse DNS can be checked offline"}
 	}
 	cctx, cancel := context.WithTimeout(ctx, deps.timeout)
 	defer cancel()
@@ -432,6 +432,11 @@ func doctorBlocklistCheck(ctx context.Context, domain, ip string, deps doctorDep
 			return
 		}
 		for _, a := range answers {
+			parsed := net.ParseIP(a)
+			if domainhealth.IsDiagnosticBlocklistIP(parsed) {
+				unknown = append(unknown, zone)
+				return
+			}
 			if ipZone && !strings.HasPrefix(a, "127.") {
 				continue
 			}
@@ -471,10 +476,14 @@ func doctorBlocklistCheck(ctx context.Context, domain, ip string, deps doctorDep
 }
 
 func parseDoctorArgs(args []string, getenv func(string) string) (doctorOptions, error) {
+	pubIP := strings.TrimSpace(getenv("HERALD_DIRECT_PUBLIC_IP"))
+	if pubIP == "" {
+		pubIP = strings.TrimSpace(getenv("HERALD_PUBLIC_IP"))
+	}
 	opts := doctorOptions{
 		domain:      strings.ToLower(strings.TrimSpace(getenv("HERALD_BOUNCE_DOMAIN"))),
 		helo:        strings.TrimSpace(getenv("HERALD_DIRECT_HELO")),
-		publicIP:    strings.TrimSpace(getenv("HERALD_DIRECT_PUBLIC_IP")),
+		publicIP:    pubIP,
 		probeDomain: strings.TrimSpace(getenv("HERALD_DIRECT_PROBE_DOMAIN")),
 		timeout:     5 * time.Second,
 	}

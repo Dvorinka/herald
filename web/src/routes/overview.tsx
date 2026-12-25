@@ -255,6 +255,8 @@ export function Health({ stats }: { stats: Schemas["Stats"] }) {
   );
 }
 
+const formatGroupCell = (g: Schemas["StatsGroup"], field: keyof Schemas["StatsCounts"]) => formatNumber(g.totals[field]);
+
 function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; groupBy: Exclude<GroupBy, "">; onPick: (key: string) => void }) {
   useLocale();
   const groups = stats.groups ?? [];
@@ -266,7 +268,7 @@ function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; grou
     { label: "Failed", field: "failed" },
     { label: "Suppressed", field: "suppressed" },
   ];
-  const cell = (g: Schemas["StatsGroup"], field: keyof Schemas["StatsCounts"]) => formatNumber(g.totals[field]);
+  const cell = formatGroupCell;
   return (
     <section className="card" aria-label={t("Grouped stats")}>
       <div className="card-head">

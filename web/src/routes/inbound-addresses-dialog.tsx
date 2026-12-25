@@ -21,6 +21,13 @@ const TTL_OPTIONS = [
   { value: "2592000", label: "30 days" },
 ] as const;
 
+const copyAddress = (address: string) => {
+  void navigator.clipboard
+    .writeText(address)
+    .then(() => toast.success(t("Address copied")))
+    .catch(() => toast.error(t("Could not copy address")));
+};
+
 export function InboundAddressesDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   useLocale();
   const project = useProject();
@@ -41,12 +48,7 @@ export function InboundAddressesDialog({ open, onClose }: { open: boolean; onClo
     onClose();
   };
 
-  const copy = (address: string) => {
-    void navigator.clipboard
-      .writeText(address)
-      .then(() => toast.success(t("Address copied")))
-      .catch(() => toast.error(t("Could not copy address")));
-  };
+  const copy = copyAddress;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();

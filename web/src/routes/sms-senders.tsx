@@ -435,14 +435,16 @@ function EditSenderDialog({
   );
 }
 
+const copyWebhookUrl = (value: string) => {
+  void navigator.clipboard.writeText(value).then(() => toast.success(t("URL copied")));
+};
+
 function WebhooksDialog({ sender, onOpenChange }: { sender: SmsSender | null; onOpenChange: (open: boolean) => void }) {
   useLocale();
   const origin = typeof window !== "undefined" ? window.location.origin : "https://herald.example.com";
   const urls = sender ? smsWebhookUrls(origin, sender) : null;
   if (!sender || !urls) return null;
-  const copy = (value: string) => {
-    void navigator.clipboard.writeText(value).then(() => toast.success(t("URL copied")));
-  };
+  const copy = copyWebhookUrl;
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="sms-webhooks-dialog">

@@ -68,6 +68,9 @@ type config struct {
 	directBind   string   // HERALD_DIRECT_LOCAL_ADDR: source IP/address to bind direct delivery dials to
 	directBinds  []string // HERALD_DIRECT_LOCAL_ADDRS: comma-separated source IP pool (round-robin), overrides directBind
 
+	dnsblDomainZones []string // HERALD_DNSBL_DOMAIN_ZONES: comma-separated override, "none" disables (nil = defaults)
+	dnsblIPZones     []string // HERALD_DNSBL_IP_ZONES: comma-separated override, "none" disables (nil = defaults)
+
 	resendAPIKey        string // RESEND_API_KEY, only for `herald import resend`
 	resendBaseURL       string // HERALD_RESEND_BASE_URL, default https://api.resend.com
 	submissionAddr      string // HERALD_SUBMISSION_ADDR, e.g. ":587" (STARTTLS); empty disables
@@ -144,6 +147,20 @@ func splitCSV(v string) []string {
 	return out
 }
 
+// splitZones parses an optional DNSBL zone override env var. Unset/empty
+// returns nil (keep defaults), "none" returns a non-nil empty slice (disable
+// lookups), and otherwise splits comma-separated zone names.
+func splitZones(v string) []string {
+	t := strings.TrimSpace(v)
+	if t == "" {
+		return nil
+	}
+	if strings.EqualFold(t, "none") {
+		return []string{}
+	}
+	return splitCSV(strings.ToLower(t))
+}
+
 func loadConfig(getenv func(string) string) (config, error) {
 	c := config{
 		addr: getenv("HERALD_ADDR"), databaseURL: getenv("HERALD_DATABASE_URL"), secretKey: getenv("HERALD_SECRET_KEY"),
@@ -152,7 +169,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 		awsAccess: getenv("AWS_ACCESS_KEY_ID"), awsSecret: getenv("AWS_SECRET_ACCESS_KEY"),
 		smtpHost: getenv("HERALD_SMTP_HOST"), smtpUser: getenv("HERALD_SMTP_USERNAME"), smtpPass: getenv("HERALD_SMTP_PASSWORD"),
 		smtpSecurity: strings.ToLower(getenv("HERALD_SMTP_SECURITY")), directHELO: strings.TrimSpace(getenv("HERALD_DIRECT_HELO")), directProxy: strings.TrimSpace(getenv("HERALD_DIRECT_PROXY_URL")), directBind: strings.TrimSpace(getenv("HERALD_DIRECT_LOCAL_ADDR")),
-		directBinds: splitCSV(getenv("HERALD_DIRECT_LOCAL_ADDRS")), webhookPrivateAllowlist: getenv("HERALD_WEBHOOK_PRIVATE_ALLOWLIST"),
+		directBinds: splitCSV(getenv("HERALD_DIRECT_LOCAL_ADDRS")),
+		dnsblDomainZones: splitZones(getenv("HERALD_DNSBL_DOMAIN_ZONES")),
+		dnsblIPZones: splitZones(getenv("HERALD_DNSBL_IP_ZONES")),
+		webhookPrivateAllowlist: getenv("HERALD_WEBHOOK_PRIVATE_ALLOWLIST"),
 		storage: strings.ToLower(getenv("HERALD_STORAGE")), s3Endpoint: strings.TrimRight(getenv("HERALD_S3_ENDPOINT"), "/"),
 		s3Region: getenv("HERALD_S3_REGION"), s3Bucket: getenv("HERALD_S3_BUCKET"), s3Prefix: getenv("HERALD_S3_PREFIX"),
 		s3AccessKey: getenv("HERALD_S3_ACCESS_KEY_ID"), s3SecretKey: getenv("HERALD_S3_SECRET_ACCESS_KEY"),

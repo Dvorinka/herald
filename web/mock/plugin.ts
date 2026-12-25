@@ -142,7 +142,7 @@ function storeFor(req: IncomingMessage): ProjectStore {
   }
   const personal = personalProjectFor(req);
   const openable = personal
-    ? [...personalSessionSlugs(personal)].map((slug) => stores.get(slug)).filter((store): store is ProjectStore => store !== undefined)
+    ? [...personalSessionSlugs(personal)].map((ps) => stores.get(ps)).filter((store): store is ProjectStore => store !== undefined)
     : me.projects.map((project) => stores.get(project.slug)).filter((store): store is ProjectStore => store !== undefined);
   // SAFETY: the length check just proved index 0 exists.
   if (openable.length === 1) return openable[0]!;
@@ -1403,19 +1403,7 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
   if (kind === "sendgrid") {
     // Mirrors the Go merge: public_key merges onto the stored blob and a
     // non-empty value must parse as an ECDSA P-256 public key.
-    const validKey = (raw: string) => {
-      try {
-        const pem = raw.trim().startsWith("-----BEGIN")
-          ? raw
-          : `-----BEGIN PUBLIC KEY-----\n${(raw.match(/.{1,64}/g) ?? []).join("\n")}\n-----END PUBLIC KEY-----`;
-        const key = createPublicKey(pem);
-        // SAFETY: asymmetricKeyDetails is curve info only for EC keys; the
-        // asymmetricKeyType check short-circuits non-EC keys first.
-        return key.asymmetricKeyType === "ec" && (key.asymmetricKeyDetails as { namedCurve?: string } | undefined)?.namedCurve === "prime256v1";
-      } catch {
-        return false;
-      }
-    };
+    const validKey = isValidSendgridKey;
     if (!partial) {
       if (out.creds?.public_key && !validKey(out.creds.public_key)) {
         throw new HttpError(400, "invalid_request", "A sendgrid source's public_key must be an ECDSA P-256 public key (base64 DER or PEM) of at most 1024 characters.");
@@ -1431,6 +1419,30 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
   }
   return out;
 }
+
+const isValidSendgridKey = (raw: string) => {
+  try {
+    const pem = raw.trim().startsWith("-----BEGIN")
+      ? raw
+      : `-----BEGIN PUBLIC KEY-----\n${(raw.match(/.{1,64}/g) ?? []).join("\n")}\n-----END PUBLIC KEY-----`;
+    const key = createPublicKey(pem);
+    // SAFETY: asymmetricKeyDetails is curve info only for EC keys; the
+    // asymmetricKeyType check short-circuits non-EC keys first.
+    return key.asymmetricKeyType === "ec" && (key.asymmetricKeyDetails as { namedCurve?: string } | undefined)?.namedCurve === "prime256v1";
+  } catch {
+    return false;
+  }
+};
+
+const invalidBlocks = (msg: string): never => {
+  throw new HttpError(400, "invalid_blocks", msg);
+};
+
+const parseVerdict = (v: string) => (v.toUpperCase() === "PASS" ? "pass" : v.toUpperCase() === "FAIL" ? "fail" : "none");
+
+const stripSpaces = (v: string) => v.replaceAll(" ", "");
+
+const normSmsPeer = (x: string) => x.replace(/[\s\-().]/g, "").toLowerCase();
 
 function newSourceToken() {
   const token = `ins_${randomBytes(24).toString("base64url")}`;
@@ -1468,9 +1480,7 @@ const BLOCK_TYPES = new Set(["heading", "paragraph", "button", "image", "divider
  *  256 KiB). Returns the blocks to store, or null for null/empty. */
 function templateBlocks(v: unknown): S["TemplateBlock"][] | null {
   if (v === undefined || v === null) return null;
-  const bad = (msg: string): never => {
-    throw new HttpError(400, "invalid_blocks", msg);
-  };
+  const bad = invalidBlocks;
   if (!Array.isArray(v)) return bad("blocks must be an array of {type, props} objects.");
   if (v.length > 200) return bad("blocks may have at most 200 entries.");
   if (Buffer.byteLength(JSON.stringify(v)) > 256 * 1024) return bad("blocks may be at most 256 KiB of JSON.");
@@ -2804,7 +2814,7 @@ const routes: Route[] = [
   ["GET", /^\/v1\/inbound\/([\w-]+)$/, ([, id = ""], req) => {
     const m = find(storeFor(req).inbound, id, "inbound message");
     const header = (name: string) => m.headers.find((h) => h.name.toLowerCase() === name)?.value ?? "";
-    const verdict = (v: string) => (v.toUpperCase() === "PASS" ? "pass" : v.toUpperCase() === "FAIL" ? "fail" : "none");
+    const verdict = parseVerdict;
     let spam = verdict(header("x-ses-spam-verdict"));
     if (spam === "none") {
       const status = header("x-spam-status").toLowerCase();
@@ -2951,8 +2961,8 @@ const routes: Route[] = [
           throw new HttpError(400, "invalid_provider_chain", "provider_chain must be an array of at most five provider ids in this project.");
         }
         chain = [...new Set(rawChain.filter((v): v is string => typeof v === "string").map((v) => v.trim()))];
-        for (const id of chain) {
-          if (!s.providers.some((p) => p.id === id)) throw new HttpError(400, "invalid_provider_chain", "provider_chain must list providers in this project.");
+        for (const chainId of chain) {
+          if (!s.providers.some((p) => p.id === chainId)) throw new HttpError(400, "invalid_provider_chain", "provider_chain must list providers in this project.");
         }
       }
       if (hasProvider && chain.length > 0) {
@@ -3105,12 +3115,12 @@ const routes: Route[] = [
       if (!/^\+[1-9][0-9]{6,14}$/.test(to)) return { error: { code: "invalid_request", message: "to must be an E.164 number like +14155550132." } };
       let msgBody = strValue(rawItem, "body");
       const templateId = strValue(rawItem, "template_id");
-      let templateVersion: number | undefined;
+      let tplVersion: number | undefined;
       if (templateId) {
         const tpl = s.smsTemplates.find((x) => x.id === templateId);
         if (!tpl) return { error: { code: "sms_template_not_found", message: "There is no SMS template with that id in this project." } };
         msgBody = renderSmsMock(tpl.body, field(rawItem, "variables"));
-        templateVersion = tpl.version;
+        tplVersion = tpl.version;
       }
       if (!msgBody || [...msgBody].length > 1600) return { error: { code: "invalid_request", message: "body must be 1–1600 characters." } };
       const requestedSender = strValue(rawItem, "sender_id");
@@ -3126,7 +3136,7 @@ const routes: Route[] = [
         status: suppressed ? "suppressed" : scheduled ? "scheduled" : "queued",
         attempts: 0, provider_message_id: null, last_error: null, created_at: now, updated_at: now, sent_at: null,
         ...(scheduled ? { scheduled_at: scheduledRaw } : {}),
-        ...(templateId ? { template_id: templateId, template_version: templateVersion } : {}),
+        ...(templateId ? { template_id: templateId, template_version: tplVersion } : {}),
         ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
       };
       s.smsMessages.unshift(msg);
@@ -3166,12 +3176,12 @@ const routes: Route[] = [
     if (senderId && !s.smsSenders.some((x) => x.id === senderId)) throw new HttpError(400, "sms_sender_not_found", "No such SMS sender in this project.");
     const scheduled = strValue(v, "scheduled_at") || null;
     const rawVersion = field(v, "template_version");
-    const templateVersion = typeof rawVersion === "number" ? rawVersion : null;
+    const tplVer = typeof rawVersion === "number" ? rawVersion : null;
     const variables = asJsonObject(field(v, "variables"));
     const now = iso(Date.now());
     const bc: SmsBroadcast = {
       id: newId("smsbc_"), name, body: bodyText, status: scheduled ? "scheduled" : "draft", sender_id: senderId,
-      scheduled_at: scheduled, template_id: templateId || null, template_version: templateVersion,
+      scheduled_at: scheduled, template_id: templateId || null, template_version: tplVer,
       variables, counts: { total: recips.length, pending: recips.length, queued: 0, suppressed: 0, failed: 0, canceled: 0 },
       recipients: recips.map((to) => ({ to, status: "pending", sms_message_id: null, detail: "" })),
       created_at: now, updated_at: now,
@@ -3414,7 +3424,7 @@ const routes: Route[] = [
     const status = url.searchParams.get("status") ?? "";
     const senderId = url.searchParams.get("sender_id") ?? "";
     const to = (url.searchParams.get("to") ?? url.searchParams.get("q") ?? "").replaceAll(" ", "");
-    const digits = (v: string) => v.replaceAll(" ", "");
+    const digits = stripSpaces;
     const items = [...s.smsMessages]
       .toSorted((a, b) => b.created_at.localeCompare(a.created_at))
       .filter((m) => (!status || m.status === status) && (!senderId || m.sender_id === senderId) && (!to || digits(m.to).includes(to)));
@@ -3426,17 +3436,16 @@ const routes: Route[] = [
     if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
     let body = typeof field(v, "body") === "string" ? String(field(v, "body")) : "";
     const templateId = typeof field(v, "template_id") === "string" ? String(field(v, "template_id")).trim() : "";
-    let templateVersion = field(v, "template_version");
+    let tplVer = field(v, "template_version");
     if (templateId) {
       if (body.trim() !== "") throw new HttpError(400, "invalid_request", "Send either body or template_id, not both.");
       const tpl = s.smsTemplates.find((x) => x.id === templateId);
       if (!tpl) throw new HttpError(404, "sms_template_not_found", "There is no SMS template with that id in this project.");
       body = renderSmsMock(tpl.body, field(v, "variables"));
-      templateVersion = tpl.version;
+      tplVer = tpl.version;
     }
     if (body.trim() === "") throw new HttpError(400, "invalid_request", "An SMS needs a body.");
     if ([...body].length > 1600) throw new HttpError(400, "invalid_request", "body must be 1–1600 characters.");
-    const digitsOnly = (x: string) => x.replaceAll(" ", "").replaceAll("-", "");
     const mediaRaw = field(v, "media_urls");
     let mediaUrls: string[] = [];
     if (mediaRaw !== undefined) {
@@ -3490,7 +3499,7 @@ const routes: Route[] = [
       ...(mediaUrls.length > 0 ? { media_urls: mediaUrls } : {}),
       ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
       ...(scheduled ? { scheduled_at: scheduledAt } : {}),
-      ...(templateId ? { template_id: templateId, template_version: Number(templateVersion) } : {}),
+      ...(templateId ? { template_id: templateId, template_version: Number(tplVer) } : {}),
       status: suppressed ? "suppressed" : scheduled ? "scheduled" : viaDevice ? "queued" : "sent",
       attempts: scheduled ? 0 : viaDevice ? 0 : 1,
       provider_message_id: scheduled || viaDevice ? null : `SMmock${Date.now().toString(36)}`,
@@ -3799,7 +3808,7 @@ const routes: Route[] = [
     const s = storeFor(req);
     const senderId = url.searchParams.get("sender_id") ?? "";
     const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
-    const norm = (x: string) => x.replace(/[\s\-().]/g, "").toLowerCase();
+    const norm = normSmsPeer;
     const byPeer = new Map<string, {
       peer_number: string; sender_id: string | null; last_direction: "outbound" | "inbound";
       last_body: string; last_status: string | null; last_action: string | null; last_at: string;
@@ -3841,7 +3850,7 @@ const routes: Route[] = [
   ["GET", /^\/v1\/sms\/conversations\/([^/]+)$/, ([, rawPeer = ""], req) => {
     const s = storeFor(req);
     const peer = decodeURIComponent(rawPeer);
-    const norm = (x: string) => x.replace(/[\s\-().]/g, "").toLowerCase();
+    const norm = normSmsPeer;
     const target = norm(peer);
     const messages = [
       ...s.smsMessages
@@ -4014,7 +4023,7 @@ const routes: Route[] = [
       if (p.id === SMTP_PROVIDER_ID) return { provider_id: p.id, name: p.name, type: p.type, status: "cooldown" as const, consecutive_failures: 3, cooldown_remaining_seconds: 240, last_success_at: iso(now - 2 * 3_600_000), last_failure_at: iso(now - 60_000), sends_24h: 42, successes_24h: 39, failures_24h: 3 };
       return { provider_id: p.id, name: p.name, type: p.type, status: "healthy" as const, consecutive_failures: 0, cooldown_remaining_seconds: 0, last_success_at: null, last_failure_at: null, sends_24h: 0, successes_24h: 0, failures_24h: 0 };
     };
-    return [200, { data: [...s.providers].sort((a, b) => a.name.localeCompare(b.name)).map(health) }];
+    return [200, { data: [...s.providers].toSorted((a, b) => a.name.localeCompare(b.name)).map(health) }];
   }],
   ["POST", /^\/v1\/providers\/([\w-]+)\/test-connection$/, ([, id = ""], req) => {
     // The mock cannot dial: ordinary hosts report a successful probe and a
@@ -4079,7 +4088,7 @@ const routes: Route[] = [
   }],
   ["GET", /^\/v1\/direct-warmup-schedules$/, (_m, req) => {
     const s = storeFor(req);
-    const data = [...s.warmupSchedules].sort((a, b) => a.scope.localeCompare(b.scope) || a.target.localeCompare(b.target) || a.id.localeCompare(b.id)).map(warmupOut);
+    const data = [...s.warmupSchedules].toSorted((a, b) => a.scope.localeCompare(b.scope) || a.target.localeCompare(b.target) || a.id.localeCompare(b.id)).map(warmupOut);
     return [200, { data }];
   }],
   ["POST", /^\/v1\/direct-warmup-schedules$/, async (_m, req) => {
@@ -4141,7 +4150,7 @@ const routes: Route[] = [
   }],
   ["GET", /^\/v1\/inbound-routes$/, (_m, req) => {
     const s = storeFor(req);
-    const data = [...s.inboundRoutes].sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    const data = [...s.inboundRoutes].toSorted((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
     return [200, { data }];
   }],
   ["POST", /^\/v1\/inbound-routes$/, async (_m, req) => {

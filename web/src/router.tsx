@@ -41,14 +41,14 @@ const routeLoaders = {
   "push/senders": () => import("@/routes/push-senders"),
 };
 
+const routeLoaderMap = new Map<string, () => Promise<unknown>>(Object.entries(routeLoaders));
+
 const prefetchedRoutes = new Set<string>();
 
 /** Prefetch a lazy route chunk once on nav hover or focus. */
 export function prefetchRoute(path: string): void {
   if (prefetchedRoutes.has(path)) return;
-  const loader = Object.hasOwn(routeLoaders, path)
-    ? routeLoaders[path as keyof typeof routeLoaders]
-    : undefined;
+  const loader = routeLoaderMap.get(path);
   if (!loader) return;
   prefetchedRoutes.add(path);
   void loader().catch(() => {

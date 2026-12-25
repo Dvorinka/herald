@@ -1,9 +1,21 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { formatNumber, formatRelative, formatRetention } from "./format";
 import { ensureLocaleLoaded, getLocale, pluralCategory, setLocale, t, tn } from "./i18n";
 import { en } from "./messages";
 import { cs } from "./messages-cs";
+
+function collectSourceFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...collectSourceFiles(full));
+    else if (/\.(ts|tsx)$/.test(entry.name) && !entry.name.endsWith(".test.ts") && !entry.name.endsWith(".d.ts")) out.push(full);
+  }
+  return out;
+}
 
 beforeAll(async () => {
   await ensureLocaleLoaded("cs");
@@ -14,10 +26,32 @@ afterEach(() => {
 });
 
 describe("message catalogue", () => {
-  it("contains every English override key in the Czech catalogue", () => {
+  it("contains every English override key in the Czech catalogue with non-empty values", () => {
     for (const key of Object.keys(en)) {
       expect(cs).toHaveProperty(key);
     }
+    for (const [k, v] of Object.entries(cs)) {
+      expect(v.trim().length, `empty Czech translation for ${k}`).toBeGreaterThan(0);
+    }
+  });
+
+  it("covers every static t() and tn() literal in src/ inside the Czech catalogue", () => {
+    const srcRoot = path.resolve(import.meta.dirname, "..");
+    const missing: string[] = [];
+    const tCall = /\bt\(\s*"((?:[^"\\]|\\.)*)"/g;
+    const tnCall = /\btn\(\s*[^,]+,\s*"((?:[^"\\]|\\.)*)"/g;
+    for (const file of collectSourceFiles(srcRoot)) {
+      const text = readFileSync(file, "utf8");
+      for (const m of text.matchAll(tCall)) {
+        const key = String(JSON.parse(`"${m[1]}"`));
+        if (!Object.hasOwn(cs, key)) missing.push(`${path.basename(file)}: t("${key}")`);
+      }
+      for (const m of text.matchAll(tnCall)) {
+        const base = String(JSON.parse(`"${m[1]}"`));
+        if (!Object.hasOwn(cs, `${base}#one`)) missing.push(`${path.basename(file)}: tn("${base}")`);
+      }
+    }
+    expect(missing).toEqual([]);
   });
 
   it("gives every plural base one/few/other forms in both locales", () => {
