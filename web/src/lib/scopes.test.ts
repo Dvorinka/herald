@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { ALL_SCOPES, LEGACY_SCOPES, SCOPE_GROUPS, isKnownScope, scopeLabel, toggleScope } from "./scopes";

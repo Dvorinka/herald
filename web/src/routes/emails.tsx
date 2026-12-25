@@ -1,5 +1,5 @@
 import { ArrowUp, Send } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, m } from "motion/react";
 import { useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
@@ -45,7 +45,7 @@ function Pulse() {
   const stats = useStats("24h");
   const list = pulse.data?.data ?? [];
   if (list.length === 0) return null;
-  const counts = list.reduce<Record<string, number>>((m, e) => ({ ...m, [e.status]: (m[e.status] ?? 0) + 1 }), {});
+  const counts = list.reduce<Record<string, number>>((acc, e) => ({ ...acc, [e.status]: (acc[e.status] ?? 0) + 1 }), {});
   const ticks = list.toReversed().map((e) => ({ key: e.id, tincture: TICK[e.status] ?? ("none" as const), title: `${e.status}: ${e.to[0] ?? ""}` }));
   const summary = Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(", ");
   return (
@@ -272,7 +272,7 @@ export default function Emails() {
                 {shown.map((e, i) => {
                   const [tk, tv] = Object.entries(e.tags)[0] ?? [];
                   return (
-                    <motion.tr
+                    <m.tr
                       key={e.id}
                       layout="position"
                       initial={{ opacity: 0, y: -8 }}
@@ -295,7 +295,7 @@ export default function Emails() {
                       <td className="num subtle" data-sm="end" title={formatDateTime(e.created_at)}>
                         {now - new Date(e.created_at).getTime() < 86_400_000 ? formatHour(e.created_at) : formatRelative(e.created_at, now)}
                       </td>
-                    </motion.tr>
+                    </m.tr>
                   );
                 })}
               </AnimatePresence>

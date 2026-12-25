@@ -162,8 +162,10 @@ export function AppShell() {
     return () => window.removeEventListener("keydown", onKey);
   }, [navigate, project, mode]);
 
+  // Send test is prefetched while the shell settles; the palette stays off
+  // the network until someone actually opens it.
   useEffect(() => {
-    const timer = window.setTimeout(() => void Promise.all([loadPalette(), loadSendTest()]), 1200);
+    const timer = window.setTimeout(() => void loadSendTest(), 1200);
     return () => window.clearTimeout(timer);
   }, []);
 

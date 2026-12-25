@@ -1,6 +1,6 @@
 import { ChevronsUpDown, KeyRound, LogOut, Search } from "lucide-react";
 import { useState } from "react";
-import { LayoutGroup, motion } from "motion/react";
+import { LayoutGroup, m } from "motion/react";
 import { NavLink, useNavigate } from "react-router";
 
 import { useApiKeys, useDomains, useHealth, useInboundList, useLogout, useMe, useOrganizationDetails, useOrganizations, useWebhookEndpoints } from "@/api/queries";
@@ -231,7 +231,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               >
                 {({ isActive }) => (
                   <>
-                    {isActive && <motion.span layoutId="nav-pennant" className="pennant" transition={springLayout} />}
+                    {isActive && <m.span layoutId="nav-pennant" className="pennant" transition={springLayout} />}
                     <it.icon size={17} strokeWidth={1.5} />
                     <span>{tText(it.label)}</span>
                     <NavCounter k={it.key} />

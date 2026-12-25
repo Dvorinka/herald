@@ -1,0 +1,100 @@
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { useProject } from "@/lib/project";
+
+import { api, scoped, unwrap, type Schemas } from "../client";
+
+export function useRetentionSettings() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "retention"],
+    queryFn: () => unwrap(api.GET("/v1/settings/retention", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useUpdateRetentionSettings() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["RetentionSettingsUpdate"]) =>
+      unwrap(api.PATCH("/v1/settings/retention", { params: { header: scoped(p) }, body })),
+    onSuccess: (data) => qc.setQueryData([p, "retention"], data),
+  });
+}
+
+/** The project's tracking switch and custom tracking domain (admin scope); Settings edits them. No retries: a 403 for non-admins should show at once. */
+export function useTrackingSettings() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "tracking"],
+    queryFn: () => unwrap(api.GET("/v1/settings/tracking", { params: { header: scoped(p) } })),
+    retry: false,
+  });
+}
+
+export function useUpdateTrackingSettings() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["TrackingSettingsUpdate"]) =>
+      unwrap(api.PATCH("/v1/settings/tracking", { params: { header: scoped(p) }, body })),
+    onSuccess: (data) => qc.setQueryData([p, "tracking"], data),
+  });
+}
+
+export function useVerifyTrackingDomain() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      unwrap(api.POST("/v1/settings/tracking/verify", { params: { header: scoped(p) } })),
+    onSuccess: (data) => qc.setQueryData([p, "tracking"], data),
+  });
+}
+
+/** The project's stored rate-limit overrides (admin scope); Settings edits them. No retries: a 403 for non-admins should show at once. */
+export function useProjectRateLimits(slug: string) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "project-rate-limits", slug],
+    queryFn: () => unwrap(api.GET("/v1/projects/{slug}/rate-limits", { params: { path: { slug }, header: scoped(p) } })),
+    retry: false,
+  });
+}
+
+export function useSetProjectRateLimits(slug: string) {
+  const qc = useQueryClient();
+  const p = useProject();
+  return useMutation({
+    mutationFn: (body: Schemas["ProjectRateLimitsUpdate"]) =>
+      unwrap(api.PUT("/v1/projects/{slug}/rate-limits", { params: { path: { slug }, header: scoped(p) }, body })),
+    onSuccess: (data) => qc.setQueryData([p, "project-rate-limits", slug], data),
+  });
+}
+
+/** The project audit log (Settings), newest first; `type` is an exact type or a `prefix.*` filter and `actorType` narrows by who acted. Admin-only on the API. */
+export function useAuditEvents(type: string, actorType: string) {
+  const p = useProject();
+  return useInfiniteQuery({
+    queryKey: [p, "audit-events", type, actorType],
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/v1/audit-log", {
+          params: {
+            header: scoped(p),
+            query: {
+              limit: 50,
+              cursor: pageParam,
+              type: type || undefined,
+              // SAFETY: actorType is only ever "", "user" or "api_key" (the Seg options in AuditTab), so the widened union is exact.
+              actor_type: (actorType || undefined) as "user" | "api_key" | undefined,
+            },
+          },
+        }),
+      ),
+    // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    placeholderData: keepPreviousData,
+  });
+}

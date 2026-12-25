@@ -1,5 +1,5 @@
 import { ArrowRight, Send } from "lucide-react";
-import { motion } from "motion/react";
+import { m } from "motion/react";
 import { useRef, useState } from "react";
 import { Link } from "react-router";
 
@@ -51,7 +51,7 @@ function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
         </div>
         <div className="hero-facts">
           {facts.map((f, i) => (
-            <motion.div
+            <m.div
               key={f.l}
               className="hero-fact"
               initial={play ? { opacity: 0, y: 6 } : false}
@@ -63,7 +63,7 @@ function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
                 {f.v}
               </div>
               <div className="l">{tText(f.l)}</div>
-            </motion.div>
+            </m.div>
           ))}
         </div>
       </div>

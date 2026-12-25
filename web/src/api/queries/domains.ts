@@ -1,0 +1,88 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { useProject } from "@/lib/project";
+
+import { api, ApiError, scoped, unwrap, type Schemas } from "../client";
+
+export function useDomains() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "domains"],
+    queryFn: () => unwrap(api.GET("/v1/domains", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useDomainRecords(id: string | undefined) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "domain-records", id],
+    enabled: id !== undefined,
+    queryFn: () =>
+      unwrap(api.GET("/v1/domains/{id}/records", { params: { header: scoped(p), path: { id: id ?? "" } } })),
+  });
+}
+
+export function useDomainHealthHistory(id: string | undefined) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "domain-health-history", id],
+    enabled: id !== undefined,
+    queryFn: () =>
+      unwrap(api.GET("/v1/domains/{id}/health-history", { params: { header: scoped(p), path: { id: id ?? "" } } })),
+  });
+}
+
+export function useCreateDomain() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) =>
+      unwrap(api.POST("/v1/domains", { params: { header: scoped(p) }, body: { name } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "domains"] }),
+  });
+}
+
+export function useUpdateDomain() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { id: string; body: Schemas["UpdateDomainRequest"] }) =>
+      unwrap(api.PATCH("/v1/domains/{id}", { params: { header: scoped(p), path: { id: args.id } }, body: args.body })),
+    onSuccess: (_data, args) => {
+      void qc.invalidateQueries({ queryKey: [p, "domains"] });
+      void qc.invalidateQueries({ queryKey: [p, "domain-records", args.id] });
+    },
+  });
+}
+
+export function useVerifyDomain() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.POST("/v1/domains/{id}/verify", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: (data, id) => {
+      qc.setQueryData([p, "domain-records", id], data);
+      void qc.invalidateQueries({ queryKey: [p, "domains"] });
+    },
+  });
+}
+export function useDeleteDomain() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    // A 204 has no body for unwrap to return, so read the error shape directly.
+    mutationFn: async (id: string) => {
+      const res = await api.DELETE("/v1/domains/{id}", { params: { header: scoped(p), path: { id } } });
+      if (res.error !== undefined || !res.response.ok) {
+        // SAFETY: a failed DELETE returns the spec's Error body or no body; both shapes are handled below.
+        const e = res.error as Schemas["Error"] | undefined;
+        throw new ApiError(res.response.status, e?.error?.code ?? `http_${res.response.status}`, e?.error?.message ?? "The request failed.");
+      }
+    },
+    onSuccess: (_data, id) => {
+      qc.removeQueries({ queryKey: [p, "domain-records", id] });
+      void qc.invalidateQueries({ queryKey: [p, "domains"] });
+    },
+  });
+}
