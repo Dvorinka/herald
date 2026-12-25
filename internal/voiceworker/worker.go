@@ -131,9 +131,6 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	n := w.concurrency
-	if n < 1 {
-		n = 1
-	}
 	if n > len(calls) {
 		n = len(calls)
 	}

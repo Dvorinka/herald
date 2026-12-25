@@ -276,13 +276,6 @@ func (h *handlers) createVoiceSender(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	if req.Config != nil {
-		if raw, err := json.Marshal(req.Config); err == nil {
-			if _, err := json.Marshal(req.Config); err == nil {
-				_ = raw
-			}
-		}
-	}
 	var cfgRaw json.RawMessage = json.RawMessage("{}")
 	if req.Config != nil {
 		if b, err := json.Marshal(req.Config); err == nil {

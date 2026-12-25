@@ -73,6 +73,11 @@ const SUMMARY: Record<Ev["type"] | "voice.test", [summary: string, status: strin
   "voice_sender.created": ["Voice sender created", "neutral"],
   "voice_sender.updated": ["Voice sender updated", "neutral"],
   "voice_sender.deleted": ["Voice sender deleted", "neutral"],
+  "verification.created": ["Verification code created", "pending"],
+  "verification.verified": ["Verification code matched", "verified"],
+  "verification.failed": ["Verification code rejected", "failed"],
+  "verification.expired": ["Verification code expired", "expired"],
+  "verification.canceled": ["Verification canceled", "canceled"],
 };
 
 // Routine bookkeeping reads quieter than the steps that matter.

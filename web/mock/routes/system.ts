@@ -65,7 +65,7 @@ export const routes: Route[] = [
     const disabled = subsystems.filter((x) => x.status === "disabled").length;
     const totalActive = selfHosted + external + hybrid;
     const sovereigntyPct = totalActive > 0 ? Math.floor((selfHosted * 100 + hybrid * 50) / totalActive) : 100;
-    return [200, { summary: { self_hosted: selfHosted, external, hybrid, disabled, total_active: totalActive, sovereignty_pct: sovereigntyPct }, subsystems } satisfies S["InstancePosture"]];
+    return [200, { summary: { self_hosted: selfHosted, external, hybrid, disabled, total_active: totalActive, sovereignty_pct: sovereigntyPct }, subsystems, airgap: false, observed_external_hosts: [] } satisfies S["InstancePosture"]];
   }],
   ["GET", /^\/v1\/stats$/, (_m, req, url) => {
     const r = url.searchParams.get("range");

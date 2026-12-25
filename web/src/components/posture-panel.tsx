@@ -16,7 +16,7 @@ import { useProject } from "@/lib/project";
 type PostureStatus = Schemas["PostureStatus"];
 type Filter = "all" | PostureStatus;
 
-type ObservedHost = string | { host: string; requests?: number; last_seen_at?: string; last_seen?: string };
+type ObservedHost = string | { host: string; scope?: "project" | "instance"; requests?: number; last_seen?: string; last_seen_at?: string };
 
 type PostureExtra = {
   airgap?: boolean;
@@ -240,11 +240,12 @@ export function PosturePanel() {
           <p className="text-sm text-fg-muted">{t("No external hosts observed yet. Send mail, place a call, or trigger a webhook to populate this list.")}</p>
         ) : (
           <ul className="flex flex-wrap gap-2">
-            {observed.map((entry) => {
+            {observed.map((entry, index) => {
               const host = observedHostName(entry);
               const requests = observedHostRequests(entry);
+              const key = `${typeof entry === "string" ? "host" : (entry.scope ?? "project")}:${host}:${index}`;
               return (
-                <li key={host} className="inline-flex items-center gap-2 rounded-full border border-border bg-bg-sunken px-3 py-1 font-mono text-xs">
+                <li key={key} className="inline-flex items-center gap-2 rounded-full border border-border bg-bg-sunken px-3 py-1 font-mono text-xs">
                   <span>{host}</span>
                   {requests !== null && <span className="tabular text-fg-subtle">{tn(requests, "{count} request")}</span>}
                 </li>

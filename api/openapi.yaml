@@ -11167,6 +11167,11 @@ components:
         - voice_sender.created
         - voice_sender.updated
         - voice_sender.deleted
+        - verification.created
+        - verification.verified
+        - verification.failed
+        - verification.expired
+        - verification.canceled
 
     Event:
       type: object
