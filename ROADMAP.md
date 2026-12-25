@@ -642,9 +642,18 @@ direction from the maintainer:
 
 - [x] Close §7.4 10M-row `GET /v1/emails?q=` search miss (sampled trigram-window prefilter on the existing pg_trgm indexes; no schema or durability change; 10M list `q` search p95 140.6 ms)
 - [x] SMS phase 2: SMS templates/variables, scheduled SMS (`scheduled_at`), bulk/batch SMS (`POST /v1/sms/batch`), SMS broadcasts, quiet hours and per-sender throughput pacing, carrier number lookup
-- [ ] Voice / programmable phone calls (`/v1/voice/*`): outbound TTS/audio playback, call state webhooks (Twilio/Telnyx/Plivo/HTTP), inbound call logs, recording retrieval, DNC suppression check before every dial, dashboard Calls UI, MCP tools, and SDKs
+- [ ] Voice / programmable phone calls (`/v1/voice/*`): outbound TTS/audio playback, call state webhooks (Twilio/Telnyx/Plivo/HTTP), inbound call logs, recording retrieval, DNC suppression check before every dial, dashboard Calls UI, MCP tools, and SDKs *(backend foundation landed on `feat/v1-7-continuation`; CLI, MCP, SDKs, and dashboard UI completing in `feat/v1-8-deep-overhaul`)*
 - [x] Cross-channel verification / OTP (`/v1/verifications`): unified send + verify over Email, SMS, or Voice with rate limiting, attempt tracking, expiry, and dashboard inspector
 - [x] Clean-room module ownership: replace MPL-2.0 Terraform framework deps with a zero-MPL tfplugin6 gRPC server and replace `github.com/emersion/{go-sasl,go-msgauth,go-smtp}` with `internal/mailproto`
+
+### v1.8 - Sovereignty, second-wave speed, modular refactor, and heraldic UX overhaul *(active)*
+
+Design and execution brief: [docs/design/v1.8-deep-overhaul.md](docs/design/v1.8-deep-overhaul.md).
+
+- [ ] Track A (Backend, speed wave 2 & sovereignty): finish Voice CLI/MCP (71 tools)/Go+Python SDKs, pre-compress embedded `web/dist/` assets with immutable cache headers, replace regex HTML rewriter (`internal/outbox/tracking.go`) with `x/net/html`, bounded parallel attachment blob puts (`internal/store/emails.go`), `HERALD_AIRGAP=true` & `doctor direct --offline`, live `observed_external_hosts` egress telemetry in `/v1/instance/posture`, `deploy/voice-bridge/` self-hosted SIP bridge reference, modularize oversized Go files, verify MTA-STS TTL/negative caching
+- [ ] Track B (Frontend speed wave 2 & refactor): migrate to `<LazyMotion features={domAnimation}>` + `m.*`, lazy-load `CommandPalette`, >60% Vitest speedup (`vmThreads` / node env), `tsc -b` incremental caching + split `web/src/api/queries.ts` into domain modules, split `web/mock/plugin.ts` into domain routers, virtualize raw MIME viewer in `web/src/routes/inbound-message.tsx`
+- [ ] Track C (Voice UI & heraldic UX elevation): complete Voice dashboard screens (`voice.tsx`, `voice-call.tsx`, `voice-senders.tsx`, `voice-inbound.tsx`), Voice DNC in `suppressions.tsx`, scopes/status/TS SDK/mock/EN+CS i18n/docs, plus Overview Live Ops Pulse, Self-Hosting Migration Advisor in Settings -> Sovereignty, Interactive Test-Mode Multi-Channel Playground, `?` Hotkey Cheat-Sheet overlay, and responsive 390px card layouts
+- [ ] Track D (Adversarial re-audit & full QA): independent critique/redo of all `1b7149e2`..HEAD changes, clean-room/SSRF/DNC/i18n/backup/zero-warning verification, full sequential gates (`just check`, SDKs, `just web-check`, `just docs-build`), live local embedded binary smoke + before/after benchmark table + Playwright visual QA at 1440x900 and 390x844 (light and dark)
 
 ### Beyond 1.x (v2.0 - do not start until explicitly opened)
 
@@ -814,7 +823,7 @@ targets in every rep** (send-accept p99 21.8-45.2 ms, inbound 1 MiB p99
 
 ## 8. Data model
 
-The full shipped core schema (49 tables matching `coreTables` in
+The full shipped core schema (58 tables matching `coreTables` in
 `cmd/herald/backup.go`). Migrations are append-only once merged.
 
 | Table | Purpose | From |
@@ -860,6 +869,7 @@ The full shipped core schema (49 tables matching `coreTables` in
 | `sms_senders`, `sms_messages`, `sms_inbound_messages` | SMS senders (sealed creds), outbox, inbound & keyword actions | v1.0 -> v1.3 |
 | `push_senders`, `push_subscriptions`, `push_messages` | Push senders (sealed creds), subscriptions, outbox | v1.0 -> v1.3 |
 | `verifications` | Cross-channel OTP challenges (salted HMAC-SHA256 digests, never plaintext) | v1.7 |
+| `voice_senders`, `voice_calls`, `voice_inbound_calls` | Voice senders (sealed creds), outbound call outbox, inbound call logs | v1.7 |
 
 ---
 
@@ -921,6 +931,8 @@ Every event is stored, shown in the UI timeline, and deliverable by webhook.
 | `push_subscription.created` / `.updated` / `.deleted` | Push subscription lifecycle | v1.0 |
 | `push_sender.created` / `.updated` / `.deleted` | Push sender lifecycle | v1.0 |
 | `verification.created` / `.verified` / `.failed` / `.expired` / `.canceled` | Cross-channel OTP verification lifecycle | v1.7 |
+| `voice.queued` / `.scheduled` / `.dialing` / `.ringing` / `.in_progress` / `.completed` / `.busy` / `.no_answer` / `.failed` / `.suppressed` / `.canceled` / `.inbound` | Outbound and inbound programmable voice call lifecycle | v1.7 |
+| `voice_sender.created` / `.updated` / `.deleted` | Voice sender lifecycle | v1.7 |
 
 Transports add no event types. `data.source` on `inbound.*` and
 `data.provider` on `email.*` say which transport carried the message.
