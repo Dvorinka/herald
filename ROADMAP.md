@@ -644,7 +644,7 @@ direction from the maintainer:
 - [ ] SMS phase 2: SMS templates/variables, scheduled SMS (`scheduled_at`), bulk/batch SMS (`POST /v1/sms/batch`), SMS broadcasts, quiet hours and per-sender throughput pacing, carrier number lookup
 - [ ] Voice / programmable phone calls (`/v1/voice/*`): outbound TTS/audio playback, call state webhooks (Twilio/Telnyx/Plivo/HTTP), inbound call logs, recording retrieval, DNC suppression check before every dial, dashboard Calls UI, MCP tools, and SDKs
 - [ ] Cross-channel verification / OTP (`/v1/verifications`): unified send + verify over Email, SMS, or Voice with rate limiting, attempt tracking, expiry, and dashboard inspector
-- [ ] Clean-room module ownership: replace MPL-2.0 Terraform framework deps with a zero-MPL tfplugin6 gRPC server and replace `github.com/emersion/{go-sasl,go-msgauth,go-smtp}` with `internal/mailproto`
+- [x] Clean-room module ownership: replace MPL-2.0 Terraform framework deps with a zero-MPL tfplugin6 gRPC server and replace `github.com/emersion/{go-sasl,go-msgauth,go-smtp}` with `internal/mailproto`
 
 ### Beyond 1.x (v2.0 - do not start until explicitly opened)
 
@@ -953,7 +953,7 @@ retry schedule for `direct`). Active questions for v1.1 and later:
 | Question | Leaning | Decide by |
 |---|---|---|
 | How do we bring `POST /v1/emails` send-accept p99 under 50 ms on 2 vCPU / 4 GB without weakening durability? | Profile commit/index overhead in slice S10; never disable `synchronous_commit` | v1.4 |
-| Should `integrations/terraform-provider-herald` isolate MPL-2.0 (`terraform-plugin-framework`) in its own module/repo or use a permissive alternative? | Keep isolated outside the core MIT binary or confirm license policy before adding deps | v1.4 |
+| Should `integrations/terraform-provider-herald` isolate MPL-2.0 (`terraform-plugin-framework`) in its own module/repo or use a permissive alternative? | Resolved: clean-room zero-MPL tfplugin6 gRPC server in the provider module; no MPL dependency remains | v1.7 |
 | Which MJML compilation path should slice S8 take? | Permissive library or opt-in external compiler bridge (`netguard`-guarded); never AGPL | v1.4 |
 | Does the optional chat channel clear the demand bar? | Build only with a named deployment asking; otherwise leave deferred | demand |
 | Does `/v2/messages` earn its place over the per-channel `/v1` APIs? | Only if a multi-channel caller proves the per-channel shapes are friction; otherwise v2.0 is cleanups plus the scale tier | v2.0 |
