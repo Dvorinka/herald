@@ -685,8 +685,7 @@ Cloudflare's sending service (public beta since April 2026) through its REST
 API. It suits an operator who already runs on Cloudflare. Sending to
 unverified destinations needs the Workers Paid plan (the Free plan only
 sends to verified destination addresses and returns HTTP 403 code 10208
-otherwise); it has a 25 MiB message limit. See
-[competitors/cloudflare.md](competitors/cloudflare.md).
+otherwise); it has a 25 MiB message limit.
 
 #### `cloudflare` outbound
 
@@ -991,9 +990,9 @@ left for the provider to reject at send time:
 
 | Kind | E.164 `from_number` | Alphanumeric Sender ID |
 |---|---|---|
-| `twilio` | yes | 1–11 chars, letters/digits/spaces, at least one letter (e.g. `INVICO`) |
-| `sns` | yes — a dedicated origination number purchased in Pinpoint in the sender's region | 1–11 chars, starts with a letter, letters/digits/spaces only (e.g. `INVICO`) |
-| `vonage` | yes | 1–11 chars, letters/digits/spaces, at least one letter (e.g. `INVICO`) |
+| `twilio` | yes | 1-11 chars, letters/digits/spaces, at least one letter (e.g. `ACME`) |
+| `sns` | yes - a dedicated origination number purchased in Pinpoint in the sender's region | 1-11 chars, starts with a letter, letters/digits/spaces only (e.g. `ACME`) |
+| `vonage` | yes | 1-11 chars, letters/digits/spaces, at least one letter (e.g. `ACME`) |
 | `plivo` | yes — the only option (a provisioned Plivo number) | rejected with 400: Plivo sends from provisioned numbers, not alphanumeric Sender IDs |
 | `telnyx` | yes — the only option (a provisioned Telnyx number) | rejected with 400: Telnyx sends from provisioned numbers, not alphanumeric Sender IDs |
 | `http` | yes | generic short string, up to 32 chars; the far-end gateway decides what it accepts |
@@ -1019,30 +1018,43 @@ is a provisioned Twilio number (or a verified Sender ID where Twilio
 supports one). Herald validates the shape; the provider's country
 rules decide the rest.
 
-INVICO walkthrough (SNS, alphanumeric Sender ID):
+Example walkthrough (SNS, alphanumeric Sender ID):
 
 ```bash
-# Create the sender once: the brand name recipients see is INVICO.
+# Create the sender once: the brand name recipients see is ACME.
 curl -X POST https://herald.example/v1/sms/senders \
   -H "Authorization: Bearer $HERALD_KEY" -H 'Content-Type: application/json' \
-  -d '{"name":"INVICO SNS","kind":"sns","from_number":"INVICO",
+  -d '{"name":"ACME SNS","kind":"sns","from_number":"ACME",
        "credentials":{"access_key_id":"AKIA…","secret_access_key":"…"},
        "config":{"region":"eu-west-1","sms_type":"transactional"}}'
 
-# Send: the recipient sees INVICO as the sender.
+# Send: the recipient sees ACME as the sender.
 curl -X POST https://herald.example/v1/sms/messages \
   -H "Authorization: Bearer $HERALD_KEY" -H 'Content-Type: application/json' \
   -d '{"to":"+420777123456","body":"Your invoice is ready."}'
 ```
 
-Replies and MMS: a send may carry `in_reply_to` naming an inbound SMS
-message - `to` and `sender_id` then default to (or must equal) that
-message's sender number and receiving sender, and `metadata.reply_to`
-records the link. Alphanumeric-Sender-ID inbound cannot be replied to
-(409 `sms_reply_not_possible`). MMS attachment URLs ride `media_urls`
-(at most 10 http(s) URLs) and are supported by the `twilio` and `http`
-senders only; `sns`, `vonage` and `android` refuse them at send
-acceptance (400 `unsupported_media`). Inbound Twilio MMS media URLs are
+Replies, conversations, webhooks, and MMS (v1.6):
+
+- A send may carry `in_reply_to` naming an inbound SMS message; `to` and
+  `sender_id` then default to (or must equal) that message's sender number and
+  receiving sender, and `metadata.reply_to` records the link. Alphanumeric
+  Sender ID inbound cannot be replied to (409 `sms_reply_not_possible`).
+- Every inbound SMS emits `sms.received` in the same transaction before 2xx
+  (alongside `sms.opted_out` / `sms.opted_in` on keyword hits).
+- `GET /v1/sms/inbound?wait=30` performs bounded long-polling (0-30 s).
+- `GET /v1/sms/conversations` and `GET /v1/sms/conversations/{number}` merge
+  outbound and inbound messages chronologically with suppression state.
+- Provider webhook routes under `/v1/sms-gateway/`:
+  - `POST /v1/sms-gateway/twilio/{sender_id}` and `/status` (HMAC-SHA1)
+  - `POST /v1/sms-gateway/vonage/{sender_id}` and `/status` (optional `callback_secret`)
+  - `POST /v1/sms-gateway/plivo/{sender_id}` and `/status` (V2/V3 HMAC, MMS)
+  - `POST /v1/sms-gateway/telnyx/{sender_id}` and `/status` (Ed25519 `webhook_public_key` + optional `callback_secret`, MMS)
+  - `POST /v1/sms-gateway/http/{sender_id}` and `/status` (optional `callback_secret`, MMS)
+- MMS attachment URLs ride `media_urls` (at most 10 http(s) URLs) and are
+  supported by `twilio`, `plivo`, `telnyx`, and `http` senders; `sns`, `vonage`,
+  and `android` refuse them at send acceptance (400 `unsupported_media`).
+  Inbound Twilio, Plivo, Telnyx, and HTTP MMS media URLs are
 stored on the inbound row.
 
 Rules shared with mail: suppression is checked before queueing and again
@@ -1148,7 +1160,7 @@ messages at `/v1/push/messages` (scopes `push:read` / `push:send` /
 - **`apns`** - Apple Push Notification service for iOS targets, using
   the sender's sealed APNs key material and topic; a gone-device
   response retires the subscription the same way.
-- **`ntfy`** - a self-hosted (or `ntfy.sh`) ntfy server
+- **`ntfy`** - a self-hosted (or `https://ntfy.sh`) ntfy server
   (`config.server_url`, optional `config.topic`; sealed bearer
   `credentials.token` or a Basic username/password pair, or no auth).
   The subscription endpoint is the ntfy topic (a message topic wins

@@ -12,9 +12,12 @@ ignore:
   - .env
   # CI/tool env, not local .env inputs.
   - BASE_URL    # Vite's import.meta.env.BASE_URL
-  - CHROME      # docs/design/render.sh override
   - CI          # set by GitHub Actions and `pnpm e2e`
-  - SCALE       # docs/design/render.sh override
+  - HERALD_SOURCEMAPS # web/vite.config.ts build-only sourcemap switch
+  # Terraform provider env vars (integrations/terraform-provider-herald).
+  - HERALD_API_KEY
+  - HERALD_PROJECT
+  - HERALD_URL
   # Read through loadConfig's getenv parameter rather than os.Getenv directly.
   - HERALD_ADDR
   - HERALD_RATE_LIMIT_KEY_PER_MINUTE
@@ -60,8 +63,6 @@ ignore:
   - HERALD_VAPID_PUBLIC_KEY
   - HERALD_VAPID_SUBJECT
   - RESEND_API_KEY
-  # Prose notes there is no hand-kept changelog; the GitHub Release is it.
-  - CHANGELOG.md
   # Slug regex quoted in docs/api.md; a pattern, not a path.
   - "[a-z0-9-]{0,61}[a-z0-9]"
   # Scratch dir named in docs/load-testing.md; created on demand, not committed.
@@ -75,12 +76,6 @@ ignore:
   - docs-site/dist
   - checksums.txt
   - index.html
-  # Paths inside docs/competitors that belong to the projects being studied.
-  - api/README.md
-  - apps/api/package.json
-  - apps/smtp-server/package.json
-  - examples
-  - llms.txt
   # `just --list` is valid; docsync treats --list as a recipe name.
   - just --list
   # docsync does not parse default parameter values in recipe signatures.

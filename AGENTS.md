@@ -4,9 +4,9 @@ Read `PROMPT.md` first, then `ROADMAP.md` and `docs/`.
 
 ## Non-negotiables
 
-- Clean-room: no code from Resend/Plunk/useSend/Reloop/Nightmail. Permissive
-  deps only (MIT/Apache-2.0/BSD/ISC). No AGPL, no MPL (for example `axe-core`).
-  See `docs/architecture.md`.
+- Clean-room: original code only; no code copied from third-party mail
+  platforms. Permissive deps only (MIT/Apache-2.0/BSD/ISC). No AGPL, no MPL
+  (for example `axe-core`) in the core binary. See `docs/architecture.md`.
 - No fake endpoints - a route works end-to-end or doesn't exist.
 - Workspace-first (Resend-style) UX: never add mandatory project-creation gates
   or onboarding steps. A fresh dashboard account lands directly in its
@@ -37,10 +37,9 @@ Design: `docs/design/system.md` and `docs/design/ui.md`.
 | Where | What |
 |---|---|
 | `api/openapi.yaml` | The contract. Backend, dashboard, SDKs, and docs-site all follow it; change it first. |
-| `docs/transports.md` | Every way mail gets in and out. A new source or provider follows its checklist. |
-| `docs/competitors/` | What Resend, Plunk, useSend, Nightmail, Reloop and Cloudflare do, and what herald learns from them (ideas only). |
+| `docs/transports.md` | Every way mail and SMS get in and out. A new source or provider follows its checklist. |
 | `cmd/herald/` | The binary: `serve [--no-worker]`, `worker`, `migrate up\|down\|status`, `init [slug] [name]`, `config check`, `backup verify`, `secrets rotate`, `doctor direct`, `import resend`, CLI resource commands. Env config in `cmd/herald/config.go`. |
-| `cmd/herald-mcp/` | Stdio JSON-RPC 2.0 MCP server (39 scoped tools over the public REST API). |
+| `cmd/herald-mcp/` | Stdio JSON-RPC 2.0 MCP server (45 scoped tools over the public REST API). |
 | `internal/api/` | Gin. `internal/api/router.go` registers routes; `internal/api/middleware.go` has the error shape (`fail`), request ids, access log, recovery, API-key/session auth (`authenticate`, `need(scope)`, `keyOf(c).ProjectID`). One file per feature. |
 | `internal/store/` | pgx queries, handwritten, one file per entity. `ErrNotFound`, `ErrExists`. |
 | `internal/apikey/`, `internal/id/` | Key generation, expiry/CIDR checks, hashing, 45 scopes; prefixed, time-sorted ids (`id.New("em")`). |
@@ -83,7 +82,7 @@ Backend and dashboard work can run in parallel once step 1 is merged.
    `operationId`, `summary`, and `x-herald-since` (`vMAJOR.MINOR` or
    historical `proposed`).
 3. **EN + CS i18n parity.** Every string passed to `t(...)` in `web/` MUST
-   exist in both `en` and `cs` in `web/src/lib/messages.ts` (`i18n.test.ts`).
+   exist in both `en` and `cs` in `web/src/lib/messages.ts` (`web/src/lib/i18n.test.ts`).
 4. **`.gitkeep` preservation.** `pnpm build` and `just docs-build` wipe
    `web/dist/.gitkeep` and `docs-site/dist/.gitkeep`. Always restore them
    (`git checkout -- web/dist/.gitkeep docs-site/dist/.gitkeep`) before

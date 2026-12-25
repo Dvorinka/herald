@@ -10,22 +10,22 @@ unfinished items complete.
 
 ## Current state (check git first)
 
-- Latest tagged release: **`v1.5.1`** (after `v1.3.2`; includes the full
-  multi-provider email, inbound sources, audiences, broadcasts, templates with
-  block editor, SMS, Push, OIDC SSO, granular scopes, API key expiry/CIDRs,
-  org monthly quotas, hash-chained audit export, GDPR contact export/erasure,
-  `herald-mcp`, Go/TS/Python SDKs, Helm chart, Prometheus/Grafana monitoring,
-  workspace-first UX, template formats + MJML pre-compile, direct-delivery
-  warm-up schedules, sandbox outcome simulator, provider cost estimator,
-  deeper analytics/API-key filter, inbound long-poll and expiring agent inboxes,
-  the interactive landing page with a cost estimator, and the send-accept
-  round-trip reduction (calm constrained p99 23.7-26.1 ms)).
+- Latest tagged release: **`v1.6.0`** (after `v1.5.1`; adds two-way SMS
+  conversations, `sms.received`, bounded SMS `?wait=` long-poll, verified
+  inbound/DLR webhooks for Vonage/Plivo/Telnyx/HTTP, Plivo/Telnyx MMS, Telnyx
+  and HTTP sender UI fixes, Edit Sender and Webhook URLs dialogs, GSM-7/UCS-2
+  segment counter, 45 MCP tools, studio showcase graphics, `CHANGELOG.md`, and
+  stale docs cleanup on top of the full multi-provider email, inbound sources,
+  audiences, broadcasts, templates, SMS, Push, OIDC SSO, granular scopes,
+  audit export, GDPR flows, SDKs, Helm chart, Prometheus/Grafana monitoring,
+  workspace-first UX, sandbox simulator, cost estimator, and send-accept
+  optimizations).
 - Workspace-first (Resend-style) UX: `#372` auto-provisions a personal
   workspace on first session read, and the v1.4 workspace-first update
   removes the manual "Open your project" step (4-step onboarding), adds
   root-level URLs (`/overview`, `/emails`, `/domains`, ...), and lets
   `herald init` default to `"default"`.
-- **Active release track: `v1.5` - Competitive edge (v1.4 completed; open work is external/operator verification, §7.4 performance closure, and v2.0 only when explicitly opened).**
+- **Active release track: `v1.7` - Scale (10M `q` search), SMS phase 2, Voice calls, Cross-channel OTP, and clean-room module ownership (`ROADMAP.md`).**
 
 Always check `git status`, `git fetch`, recent commits, open PRs, and
 `ROADMAP.md` checkboxes before starting a slice.
@@ -217,8 +217,8 @@ Do NOT attempt any of these unless the user explicitly asks:
 
 1. **External / operator exit criteria** (do NOT fake-tick these checkboxes):
    - Real-DNS walkthrough (`v0.2` exit criterion).
-   - 14-day Invico production dogfood (`v0.2` exit criterion).
-   - Invico supplier-invoice intake cut-over (`v0.4` exit criterion).
+   - 14-day production dogfood (`v0.2` exit criterion).
+   - Production supplier-invoice intake cut-over (`v0.4` exit criterion).
    - External third-party security review (`v1.0` item).
 2. **Deferred / demand-gated items**:
    - Sinch legacy SMS API (end-of-sale for new integrations).

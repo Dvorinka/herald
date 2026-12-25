@@ -1,10 +1,11 @@
 # Development setup
 
-> **Status note:** `v1.5.1` is the latest tagged release, including the v1.4
-> completion and v1.5 competitive-edge work (sandbox simulator, cost
-> estimator, deeper analytics, inbound long-poll and agent inboxes, interactive
-> landing page with a cost estimator) plus the send-accept round-trip reduction. Open external/measurement work is tracked
-> in [PROMPT.md](../PROMPT.md) and [ROADMAP.md](../ROADMAP.md).
+> **Status note:** `v1.6.0` is the latest release, adding two-way SMS
+> conversations, `sms.received`, bounded SMS `?wait=` long-poll, verified
+> inbound/DLR webhooks for Vonage/Plivo/Telnyx/HTTP, Plivo/Telnyx MMS, 45 MCP
+> tools, studio showcase graphics, and the documentation cleanup. Open
+> external/measurement work is tracked in [PROMPT.md](../PROMPT.md) and
+> [ROADMAP.md](../ROADMAP.md).
 
 ## Prerequisites
 
@@ -33,7 +34,7 @@ SMTP sink on ephemeral localhost ports, creates a throwaway project, sends one
 email through `POST /v1/emails`, waits for `sent`, and checks Mailpit captured
 it. It prints the API and Mailpit URLs plus elapsed time. This proves herald's
 outbound path to a real SMTP acceptor; it is not mailbox delivery and does not
-satisfy the Invico production exit criteria. Set `HERALD_SECRET_KEY` to keep the
+satisfy the production dogfood exit criteria. Set `HERALD_SECRET_KEY` to keep the
 same encryption key across runs; otherwise a throwaway key is generated.
 
 For the host path or a real provider:

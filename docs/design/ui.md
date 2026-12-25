@@ -3,9 +3,9 @@
 Status: **shipped (v0.2+)** - the implemented information architecture; §5 proposals and §7 gaps are historical where the app has since shipped them. Per-screen release labels below are the original plan. This
 document describes the information architecture, every screen area in ROADMAP
 §6, the critical flows, and the proposals that go beyond the roadmap. The
-visual language is in [system.md](system.md). A clickable static prototype is
-in [prototype/](prototype/index.html), which opens from disk with no build
-step, and the renders are in [screens/](screens/).
+visual language is in [system.md](system.md). Live screens live in the
+React dashboard under `web/`, captured with `cd web && pnpm screens` into
+`docs/web/screens/` and `docs/web/showcase/`.
 
 Ground rules this proposal follows:
 
@@ -31,7 +31,7 @@ Contents:
 [5 Proposals beyond the roadmap](#5-proposals-beyond-the-roadmap) ·
 [6 Decisions for the owner](#6-decisions-for-the-owner) ·
 [7 API gaps](#7-api-gaps) ·
-[8 Prototype and renders](#8-prototype-and-renders)
+[8 Live renders and showcase](#8-live-renders-and-showcase)
 
 ---
 
@@ -114,8 +114,7 @@ screen shows: messages sent with `hk_live_` keys or with `hk_test_` keys.
 - The mode is in the URL (`?mode=test`) and the palette, so it survives reload
   and sharing.
 
-See [screens/overview-light.png](screens/overview-light.png) for Live; the
-prototype shows Test with `?mode=test`.
+See `docs/web/screens/overview-light.webp` for Live; pass `?mode=test` for Test mode.
 
 ### 1.4 Command palette and global search
 
@@ -135,7 +134,7 @@ does three things:
    endpoint, Switch project, Toggle theme, Toggle Live/Test, each with its
    shortcut.
 
-[screens/palette-light.png](screens/palette-light.png)
+See `docs/web/screens/palette-light.webp` (dark: `docs/web/screens/palette-dark.webp`).
 
 List filters share one **query syntax** so a palette search and a list filter
 are the same string and the same URL:
@@ -208,7 +207,7 @@ Below that:
    object as JSON.
 4. **Aside** (340 px) with five facts and *All fields* for the rest.
 
-On phones the aside moves below the tabs and the journey turns vertical ([screens/email-detail-phone-light.png](screens/email-detail-phone-light.png)).
+On phones the aside moves below the tabs and the journey turns vertical (see `docs/web/screens/phones-light.webp`).
 
 ### 2.3 Time
 
@@ -262,8 +261,6 @@ credentials are write-only: the form shows "Set on Dec 2 by Sam Ortiz" and a
 | Partial failure | The panel that failed says what failed and offers *Retry*; the rest of the page stays usable. |
 | Error | What happened, the API error `code`, the request id with copy, and *Retry*. Errors never apologise and never say "something went wrong". |
 | No permission | Which role is needed and who the project owners are. |
-
-Examples are drawn on [screens/system-light.png](screens/system-light.png).
 
 ### 2.9 Roles
 
@@ -334,8 +331,7 @@ of what happened.
 **States.** DNS lookups failing on the instance (resolver down) are shown as
 an instance problem, not as "records not found".
 
-[screens/onboarding-light.png](screens/onboarding-light.png) ·
-[dark](screens/onboarding-dark.png)
+Renders: `docs/web/screens/setup-light.webp` and `docs/web/screens/setup-dark.webp`.
 
 ### 3.2 Overview - v0.2
 
@@ -368,8 +364,7 @@ email*. Every number links to the filtered list behind it.
 **API.** `GET /v1/stats` (gap), `GET /v1/emails?status=…`, `GET
 /v1/instance/health`.
 
-[screens/overview-light.png](screens/overview-light.png) ·
-[dark](screens/overview-dark.png)
+Renders: `docs/web/screens/overview-light.webp` and `docs/web/screens/overview-dark.webp`.
 
 ### 3.3 Emails - v0.2
 
@@ -423,12 +418,7 @@ for a subject (gap), content and headers (gap), `POST /v1/emails/:id/cancel`
 30 days by the retention policy. Metadata and events are kept." A message
 still queued shows the next attempt time and counts down.
 
-[screens/emails-light.png](screens/emails-light.png) ·
-[dark](screens/emails-dark.png) ·
-[detail](screens/email-detail-light.png) ·
-[detail dark](screens/email-detail-dark.png) ·
-[phone](screens/emails-phone-light.png) ·
-[detail phone](screens/email-detail-phone-light.png)
+Renders: `docs/web/screens/emails-light.webp`, `docs/web/screens/emails-dark.webp`, `docs/web/screens/email-light.webp`, `docs/web/screens/email-dark.webp`, and `docs/web/screens/phones-light.webp`.
 
 ### 3.4 Inbound - v0.2 (routing v0.4)
 
@@ -472,9 +462,7 @@ parser fix.
 /v1/inbound/:id/raw`, `POST /v1/inbound/:id/reprocess` (in ROADMAP §4.4),
 `POST /v1/inbound/reprocess` (bulk, status filter), attachment download (gap).
 
-[screens/inbound-detail-light.png](screens/inbound-detail-light.png) ·
-[raw](screens/inbound-raw-light.png) ·
-[dark](screens/inbound-detail-dark.png)
+Renders: `docs/web/screens/inbound-message-light.webp`, `docs/web/screens/inbound-raw-light.webp`, and `docs/web/screens/inbound-message-dark.webp`.
 
 ### 3.5 Domains - v0.2 (health v0.5)
 
@@ -506,8 +494,7 @@ found values and `PATCH` (gaps).
 
 **States.** A pending domain still sends in Test mode, and the page says so.
 
-[screens/domains-light.png](screens/domains-light.png) ·
-[dark](screens/domains-dark.png)
+Renders: `docs/web/screens/domains-light.webp` and `docs/web/screens/domains-dark.webp`.
 
 ### 3.6 API keys and ingest tokens - v0.2
 
@@ -560,8 +547,7 @@ time, with a preview count), *Send test event*, *Disable* / *Enable*, *Edit*,
 /v1/webhook-endpoints/:id/test`; endpoint detail and update, deliveries,
 replay, bulk replay, rotate secret (gaps).
 
-[screens/webhooks-light.png](screens/webhooks-light.png) ·
-[dark](screens/webhooks-dark.png)
+Renders: `docs/web/screens/webhooks-light.webp` and `docs/web/screens/webhooks-dark.webp`.
 
 ### 3.8 Suppressions - v0.2
 
@@ -663,9 +649,6 @@ ink send bar stays at the bottom with the count, the time and the action.
 (and opened/clicked when tracking is on), bounce and complaint rates against
 the bulk-sender thresholds, and a link to the emails list filtered to the
 broadcast.
-
-[screens/broadcast-light.png](screens/broadcast-light.png) ·
-[dark](screens/broadcast-dark.png)
 
 ### 3.14 Triggers - v0.3
 
@@ -918,38 +901,18 @@ client.
 
 ---
 
-## 8. Prototype and renders
+## 8. Live renders and showcase
 
-`docs/design/prototype/` is plain HTML, CSS and a little JavaScript. Open
-[prototype/index.html](prototype/index.html) from disk; no server and no build.
+Live screenshots and studio-framed showcase compositions are generated directly
+from the production dashboard build (with `HERALD_MOCK=1`) via:
 
-- Theme: the moon/sun button in the topbar, or `?theme=dark`.
-- Test mode: the *Test* segment, or `?mode=test`.
-- Command palette: `Ctrl K`, or `?palette=1`.
-- Tabs: click, or `?tab=raw` on the inbound page.
-- Keys: `G` + letter, `J`/`K`/`Enter` in the emails table.
+```sh
+cd web && pnpm screens
+```
 
-Renders are produced by [render.sh](render.sh) (headless Chrome, 2x, the
-system sheet 1x) at 1440 px wide, tall enough for the whole page, and 390 px
-for the phone views, in light and dark:
+Outputs:
 
-| Screen | Light | Dark |
-|---|---|---|
-| Overview | [overview-light](screens/overview-light.png) | [overview-dark](screens/overview-dark.png) |
-| Command palette | [palette-light](screens/palette-light.png) | [palette-dark](screens/palette-dark.png) |
-| Email log | [emails-light](screens/emails-light.png) | [emails-dark](screens/emails-dark.png) |
-| Email detail | [email-detail-light](screens/email-detail-light.png) | [email-detail-dark](screens/email-detail-dark.png) |
-| Inbound detail | [inbound-detail-light](screens/inbound-detail-light.png) | [inbound-detail-dark](screens/inbound-detail-dark.png) |
-| Inbound raw MIME | [inbound-raw-light](screens/inbound-raw-light.png) | [inbound-raw-dark](screens/inbound-raw-dark.png) |
-| Domains and DNS | [domains-light](screens/domains-light.png) | [domains-dark](screens/domains-dark.png) |
-| Webhooks and deliveries | [webhooks-light](screens/webhooks-light.png) | [webhooks-dark](screens/webhooks-dark.png) |
-| Onboarding, DNS step | [onboarding-light](screens/onboarding-light.png) | [onboarding-dark](screens/onboarding-dark.png) |
-| Broadcast composer | [broadcast-light](screens/broadcast-light.png) | [broadcast-dark](screens/broadcast-dark.png) |
-| Design system sheet | [system-light](screens/system-light.png) | [system-dark](screens/system-dark.png) |
-| Overview, phone | [overview-phone-light](screens/overview-phone-light.png) | [overview-phone-dark](screens/overview-phone-dark.png) |
-| Email log, phone | [emails-phone-light](screens/emails-phone-light.png) | [emails-phone-dark](screens/emails-phone-dark.png) |
-| Email detail, phone | [email-detail-phone-light](screens/email-detail-phone-light.png) | [email-detail-phone-dark](screens/email-detail-phone-dark.png) |
-
-The prototype is a design artefact, not the start of the app: the React app
-rebuilds these screens from shadcn/ui components and the tokens in
-system.md. Nothing in `prototype/` is shipped.
+- `docs/web/screens/<screen>-{light,dark}.webp` (1440 x 900 @ 2x)
+- `docs/web/screens/phones-{light,dark}.webp` (390 x 844 @ 2x strip)
+- `assets/hero-showcase-{light,dark}.webp` and `assets/hero.png` (1600 x 920)
+- `docs/web/showcase/<card>-{light,dark}.webp` (1600 x 1000 studio cards)

@@ -25,7 +25,7 @@ const clampVolume = (v: number) => Math.min(COST_VOLUME_MAX, Math.max(COST_VOLUM
  * the arithmetic. herald itself is MIT and costs nothing; the self-hosted
  * line is the provider's per-1,000 rate (or no per-message fee on direct
  * delivery or your own SMTP), against a clearly labelled hosted-API example
- * from docs/competitors/README.md. Every number is an illustration computed
+ * from public pricing pages checked 2026-12-09. Every number is an illustration computed
  * from what is on screen, never a quote. Pure state in, markup out: no
  * effects, no measurements, nothing that thrashes layout.
  */

@@ -60,7 +60,7 @@ things the visitor can do, in about eight screens instead of nine and a half:
   under a full bordure of all seven tinctures. "Print the whole page in black and white"
   takes colour out of everything, ink bands included, with a print-head pass where view
   transitions exist.
-- **Dashboard.** Seven real screenshots behind pennant tabs, with arrow-key navigation. The
+- **Dashboard.** Nine real screenshots behind pennant tabs, with arrow-key navigation. The
   description of the chosen screen sits above it, not under it. On touch screens, swiping the
   screenshot frame left or right moves between screens.
 - **Cost estimator.** Pick a monthly volume (presets, a slider and a number input, all in
@@ -68,7 +68,7 @@ things the visitor can do, in about eight screens instead of nine and a half:
   delivery / your own SMTP with no per-message fee), and pick a hosted-API example. The
   reckoning shows both monthly totals with the formula spelled out, and says honestly when
   the self-hosted assumption works out dearer. Every rate is a labelled example from
-  `docs/competitors/README.md`, never a quote; Plunk's EUR price is named and left out
+  public pricing pages checked 2026-12-09, never a quote; Plunk's EUR price is named and left out
   rather than converted. Pure state in, markup out: no effects, no measurements, nothing
   that moves on its own.
 - **The rules.** The never list is struck through in step with the scroll.

@@ -1,7 +1,7 @@
 # First send, end to end
 
 > **Status note:** this is the operator walkthrough (written for v0.2, still
-> accurate at v1.5; server-side resend is `POST /v1/emails/{id}/resend`).
+> accurate at v1.6; server-side resend is `POST /v1/emails/{id}/resend`).
 > Dashboard-first setup needs no CLI `init` step - the first account gets its
 > default workspace automatically. Every curl below was run against a local
 > binary on a scratch database with a local SMTP sink. On 2026-12-24 the

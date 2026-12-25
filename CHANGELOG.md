@@ -1,0 +1,131 @@
+# Changelog
+
+All notable changes to herald are documented in this file. The `/v1` HTTP API
+follows the additive-only compatibility policy in
+[docs/api-stability.md](docs/api-stability.md).
+
+## [v1.6.0] - 2026-12-25
+
+### Added
+- Two-way SMS conversations API: `GET /v1/sms/conversations` and
+  `GET /v1/sms/conversations/{number}`, merging outbound and inbound SMS with
+  suppression state and optional `sender_id` / `q` filtering.
+- `sms.received` event emitted transactionally for every inbound SMS source
+  (alongside `sms.opted_out` and `sms.opted_in` on keyword hits).
+- Bounded `?wait=0..30` long-poll on `GET /v1/sms/inbound`.
+- Verified inbound and delivery-receipt webhook routes for Vonage, Plivo
+  (V2/V3 HMAC + MMS), Telnyx (Ed25519 + optional callback secret + MMS), and
+  generic HTTP gateways under `/v1/sms-gateway/{provider}/{sender_id}`.
+- Expanded MMS support across `twilio`, `plivo`, `telnyx`, and `http` senders.
+- Dashboard `/p/:project/sms/conversations` two-pane inbox with inline reply,
+  live GSM-7/UCS-2 segment counter, Telnyx sender creation/test form, Edit
+  Sender dialog, and copyable Webhook URLs dialog.
+- Six new MCP tools in `cmd/herald-mcp` (`get_sms`, `cancel_sms`, `resend_sms`,
+  `list_sms_senders`, `list_sms_conversations`, `get_sms_conversation`, plus
+  `wait` on `list_sms_inbound`) - 45 tools total.
+- Studio-framed dark and light showcase graphics (`assets/hero-showcase-*.webp`,
+  `docs/web/showcase/*`), full `README.md` showcase overhaul, and updated
+  landing page tabs for SMS and Costs.
+
+### Changed
+- Fixed HTTP SMS sender UI auth configuration (`bearer` / `basic`, `api_key`,
+  optional `callback_secret`) and updated `defaultReplySender` in Conversations
+  to skip disabled senders.
+- Cleaned stale prototype/competitor docs (`docs/competitors/`,
+  `docs/design/prototype/`, `docs/design/screens/`, `render.sh`, `shrink.py`),
+  neutralized private project references, aligned `n8n-nodes-herald` Node pin
+  to `>=24`, documented `HERALD_BOOTSTRAP_TOKEN` and `HERALD_OPERATOR_TOKEN`
+  in `.env.example`, and brought `docsync check` to zero findings.
+
+## [v1.5.1] - 2026-12-24
+
+### Changed
+- Reduced `POST /v1/emails` accept-path round trips via combined `SendPreflight`
+  read and pipelined transaction batching, passing calm constrained send p99
+  targets (`23.7-26.1 ms`, 3/3 reps) without weakening durability.
+- Cloudflare provider verification now supports account-owned tokens and
+  `cf-bounce.<domain>` SPF checks; dashboard provider dialog reaches parity
+  across Cloudflare, Resend, SendGrid, SESv2, and Direct.
+
+## [v1.5.0] - 2026-12-24
+
+### Added
+- Sandbox outcome simulator (`POST /v1/sandbox/simulate`) and dashboard controls.
+- Provider `/costs` estimator over `/v1/stats?group_by=provider`.
+- Deeper analytics grouping (`provider`, `template`, `topic`) and `api_key_id`
+  filtering on `GET /v1/emails`.
+- Inbound long-poll (`GET /v1/inbound?wait=`) and expiring agent inbox
+  addresses (`POST /v1/inbound-addresses`) with dashboard dialog, MCP tools,
+  and Go/TS/Python SDK helpers.
+- Interactive landing page channel switcher, theme toggle, swipe tabs, and
+  cost estimator.
+
+## [v1.4.0] - 2026-12-23
+
+### Added
+- Workspace-first (Resend-style) dashboard UX with auto-provisioned personal
+  workspaces (`EnsurePersonalProject`) and root-level URLs.
+- Resend receiving emails/attachments parity and conformance suite.
+- Per-IP and per-domain warm-up schedules for direct delivery.
+- Opt-in MJML template compilation.
+- Standalone Terraform provider (`integrations/terraform-provider-herald`) and
+  zero-dependency n8n community node (`integrations/n8n-nodes-herald`).
+
+## [v1.3.0] - 2026-12-18
+
+### Added
+- IMAP folders/move/delete, JMAP source, Gmail history pull, Microsoft Graph
+  delta pull, generic JSON webhook mapper, and ARF complaint ingestion.
+- Azure Communication Services, MailerSend, Gmail/Graph send, direct IP
+  pool/proxy support, and outbound MTA-STS enforcement.
+- Expanded SMS (`plivo`, `telnyx`) and Push (`ntfy`, `gotify`) transports.
+
+## [v1.0.0] - 2026-12-14
+
+### Added
+- Contract-frozen `/v1` API with 6-month deprecation guarantee.
+- OIDC SSO, granular API key scopes, expiry/CIDR restrictions, organizations,
+  monthly quotas, hash-chained audit export, GDPR export/erasure.
+- SMS and Push channels sharing the core event log and suppression engine.
+- Stdio MCP server (`herald-mcp`), Go/TypeScript/Python SDKs, Helm chart,
+  Prometheus/Grafana monitoring manifests, EN + CS WCAG 2.2 AA dashboard.
+
+## [v0.5.0] - 2026-12-12
+
+### Added
+- Deliverability analytics, domain health checks, DMARC `rua` and TLS-RPT
+  ingestion, MTA-STS policy hosting, blocklist checks, provider failover
+  chains, HTTP provider API adapters, and direct port 25 delivery.
+
+## [v0.4.0] - 2026-12-11
+
+### Added
+- Inbound addresses, catch-all/plus-addressing, ordered routing rules,
+  MIME tree parser, reply threading, provider inbound webhooks (SES S3+SNS,
+  Mailgun, Postmark, SendGrid), IMAP poller, and `Authentication-Results`
+  parsing.
+
+## [v0.3.0] - 2026-12-10
+
+### Added
+- Contacts, dynamic segments, subscription topics, double opt-in, hosted
+  preference center, RFC 8058 one-click unsubscribe, throttled broadcasts,
+  event-triggered sends, and opt-in open/click tracking with bot filtering.
+
+## [v0.2.0] - 2026-12-10
+
+### Added
+- Embedded React dashboard, session auth, roles, TOTP 2FA, Resend
+  compatibility layer (`/resend/*`), SES SNS and DSN feedback, batch sends,
+  attachments, versioned templates, S3-compatible object storage, multi-project
+  tenancy, scheduled sends, rate limits, retention sweeper, OpenAPI 3.1 spec,
+  SMTP MX and submission listeners, local MTA profile, SDKs, CLI, containers,
+  and GoReleaser packaging.
+
+## [v0.1.0] - 2026-12-09
+
+### Added
+- Single Go binary with PostgreSQL outbox, `POST /v1/emails` with
+  `Idempotency-Key`, persist-before-202 `POST /v1/inbound`, raw RFC822 byte
+  retrieval, suppressions, Standard Webhooks signing and retries, domain DNS
+  verification, scoped `hk_` API keys, and reference inbound pushers.

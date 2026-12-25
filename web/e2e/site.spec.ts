@@ -140,6 +140,11 @@ test("the dashboard tabs swap the screenshot", async ({ page }) => {
   await page.keyboard.press("ArrowRight");
   await expect(page.getByRole("tab", { name: "Command palette", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("tab", { name: "Command palette", exact: true })).toBeFocused();
+  // New v1.6 SMS and Costs tabs follow Command palette.
+  await page.getByRole("tab", { name: "SMS", exact: true }).click();
+  await expect(panel.getByRole("img", { name: /dashboard, sms:/ })).toBeVisible();
+  await page.getByRole("tab", { name: "Costs", exact: true }).click();
+  await expect(panel.getByRole("img", { name: /dashboard, costs:/ })).toBeVisible();
 });
 
 test.describe("on a phone", () => {
