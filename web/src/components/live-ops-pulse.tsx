@@ -104,7 +104,7 @@ export function LiveOpsPulse() {
           ) : (
             <div className="ops-empty">{health.isError || posture.isError ? t("Posture is unavailable.") : t("Loading…")}</div>
           )}
-          <Link className="link inline-flex items-center gap-1 text-sm font-medium" to={`/p/${project}/settings?tab=sovereignty`}>
+          <Link className="link inline-flex min-h-6 items-center gap-1 text-sm font-medium" to={`/p/${project}/settings?tab=sovereignty`}>
             {t("Review posture")} <ArrowRight size={14} aria-hidden="true" />
           </Link>
         </div>

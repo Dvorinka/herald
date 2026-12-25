@@ -64,6 +64,10 @@ function resolveInitial(): Locale {
 }
 
 let current: Locale = resolveInitial();
+// Monotonic revision so useSyncExternalStore re-renders when the lazy Czech
+// catalogue finishes loading even though the locale string itself is already
+// "cs".
+let revision = 0;
 
 const listeners = new Set<() => void>();
 
@@ -79,6 +83,7 @@ function apply(): void {
 apply();
 
 function emit(): void {
+  revision += 1;
   apply();
 }
 
@@ -89,8 +94,8 @@ function subscribe(l: () => void) {
   };
 }
 
-const getSnapshot = (): Locale => current;
-const getServerSnapshot = (): Locale => "en";
+const getRevision = (): number => revision;
+const getServerRevision = (): number => 0;
 
 export function getLocale(): Locale {
   return current;
@@ -214,11 +219,12 @@ export function tn(count: number, key: PluralBaseKey, params?: Params): string {
  * helpers) uses the module-level `t` / `tn`, which read the same state.
  */
 export function useTranslation() {
-  const locale = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-  return { t, tn, tText, locale, setLocale };
+  useSyncExternalStore(subscribe, getRevision, getServerRevision);
+  return { t, tn, tText, locale: current, setLocale };
 }
 
 /** Subscribes to locale changes without exposing the translators. */
 export function useLocale(): Locale {
-  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  useSyncExternalStore(subscribe, getRevision, getServerRevision);
+  return current;
 }
