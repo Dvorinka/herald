@@ -4,6 +4,18 @@ All notable changes to herald are documented in this file. The `/v1` HTTP API
 follows the additive-only compatibility policy in
 [docs/api-stability.md](docs/api-stability.md).
 
+## [Unreleased]
+
+### Changed
+- Replaced the Terraform provider's MPL-2.0 HashiCorp framework dependencies
+  with a clean-room Terraform plugin protocol v6 gRPC server and wire codec
+  under `integrations/terraform-provider-herald`, leaving only permissive
+  dependencies in that module.
+- Replaced the emersion go-msgauth, go-sasl and go-smtp dependencies with
+  original MIT-licensed implementations under `internal/mailproto/` for SMTP,
+  SASL, DKIM (RSA and Ed25519), DMARC and RFC 8601 Authentication-Results;
+  removed the emersion modules from the root module graph.
+
 ## [v1.6.0] - 2026-12-25
 
 ### Added

@@ -30,13 +30,21 @@ APIs are not copyrightable — implementations must be original.
 | R2-first Cloudflare Email Worker pattern | original (MIT) | Store raw mail before acknowledging |
 | Third-party mail platforms | reference only | Scope discipline, raw MIME retrieval, and per-domain provider routing concepts. Zero code copied or inspected |
 | Cloudflare Email Routing / Email Service | proprietary platform | Inbound source (Worker push) and outbound provider. Integration only |
+| Terraform Plugin Protocol v6 | open protocol specification | Clean-room `tfplugin6` gRPC provider server and wire codec in `integrations/terraform-provider-herald` |
+| SMTP, SASL, DKIM, DMARC and Authentication-Results RFCs | open standards (IETF) | Clean-room `internal/mailproto` SMTP, SASL, DKIM, DMARC and Auth-Results implementations |
 
 Rules:
 
 - Nothing is vendored from AGPL or clause-restricted sources.
 - If code is ever contributed back from an AGPL project, the whole repo must
   move to AGPL — do not do this silently.
-- Dependency choices stay permissive (MIT/Apache/BSD).
+- Dependency choices stay permissive (MIT/Apache/BSD/ISC) in every module,
+  including nested integrations and development tooling. MPL-2.0 is not
+  accepted.
+- Core mail protocol primitives live in `internal/mailproto/` (SMTP, SASL,
+  DKIM, DMARC, Authentication-Results); the standalone Terraform provider
+  implements the protocol v6 gRPC server directly in its own `tfplugin6`
+  package instead of depending on a framework.
 
 ## Components
 

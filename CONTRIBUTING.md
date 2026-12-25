@@ -26,12 +26,14 @@ you're trying to do is a contribution.
 
 Herald is MIT-licensed and stays that way. That imposes one hard rule:
 
-- **Never copy code** from AGPL-3.0, clause-restricted, or proprietary mail
-  projects. API shapes may follow de-facto conventions; implementations must
-  be original and written clean-room.
+- **Never copy code** from AGPL-3.0, clause-restricted, MPL-2.0, or proprietary
+  mail projects or provider frameworks. API shapes may follow de-facto
+  conventions; implementations must be original and written clean-room.
 - Dependencies must be permissively licensed (MIT, Apache-2.0, BSD, ISC).
-  If you want to add one, name it in the PR description and justify why the
-  standard library doesn't cover it.
+  This applies to every module in the repository, including nested
+  integrations; MPL-2.0 dependencies are not accepted. If you want to add a
+  dependency, name it in the PR description and justify why the standard
+  library or existing `internal/mailproto` packages don't cover it.
 - By submitting a PR you certify you wrote the code or have the right to
   submit it under the MIT license (that's the whole DCO — we don't require
   sign-off trailers).
