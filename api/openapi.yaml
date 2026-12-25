@@ -5486,6 +5486,125 @@ paths:
               schema: { $ref: "#/components/schemas/PushSenderTestResult" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/verifications:
+    post:
+      tags: [verifications]
+      operationId: createVerification
+      summary: Create and send a cross-channel OTP verification
+      description: >-
+        Requires the `verifications:write` scope. Generates a uniform numeric
+        code (4-8 digits, default 6), stores only its random salt and
+        HMAC-SHA256 digest, checks channel suppressions and a per-destination
+        burst limit (5 pending challenges in 10 minutes), and dispatches the
+        code via Email or SMS (or Voice when configured). Test-mode keys
+        (`hk_test_*`) include `test_code` in the response and never send real
+        SMS or voice calls. Live responses never expose the plaintext code.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 255 }, description: "Dedupe key forwarded to the underlying email/SMS send." }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateVerificationRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Verification" }
+        default: { $ref: "#/components/responses/Error" }
+    get:
+      tags: [verifications]
+      operationId: listVerifications
+      summary: List OTP verification challenges
+      description: Requires the `verifications:read` scope. Scoped to the caller key's mode (live or test).
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/VerificationStatus" }
+        - name: channel
+          in: query
+          schema: { $ref: "#/components/schemas/VerificationChannel" }
+        - name: to
+          in: query
+          schema: { type: string }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VerificationList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/verifications/{id}:
+    get:
+      tags: [verifications]
+      operationId: getVerification
+      summary: Fetch one OTP verification challenge
+      description: Requires the `verifications:read` scope. Never returns the plaintext code or hash.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Verification" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/verifications/{id}/check:
+    post:
+      tags: [verifications]
+      operationId: checkVerification
+      summary: Verify a submitted OTP code
+      description: >-
+        Requires the `verifications:write` scope. Compares the submitted code
+        against the stored HMAC digest in constant time, enforces expiry and
+        max_attempts lockout, and emits verification.verified / failed / expired
+        events.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CheckVerificationRequest" }
+      responses:
+        "200":
+          description: Checked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CheckVerificationResult" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/verifications/{id}/cancel:
+    post:
+      tags: [verifications]
+      operationId: cancelVerification
+      summary: Cancel a pending OTP verification challenge
+      description: Requires the `verifications:write` scope. Answers 409 when already resolved.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Canceled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Verification" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/direct-warmup-schedules:
     get:
       tags: [providers]
@@ -10537,7 +10656,7 @@ components:
         mode: { $ref: "#/components/schemas/Mode" }
         scopes:
           type: array
-          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin, push:read, push:send, push:write] }
+          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin, push:read, push:send, push:write, verifications:read, verifications:write] }
           description: >-
             Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained
             `<resource>:<action>` scopes (v1.0). Legacy bundles keep their
@@ -10570,7 +10689,7 @@ components:
         scopes:
           type: array
           minItems: 1
-          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin, push:read, push:send, push:write] }
+          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin, push:read, push:send, push:write, verifications:read, verifications:write] }
           description: >-
             Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained
             `<resource>:<action>` scopes (v1.0). Legacy bundles keep their
@@ -10629,7 +10748,7 @@ components:
         scopes:
           type: array
           description: Scopes for the first key. Defaults to `[admin]`.
-          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin, push:read, push:send, push:write] }
+          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin, push:read, push:send, push:write, verifications:read, verifications:write] }
 
     CreateProjectResponse:
       type: object
@@ -12018,6 +12137,73 @@ components:
       required: [data]
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/PushSender" } }
+
+    VerificationChannel:
+      type: string
+      enum: [email, sms, voice]
+
+    VerificationStatus:
+      type: string
+      enum: [pending, verified, failed, expired, canceled]
+
+    Verification:
+      type: object
+      required: [id, mode, channel, to, status, attempts, max_attempts, expires_at, created_at]
+      properties:
+        id: { type: string }
+        mode: { $ref: "#/components/schemas/Mode" }
+        channel: { $ref: "#/components/schemas/VerificationChannel" }
+        to: { type: string }
+        status: { $ref: "#/components/schemas/VerificationStatus" }
+        attempts: { type: integer }
+        max_attempts: { type: integer }
+        message_id: { type: [string, "null"] }
+        metadata: { type: object, additionalProperties: true }
+        expires_at: { type: string, format: date-time }
+        verified_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        test_code: { type: string, description: "Only populated when created with a test-mode key (hk_test_*)." }
+
+    VerificationList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Verification" } }
+        next_cursor: { type: [string, "null"] }
+
+    CreateVerificationRequest:
+      type: object
+      required: [channel, to]
+      properties:
+        channel: { $ref: "#/components/schemas/VerificationChannel" }
+        to: { type: string }
+        from: { type: string, description: "Sender email address (email channel)." }
+        sender_id: { type: string, description: "Optional SMS or Voice sender id." }
+        template_id: { type: string, description: "Optional email template id (receives code, expires_minutes, brand_name)." }
+        code_length: { type: integer, minimum: 4, maximum: 8, default: 6 }
+        ttl_seconds: { type: integer, minimum: 60, maximum: 3600, default: 600 }
+        max_attempts: { type: integer, minimum: 1, maximum: 10, default: 5 }
+        subject: { type: string }
+        brand_name: { type: string }
+        metadata: { type: object, additionalProperties: true }
+
+    CheckVerificationRequest:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string, minLength: 4, maxLength: 12 }
+
+    CheckVerificationResult:
+      type: object
+      required: [id, status, valid, attempts, max_attempts, remaining_attempts]
+      properties:
+        id: { type: string }
+        status: { $ref: "#/components/schemas/VerificationStatus" }
+        valid: { type: boolean }
+        attempts: { type: integer }
+        max_attempts: { type: integer }
+        remaining_attempts: { type: integer }
+        verified_at: { type: [string, "null"], format: date-time }
 
     PushSenderCredentials:
       type: object

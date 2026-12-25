@@ -38,6 +38,8 @@ var eventTypes = map[string]bool{
 	"provider.created": true, "provider.updated": true, "provider.deleted": true,
 	"settings.retention_changed": true, "settings.tracking_changed": true,
 	"settings.rate_limits_changed": true, "settings.alert_thresholds_changed": true,
+	"verification.created": true, "verification.verified": true,
+	"verification.failed": true, "verification.expired": true, "verification.canceled": true,
 }
 
 // eventTypeNamespaces are the catalog-closed system prefixes: an exact type
@@ -49,6 +51,7 @@ var eventTypeNamespaces = map[string]bool{
 	"contact": true, "broadcast": true, "member": true,
 	"apikey": true, "project": true, "inbound_source": true,
 	"webhook_endpoint": true, "provider": true, "settings": true,
+	"verification": true,
 }
 
 func validEventTypeFilter(t string) bool {

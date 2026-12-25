@@ -39,6 +39,7 @@ const routeLoaders = {
   push: () => import("@/routes/push"),
   "push/subscriptions": () => import("@/routes/push-subscriptions"),
   "push/senders": () => import("@/routes/push-senders"),
+  verifications: () => import("@/routes/verifications"),
 };
 
 const routeLoaderMap = new Map<string, () => Promise<unknown>>(Object.entries(routeLoaders));
@@ -95,6 +96,7 @@ const PushMessages = lazy(routeLoaders.push);
 const PushMessageDetail = lazy(() => import("@/routes/push-message"));
 const PushSubscriptions = lazy(routeLoaders["push/subscriptions"]);
 const PushSenders = lazy(routeLoaders["push/senders"]);
+const Verifications = lazy(routeLoaders.verifications);
 const Setup = lazy(() => import("@/routes/setup"));
 const Login = lazy(() => import("@/routes/login"));
 const Bootstrap = lazy(() => import("@/routes/bootstrap"));
@@ -192,6 +194,7 @@ export const router = createBrowserRouter([
     "/sms/*",
     "/push",
     "/push/*",
+    "/verifications",
     "/setup",
   ].map((path) => ({ path, element: <WorkspaceRedirect /> })),
   { path: "/login", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Login /></Suspense>, errorElement: <Crashed /> },
@@ -253,6 +256,7 @@ export const router = createBrowserRouter([
           { path: "push/subscriptions", element: <PushSubscriptions /> },
           { path: "push/senders", element: <PushSenders /> },
           { path: "push/:id", element: <PushMessageDetail /> },
+          { path: "verifications", element: <Verifications /> },
           { path: "*", element: <NotFound /> },
         ],
       },

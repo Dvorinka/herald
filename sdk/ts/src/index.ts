@@ -341,4 +341,26 @@ export class Herald {
       list: (params?: Params) => this.#req<components["schemas"]["PushMessageList"]>(`/v1/push/messages${this.#qs(params)}`),
     };
   }
+
+  get verifications() {
+    return {
+      create: (req: components["schemas"]["CreateVerificationRequest"], opts?: { idempotencyKey?: string }) =>
+        this.#req<components["schemas"]["Verification"]>("/v1/verifications", {
+          method: "POST",
+          body: JSON.stringify(req),
+          headers: this.#idem(opts?.idempotencyKey),
+        }),
+      list: (params?: Params) => this.#req<components["schemas"]["VerificationList"]>(`/v1/verifications${this.#qs(params)}`),
+      get: (id: string) => this.#req<components["schemas"]["Verification"]>(`/v1/verifications/${encodeURIComponent(id)}`),
+      check: (id: string, code: string) =>
+        this.#req<components["schemas"]["CheckVerificationResult"]>(`/v1/verifications/${encodeURIComponent(id)}/check`, {
+          method: "POST",
+          body: JSON.stringify({ code }),
+        }),
+      cancel: (id: string) =>
+        this.#req<components["schemas"]["Verification"]>(`/v1/verifications/${encodeURIComponent(id)}/cancel`, {
+          method: "POST",
+        }),
+    };
+  }
 }

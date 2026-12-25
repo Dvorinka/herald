@@ -346,6 +346,7 @@ func TestToolsList(t *testing.T) {
 		"send_sms_batch": true, "lookup_sms_number": true, "list_sms_broadcasts": true,
 		"get_sms_broadcast": true, "create_sms_broadcast": true, "send_sms_broadcast": true,
 		"cancel_sms_broadcast": true, "delete_sms_broadcast": true, "get_instance_posture": true,
+		"list_verifications": true, "get_verification": true, "create_verification": true, "check_verification": true, "cancel_verification": true,
 	}
 	wantReadOnly := map[string]bool{
 		"list_emails": true, "get_email": true, "list_inbound": true, "get_inbound": true,
@@ -360,6 +361,7 @@ func TestToolsList(t *testing.T) {
 		"list_inbound_addresses": true, "get_inbound_address": true,
 		"list_sms_templates": true, "get_sms_template": true, "preview_sms_template": true,
 		"lookup_sms_number": true, "list_sms_broadcasts": true, "get_sms_broadcast": true,
+		"list_verifications": true, "get_verification": true,
 	}
 	if len(res.Tools) != len(want) {
 		t.Fatalf("got %d tools, want %d", len(res.Tools), len(want))

@@ -94,6 +94,7 @@ const usage = `usage:
   herald suppressions list|add --reason R (--address A|--domain D)|remove <id>   manage suppressions
   herald sms list|send --body B (--to N|--in-reply-to ID)   manage SMS messages
   herald push list|send --subscription-id ID --title T --body B   manage push messages
+  herald verifications list|send --channel email|sms|voice --to DEST|check <id> --code C|cancel <id>   manage OTP verifications
   herald backup verify [--json] [--sample N]   read-only backup/restore checks (docs/backup.md)
   herald secrets rotate [--dry-run]           re-encrypt sealed values under the active HERALD_SECRET_KEYS key
   herald doctor direct [--json] [--domain D] [--helo H] [--ip IP]   preflight checks for direct delivery (docs/transports.md)
@@ -148,6 +149,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return smsCLI(ctx, args[1:], getenv, stdout, nil)
 	case "push":
 		return pushCLI(ctx, args[1:], getenv, stdout, nil)
+	case "verifications":
+		return verificationsCLI(ctx, args[1:], getenv, stdout, nil)
 	case "doctor":
 		return doctorCLI(ctx, args[1:], getenv, stdout)
 	}

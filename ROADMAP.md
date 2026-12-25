@@ -643,7 +643,7 @@ direction from the maintainer:
 - [x] Close §7.4 10M-row `GET /v1/emails?q=` search miss (sampled trigram-window prefilter on the existing pg_trgm indexes; no schema or durability change; 10M list `q` search p95 140.6 ms)
 - [x] SMS phase 2: SMS templates/variables, scheduled SMS (`scheduled_at`), bulk/batch SMS (`POST /v1/sms/batch`), SMS broadcasts, quiet hours and per-sender throughput pacing, carrier number lookup
 - [ ] Voice / programmable phone calls (`/v1/voice/*`): outbound TTS/audio playback, call state webhooks (Twilio/Telnyx/Plivo/HTTP), inbound call logs, recording retrieval, DNC suppression check before every dial, dashboard Calls UI, MCP tools, and SDKs
-- [ ] Cross-channel verification / OTP (`/v1/verifications`): unified send + verify over Email, SMS, or Voice with rate limiting, attempt tracking, expiry, and dashboard inspector
+- [x] Cross-channel verification / OTP (`/v1/verifications`): unified send + verify over Email, SMS, or Voice with rate limiting, attempt tracking, expiry, and dashboard inspector
 - [x] Clean-room module ownership: replace MPL-2.0 Terraform framework deps with a zero-MPL tfplugin6 gRPC server and replace `github.com/emersion/{go-sasl,go-msgauth,go-smtp}` with `internal/mailproto`
 
 ### Beyond 1.x (v2.0 - do not start until explicitly opened)
@@ -814,7 +814,7 @@ targets in every rep** (send-accept p99 21.8-45.2 ms, inbound 1 MiB p99
 
 ## 8. Data model
 
-The full shipped core schema (48 tables matching `coreTables` in
+The full shipped core schema (49 tables matching `coreTables` in
 `cmd/herald/backup.go`). Migrations are append-only once merged.
 
 | Table | Purpose | From |
@@ -859,6 +859,7 @@ The full shipped core schema (48 tables matching `coreTables` in
 | `alert_states` | Alert episode dedupe state (one notice per breach episode) | v0.5 |
 | `sms_senders`, `sms_messages`, `sms_inbound_messages` | SMS senders (sealed creds), outbox, inbound & keyword actions | v1.0 -> v1.3 |
 | `push_senders`, `push_subscriptions`, `push_messages` | Push senders (sealed creds), subscriptions, outbox | v1.0 -> v1.3 |
+| `verifications` | Cross-channel OTP challenges (salted HMAC-SHA256 digests, never plaintext) | v1.7 |
 
 ---
 
@@ -919,6 +920,7 @@ Every event is stored, shown in the UI timeline, and deliverable by webhook.
 | `push.subscription_gone` | Push provider reported the subscription endpoint gone (410-class) | v1.0 |
 | `push_subscription.created` / `.updated` / `.deleted` | Push subscription lifecycle | v1.0 |
 | `push_sender.created` / `.updated` / `.deleted` | Push sender lifecycle | v1.0 |
+| `verification.created` / `.verified` / `.failed` / `.expired` / `.canceled` | Cross-channel OTP verification lifecycle | v1.7 |
 
 Transports add no event types. `data.source` on `inbound.*` and
 `data.provider` on `email.*` say which transport carried the message.

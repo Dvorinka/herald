@@ -326,3 +326,20 @@ class HeraldClient:
 
     # Rationales kept as aliases mirroring sibling SDKs' naming.
     list_push = list_push_messages
+
+    # --- Verifications (OTP) ---
+
+    def create_verification(self, req: dict, idempotency_key: str = "") -> dict:
+        return self._request("POST", "/v1/verifications", req, idempotency_key=idempotency_key)
+
+    def list_verifications(self, params: dict | None = None) -> dict:
+        return self._request("GET", "/v1/verifications", params=params)
+
+    def get_verification(self, verification_id: str) -> dict:
+        return self._request("GET", f"/v1/verifications/{verification_id}")
+
+    def check_verification(self, verification_id: str, code: str) -> dict:
+        return self._request("POST", f"/v1/verifications/{verification_id}/check", {"code": code})
+
+    def cancel_verification(self, verification_id: str) -> dict:
+        return self._request("POST", f"/v1/verifications/{verification_id}/cancel", {})

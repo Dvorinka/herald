@@ -58,6 +58,7 @@ export interface ProjectStore {
   pushSubscriptions: PushSubscription[];
   pushMessages: PushMessage[];
   pushSenders: PushSender[];
+  verifications: (S["Verification"] & { secretCode: string })[];
   /** Mock-only device tokens: the API returns a token only on create/rotate. */
   smsDeviceTokens: Map<string, string>;
   /** Mock-only credential store: the API never returns these, only credentials_set. */
@@ -1421,6 +1422,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     pushSubscriptions: [],
     pushMessages: [],
     pushSenders: [],
+    verifications: [],
     smsDeviceTokens: new Map(),
     providerCreds: new Map(),
     inboundSources: [],

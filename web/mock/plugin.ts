@@ -413,7 +413,7 @@ function apiKeyFields(v: unknown): S["CreateApiKeyRequest"] {
   const name = field(v, "name");
   const scopes = field(v, "scopes");
   if (typeof name !== "string" || name.trim() === "" || [...name].length > 120) throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
-  const valid = ["send", "read", "inbound", "admin", "emails:read", "emails:send", "emails:admin", "domains:read", "domains:write", "providers:read", "providers:admin", "webhooks:read", "webhooks:write", "inbound:read", "inbound:write", "inbound:admin", "contacts:read", "contacts:write", "suppressions:read", "suppressions:write", "templates:read", "templates:write", "templates:send", "events:read", "events:send", "triggers:read", "triggers:write", "broadcasts:read", "broadcasts:write", "stats:read", "search:read", "dmarc:read", "tlsrpt:read", "instance:read", "audit:admin", "settings:admin", "projects:admin", "members:admin", "apikeys:admin"];
+  const valid = ["send", "read", "inbound", "admin", "emails:read", "emails:send", "emails:admin", "domains:read", "domains:write", "providers:read", "providers:admin", "webhooks:read", "webhooks:write", "inbound:read", "inbound:write", "inbound:admin", "contacts:read", "contacts:write", "suppressions:read", "suppressions:write", "templates:read", "templates:write", "templates:send", "events:read", "events:send", "triggers:read", "triggers:write", "broadcasts:read", "broadcasts:write", "stats:read", "search:read", "dmarc:read", "tlsrpt:read", "instance:read", "audit:admin", "settings:admin", "projects:admin", "members:admin", "apikeys:admin", "sms:read", "sms:send", "sms:admin", "push:read", "push:send", "push:write", "verifications:read", "verifications:write"];
   if (!Array.isArray(scopes) || scopes.length === 0 || scopes.some((s) => typeof s !== "string" || !valid.includes(s))) {
     throw new HttpError(400, "invalid_request", "scopes must be a non-empty list of known legacy or granular scopes.");
   }
@@ -5065,7 +5065,7 @@ const routes: Route[] = [
     const slug = field(body, "slug");
     const name = field(body, "name");
     const scopes = field(body, "scopes");
-    const validScopes = Array.isArray(scopes) && scopes.length > 0 && scopes.every((x) => ["send", "read", "inbound", "admin", "emails:read", "emails:send", "emails:admin", "domains:read", "domains:write", "providers:read", "providers:admin", "webhooks:read", "webhooks:write", "inbound:read", "inbound:write", "inbound:admin", "contacts:read", "contacts:write", "suppressions:read", "suppressions:write", "templates:read", "templates:write", "templates:send", "events:read", "events:send", "triggers:read", "triggers:write", "broadcasts:read", "broadcasts:write", "stats:read", "search:read", "dmarc:read", "tlsrpt:read", "instance:read", "audit:admin", "settings:admin", "projects:admin", "members:admin", "apikeys:admin"].includes(String(x)));
+    const validScopes = Array.isArray(scopes) && scopes.length > 0 && scopes.every((x) => ["send", "read", "inbound", "admin", "emails:read", "emails:send", "emails:admin", "domains:read", "domains:write", "providers:read", "providers:admin", "webhooks:read", "webhooks:write", "inbound:read", "inbound:write", "inbound:admin", "contacts:read", "contacts:write", "suppressions:read", "suppressions:write", "templates:read", "templates:write", "templates:send", "events:read", "events:send", "triggers:read", "triggers:write", "broadcasts:read", "broadcasts:write", "stats:read", "search:read", "dmarc:read", "tlsrpt:read", "instance:read", "audit:admin", "settings:admin", "projects:admin", "members:admin", "apikeys:admin", "sms:read", "sms:send", "sms:admin", "push:read", "push:send", "push:write", "verifications:read", "verifications:write"].includes(String(x)));
     if (scopes !== undefined && !validScopes) throw new HttpError(400, "invalid_request", "scopes must contain at least one valid scope.");
     if (typeof slug !== "string" || !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(slug) || typeof name !== "string" || name.trim() === "" || [...name].length > 120) {
       throw new HttpError(400, "invalid_request", "slug must be lowercase letters, digits and hyphens, and name is required.");
@@ -5101,6 +5101,138 @@ const routes: Route[] = [
     if (stores.size <= 1) throw new HttpError(400, "cannot_delete_last_project", "The instance's last project cannot be deleted.");
     removeProject(slug);
     return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/verifications$/, (_m, req, url) => {
+    const s = storeFor(req);
+    const auth = req.headers.authorization;
+    const mode: S["Mode"] = typeof auth === "string" && auth.startsWith("Bearer hk_test_") ? "test" : "live";
+    const statusFilter = url.searchParams.get("status") ?? "";
+    const channelFilter = url.searchParams.get("channel") ?? "";
+    const toFilter = (url.searchParams.get("to") ?? "").trim();
+    const list = s.verifications
+      .filter((v) => v.mode === mode)
+      .filter((v) => !statusFilter || v.status === statusFilter)
+      .filter((v) => !channelFilter || v.channel === channelFilter)
+      .filter((v) => !toFilter || v.to === (channelFilter === "email" ? toFilter.toLowerCase() : toFilter))
+      .map(({ secretCode: _sc, test_code: _tc, ...rest }) => rest);
+    return [200, page(list, url)];
+  }],
+  ["GET", /^\/v1\/verifications\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const auth = req.headers.authorization;
+    const mode: S["Mode"] = typeof auth === "string" && auth.startsWith("Bearer hk_test_") ? "test" : "live";
+    const found = s.verifications.find((v) => v.id === id && v.mode === mode);
+    if (!found) throw new HttpError(404, "not_found", "There is no verification with that id in this project.");
+    const { secretCode: _sc, test_code: _tc, ...rest } = found;
+    return [200, rest];
+  }],
+  ["POST", /^\/v1\/verifications$/, async (_m, req) => {
+    const s = storeFor(req);
+    const auth = req.headers.authorization;
+    const mode: S["Mode"] = typeof auth === "string" && auth.startsWith("Bearer hk_test_") ? "test" : "live";
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid verification JSON.");
+    const channel = String(field(body, "channel") ?? "").toLowerCase();
+    if (channel !== "email" && channel !== "sms" && channel !== "voice") {
+      throw new HttpError(400, "invalid_request", "channel must be email, sms or voice.");
+    }
+    const rawTo = String(field(body, "to") ?? "").trim();
+    if (!rawTo) throw new HttpError(400, "invalid_request", "to is required.");
+    const to = channel === "email" ? rawTo.toLowerCase() : rawTo;
+    if (channel === "voice") {
+      throw new HttpError(422, "voice_not_configured", "Voice verification is not enabled yet. Configure a voice sender or use email/sms.");
+    }
+    const activeRecent = s.verifications.filter(
+      (v) => v.mode === mode && v.channel === channel && v.to === to && v.status === "pending" && Date.parse(v.expires_at) > Date.now(),
+    );
+    if (activeRecent.length >= 5) {
+      throw new HttpError(429, "verification_rate_limited", "Too many active verification codes for that destination. Wait before requesting another.");
+    }
+    const suppressed = s.suppressions.find((sup) => (sup.address ?? "").toLowerCase() === to.toLowerCase());
+    if (suppressed && ((channel === "email" && suppressed.type !== "sms") || (channel === "sms" && suppressed.type === "sms"))) {
+      throw new HttpError(422, "recipient_suppressed", "That destination is suppressed for this channel.");
+    }
+    const codeLength = Number(field(body, "code_length") ?? 6);
+    const ttlSeconds = Number(field(body, "ttl_seconds") ?? 600);
+    const maxAttempts = Number(field(body, "max_attempts") ?? 5);
+    const code = Array.from({ length: Math.min(8, Math.max(4, codeLength)) }, () => Math.floor(Math.random() * 10)).join("");
+    let messageId: string | null = null;
+    if (channel === "email") {
+      const from = String(field(body, "from") ?? "").trim();
+      if (!from) throw new HttpError(400, "invalid_request", "from is required for email verifications.");
+      const brand = String(field(body, "brand_name") ?? "Herald").trim() || "Herald";
+      const em = addEmail(s, {
+        from,
+        to: [to],
+        subject: String(field(body, "subject") ?? `Your ${brand} verification code`),
+        text: `Your ${brand} verification code is ${code}.`,
+      }, mode);
+      messageId = em.id;
+    }
+    const now = Date.now();
+    const record: S["Verification"] & { secretCode: string } = {
+      id: newId("ver_"),
+      mode,
+      channel,
+      to,
+      status: "pending",
+      attempts: 0,
+      max_attempts: Math.min(10, Math.max(1, maxAttempts)),
+      message_id: messageId,
+      metadata: {},
+      expires_at: new Date(now + Math.min(3600, Math.max(60, ttlSeconds)) * 1000).toISOString(),
+      verified_at: null,
+      created_at: new Date(now).toISOString(),
+      secretCode: code,
+      ...(mode === "test" ? { test_code: code } : {}),
+    };
+    s.verifications.unshift(record);
+    const { secretCode: _sc, ...pub } = record;
+    return [201, pub];
+  }],
+  ["POST", /^\/v1\/verifications\/([\w-]+)\/check$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const auth = req.headers.authorization;
+    const mode: S["Mode"] = typeof auth === "string" && auth.startsWith("Bearer hk_test_") ? "test" : "live";
+    const found = s.verifications.find((v) => v.id === id && v.mode === mode);
+    if (!found) throw new HttpError(404, "not_found", "There is no verification with that id in this project.");
+    const body = await readJson(req);
+    const code = isObj(body) ? String(field(body, "code") ?? "").trim() : "";
+    if (code.length < 4 || code.length > 12) throw new HttpError(400, "invalid_request", "code must be between 4 and 12 characters.");
+    let valid = false;
+    if (found.status === "pending") {
+      if (Date.now() >= Date.parse(found.expires_at)) {
+        found.status = "expired";
+      } else if (code === found.secretCode) {
+        found.status = "verified";
+        found.verified_at = new Date().toISOString();
+        valid = true;
+      } else {
+        found.attempts += 1;
+        if (found.attempts >= found.max_attempts) found.status = "failed";
+      }
+    }
+    const out: S["CheckVerificationResult"] = {
+      id: found.id,
+      status: found.status,
+      valid,
+      attempts: found.attempts,
+      max_attempts: found.max_attempts,
+      remaining_attempts: found.status === "pending" ? Math.max(0, found.max_attempts - found.attempts) : 0,
+      verified_at: found.verified_at,
+    };
+    return [200, out];
+  }],
+  ["POST", /^\/v1\/verifications\/([\w-]+)\/cancel$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const auth = req.headers.authorization;
+    const mode: S["Mode"] = typeof auth === "string" && auth.startsWith("Bearer hk_test_") ? "test" : "live";
+    const found = s.verifications.find((v) => v.id === id && v.mode === mode);
+    if (!found) throw new HttpError(404, "not_found", "There is no verification with that id in this project.");
+    if (found.status !== "pending") throw new HttpError(409, "verification_not_pending", "Only pending verifications can be canceled.");
+    found.status = "canceled";
+    const { secretCode: _sc, test_code: _tc, ...rest } = found;
+    return [200, rest];
   }],
 ];
 

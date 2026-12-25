@@ -695,6 +695,83 @@ func (c *Client) ListPush(ctx context.Context, params url.Values) (PushMessageLi
 	return out, err
 }
 
+// --- Verifications (OTP) ---
+
+type CreateVerificationRequest struct {
+	Channel     string         `json:"channel"`
+	To          string         `json:"to"`
+	From        string         `json:"from,omitempty"`
+	SenderID    string         `json:"sender_id,omitempty"`
+	TemplateID  string         `json:"template_id,omitempty"`
+	CodeLength  int            `json:"code_length,omitempty"`
+	TTLSeconds  int            `json:"ttl_seconds,omitempty"`
+	MaxAttempts int            `json:"max_attempts,omitempty"`
+	Subject     string         `json:"subject,omitempty"`
+	BrandName   string         `json:"brand_name,omitempty"`
+	Metadata    map[string]any `json:"metadata,omitempty"`
+}
+
+type Verification struct {
+	ID          string         `json:"id"`
+	Mode        string         `json:"mode"`
+	Channel     string         `json:"channel"`
+	To          string         `json:"to"`
+	Status      string         `json:"status"`
+	Attempts    int            `json:"attempts"`
+	MaxAttempts int            `json:"max_attempts"`
+	MessageID   *string        `json:"message_id"`
+	Metadata    map[string]any `json:"metadata"`
+	ExpiresAt   string         `json:"expires_at"`
+	VerifiedAt  *string        `json:"verified_at"`
+	CreatedAt   string         `json:"created_at"`
+	TestCode    string         `json:"test_code,omitempty"`
+}
+
+type VerificationList struct {
+	Data       []Verification `json:"data"`
+	NextCursor *string        `json:"next_cursor"`
+}
+
+type CheckVerificationResult struct {
+	ID                string  `json:"id"`
+	Status            string  `json:"status"`
+	Valid             bool    `json:"valid"`
+	Attempts          int     `json:"attempts"`
+	MaxAttempts       int     `json:"max_attempts"`
+	RemainingAttempts int     `json:"remaining_attempts"`
+	VerifiedAt        *string `json:"verified_at"`
+}
+
+func (c *Client) CreateVerification(ctx context.Context, req CreateVerificationRequest, idempotencyKey string) (Verification, error) {
+	var out Verification
+	err := c.do(ctx, http.MethodPost, "/v1/verifications", req, idemExtra(idempotencyKey), &out)
+	return out, err
+}
+
+func (c *Client) ListVerifications(ctx context.Context, params url.Values) (VerificationList, error) {
+	var out VerificationList
+	err := c.do(ctx, http.MethodGet, "/v1/verifications"+query(params), nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) GetVerification(ctx context.Context, id string) (Verification, error) {
+	var out Verification
+	err := c.do(ctx, http.MethodGet, "/v1/verifications/"+url.PathEscape(id), nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) CheckVerification(ctx context.Context, id, code string) (CheckVerificationResult, error) {
+	var out CheckVerificationResult
+	err := c.do(ctx, http.MethodPost, "/v1/verifications/"+url.PathEscape(id)+"/check", map[string]string{"code": code}, nil, &out)
+	return out, err
+}
+
+func (c *Client) CancelVerification(ctx context.Context, id string) (Verification, error) {
+	var out Verification
+	err := c.do(ctx, http.MethodPost, "/v1/verifications/"+url.PathEscape(id)+"/cancel", nil, nil, &out)
+	return out, err
+}
+
 // BatchSendResponse is POST /v1/emails/batch's result envelope.
 type BatchSendResponse struct {
 	Data []BatchEmailResult `json:"data"`

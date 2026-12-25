@@ -3005,6 +3005,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/verifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List OTP verification challenges
+         * @description Requires the `verifications:read` scope. Scoped to the caller key's mode (live or test).
+         */
+        get: operations["listVerifications"];
+        put?: never;
+        /**
+         * Create and send a cross-channel OTP verification
+         * @description Requires the `verifications:write` scope. Generates a uniform numeric code (4-8 digits, default 6), stores only its random salt and HMAC-SHA256 digest, checks channel suppressions and a per-destination burst limit (5 pending challenges in 10 minutes), and dispatches the code via Email or SMS (or Voice when configured). Test-mode keys (`hk_test_*`) include `test_code` in the response and never send real SMS or voice calls. Live responses never expose the plaintext code.
+         */
+        post: operations["createVerification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/verifications/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fetch one OTP verification challenge
+         * @description Requires the `verifications:read` scope. Never returns the plaintext code or hash.
+         */
+        get: operations["getVerification"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/verifications/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify a submitted OTP code
+         * @description Requires the `verifications:write` scope. Compares the submitted code against the stored HMAC digest in constant time, enforces expiry and max_attempts lockout, and emits verification.verified / failed / expired events.
+         */
+        post: operations["checkVerification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/verifications/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a pending OTP verification challenge
+         * @description Requires the `verifications:write` scope. Answers 409 when already resolved.
+         */
+        post: operations["cancelVerification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/direct-warmup-schedules": {
         parameters: {
             query?: never;
@@ -6076,7 +6160,7 @@ export interface components {
             prefix: string;
             mode: components["schemas"]["Mode"];
             /** @description Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained `<resource>:<action>` scopes (v1.0). Legacy bundles keep their original rights exactly: `admin` passes every scope check, `read` passes every `:read` check, `send` passes `emails:send`, `templates:send` and `events:send`, and `inbound` passes `inbound:write` (inbound reads stay gated by `read`, as before v1.0). A key holding only granular scopes gets exactly those actions. There are no wildcards; unknown scope strings are rejected with `400 invalid_request`. */
-            scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin" | "push:read" | "push:send" | "push:write")[];
+            scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin" | "push:read" | "push:send" | "push:write" | "verifications:read" | "verifications:write")[];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -6097,7 +6181,7 @@ export interface components {
         CreateApiKeyRequest: {
             name: string;
             /** @description Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained `<resource>:<action>` scopes (v1.0). Legacy bundles keep their original rights exactly: `admin` passes every scope check, `read` passes every `:read` check, `send` passes `emails:send`, `templates:send` and `events:send`, and `inbound` passes `inbound:write` (inbound reads stay gated by `read`, as before v1.0). A key holding only granular scopes gets exactly those actions. There are no wildcards; unknown scope strings are rejected with `400 invalid_request`. */
-            scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin" | "push:read" | "push:send" | "push:write")[];
+            scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin" | "push:read" | "push:send" | "push:write" | "verifications:read" | "verifications:write")[];
             /**
              * @description `test` mints a test-mode key (`hk_test_...`); omitted or `live` mints a live key.
              * @default live
@@ -6135,7 +6219,7 @@ export interface components {
             slug: string;
             name: string;
             /** @description Scopes for the first key. Defaults to `[admin]`. */
-            scopes?: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin" | "push:read" | "push:send" | "push:write")[];
+            scopes?: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin" | "push:read" | "push:send" | "push:write" | "verifications:read" | "verifications:write")[];
         };
         CreateProjectResponse: {
             project: components["schemas"]["ProjectRecord"];
@@ -7069,6 +7153,69 @@ export interface components {
         };
         PushSenderList: {
             data: components["schemas"]["PushSender"][];
+        };
+        /** @enum {string} */
+        VerificationChannel: "email" | "sms" | "voice";
+        /** @enum {string} */
+        VerificationStatus: "pending" | "verified" | "failed" | "expired" | "canceled";
+        Verification: {
+            id: string;
+            mode: components["schemas"]["Mode"];
+            channel: components["schemas"]["VerificationChannel"];
+            to: string;
+            status: components["schemas"]["VerificationStatus"];
+            attempts: number;
+            max_attempts: number;
+            message_id?: string | null;
+            metadata?: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            verified_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** @description Only populated when created with a test-mode key (hk_test_*). */
+            test_code?: string;
+        };
+        VerificationList: {
+            data: components["schemas"]["Verification"][];
+            next_cursor: string | null;
+        };
+        CreateVerificationRequest: {
+            channel: components["schemas"]["VerificationChannel"];
+            to: string;
+            /** @description Sender email address (email channel). */
+            from?: string;
+            /** @description Optional SMS or Voice sender id. */
+            sender_id?: string;
+            /** @description Optional email template id (receives code, expires_minutes, brand_name). */
+            template_id?: string;
+            /** @default 6 */
+            code_length: number;
+            /** @default 600 */
+            ttl_seconds: number;
+            /** @default 5 */
+            max_attempts: number;
+            subject?: string;
+            brand_name?: string;
+            metadata?: {
+                [key: string]: unknown;
+            };
+        };
+        CheckVerificationRequest: {
+            code: string;
+        };
+        CheckVerificationResult: {
+            id: string;
+            status: components["schemas"]["VerificationStatus"];
+            valid: boolean;
+            attempts: number;
+            max_attempts: number;
+            remaining_attempts: number;
+            /** Format: date-time */
+            verified_at?: string | null;
         };
         PushSenderCredentials: {
             /** @description FCM: service-account client email (alias client_email accepted on write) */
@@ -14387,6 +14534,149 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PushSenderTestResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listVerifications: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["VerificationStatus"];
+                channel?: components["schemas"]["VerificationChannel"];
+                to?: string;
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerificationList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createVerification: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+                /** @description Dedupe key forwarded to the underlying email/SMS send. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateVerificationRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Verification"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getVerification: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Verification"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    checkVerification: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckVerificationRequest"];
+            };
+        };
+        responses: {
+            /** @description Checked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckVerificationResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelVerification: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Canceled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Verification"];
                 };
             };
             default: components["responses"]["Error"];

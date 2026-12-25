@@ -256,6 +256,7 @@ func New(d Deps) *gin.Engine {
 	h.registerSMSVonageStatusRoute(cb)
 	h.registerSMSProviderWebhookRoutes(cb)
 	h.registerPushRoutes(v1)
+	h.registerVerificationRoutes(v1)
 	h.registerRetentionRoutes(v1)
 	h.registerThresholdRoutes(v1)
 	h.registerProjectRoutes(v1)

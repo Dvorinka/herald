@@ -66,6 +66,7 @@ export const SCOPE_GROUPS: readonly { resource: string; label: string; scopes: r
   { resource: "apikeys", label: "API keys", scopes: [admin("apikeys")] },
   { resource: "sms", label: "SMS", scopes: [read("sms"), send("sms"), admin("sms")] },
   { resource: "push", label: "Push", scopes: [read("push"), send("push"), write("push")] },
+  { resource: "verifications", label: "Verifications", scopes: [read("verifications"), write("verifications")] },
 ];
 
 /** Every valid scope string: legacy bundles, then granular in spec order. */

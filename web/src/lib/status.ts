@@ -26,6 +26,7 @@ const S = {
   routed: ["dot", "vert", "Routed"],
   verified: ["dot", "vert", "Verified"],
   pending: ["ring-dashed", "argent", "Pending"],
+  expired: ["slash", "argent", "Expired"],
   found: ["dot", "vert", "Found"],
   missing: ["ring-dashed", "argent", "Missing"],
   mismatch: ["cross", "gules", "Mismatch"],

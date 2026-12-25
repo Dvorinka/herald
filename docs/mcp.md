@@ -115,6 +115,11 @@ server-side. 45 tools:
 | `get_sms_conversation` | `GET /v1/sms/conversations/{number}` | `number`, `limit?` |
 | `list_push_messages` | `GET /v1/push/messages` | `status?`, `subscription_id?`, `sender_id?`, `limit?`, `cursor?` |
 | `send_push` | `POST /v1/push/messages` | `subscription_id`, `title`, `body`, `sender_id?`, `url?`, `metadata?`, `idempotency_key?` |
+| `list_verifications` | `GET /v1/verifications` | `status?`, `channel?`, `to?`, `limit?`, `cursor?` |
+| `get_verification` | `GET /v1/verifications/{id}` | `id` |
+| `create_verification` | `POST /v1/verifications` | `channel`, `to`, `from?`, `sender_id?`, `template_id?`, `code_length?`, `ttl_seconds?`, `max_attempts?`, `subject?`, `brand_name?`, `metadata?`, `idempotency_key?` |
+| `check_verification` | `POST /v1/verifications/{id}/check` | `id`, `code` |
+| `cancel_verification` | `POST /v1/verifications/{id}/cancel` | `id` |
 
 Notes:
 
