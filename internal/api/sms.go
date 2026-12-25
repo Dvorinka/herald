@@ -358,6 +358,9 @@ func validSNSConfig(cfg store.SMSConfig) bool {
 
 // validateSMSConfig checks the kind-shaped config the adapters will read.
 func validateSMSConfig(kind string, cfg store.SMSConfig, from *string) bool {
+	if !store.ValidQuietHours(cfg) {
+		return false
+	}
 	switch kind {
 	case "twilio", "vonage", "plivo", "telnyx":
 		return from != nil && strings.TrimSpace(*from) != ""
@@ -698,13 +701,17 @@ func (h *handlers) testSMSSender(c *gin.Context) {
 // --- messages ---
 
 type sendSMSRequest struct {
-	To             *string         `json:"to"`
-	Body           string          `json:"body"`
-	SenderID       *string         `json:"sender_id"`
-	InReplyTo      *string         `json:"in_reply_to"`
-	MediaURLs      []string        `json:"media_urls"`
-	IdempotencyKey string          `json:"idempotency_key"`
-	Metadata       json.RawMessage `json:"metadata"`
+	To              *string           `json:"to"`
+	Body            string            `json:"body"`
+	SenderID        *string           `json:"sender_id"`
+	InReplyTo       *string           `json:"in_reply_to"`
+	MediaURLs       []string          `json:"media_urls"`
+	IdempotencyKey  string            `json:"idempotency_key"`
+	Metadata        json.RawMessage   `json:"metadata"`
+	ScheduledAt     *string           `json:"scheduled_at"`
+	TemplateID      *string           `json:"template_id"`
+	TemplateVersion *int              `json:"template_version"`
+	Variables       map[string]string `json:"variables"`
 }
 
 // maxSMSMediaURLs bounds MMS attachments on one send (Twilio accepts up
@@ -772,6 +779,24 @@ func smsMessageJSON(m store.SMSMessage) gin.H {
 	if len(m.MediaURLs) > 0 {
 		out["media_urls"] = m.MediaURLs
 	}
+	if m.ScheduledAt != nil {
+		out["scheduled_at"] = m.ScheduledAt
+	}
+	if m.TemplateID != nil {
+		out["template_id"] = *m.TemplateID
+	}
+	if m.TemplateVersion != nil {
+		out["template_version"] = *m.TemplateVersion
+	}
+	if len(m.Variables) > 0 && string(m.Variables) != "{}" {
+		var vars any
+		if json.Unmarshal(m.Variables, &vars) == nil {
+			out["variables"] = vars
+		}
+	}
+	if m.BroadcastID != nil {
+		out["broadcast_id"] = *m.BroadcastID
+	}
 	return out
 }
 
@@ -780,6 +805,10 @@ func smsMessageJSON(m store.SMSMessage) gin.H {
 // minted before MMS/replies existed still replays against the same
 // payload after upgrade.
 func smsBodyHash(to, body, senderID string, metadata json.RawMessage, mediaURLs []string, inReplyTo string) []byte {
+	return smsBodyHashFull(to, body, senderID, metadata, mediaURLs, inReplyTo, "")
+}
+
+func smsBodyHashFull(to, body, senderID string, metadata json.RawMessage, mediaURLs []string, inReplyTo, extra string) []byte {
 	var meta any
 	_ = json.Unmarshal(metadata, &meta)
 	canonical := map[string]any{"to": to, "body": body, "sender_id": senderID, "metadata": meta}
@@ -788,6 +817,9 @@ func smsBodyHash(to, body, senderID string, metadata json.RawMessage, mediaURLs 
 	}
 	if inReplyTo != "" {
 		canonical["in_reply_to"] = inReplyTo
+	}
+	if extra != "" {
+		canonical["schedule_template"] = extra
 	}
 	raw, _ := json.Marshal(canonical)
 	h := sha256.Sum256(raw)
@@ -800,8 +832,35 @@ func (h *handlers) sendSMS(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid SMS JSON.")
 		return
 	}
+	var templateIDPtr *string
+	var templateVersionPtr *int
+	variables := json.RawMessage("{}")
+	templateID := ""
+	if req.TemplateID != nil {
+		templateID = strings.TrimSpace(*req.TemplateID)
+	}
+	if templateID != "" {
+		if strings.TrimSpace(req.Body) != "" {
+			fail(c, http.StatusBadRequest, "invalid_request", "Send either body or template_id, not both.")
+			return
+		}
+		rendered, version, renderedVars, rerr := h.renderSMSTemplate(c.Request.Context(), keyOf(c).ProjectID, templateID, derefInt(req.TemplateVersion), req.Variables)
+		if rerr != nil {
+			fail(c, rerr.status, rerr.code, rerr.msg)
+			return
+		}
+		req.Body = rendered
+		templateIDPtr = &templateID
+		templateVersionPtr = &version
+		variables = renderedVars
+	}
 	if n := utf8.RuneCountInString(req.Body); n < 1 || n > maxSMSBodyRunes {
 		fail(c, http.StatusBadRequest, "invalid_request", "body must be 1–1600 characters.")
+		return
+	}
+	scheduledAt, scheduledOK := parseScheduledSMSAt(req.ScheduledAt)
+	if !scheduledOK {
+		fail(c, http.StatusBadRequest, "invalid_request", "scheduled_at must be a future RFC 3339 timestamp.")
 		return
 	}
 	metadata := req.Metadata
@@ -927,7 +986,12 @@ func (h *handlers) sendSMS(c *gin.Context) {
 	if replySender != nil {
 		hashSender = replySender.ID
 	}
-	hash := smsBodyHash(to, req.Body, hashSender, metadata, mediaURLs, inReplyTo)
+	extraHash := ""
+	if templateIDPtr != nil || scheduledAt != nil {
+		rawExtra, _ := json.Marshal(map[string]any{"scheduled_at": scheduledAt, "template_id": templateIDPtr, "template_version": templateVersionPtr, "variables": json.RawMessage(variables)})
+		extraHash = string(rawExtra)
+	}
+	hash := smsBodyHashFull(to, req.Body, hashSender, metadata, mediaURLs, inReplyTo, extraHash)
 	if idemKey != "" {
 		if existing, found, err := h.store.FindIdempotentSMS(ctx, projectID, idemKey, hash); err != nil {
 			if errors.Is(err, store.ErrIdempotencyConflict) {
@@ -1001,7 +1065,8 @@ func (h *handlers) sendSMS(c *gin.Context) {
 	created, duplicate, err := h.store.CreateSMSMessage(ctx, store.CreateSMSInput{
 		ProjectID: projectID, SenderID: senderID, ToNumber: to, Body: req.Body, MediaURLs: mediaURLs,
 		IdempotencyKey: idemKey, IdempotencyHash: hash, Metadata: metadata,
-		Suppressed: suppressed, Actor: actorOf(c),
+		Suppressed: suppressed, Actor: actorOf(c), ScheduledAt: scheduledAt,
+		TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: variables,
 	})
 	if errors.Is(err, store.ErrIdempotencyConflict) {
 		fail(c, http.StatusConflict, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.")
@@ -1198,7 +1263,7 @@ func (h *handlers) cancelSMSMessage(c *gin.Context) {
 		return
 	}
 	if errors.Is(err, store.ErrSMSNotCancellable) {
-		fail(c, http.StatusConflict, "sms_not_cancellable", "Only a queued SMS message can be canceled.")
+		fail(c, http.StatusConflict, "sms_not_cancellable", "Only a queued or scheduled message can be canceled.")
 		return
 	}
 	if err != nil {
@@ -1262,11 +1327,17 @@ func (h *handlers) pollSMS(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	deadline := time.Now().Add(hold)
+	_, _ = h.store.PromoteDueScheduledSMS(ctx)
 	for {
 		// Reclaim this device's expired claim inline so a device that
 		// died mid-send frees its queue without waiting for the worker.
 		_, _ = h.store.ReclaimExpiredSMS(ctx, smsDeviceLease)
 		if m, claimed, err := h.store.ClaimSMSForDevice(ctx, snd.ID); err == nil && claimed {
+			if quiet, until := snd.QuietUntil(time.Now()); quiet {
+				_ = h.store.DeferSMS(ctx, m.ID, until)
+				c.Status(http.StatusNoContent)
+				return
+			}
 			_ = h.store.TouchSMSSenderHeartbeat(ctx, snd.ID, nil, nil, nil)
 			c.JSON(http.StatusOK, gin.H{"message_id": m.ID, "to": m.ToNumber, "body": m.Body})
 			return
@@ -1368,6 +1439,21 @@ func (h *handlers) registerSMSRoutes(v1 *gin.RouterGroup) {
 	v1.DELETE("/sms/senders/:id", need(apikey.SMSAdmin), h.deleteSMSSender)
 	v1.POST("/sms/senders/:id/rotate-token", need(apikey.SMSAdmin), h.rotateSMSToken)
 	v1.POST("/sms/senders/:id/test", need(apikey.SMSAdmin), h.testSMSSender)
+	v1.POST("/sms/batch", need(apikey.SMSSend), h.sendSMSBatch)
+	v1.POST("/sms/lookup", need(apikey.SMSRead), h.lookupSMSNumber)
+	v1.POST("/sms/templates", need(apikey.SMSAdmin), h.createSMSTemplate)
+	v1.GET("/sms/templates", need(apikey.SMSRead), h.listSMSTemplates)
+	v1.GET("/sms/templates/:id", need(apikey.SMSRead), h.getSMSTemplate)
+	v1.PATCH("/sms/templates/:id", need(apikey.SMSAdmin), h.updateSMSTemplate)
+	v1.DELETE("/sms/templates/:id", need(apikey.SMSAdmin), h.deleteSMSTemplate)
+	v1.GET("/sms/templates/:id/versions", need(apikey.SMSRead), h.listSMSTemplateVersions)
+	v1.POST("/sms/templates/:id/preview", need(apikey.SMSRead), h.previewSMSTemplate)
+	v1.POST("/sms/broadcasts", need(apikey.SMSAdmin), h.createSMSBroadcast)
+	v1.GET("/sms/broadcasts", need(apikey.SMSRead), h.listSMSBroadcasts)
+	v1.GET("/sms/broadcasts/:id", need(apikey.SMSRead), h.getSMSBroadcast)
+	v1.DELETE("/sms/broadcasts/:id", need(apikey.SMSAdmin), h.deleteSMSBroadcast)
+	v1.POST("/sms/broadcasts/:id/send", need(apikey.SMSSend), h.sendSMSBroadcast)
+	v1.POST("/sms/broadcasts/:id/cancel", need(apikey.SMSAdmin), h.cancelSMSBroadcast)
 }
 
 func (h *handlers) registerSMSGatewayRoutes(r *gin.Engine) {

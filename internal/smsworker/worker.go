@@ -118,6 +118,14 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 	if _, err := w.store.ReclaimExpiredSMS(ctx, w.lease); err != nil {
 		return false, err
 	}
+	promoted, err := w.store.PromoteDueScheduledSMS(ctx)
+	if err != nil {
+		return false, err
+	}
+	broadcasts, err := w.store.QueueDueSMSBroadcasts(ctx)
+	if err != nil {
+		return false, err
+	}
 	msgs, err := w.store.ClaimSMSProviderBatch(ctx, w.batch)
 	if err != nil {
 		return false, err
@@ -140,7 +148,7 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 		}(m)
 	}
 	wg.Wait()
-	return len(msgs) > 0, nil
+	return len(msgs) > 0 || promoted > 0 || broadcasts > 0, nil
 }
 
 func (w *Worker) deliver(ctx context.Context, m store.SMSMessage) error {
@@ -169,6 +177,9 @@ func (w *Worker) deliver(ctx context.Context, m store.SMSMessage) error {
 		return w.store.RecordSMSOutcome(ctx, store.SMSOutcome{
 			MessageID: m.ID, Transient: true, ErrorDetail: "sms sender is disabled",
 		})
+	}
+	if quiet, until := snd.QuietUntil(time.Now()); quiet {
+		return w.store.DeferSMS(ctx, m.ID, until)
 	}
 	plain, err := secret.Open(w.secretKey, snd.CredentialsEncrypted)
 	if err != nil {

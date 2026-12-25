@@ -341,6 +341,11 @@ func TestToolsList(t *testing.T) {
 		"resend_sms": true, "list_sms_senders": true, "list_sms_conversations": true,
 		"get_sms_conversation": true, "list_push_messages": true, "send_push": true,
 		"list_inbound_addresses": true, "get_inbound_address": true, "create_inbound_address": true, "delete_inbound_address": true,
+		"list_sms_templates": true, "get_sms_template": true, "create_sms_template": true,
+		"update_sms_template": true, "delete_sms_template": true, "preview_sms_template": true,
+		"send_sms_batch": true, "lookup_sms_number": true, "list_sms_broadcasts": true,
+		"get_sms_broadcast": true, "create_sms_broadcast": true, "send_sms_broadcast": true,
+		"cancel_sms_broadcast": true, "delete_sms_broadcast": true,
 	}
 	wantReadOnly := map[string]bool{
 		"list_emails": true, "get_email": true, "list_inbound": true, "get_inbound": true,
@@ -353,6 +358,8 @@ func TestToolsList(t *testing.T) {
 		"list_sms_senders": true, "list_sms_conversations": true, "get_sms_conversation": true,
 		"list_push_messages":     true,
 		"list_inbound_addresses": true, "get_inbound_address": true,
+		"list_sms_templates": true, "get_sms_template": true, "preview_sms_template": true,
+		"lookup_sms_number": true, "list_sms_broadcasts": true, "get_sms_broadcast": true,
 	}
 	if len(res.Tools) != len(want) {
 		t.Fatalf("got %d tools, want %d", len(res.Tools), len(want))

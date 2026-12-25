@@ -1694,7 +1694,7 @@ below.
   owner/admin membership and have that role in the target project.
 
 
-## SMS (v1.0-v1.6)
+## SMS (v1.0-v1.7)
 
 SMS is a separate channel behind the same suppression and event model:
 senders at `/v1/sms/senders` (`twilio`, `sns`, `vonage`, `plivo`, `telnyx`,
@@ -1706,9 +1706,43 @@ under `/v1/sms-gateway/{twilio,vonage,plivo,telnyx,http}/{sender_id}` (and
 `/status`), `sms.received` event emission on every inbound message, and
 replies/MMS via `in_reply_to` / `media_urls` (MMS supported on `twilio`,
 `plivo`, `telnyx`, and `http`). Scopes are `sms:read` / `sms:send` /
-`sms:admin`. Full detail:
-[transports.md](transports.md#sms-text-messages-out-v10) and the spec
-operations under `api/openapi.yaml`.
+`sms:admin`.
+
+v1.7 SMS phase 2 adds:
+
+- **Versioned SMS templates** at `/v1/sms/templates`: create/list/get,
+  PATCH (a changed `body` creates a new version), DELETE, `/versions`, and
+  `/preview`. Bodies are 1-1600 characters with `{{variable}}` placeholders;
+  sending a message, batch item or broadcast with `template_id` +
+  `variables` (and optional `template_version`) renders the body and records
+  the template version on the message.
+- **Scheduled SMS**: `scheduled_at` (future RFC 3339) on single sends and
+  batch items creates status `scheduled`; the worker promotes due rows to
+  `queued` (`sms.scheduled` then `sms.queued`), and
+  `POST /v1/sms/messages/{id}/cancel` cancels queued or scheduled messages.
+- **Batch SMS**: `POST /v1/sms/batch` queues 1-100 independent messages in
+  request order; per-item validation, suppression, template rendering,
+  scheduling and `idempotency_key` apply, and rejected items carry an error
+  object without blocking neighbours.
+- **SMS broadcasts/campaigns**: `/v1/sms/broadcasts` create/list/get/delete,
+  `/send` and `/cancel`. A broadcast stores a rendered body (from body or
+  template), a sender, 1-1000 E.164 recipients and an optional schedule;
+  sending queues one message per recipient and gates every recipient against
+  `type='sms'` suppressions before handoff (suppressed recipients become
+  recorded-only messages and events).
+- **Number lookup**: `POST /v1/sms/lookup` validates and normalizes E.164
+  (`valid`, `e164`, optional `country_code`); with a `twilio` or `telnyx`
+  `sender_id` it also returns live `carrier` and `line_type` metadata.
+- **Quiet hours and pacing**: sender `config` accepts
+  `quiet_hours_start` / `quiet_hours_end` (`HH:MM`) with
+  `quiet_hours_timezone` (IANA, default UTC) and `min_interval_seconds`
+  (per-sender pacing; android defaults to 6 s, provider senders default 0).
+  Quiet-hour deliveries are deferred to the end of the window without
+  counting an attempt; paced senders claim at most one in-flight message
+  while waiting out the interval.
+
+Full detail: [transports.md](transports.md#sms-text-messages-out-v10) and
+the spec operations under `api/openapi.yaml`.
 
 ## Push (v1.0-v1.3)
 

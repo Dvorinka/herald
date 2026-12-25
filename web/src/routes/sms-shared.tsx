@@ -81,6 +81,7 @@ export function canAdminSms(role: string | undefined): boolean {
 
 export const SMS_STATUSES: { value: SmsMessageStatus; label: string }[] = [
   { value: "queued", label: "Queued" },
+  { value: "scheduled", label: "Scheduled" },
   { value: "sending", label: "Sending" },
   { value: "sent", label: "Sent" },
   { value: "delivered", label: "Delivered" },
@@ -130,6 +131,7 @@ export function SendSmsDialog({
   const [body, setBody] = useState("");
   const [senderId, setSenderId] = useState(replyTo?.sender_id ?? "");
   const [mediaUrls, setMediaUrls] = useState("");
+  const [scheduledAt, setScheduledAt] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const smsStats = measureSmsBody(body);
@@ -139,6 +141,7 @@ export function SendSmsDialog({
     setBody("");
     setSenderId("");
     setMediaUrls("");
+    setScheduledAt("");
     setError(null);
   };
   const close = (next: boolean) => {
@@ -158,6 +161,7 @@ export function SendSmsDialog({
         ...(senderId ? { senderId } : {}),
         ...(replyTo ? { inReplyTo: replyTo.id } : {}),
         ...(urls.length > 0 ? { mediaUrls: urls } : {}),
+        ...(scheduledAt ? { scheduledAt: new Date(scheduledAt).toISOString() } : {}),
       });
       void qc.invalidateQueries({ queryKey: ["sms-messages", project] });
       toast.success(t("SMS queued"), { description: `${created.to} · ${created.status}` });
@@ -215,6 +219,10 @@ export function SendSmsDialog({
               {smsStats.units > 0 && !smsStats.overLimit ? ` (${smsStats.remaining} ${t("left")})` : ""}
               {smsStats.overLimit ? ` · ${t("Max 1,600 characters")}` : ""}
             </p>
+          </div>
+                    <div className="field">
+            <Label htmlFor="sms-schedule">{t("Schedule (optional)")}</Label>
+            <Input id="sms-schedule" type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} data-testid="sms-schedule" />
           </div>
           <div className="field">
             <Label htmlFor="sms-media-urls">{t("Media URLs (MMS, one per line, Twilio, Plivo, Telnyx or HTTP senders)")}</Label>

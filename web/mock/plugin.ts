@@ -15,9 +15,29 @@ import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/co
 import { slugifyProjectName } from "../src/lib/project.ts";
 
 import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, evaluateInboundRoutes, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, PUSH_VAPID_PUBLIC_KEY, reprocess, segmentMatches, segmentOut, SES_PROVIDER_ID, settle, SMTP_PROVIDER_ID, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, tlsrptReports, simulateSandboxEmail, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
-import type { SmsSender } from "../src/lib/sms.ts";
+import type { SmsBroadcast, SmsMessage, SmsSender, SmsTemplate } from "../src/lib/sms.ts";
 
 type S = components["schemas"];
+
+function digitsOnly(x: string): string {
+  return x.replaceAll(" ", "").replaceAll("-", "").replace(/[().]/g, "");
+}
+
+function renderSmsMock(body: string, variables: unknown): string {
+  const root: object = isObj(variables) ? variables : {};
+  return body.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (_m, k: string) => {
+    const value = k in root ? Reflect.get(root, k) : undefined;
+    if (value === undefined) throw new HttpError(400, "missing_variables", `Send values for: ${k}.`);
+    return typeof value === "string" ? value : String(value);
+  });
+}
+
+const strValue = (v: object, k: string): string => {
+  const x = field(v, k);
+  return typeof x === "string" ? x : "";
+};
+
+const mockE164 = (raw: string): string => raw.replace(/[\s().-]/g, "").replace(/^00/, "+");
 
 class HttpError extends Error {
   readonly status: number;
@@ -2977,7 +2997,231 @@ const routes: Route[] = [
     if (typeof receiving === "boolean") d.receiving = receiving;
     return [200, d];
   }],
-  // --- SMS channel (fixed contract; spec operations land with the backend slice) ---
+  // --- SMS phase 2: templates, batch, lookup, broadcasts ---
+  ["GET", /^\/v1\/sms\/templates$/, (_m, req) => {
+    const s = storeFor(req);
+    return [200, { data: s.smsTemplates }];
+  }],
+  ["POST", /^\/v1\/sms\/templates$/, async (_m, req) => {
+    const s = storeFor(req);
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_json", "Expected a JSON object.");
+    const name = strValue(v, "name").trim();
+    const tplBody = strValue(v, "body");
+    if (!name || name.length > 120) throw new HttpError(400, "invalid_request", "name must be 1–120 characters.");
+    if (!tplBody || [...tplBody].length > 1600) throw new HttpError(400, "invalid_template", "body must be 1–1600 characters.");
+    if (s.smsTemplates.some((x) => x.name === name)) throw new HttpError(409, "sms_template_exists", "An SMS template with that name already exists in this project.");
+    const variables = templateVariables([tplBody]);
+    const now = iso(Date.now());
+    const tpl: SmsTemplate = { id: newId("smst_"), name, version: 1, body: tplBody, variables, created_at: now, updated_at: now };
+    s.smsTemplates.unshift(tpl);
+    return [201, tpl];
+  }],
+  ["GET", /^\/v1\/sms\/templates\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    return [200, find(s.smsTemplates, id, "SMS template")];
+  }],
+  ["PATCH", /^\/v1\/sms\/templates\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const tpl = find(s.smsTemplates, id, "SMS template");
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_json", "Expected a JSON object.");
+    if (typeof field(v, "name") === "string") {
+      const name = strValue(v, "name").trim();
+      if (!name || name.length > 120) throw new HttpError(400, "invalid_request", "name must be 1–120 characters.");
+      if (s.smsTemplates.some((x) => x.id !== id && x.name === name)) throw new HttpError(409, "sms_template_exists", "An SMS template with that name already exists in this project.");
+      tpl.name = name;
+    }
+    if (typeof field(v, "body") === "string") {
+      const tplBody = strValue(v, "body");
+      if (!tplBody || [...tplBody].length > 1600) throw new HttpError(400, "invalid_template", "body must be 1–1600 characters.");
+      if (tplBody !== tpl.body) {
+        tpl.version += 1;
+        tpl.body = tplBody;
+        tpl.variables = templateVariables([tplBody]);
+      }
+    }
+    tpl.updated_at = iso(Date.now());
+    return [200, tpl];
+  }],
+  ["DELETE", /^\/v1\/sms\/templates\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.smsTemplates, id, "SMS template");
+    s.smsTemplates = s.smsTemplates.filter((x) => x.id !== id);
+    return [204, ""];
+  }],
+  ["GET", /^\/v1\/sms\/templates\/([\w-]+)\/versions$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const tpl = find(s.smsTemplates, id, "SMS template");
+    return [200, { data: [{ version: tpl.version, body: tpl.body, variables: tpl.variables, created_at: tpl.updated_at }] }];
+  }],
+  ["POST", /^\/v1\/sms\/templates\/([\w-]+)\/preview$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const tpl = find(s.smsTemplates, id, "SMS template");
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_json", "Expected a JSON object.");
+    const rendered = renderSmsMock(tpl.body, field(v, "variables"));
+    return [200, { body: rendered, version: tpl.version, chars: [...rendered].length }];
+  }],
+  ["POST", /^\/v1\/sms\/lookup$/, async (_m, req) => {
+    const s = storeFor(req);
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_json", "Expected a JSON object.");
+    const raw = strValue(v, "number").trim();
+    const norm = mockE164(raw);
+    if (!/^\+[1-9][0-9]{6,14}$/.test(norm)) {
+      return [200, { input: raw, valid: false, e164: null, country_code: null, carrier: null, line_type: null, source: "validation", reason: "not a valid E.164 number" }];
+    }
+    const senderId = strValue(v, "sender_id");
+    const sender = senderId ? s.smsSenders.find((x) => x.id === senderId) : undefined;
+    if (senderId && !sender) throw new HttpError(404, "sms_sender_not_found", "No such SMS sender in this project.");
+    if (sender && (sender.kind === "twilio" || sender.kind === "telnyx")) {
+      return [200, { input: raw, valid: true, e164: norm, country_code: "US", carrier: "Example Carrier", line_type: "mobile", source: sender.kind }];
+    }
+    return [200, { input: raw, valid: true, e164: norm, country_code: null, carrier: null, line_type: null, source: "validation" }];
+  }],
+  ["POST", /^\/v1\/sms\/batch$/, async (_m, req) => {
+    const s = storeFor(req);
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_json", "Expected a JSON object.");
+    const rawMessages = field(v, "messages");
+    if (!Array.isArray(rawMessages) || rawMessages.length === 0 || rawMessages.length > 100) {
+      throw new HttpError(400, "invalid_request", "A batch must contain between 1 and 100 messages.");
+    }
+    const data = rawMessages.map((rawItem) => {
+      if (!isObj(rawItem)) return { error: { code: "invalid_request", message: "Each message must be an object." } };
+      const to = mockE164(strValue(rawItem, "to"));
+      if (!/^\+[1-9][0-9]{6,14}$/.test(to)) return { error: { code: "invalid_request", message: "to must be an E.164 number like +14155550132." } };
+      let msgBody = strValue(rawItem, "body");
+      const templateId = strValue(rawItem, "template_id");
+      let templateVersion: number | undefined;
+      if (templateId) {
+        const tpl = s.smsTemplates.find((x) => x.id === templateId);
+        if (!tpl) return { error: { code: "sms_template_not_found", message: "There is no SMS template with that id in this project." } };
+        msgBody = renderSmsMock(tpl.body, field(rawItem, "variables"));
+        templateVersion = tpl.version;
+      }
+      if (!msgBody || [...msgBody].length > 1600) return { error: { code: "invalid_request", message: "body must be 1–1600 characters." } };
+      const requestedSender = strValue(rawItem, "sender_id");
+      const sender = requestedSender ? s.smsSenders.find((x) => x.id === requestedSender) : s.smsSenders.find((x) => x.enabled);
+      if (!sender) return { error: { code: "no_sms_sender", message: "This project has no enabled SMS sender; create one at POST /v1/sms/senders first." } };
+      const suppressed = s.suppressions.some((x) => x.type === "sms" && x.address && digitsOnly(x.address) === digitsOnly(to));
+      const scheduledRaw = strValue(rawItem, "scheduled_at");
+      const scheduled = scheduledRaw !== "" && Date.parse(scheduledRaw) > Date.now();
+      const now = iso(Date.now());
+      const metadata = asJsonObject(field(rawItem, "metadata"));
+      const msg: SmsMessage = {
+        id: newId("sms_"), sender_id: sender.id, to, body: msgBody,
+        status: suppressed ? "suppressed" : scheduled ? "scheduled" : "queued",
+        attempts: 0, provider_message_id: null, last_error: null, created_at: now, updated_at: now, sent_at: null,
+        ...(scheduled ? { scheduled_at: scheduledRaw } : {}),
+        ...(templateId ? { template_id: templateId, template_version: templateVersion } : {}),
+        ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+      };
+      s.smsMessages.unshift(msg);
+      return msg;
+    });
+    return [202, { data }];
+  }],
+  ["GET", /^\/v1\/sms\/broadcasts$/, (_m, req) => {
+    const s = storeFor(req);
+    return [200, { data: s.smsBroadcasts }];
+  }],
+  ["POST", /^\/v1\/sms\/broadcasts$/, async (_m, req) => {
+    const s = storeFor(req);
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_json", "Expected a JSON object.");
+    const name = strValue(v, "name").trim();
+    if (!name || name.length > 120) throw new HttpError(400, "invalid_request", "name must be 1–120 characters.");
+    const rawRecipients = field(v, "recipients");
+    if (!Array.isArray(rawRecipients) || rawRecipients.length === 0 || rawRecipients.length > 1000) {
+      throw new HttpError(400, "invalid_request", "recipients must contain between 1 and 1000 E.164 numbers.");
+    }
+    const recips: string[] = [];
+    for (const raw of rawRecipients) {
+      const n = mockE164(String(raw));
+      if (!/^\+[1-9][0-9]{6,14}$/.test(n)) throw new HttpError(400, "invalid_request", "Every recipient must be an E.164 number like +14155550132.");
+      if (!recips.includes(n)) recips.push(n);
+    }
+    let bodyText = strValue(v, "body");
+    const templateId = strValue(v, "template_id");
+    if (templateId) {
+      const tpl = s.smsTemplates.find((x) => x.id === templateId);
+      if (!tpl) throw new HttpError(404, "sms_template_not_found", "There is no SMS template with that id in this project.");
+      bodyText = renderSmsMock(tpl.body, field(v, "variables"));
+    }
+    if (!bodyText || [...bodyText].length > 1600) throw new HttpError(400, "invalid_request", "body must be 1–1600 characters.");
+    const senderId = strValue(v, "sender_id") || null;
+    if (senderId && !s.smsSenders.some((x) => x.id === senderId)) throw new HttpError(400, "sms_sender_not_found", "No such SMS sender in this project.");
+    const scheduled = strValue(v, "scheduled_at") || null;
+    const rawVersion = field(v, "template_version");
+    const templateVersion = typeof rawVersion === "number" ? rawVersion : null;
+    const variables = asJsonObject(field(v, "variables"));
+    const now = iso(Date.now());
+    const bc: SmsBroadcast = {
+      id: newId("smsbc_"), name, body: bodyText, status: scheduled ? "scheduled" : "draft", sender_id: senderId,
+      scheduled_at: scheduled, template_id: templateId || null, template_version: templateVersion,
+      variables, counts: { total: recips.length, pending: recips.length, queued: 0, suppressed: 0, failed: 0, canceled: 0 },
+      recipients: recips.map((to) => ({ to, status: "pending", sms_message_id: null, detail: "" })),
+      created_at: now, updated_at: now,
+    };
+    s.smsBroadcasts.unshift(bc);
+    return [201, bc];
+  }],
+  ["GET", /^\/v1\/sms\/broadcasts\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    return [200, find(s.smsBroadcasts, id, "SMS broadcast")];
+  }],
+  ["DELETE", /^\/v1\/sms\/broadcasts\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const bc = find(s.smsBroadcasts, id, "SMS broadcast");
+    if (bc.status === "sending") throw new HttpError(409, "sms_broadcast_active", "An active broadcast cannot be deleted; cancel it or leave it for history.");
+    s.smsBroadcasts = s.smsBroadcasts.filter((x) => x.id !== id);
+    return [204, ""];
+  }],
+  ["POST", /^\/v1\/sms\/broadcasts\/([\w-]+)\/send$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const bc = find(s.smsBroadcasts, id, "SMS broadcast");
+    if (bc.status !== "draft" && bc.status !== "scheduled") throw new HttpError(409, "sms_broadcast_not_sendable", "Only a draft or scheduled broadcast can be sent.");
+    const sender = bc.sender_id ? s.smsSenders.find((x) => x.id === bc.sender_id) : s.smsSenders.find((x) => x.enabled);
+    if (!sender) throw new HttpError(400, "no_sms_sender", "This project has no enabled SMS sender; create one at POST /v1/sms/senders first.");
+    const now = iso(Date.now());
+    let queued = 0;
+    let suppressedCount = 0;
+    for (const r of bc.recipients ?? []) {
+      const suppressed = s.suppressions.some((x) => x.type === "sms" && x.address && digitsOnly(x.address) === digitsOnly(r.to));
+      const msg: SmsMessage = {
+        id: newId("sms_"), sender_id: suppressed ? null : sender.id, to: r.to, body: bc.body,
+        status: suppressed ? "suppressed" : "queued", attempts: 0, provider_message_id: null, last_error: null,
+        created_at: now, updated_at: now, sent_at: null, broadcast_id: bc.id,
+      };
+      s.smsMessages.unshift(msg);
+      r.status = suppressed ? "suppressed" : "queued";
+      r.sms_message_id = msg.id;
+      r.detail = suppressed ? "suppressed before handoff" : "";
+      if (suppressed) suppressedCount += 1;
+      else queued += 1;
+    }
+    bc.status = "sending";
+    bc.updated_at = now;
+    bc.counts = { total: bc.counts.total, pending: 0, queued, suppressed: suppressedCount, failed: 0, canceled: 0 };
+    return [200, bc];
+  }],
+  ["POST", /^\/v1\/sms\/broadcasts\/([\w-]+)\/cancel$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const bc = find(s.smsBroadcasts, id, "SMS broadcast");
+    if (bc.status !== "draft" && bc.status !== "scheduled") throw new HttpError(409, "sms_broadcast_not_cancelable", "Only a draft or scheduled broadcast can be canceled.");
+    bc.status = "canceled";
+    bc.updated_at = iso(Date.now());
+    for (const r of bc.recipients ?? []) {
+      if (r.status === "pending") {
+        r.status = "canceled";
+        r.detail = "broadcast canceled";
+      }
+    }
+    bc.counts = { ...bc.counts, pending: 0, canceled: bc.counts.total };
+    return [200, bc];
+  }],
   ["GET", /^\/v1\/sms\/senders$/, (_m, req) => {
     const s = storeFor(req);
     return [200, { data: s.smsSenders.map(smsSenderView) }];
@@ -3162,10 +3406,18 @@ const routes: Route[] = [
     const s = storeFor(req);
     const v = await readJson(req);
     if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
-    const body = field(v, "body");
-    if (typeof body !== "string" || body.trim() === "") {
-      throw new HttpError(400, "invalid_request", "An SMS needs a body.");
+    let body = typeof field(v, "body") === "string" ? String(field(v, "body")) : "";
+    const templateId = typeof field(v, "template_id") === "string" ? String(field(v, "template_id")).trim() : "";
+    let templateVersion = field(v, "template_version");
+    if (templateId) {
+      if (body.trim() !== "") throw new HttpError(400, "invalid_request", "Send either body or template_id, not both.");
+      const tpl = s.smsTemplates.find((x) => x.id === templateId);
+      if (!tpl) throw new HttpError(404, "sms_template_not_found", "There is no SMS template with that id in this project.");
+      body = renderSmsMock(tpl.body, field(v, "variables"));
+      templateVersion = tpl.version;
     }
+    if (body.trim() === "") throw new HttpError(400, "invalid_request", "An SMS needs a body.");
+    if ([...body].length > 1600) throw new HttpError(400, "invalid_request", "body must be 1–1600 characters.");
     const digitsOnly = (x: string) => x.replaceAll(" ", "").replaceAll("-", "");
     const mediaRaw = field(v, "media_urls");
     let mediaUrls: string[] = [];
@@ -3211,14 +3463,20 @@ const routes: Route[] = [
     const viaDevice = sender.kind === "android";
     const metadata = asJsonObject(field(v, "metadata"));
     if (replyInbound) metadata.reply_to = replyInbound.id;
+    const scheduledRaw = typeof field(v, "scheduled_at") === "string" ? String(field(v, "scheduled_at")) : "";
+    const scheduledAt = scheduledRaw && Date.parse(scheduledRaw) > Date.now() ? scheduledRaw : "";
+    if (scheduledRaw && !scheduledAt) throw new HttpError(400, "invalid_request", "scheduled_at must be a future RFC 3339 timestamp.");
+    const scheduled = !suppressed && scheduledAt !== "";
     const m = {
       id: newId("sms_"), sender_id: sender.id, to: to.trim(), body,
       ...(mediaUrls.length > 0 ? { media_urls: mediaUrls } : {}),
       ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
-      status: suppressed ? "suppressed" : viaDevice ? "queued" : "sent",
-      attempts: viaDevice ? 0 : 1,
-      provider_message_id: viaDevice ? null : `SMmock${Date.now().toString(36)}`,
-      last_error: null, created_at: now, updated_at: now, sent_at: viaDevice ? null : now,
+      ...(scheduled ? { scheduled_at: scheduledAt } : {}),
+      ...(templateId ? { template_id: templateId, template_version: Number(templateVersion) } : {}),
+      status: suppressed ? "suppressed" : scheduled ? "scheduled" : viaDevice ? "queued" : "sent",
+      attempts: scheduled ? 0 : viaDevice ? 0 : 1,
+      provider_message_id: scheduled || viaDevice ? null : `SMmock${Date.now().toString(36)}`,
+      last_error: null, created_at: now, updated_at: now, sent_at: scheduled || viaDevice ? null : now,
     };
     s.smsMessages.unshift(m);
     return [201, m];
@@ -3248,7 +3506,7 @@ const routes: Route[] = [
   ["POST", /^\/v1\/sms\/messages\/([\w-]+)\/cancel$/, ([, id = ""], req) => {
     const s = storeFor(req);
     const m = find(s.smsMessages, id, "SMS message");
-    if (m.status !== "queued") throw new HttpError(409, "sms_not_cancellable", `A ${m.status} SMS message cannot be cancelled.`);
+    if (m.status !== "queued" && m.status !== "scheduled") throw new HttpError(409, "sms_not_cancellable", `A ${m.status} SMS message cannot be cancelled.`);
     m.status = "canceled";
     m.updated_at = iso(Date.now());
     return [200, m];

@@ -4222,10 +4222,10 @@ paths:
     post:
       tags: [sms]
       operationId: cancelSMSMessage
-      summary: Cancel a queued SMS message
+      summary: Cancel a queued or scheduled SMS message
       description: >-
-        Requires the `sms:send` scope. Only a queued message can be
-        canceled; anything else answers 409 sms_not_cancellable.
+        Requires the `sms:send` scope. Only a queued or scheduled message can
+        be canceled; anything else answers 409 sms_not_cancellable.
       x-herald-since: v1.0
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -4236,6 +4236,290 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SMSMessage" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sms/templates:
+    get:
+      tags: [sms]
+      operationId: listSMSTemplates
+      summary: SMS templates in this project
+      description: Requires the `sms:read` scope.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMSTemplateList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [sms]
+      operationId: createSMSTemplate
+      summary: Create a versioned SMS template
+      description: "Requires the `sms:admin` scope. Body is 1–1600 characters with optional {{variable}} placeholders; version 1 is created."
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateSMSTemplateRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMSTemplate" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sms/templates/{id}:
+    get:
+      tags: [sms]
+      operationId: getSMSTemplate
+      summary: One SMS template
+      description: Requires the `sms:read` scope.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMSTemplate" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [sms]
+      operationId: updateSMSTemplate
+      summary: Update or version an SMS template
+      description: Requires the `sms:admin` scope. A changed body creates a new version.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateSMSTemplateRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMSTemplate" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [sms]
+      operationId: deleteSMSTemplate
+      summary: Delete an SMS template
+      description: Requires the `sms:admin` scope.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sms/templates/{id}/versions:
+    get:
+      tags: [sms]
+      operationId: listSMSTemplateVersions
+      summary: Versions of one SMS template, newest first
+      description: Requires the `sms:read` scope.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMSTemplateVersionList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sms/templates/{id}/preview:
+    post:
+      tags: [sms]
+      operationId: previewSMSTemplate
+      summary: Render an SMS template without sending
+      description: Requires the `sms:read` scope.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PreviewSMSTemplateRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PreviewSMSTemplateResult" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sms/batch:
+    post:
+      tags: [sms]
+      operationId: sendSMSBatch
+      summary: Queue up to 100 SMS messages
+      description: >-
+        Requires the `sms:send` scope. Each item follows single-message rules
+        (validation, suppression before handoff, template rendering, scheduling
+        and per-item idempotency_key); per-item failures do not block their
+        neighbours and each result is a created message or an error object in
+        request order.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BatchSMSRequest" }
+      responses:
+        "202":
+          description: Batch accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMSBatchResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sms/lookup:
+    post:
+      tags: [sms]
+      operationId: lookupSMSNumber
+      summary: Validate an E.164 number and optionally look up its carrier
+      description: >-
+        Requires the `sms:read` scope. Always returns 200 for an invalid
+        number with valid=false; pass sender_id (twilio or telnyx) for a live
+        carrier lookup, omit it for offline E.164 validation.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SMSLookupRequest" }
+      responses:
+        "200":
+          description: Lookup result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMSLookupResult" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sms/broadcasts:
+    get:
+      tags: [sms]
+      operationId: listSMSBroadcasts
+      summary: SMS broadcasts in this project
+      description: Requires the `sms:read` scope.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMSBroadcastList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [sms]
+      operationId: createSMSBroadcast
+      summary: Create a draft or scheduled SMS broadcast
+      description: Requires the `sms:admin` scope. Body or template_id is rendered once; suppression is checked on send.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateSMSBroadcastRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMSBroadcast" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sms/broadcasts/{id}:
+    get:
+      tags: [sms]
+      operationId: getSMSBroadcast
+      summary: One SMS broadcast with recipient statuses
+      description: Requires the `sms:read` scope.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMSBroadcastDetail" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [sms]
+      operationId: deleteSMSBroadcast
+      summary: Delete an SMS broadcast
+      description: Requires the `sms:admin` scope. Active sending broadcasts answer 409 sms_broadcast_active.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sms/broadcasts/{id}/send:
+    post:
+      tags: [sms]
+      operationId: sendSMSBroadcast
+      summary: Queue a draft or scheduled SMS broadcast
+      description: Requires the `sms:send` scope. Every recipient is checked against SMS suppressions before queueing.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Queued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMSBroadcastDetail" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sms/broadcasts/{id}/cancel:
+    post:
+      tags: [sms]
+      operationId: cancelSMSBroadcast
+      summary: Cancel a draft or scheduled SMS broadcast
+      description: Requires the `sms:admin` scope.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Canceled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMSBroadcast" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/sms-gateway/poll:
@@ -11280,13 +11564,18 @@ components:
         media_urls: { type: array, items: { type: string }, description: MMS attachment URLs, present when the message carries media }
         status:
           type: string
-          enum: [queued, sending, sent, delivered, failed, suppressed, canceled]
+          enum: [queued, scheduled, sending, sent, delivered, failed, suppressed, canceled]
         attempts: { type: integer, minimum: 0 }
         next_attempt_at: { type: string, format: date-time }
         provider_message_id: { type: string }
         last_error: { type: string }
         sent_at: { type: string, format: date-time }
         delivered_at: { type: string, format: date-time, description: When the provider reported delivery (Twilio or Vonage status callback), absent until then }
+        scheduled_at: { type: [string, "null"], format: date-time, description: Future queue time when the message was scheduled }
+        template_id: { type: [string, "null"] }
+        template_version: { type: [integer, "null"] }
+        variables: { type: object, additionalProperties: true }
+        broadcast_id: { type: [string, "null"] }
         metadata: { type: object, additionalProperties: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -11300,10 +11589,13 @@ components:
 
     SendSMSRequest:
       type: object
-      required: [body]
       properties:
         to: { type: string, description: "E.164 (spaces/dashes stripped, leading 00 converts to +). Required unless in_reply_to is set; with in_reply_to it must be absent or equal to the inbound message's from_number" }
-        body: { type: string, minLength: 1, maxLength: 1600 }
+        body: { type: string, minLength: 1, maxLength: 1600, description: "Message body. Required unless template_id is set (send body or template_id, not both)." }
+        scheduled_at: { type: string, format: date-time, description: Future RFC 3339 time; creates status scheduled until the worker promotes it or /cancel stops it }
+        template_id: { type: string, description: SMS template id to render into body; send variables with it }
+        template_version: { type: integer, minimum: 1, description: Pin a template version; omit for current }
+        variables: { type: object, additionalProperties: { type: string }, description: "Values for {{variable}} placeholders when template_id is set" }
         sender_id: { type: string, description: "Explicit sender; defaults to the oldest enabled sender, or with in_reply_to to the inbound message's receiving sender (an explicit sender_id must then match it)" }
         in_reply_to: { type: string, description: "Inbound message id (smsin_...) this send replies to. Defaults recipient and sender from it and records metadata.reply_to automatically" }
         media_urls:
@@ -11356,6 +11648,158 @@ components:
       properties:
         min_interval_seconds: { type: integer, minimum: 0 }
 
+    SMSTemplate:
+      type: object
+      required: [id, name, version, body, variables, created_at, updated_at]
+      properties:
+        id: { type: string, examples: [smst_01J] }
+        name: { type: string }
+        version: { type: integer, minimum: 1 }
+        body: { type: string, description: "SMS body template with {{variable}} placeholders" }
+        variables: { type: array, items: { type: string } }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    SMSTemplateList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/SMSTemplate" } }
+    CreateSMSTemplateRequest:
+      type: object
+      required: [name, body]
+      properties:
+        name: { type: string, maxLength: 120 }
+        body: { type: string, minLength: 1, maxLength: 1600 }
+    UpdateSMSTemplateRequest:
+      type: object
+      properties:
+        name: { type: string, maxLength: 120 }
+        body: { type: string, minLength: 1, maxLength: 1600 }
+    SMSTemplateVersion:
+      type: object
+      required: [version, body, variables, created_at]
+      properties:
+        version: { type: integer, minimum: 1 }
+        body: { type: string }
+        variables: { type: array, items: { type: string } }
+        created_at: { type: string, format: date-time }
+    SMSTemplateVersionList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/SMSTemplateVersion" } }
+    PreviewSMSTemplateRequest:
+      type: object
+      properties:
+        variables: { type: object, additionalProperties: { type: string } }
+        version: { type: integer, minimum: 1 }
+    PreviewSMSTemplateResult:
+      type: object
+      required: [body, version, chars]
+      properties:
+        body: { type: string }
+        version: { type: integer, minimum: 1 }
+        chars: { type: integer, minimum: 1 }
+    BatchSMSRequest:
+      type: object
+      required: [messages]
+      properties:
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { $ref: "#/components/schemas/SendSMSRequest" }
+    SMSBatchResult:
+      type: object
+      description: One per requested message, in request order; either the created/duplicate SMSMessage fields or an error object.
+      properties:
+        id: { type: string }
+        status: { type: string }
+        error: { $ref: "#/components/schemas/BatchItemError" }
+    SMSBatchResponse:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/SMSBatchResult" } }
+    SMSLookupRequest:
+      type: object
+      required: [number]
+      properties:
+        number: { type: string, description: Number to validate or look up; normalized to E.164 }
+        sender_id: { type: string, description: Optional twilio or telnyx sender for carrier lookup; omit for offline E.164 validation }
+    SMSLookupResult:
+      type: object
+      required: [input, valid, source]
+      properties:
+        input: { type: string }
+        valid: { type: boolean }
+        e164: { type: [string, "null"] }
+        country_code: { type: [string, "null"] }
+        carrier: { type: [string, "null"] }
+        line_type: { type: [string, "null"] }
+        source: { type: string, enum: [validation, twilio, telnyx] }
+        reason: { type: string }
+    SMSBroadcastCounts:
+      type: object
+      required: [total, pending, queued, suppressed, failed, canceled]
+      properties:
+        total: { type: integer }
+        pending: { type: integer }
+        queued: { type: integer }
+        suppressed: { type: integer }
+        failed: { type: integer }
+        canceled: { type: integer }
+    SMSBroadcastRecipient:
+      type: object
+      required: [to, status]
+      properties:
+        to: { type: string }
+        status: { type: string, enum: [pending, queued, suppressed, failed, canceled] }
+        sms_message_id: { type: [string, "null"] }
+        detail: { type: string }
+    SMSBroadcast:
+      type: object
+      required: [id, name, body, status, counts, created_at, updated_at]
+      properties:
+        id: { type: string, examples: [smsbc_01J] }
+        name: { type: string }
+        body: { type: string }
+        status: { type: string, enum: [draft, scheduled, sending, canceled] }
+        sender_id: { type: [string, "null"] }
+        scheduled_at: { type: [string, "null"], format: date-time }
+        template_id: { type: [string, "null"] }
+        template_version: { type: [integer, "null"] }
+        variables: { type: object, additionalProperties: true }
+        counts: { $ref: "#/components/schemas/SMSBroadcastCounts" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    SMSBroadcastDetail:
+      allOf:
+        - $ref: "#/components/schemas/SMSBroadcast"
+        - type: object
+          properties:
+            recipients: { type: array, items: { $ref: "#/components/schemas/SMSBroadcastRecipient" } }
+    SMSBroadcastList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/SMSBroadcast" } }
+    CreateSMSBroadcastRequest:
+      type: object
+      required: [name, recipients]
+      properties:
+        name: { type: string, maxLength: 120 }
+        body: { type: string, minLength: 1, maxLength: 1600 }
+        template_id: { type: string }
+        template_version: { type: integer, minimum: 1 }
+        variables: { type: object, additionalProperties: { type: string } }
+        sender_id: { type: string }
+        recipients:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items: { type: string }
+        scheduled_at: { type: string, format: date-time }
     SMSInboundAction:
       type: string
       enum: [opt_out, opt_in, ignored]

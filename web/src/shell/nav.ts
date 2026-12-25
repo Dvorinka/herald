@@ -1,4 +1,4 @@
-import { Ban, Bell, BellRing, Building2, ChartColumn, Coins, Filter, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, MessagesSquare, MessageSquareText, Route, ScrollText, Send, Server, Settings as SettingsIcon, Share2, Smartphone, Users, Webhook, Zap, type LucideIcon } from "lucide-react";
+import { Ban, Bell, BellRing, Building2, ChartColumn, Coins, Filter, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, MessagesSquare, MessageSquareText, Route, ScrollText, Search, Send, Server, Settings as SettingsIcon, Share2, Smartphone, Users, Webhook, Zap, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -37,6 +37,9 @@ export const NAV: NavGroup[] = [
       { key: "sms", label: "Messages", path: "sms", icon: MessageSquareText, hotkey: "m" },
       { key: "sms-senders", label: "Senders", path: "sms/senders", icon: Smartphone, hotkey: "" },
       { key: "sms-inbound", label: "Inbound SMS", path: "sms/inbound", icon: Inbox, hotkey: "" },
+      { key: "sms-templates", label: "Templates", path: "sms/templates", icon: LayoutTemplate, hotkey: "" },
+      { key: "sms-broadcasts", label: "Broadcasts", path: "sms/broadcasts", icon: Share2, hotkey: "" },
+      { key: "sms-lookup", label: "Lookup", path: "sms/lookup", icon: Search, hotkey: "" },
     ],
   },
   {
@@ -112,6 +115,8 @@ export function routeForId(id: string): string | null {
   if (/^wd_[A-Za-z0-9]{4,}$/.test(id)) return `webhooks?d=${id}`;
   if (/^(smsnd|smss)_[A-Za-z0-9]{4,}$/.test(id)) return `sms/senders`;
   if (/^smsin_[A-Za-z0-9]{4,}$/.test(id)) return `sms/inbound`;
+  if (/^smst_[A-Za-z0-9]{4,}$/.test(id)) return `sms/templates`;
+  if (/^smsbc_[A-Za-z0-9]{4,}$/.test(id)) return `sms/broadcasts`;
   if (/^sms_[A-Za-z0-9]{4,}$/.test(id)) return `sms/${id}`;
   if (/^pushsub_[A-Za-z0-9]{4,}$/.test(id)) return `push/subscriptions`;
   if (/^push_[A-Za-z0-9]{4,}$/.test(id)) return `push/${id}`;

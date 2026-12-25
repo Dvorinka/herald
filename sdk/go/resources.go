@@ -466,13 +466,17 @@ func (c *Client) ListProviders(ctx context.Context) (ProviderList, error) {
 // --- SMS & push ---
 
 type SendSMSRequest struct {
-	To             string         `json:"to,omitempty"`
-	Body           string         `json:"body"`
-	SenderID       string         `json:"sender_id,omitempty"`
-	InReplyTo      string         `json:"in_reply_to,omitempty"`
-	MediaURLs      []string       `json:"media_urls,omitempty"`
-	IdempotencyKey string         `json:"idempotency_key,omitempty"`
-	Metadata       map[string]any `json:"metadata,omitempty"`
+	To              string            `json:"to,omitempty"`
+	Body            string            `json:"body,omitempty"`
+	SenderID        string            `json:"sender_id,omitempty"`
+	InReplyTo       string            `json:"in_reply_to,omitempty"`
+	MediaURLs       []string          `json:"media_urls,omitempty"`
+	IdempotencyKey  string            `json:"idempotency_key,omitempty"`
+	Metadata        map[string]any    `json:"metadata,omitempty"`
+	ScheduledAt     string            `json:"scheduled_at,omitempty"`
+	TemplateID      string            `json:"template_id,omitempty"`
+	TemplateVersion *int              `json:"template_version,omitempty"`
+	Variables       map[string]string `json:"variables,omitempty"`
 }
 
 type SMSMessage struct {
@@ -510,6 +514,151 @@ func (c *Client) ListSMSInbound(ctx context.Context, params url.Values) (SMSInbo
 	var out SMSInboundList
 	err := c.do(ctx, http.MethodGet, "/v1/sms/inbound"+query(params), nil, nil, &out)
 	return out, err
+}
+
+type SMSTemplate struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Version   int      `json:"version"`
+	Body      string   `json:"body"`
+	Variables []string `json:"variables"`
+}
+
+type SMSTemplateList struct {
+	Data []SMSTemplate `json:"data"`
+}
+
+type SMSTemplateVersion struct {
+	Version   int      `json:"version"`
+	Body      string   `json:"body"`
+	Variables []string `json:"variables"`
+}
+
+type SMSTemplateVersionList struct {
+	Data []SMSTemplateVersion `json:"data"`
+}
+
+func (c *Client) ListSMSTemplates(ctx context.Context) (SMSTemplateList, error) {
+	var out SMSTemplateList
+	err := c.do(ctx, http.MethodGet, "/v1/sms/templates", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) CreateSMSTemplate(ctx context.Context, name, body string) (SMSTemplate, error) {
+	var out SMSTemplate
+	err := c.do(ctx, http.MethodPost, "/v1/sms/templates", map[string]any{"name": name, "body": body}, nil, &out)
+	return out, err
+}
+
+func (c *Client) UpdateSMSTemplate(ctx context.Context, id string, patch map[string]any) (SMSTemplate, error) {
+	var out SMSTemplate
+	err := c.do(ctx, http.MethodPatch, "/v1/sms/templates/"+id, patch, nil, &out)
+	return out, err
+}
+
+func (c *Client) DeleteSMSTemplate(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/sms/templates/"+id, nil, nil, nil)
+}
+
+func (c *Client) ListSMSTemplateVersions(ctx context.Context, id string) (SMSTemplateVersionList, error) {
+	var out SMSTemplateVersionList
+	err := c.do(ctx, http.MethodGet, "/v1/sms/templates/"+id+"/versions", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) PreviewSMSTemplate(ctx context.Context, id string, variables map[string]string, version int) (map[string]any, error) {
+	var out map[string]any
+	body := map[string]any{"variables": variables}
+	if version > 0 {
+		body["version"] = version
+	}
+	err := c.do(ctx, http.MethodPost, "/v1/sms/templates/"+id+"/preview", body, nil, &out)
+	return out, err
+}
+
+func (c *Client) SendSMSBatch(ctx context.Context, messages []SendSMSRequest) (map[string]any, error) {
+	var out map[string]any
+	err := c.do(ctx, http.MethodPost, "/v1/sms/batch", map[string]any{"messages": messages}, nil, &out)
+	return out, err
+}
+
+func (c *Client) LookupSMSNumber(ctx context.Context, number, senderID string) (map[string]any, error) {
+	var out map[string]any
+	body := map[string]any{"number": number}
+	if senderID != "" {
+		body["sender_id"] = senderID
+	}
+	err := c.do(ctx, http.MethodPost, "/v1/sms/lookup", body, nil, &out)
+	return out, err
+}
+
+type SMSBroadcastCounts struct {
+	Total      int `json:"total"`
+	Pending    int `json:"pending"`
+	Queued     int `json:"queued"`
+	Suppressed int `json:"suppressed"`
+	Failed     int `json:"failed"`
+	Canceled   int `json:"canceled"`
+}
+
+type SMSBroadcast struct {
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Body        string             `json:"body"`
+	Status      string             `json:"status"`
+	SenderID    *string            `json:"sender_id"`
+	ScheduledAt *string            `json:"scheduled_at"`
+	Counts      SMSBroadcastCounts `json:"counts"`
+	Recipients  []map[string]any   `json:"recipients,omitempty"`
+}
+
+type SMSBroadcastList struct {
+	Data []SMSBroadcast `json:"data"`
+}
+
+type CreateSMSBroadcastRequest struct {
+	Name            string            `json:"name"`
+	Body            string            `json:"body,omitempty"`
+	TemplateID      string            `json:"template_id,omitempty"`
+	TemplateVersion *int              `json:"template_version,omitempty"`
+	Variables       map[string]string `json:"variables,omitempty"`
+	SenderID        string            `json:"sender_id,omitempty"`
+	Recipients      []string          `json:"recipients"`
+	ScheduledAt     string            `json:"scheduled_at,omitempty"`
+}
+
+func (c *Client) ListSMSBroadcasts(ctx context.Context) (SMSBroadcastList, error) {
+	var out SMSBroadcastList
+	err := c.do(ctx, http.MethodGet, "/v1/sms/broadcasts", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) CreateSMSBroadcast(ctx context.Context, req CreateSMSBroadcastRequest) (SMSBroadcast, error) {
+	var out SMSBroadcast
+	err := c.do(ctx, http.MethodPost, "/v1/sms/broadcasts", req, nil, &out)
+	return out, err
+}
+
+func (c *Client) GetSMSBroadcast(ctx context.Context, id string) (SMSBroadcast, error) {
+	var out SMSBroadcast
+	err := c.do(ctx, http.MethodGet, "/v1/sms/broadcasts/"+id, nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) SendSMSBroadcast(ctx context.Context, id string) (SMSBroadcast, error) {
+	var out SMSBroadcast
+	err := c.do(ctx, http.MethodPost, "/v1/sms/broadcasts/"+id+"/send", map[string]any{}, nil, &out)
+	return out, err
+}
+
+func (c *Client) CancelSMSBroadcast(ctx context.Context, id string) (SMSBroadcast, error) {
+	var out SMSBroadcast
+	err := c.do(ctx, http.MethodPost, "/v1/sms/broadcasts/"+id+"/cancel", map[string]any{}, nil, &out)
+	return out, err
+}
+
+func (c *Client) DeleteSMSBroadcast(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/sms/broadcasts/"+id, nil, nil, nil)
 }
 
 type SendPushRequest struct {

@@ -104,6 +104,9 @@ type SMSConfig struct {
 	MaxPrice           string `json:"max_price,omitempty"`            // sns only: optional AWS.SNS.SMS.MaxPrice passthrough (USD per message, e.g. "0.25")
 	CallbackSecret     string `json:"callback_secret,omitempty"`      // vonage/telnyx/http: optional shared callback secret
 	WebhookPublicKey   string `json:"webhook_public_key,omitempty"`   // telnyx only: base64 Ed25519 public key for webhook verification
+	QuietHoursStart    string `json:"quiet_hours_start,omitempty"`    // HH:MM in QuietHoursTimezone
+	QuietHoursEnd      string `json:"quiet_hours_end,omitempty"`      // HH:MM in QuietHoursTimezone
+	QuietHoursTimezone string `json:"quiet_hours_timezone,omitempty"` // IANA zone; default UTC
 }
 
 func ParseSMSConfig(raw json.RawMessage) SMSConfig {
@@ -150,6 +153,11 @@ type SMSMessage struct {
 	Metadata          json.RawMessage
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
+	ScheduledAt       *time.Time
+	TemplateID        *string
+	TemplateVersion   *int
+	Variables         json.RawMessage
+	BroadcastID       *string
 }
 
 const smsSenderColumns = `id, project_id, kind, name, enabled, from_number, credentials_encrypted,
@@ -169,18 +177,23 @@ func scanSMSSender(row pgx.Row) (SMSSender, error) {
 
 const smsMessageColumns = `id, project_id, sender_id, to_number, body, media_urls, status, attempts,
 	next_attempt_at, provider_message_id, last_error, idempotency_key, idempotency_hash,
-	claimed_at, sent_at, delivered_at, metadata, created_at, updated_at`
+	claimed_at, sent_at, delivered_at, metadata, created_at, updated_at,
+	scheduled_at, template_id, template_version, variables, broadcast_id`
 
 func scanSMSMessage(row pgx.Row) (SMSMessage, error) {
 	var m SMSMessage
 	err := row.Scan(&m.ID, &m.ProjectID, &m.SenderID, &m.ToNumber, &m.Body, &m.MediaURLs, &m.Status, &m.Attempts,
 		&m.NextAttemptAt, &m.ProviderMessageID, &m.LastError, &m.IdempotencyKey, &m.IdempotencyHash,
-		&m.ClaimedAt, &m.SentAt, &m.DeliveredAt, &m.Metadata, &m.CreatedAt, &m.UpdatedAt)
+		&m.ClaimedAt, &m.SentAt, &m.DeliveredAt, &m.Metadata, &m.CreatedAt, &m.UpdatedAt,
+		&m.ScheduledAt, &m.TemplateID, &m.TemplateVersion, &m.Variables, &m.BroadcastID)
 	if m.Metadata == nil {
 		m.Metadata = json.RawMessage("{}")
 	}
 	if m.MediaURLs == nil {
 		m.MediaURLs = []string{}
+	}
+	if m.Variables == nil {
+		m.Variables = json.RawMessage("{}")
 	}
 	return m, err
 }
@@ -395,6 +408,11 @@ type CreateSMSInput struct {
 	Metadata        json.RawMessage
 	Suppressed      bool // pre-queue suppression check hit (handler-resolved)
 	Actor           EventActor
+	ScheduledAt     *time.Time
+	TemplateID      *string
+	TemplateVersion *int
+	Variables       json.RawMessage
+	BroadcastID     *string
 }
 
 func (s *Store) smsByIdempotencyTx(ctx context.Context, tx pgx.Tx, projectID, key string, hash []byte) (SMSMessage, bool, error) {
@@ -447,14 +465,26 @@ func (s *Store) CreateSMSMessage(ctx context.Context, in CreateSMSInput) (SMSMes
 	}
 	status := "queued"
 	typ := "sms.queued"
+	nextAt := time.Now()
+	scheduledAt := in.ScheduledAt
 	if in.Suppressed {
 		status = "suppressed"
 		typ = "sms.suppressed"
+		scheduledAt = nil
+	} else if scheduledAt != nil && scheduledAt.After(time.Now()) {
+		status = "scheduled"
+		typ = "sms.scheduled"
+		nextAt = *scheduledAt
+	}
+	variables := in.Variables
+	if len(variables) == 0 {
+		variables = json.RawMessage("{}")
 	}
 	m := SMSMessage{
 		ID: id.New("sms"), ProjectID: in.ProjectID, SenderID: in.SenderID,
 		ToNumber: in.ToNumber, Body: in.Body, MediaURLs: in.MediaURLs, Status: status,
-		NextAttemptAt: time.Now(), Metadata: in.Metadata,
+		NextAttemptAt: nextAt, Metadata: in.Metadata, ScheduledAt: scheduledAt,
+		TemplateID: in.TemplateID, TemplateVersion: in.TemplateVersion, Variables: variables, BroadcastID: in.BroadcastID,
 	}
 	if m.MediaURLs == nil {
 		m.MediaURLs = []string{}
@@ -468,10 +498,10 @@ func (s *Store) CreateSMSMessage(ctx context.Context, in CreateSMSInput) (SMSMes
 	}
 	err = tx.QueryRow(ctx, `
 		INSERT INTO sms_messages (id, project_id, sender_id, to_number, body, media_urls, status, next_attempt_at,
-			idempotency_key, idempotency_hash, metadata)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,now(),$8,$9,$10)
+			idempotency_key, idempotency_hash, metadata, scheduled_at, template_id, template_version, variables, broadcast_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 		RETURNING created_at, updated_at`, m.ID, m.ProjectID, in.SenderID, m.ToNumber, m.Body, m.MediaURLs, status,
-		idemKey, in.IdempotencyHash, string(m.Metadata)).Scan(&m.CreatedAt, &m.UpdatedAt)
+		nextAt, idemKey, in.IdempotencyHash, string(m.Metadata), in.ScheduledAt, in.TemplateID, in.TemplateVersion, string(variables), in.BroadcastID).Scan(&m.CreatedAt, &m.UpdatedAt)
 	if isUniqueViolation(err) && idemKey != nil {
 		// Lost an idempotency race: read the winner in a fresh tx by
 		// rolling back via returning a sentinel the caller handles by
@@ -507,6 +537,15 @@ func (s *Store) CreateSMSMessage(ctx context.Context, in CreateSMSInput) (SMSMes
 	}
 	if len(m.MediaURLs) > 0 {
 		data["media_urls"] = m.MediaURLs
+	}
+	if in.ScheduledAt != nil && status == "scheduled" {
+		data["scheduled_at"] = in.ScheduledAt.UTC().Format(time.RFC3339Nano)
+	}
+	if in.TemplateID != nil {
+		data["template_id"] = *in.TemplateID
+	}
+	if in.BroadcastID != nil {
+		data["broadcast_id"] = *in.BroadcastID
 	}
 	if _, err := insertEventActorTx(ctx, tx, in.ProjectID, typ, "sms_message", m.ID, data, in.Actor); err != nil {
 		return SMSMessage{}, false, err
@@ -605,13 +644,17 @@ func (s *Store) CancelSMSMessage(ctx context.Context, projectID, messageID strin
 	if err != nil {
 		return SMSMessage{}, err
 	}
-	if m.Status != "queued" {
+	if m.Status != "queued" && m.Status != "scheduled" {
 		return SMSMessage{}, ErrSMSNotCancellable
 	}
 	if _, err := tx.Exec(ctx, `UPDATE sms_messages SET status = 'canceled', updated_at = now() WHERE id = $1`, m.ID); err != nil {
 		return SMSMessage{}, err
 	}
-	if _, err := insertEventActorTx(ctx, tx, projectID, "sms.canceled", "sms_message", m.ID, map[string]any{"detail": "Canceled by the API while queued"}, actor); err != nil {
+	detail := "Canceled by the API while queued"
+	if m.Status == "scheduled" {
+		detail = "Canceled by the API while scheduled"
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "sms.canceled", "sms_message", m.ID, map[string]any{"detail": detail}, actor); err != nil {
 		return SMSMessage{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -669,30 +712,41 @@ func (s *Store) ClaimSMSProviderBatch(ctx context.Context, limit int) ([]SMSMess
 	if limit <= 0 {
 		limit = 10
 	}
-	rows, err := s.db.Query(ctx, `
-		UPDATE sms_messages SET status = 'sending', claimed_at = now(), updated_at = now()
-		WHERE id IN (
-			SELECT m.id FROM sms_messages m
-			JOIN sms_senders snd ON snd.id = m.sender_id
-			WHERE m.status = 'queued' AND m.next_attempt_at <= now()
-			  AND snd.enabled AND snd.kind <> 'android'
-			ORDER BY m.created_at, m.id
-			FOR UPDATE OF m SKIP LOCKED
-			LIMIT $1)
-		RETURNING `+smsMessageColumns, limit)
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("claim sms provider batch: %w", err)
+		return nil, fmt.Errorf("begin claim sms provider batch: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = tx.Rollback(ctx) }()
 	var out []SMSMessage
-	for rows.Next() {
-		m, err := scanSMSMessage(rows)
+	for len(out) < limit {
+		m, err := scanSMSMessage(tx.QueryRow(ctx, `
+			UPDATE sms_messages SET status = 'sending', claimed_at = now(), updated_at = now()
+			WHERE id = (
+				SELECT m.id FROM sms_messages m
+				JOIN sms_senders snd ON snd.id = m.sender_id
+				WHERE m.status = 'queued' AND m.next_attempt_at <= now()
+				  AND snd.enabled AND snd.kind <> 'android'
+				  AND (snd.last_sent_at IS NULL OR snd.last_sent_at <= now()
+						- (COALESCE(NULLIF(snd.config_json->>'min_interval_seconds','')::int, 0) || ' seconds')::interval)
+				  AND (COALESCE(NULLIF(snd.config_json->>'min_interval_seconds','')::int, 0) <= 0
+						OR NOT EXISTS (SELECT 1 FROM sms_messages active
+							WHERE active.sender_id = m.sender_id AND active.status = 'sending'))
+				ORDER BY m.created_at, m.id
+				FOR UPDATE OF m SKIP LOCKED
+				LIMIT 1)
+			RETURNING `+smsMessageColumns))
+		if errors.Is(err, pgx.ErrNoRows) {
+			break
+		}
 		if err != nil {
-			return nil, fmt.Errorf("scan claimed sms: %w", err)
+			return nil, fmt.Errorf("claim sms provider batch: %w", err)
 		}
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit claim sms provider batch: %w", err)
+	}
+	return out, nil
 }
 
 // SMSOutcome is one send attempt's recorded result.

@@ -55,6 +55,7 @@ var coreTables = []string{
 	"event_daily_rollups",
 	"organizations", "organization_memberships",
 	"sms_senders", "sms_messages", "sms_inbound_messages",
+	"sms_templates", "sms_template_versions", "sms_broadcasts", "sms_broadcast_recipients",
 	"push_subscriptions", "push_messages", "push_senders",
 	"user_oidc_identities", "audit_records",
 	"direct_warmup_schedules", "direct_warmup_usage",
