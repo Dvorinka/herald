@@ -1,3 +1,8 @@
+# Cancel superseded runs on the same ref.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 name: ci
 
 on:
