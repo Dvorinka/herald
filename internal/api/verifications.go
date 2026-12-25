@@ -294,9 +294,52 @@ func (h *handlers) createVerification(c *gin.Context) {
 		}
 
 	case "voice":
-		// Wired in Step 5 once voice_senders and voice_calls ship.
-		fail(c, http.StatusUnprocessableEntity, "voice_not_configured", "Voice verification is not enabled yet. Configure a voice sender or use email/sms.")
-		return
+		if mode == string(apikey.Live) {
+			var snd store.VoiceSender
+			var err error
+			if sid := strings.TrimSpace(req.SenderID); sid != "" {
+				snd, err = h.store.GetVoiceSender(ctx, projectID, sid)
+				if errors.Is(err, store.ErrNotFound) {
+					fail(c, http.StatusNotFound, "voice_sender_not_found", "No such voice sender in this project.")
+					return
+				}
+				if err != nil {
+					fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the voice sender. Try again shortly.")
+					return
+				}
+				if !snd.Enabled {
+					fail(c, http.StatusBadRequest, "invalid_request", "That voice sender is disabled.")
+					return
+				}
+			} else {
+				snd, err = h.store.FirstEnabledVoiceSender(ctx, projectID)
+				if errors.Is(err, store.ErrNotFound) {
+					fail(c, http.StatusBadRequest, "no_voice_sender", "This project has no enabled voice sender; create one at POST /v1/voice/senders first.")
+					return
+				}
+				if err != nil {
+					fail(c, http.StatusServiceUnavailable, "unavailable", "Could not assign a voice sender. Try again shortly.")
+					return
+				}
+			}
+			digits := strings.Join(strings.Split(code, ""), ", ")
+			tts := fmt.Sprintf("Your %s verification code is %s. Repeated: %s.", brand, digits, digits)
+			call, _, err := h.store.CreateVoiceCall(ctx, store.CreateVoiceCallInput{
+				ProjectID:  projectID,
+				SenderID:   &snd.ID,
+				ToNumber:   recipient,
+				FromNumber: snd.FromNumber,
+				TTSText:    &tts,
+				Metadata:   json.RawMessage(`{"purpose":"verification"}`),
+				Actor:      actorOf(c),
+			})
+			if err != nil {
+				h.log.ErrorContext(ctx, "queue verification voice call", "error", err)
+				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not queue the verification voice call.")
+				return
+			}
+			messageID = &call.ID
+		}
 	}
 
 	v, err := h.store.CreateVerification(ctx, store.CreateVerificationInput{

@@ -61,6 +61,7 @@ import (
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/submission"
 	"github.com/Dvorinka/herald/internal/telemetry"
+	"github.com/Dvorinka/herald/internal/voiceworker"
 	"github.com/Dvorinka/herald/internal/webhook"
 	"github.com/Dvorinka/herald/migrations"
 )
@@ -497,9 +498,9 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 // outbox drain, webhook dispatcher, retention sweeper, broadcast
 // fan-out, the threshold alert evaluator, the daily domain health
 // checker, the IMAP mailbox poller, the JMAP, Graph and Gmail pull
-// pollers, the SMS worker and the push worker. The instance health
+// pollers, the SMS worker, the push worker and the voice worker. The instance health
 // endpoint reports it.
-const backgroundLoops = 12
+const backgroundLoops = 13
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
 	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithDirectHELO(b.directHELO), outbox.WithDirectProxy(b.directProxy), outbox.WithDirectBind(b.directBind), outbox.WithDirectLocalAddrs(b.directBinds), outbox.WithTracerProvider(b.tracerProvider), outbox.WithMetricsObserver(b.providerObserver)).Run(ctx)
@@ -542,6 +543,7 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 	go gmailPoller.Run(ctx)
 	go smsworker.New(b.store, b.secret, log).Run(ctx)
 	go pushworker.New(b.store, b.secret, b.vapid, log, pushworker.WithHTTPClient(b.pushClient)).Run(ctx)
+	go voiceworker.New(b.store, b.secret, log, voiceworker.WithPublicURL(b.publicURL)).Run(ctx)
 }
 
 // worker runs only the background loops — outbox drain, webhook

@@ -5605,6 +5605,290 @@ paths:
               schema: { $ref: "#/components/schemas/Verification" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/voice/senders:
+    get:
+      tags: [voice]
+      operationId: listVoiceSenders
+      summary: List voice senders
+      description: Requires the `voice:read` scope. Secrets are never returned; `credentials_set` reports whether encrypted credentials exist.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: Voice senders
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VoiceSenderList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [voice]
+      operationId: createVoiceSender
+      summary: Create a voice sender
+      description: Requires the `voice:admin` scope. Supports `twilio`, `telnyx`, `plivo`, and generic self-hosted `http` SIP bridges.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateVoiceSenderRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VoiceSender" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/voice/senders/{id}:
+    get:
+      tags: [voice]
+      operationId: getVoiceSender
+      summary: Get one voice sender
+      description: Requires the `voice:read` scope.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Voice sender
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VoiceSender" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [voice]
+      operationId: updateVoiceSender
+      summary: Update a voice sender
+      description: Requires the `voice:admin` scope. Sending `credentials` replaces the encrypted credential blob.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateVoiceSenderRequest" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VoiceSender" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [voice]
+      operationId: deleteVoiceSender
+      summary: Delete a voice sender
+      description: Requires the `voice:admin` scope.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/voice/calls:
+    post:
+      tags: [voice]
+      operationId: createVoiceCall
+      summary: Queue a programmable outbound voice call
+      description: Requires the `voice:send` scope. Accepts TTS text or a `netguard`-validated audio URL, enforces `voice` DNC suppressions at accept and before every dial, and honors `Idempotency-Key`.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 255 }, description: "Dedupe key for repeated call requests." }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateVoiceCallRequest" }
+      responses:
+        "201":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VoiceCall" }
+        "200":
+          description: Idempotent replay
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VoiceCall" }
+        default: { $ref: "#/components/responses/Error" }
+    get:
+      tags: [voice]
+      operationId: listVoiceCalls
+      summary: List outbound voice calls
+      description: Requires the `voice:read` scope.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/VoiceCallStatus" } }
+        - { name: sender_id, in: query, schema: { type: string } }
+        - { name: to, in: query, schema: { type: string } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Voice calls
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VoiceCallList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/voice/calls/{id}:
+    get:
+      tags: [voice]
+      operationId: getVoiceCall
+      summary: Get one outbound voice call
+      description: Requires the `voice:read` scope.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Voice call
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VoiceCall" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/voice/calls/{id}/cancel:
+    post:
+      tags: [voice]
+      operationId: cancelVoiceCall
+      summary: Cancel a queued or scheduled voice call
+      description: Requires the `voice:send` scope. Returns 409 once dialing has started.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Canceled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VoiceCall" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/voice/calls/{id}/recording:
+    get:
+      tags: [voice]
+      operationId: getVoiceCallRecording
+      summary: Proxy a recorded voice call audio file
+      description: Requires the `voice:read` scope. Fetches the recording through `netguard` with a 25 MiB cap and sender credentials when required.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Audio recording bytes
+          content:
+            audio/mpeg: { schema: { type: string, format: binary } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/voice/inbound:
+    get:
+      tags: [voice]
+      operationId: listVoiceInbound
+      summary: List inbound voice calls
+      description: Requires the `voice:read` scope.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - { name: sender_id, in: query, schema: { type: string } }
+        - { name: from_number, in: query, schema: { type: string } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Inbound voice calls
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VoiceInboundCallList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/voice/inbound/{id}:
+    get:
+      tags: [voice]
+      operationId: getVoiceInbound
+      summary: Get one inbound voice call
+      description: Requires the `voice:read` scope.
+      x-herald-since: v1.7
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Inbound voice call
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VoiceInboundCall" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /feedback/voice/twilio/{sender_id}:
+    post:
+      tags: [voice]
+      operationId: twilioVoiceFeedback
+      summary: Receive signed Twilio voice status or inbound webhooks
+      description: Public callback verified with `X-Twilio-Signature` HMAC-SHA1 using the sender's auth token.
+      x-herald-since: v1.7
+      security: []
+      parameters:
+        - { name: sender_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Accepted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /feedback/voice/telnyx/{sender_id}:
+    post:
+      tags: [voice]
+      operationId: telnyxVoiceFeedback
+      summary: Receive signed Telnyx voice status or inbound webhooks
+      description: Public callback verified with Ed25519 signature (or configured callback secret).
+      x-herald-since: v1.7
+      security: []
+      parameters:
+        - { name: sender_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Accepted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /feedback/voice/plivo/{sender_id}:
+    post:
+      tags: [voice]
+      operationId: plivoVoiceFeedback
+      summary: Receive signed Plivo voice status or inbound webhooks
+      description: Public callback verified with Plivo V3 HMAC-SHA256 signature.
+      x-herald-since: v1.7
+      security: []
+      parameters:
+        - { name: sender_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Accepted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /feedback/voice/http/{sender_id}:
+    post:
+      tags: [voice]
+      operationId: httpVoiceFeedback
+      summary: Receive signed generic HTTP voice bridge webhooks
+      description: Public callback verified with `X-Herald-Signature` HMAC-SHA256 when a callback secret is configured.
+      x-herald-since: v1.7
+      security: []
+      parameters:
+        - { name: sender_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Accepted }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/direct-warmup-schedules:
     get:
       tags: [providers]
@@ -10423,7 +10707,7 @@ components:
         enabled: { type: boolean }
     SuppressionType:
       type: string
-      enum: [bounce, complaint, manual, sms]
+      enum: [bounce, complaint, manual, sms, voice]
 
     InboundSourceType:
       type: string
@@ -10656,7 +10940,7 @@ components:
         mode: { $ref: "#/components/schemas/Mode" }
         scopes:
           type: array
-          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin, push:read, push:send, push:write, verifications:read, verifications:write] }
+          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin, push:read, push:send, push:write, verifications:read, verifications:write, voice:read, voice:send, voice:admin] }
           description: >-
             Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained
             `<resource>:<action>` scopes (v1.0). Legacy bundles keep their
@@ -10689,7 +10973,7 @@ components:
         scopes:
           type: array
           minItems: 1
-          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin, push:read, push:send, push:write, verifications:read, verifications:write] }
+          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin, push:read, push:send, push:write, verifications:read, verifications:write, voice:read, voice:send, voice:admin] }
           description: >-
             Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained
             `<resource>:<action>` scopes (v1.0). Legacy bundles keep their
@@ -10748,7 +11032,7 @@ components:
         scopes:
           type: array
           description: Scopes for the first key. Defaults to `[admin]`.
-          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin, push:read, push:send, push:write, verifications:read, verifications:write] }
+          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin, push:read, push:send, push:write, verifications:read, verifications:write, voice:read, voice:send, voice:admin] }
 
     CreateProjectResponse:
       type: object
@@ -10832,6 +11116,21 @@ components:
         - push_sender.created
         - push_sender.updated
         - push_sender.deleted
+        - voice.queued
+        - voice.scheduled
+        - voice.dialing
+        - voice.ringing
+        - voice.in_progress
+        - voice.completed
+        - voice.busy
+        - voice.no_answer
+        - voice.failed
+        - voice.suppressed
+        - voice.canceled
+        - voice.inbound
+        - voice_sender.created
+        - voice_sender.updated
+        - voice_sender.deleted
 
     Event:
       type: object
@@ -10841,7 +11140,7 @@ components:
         type: { $ref: "#/components/schemas/EventType" }
         subject_type:
           type: string
-          enum: [email, inbound, domain, webhook_endpoint, contact, broadcast, project_invite, user, api_key, project, inbound_source, provider, sms_message, sms_sender, sms_inbound, push_message, push_subscription, push_sender]
+          enum: [email, inbound, domain, webhook_endpoint, contact, broadcast, project_invite, user, api_key, project, inbound_source, provider, sms_message, sms_sender, sms_inbound, push_message, push_subscription, push_sender, verification, voice_call, voice_sender, voice_inbound]
         subject_id: { type: string }
         created_at: { type: string, format: date-time }
         detail:
@@ -13858,3 +14157,147 @@ components:
       properties:
         key_per_minute: { type: [integer, "null"], minimum: 0 }
         project_per_minute: { type: [integer, "null"], minimum: 0 }
+
+    VoiceSenderKind:
+      type: string
+      enum: [twilio, telnyx, plivo, http]
+
+    VoiceCallStatus:
+      type: string
+      enum: [queued, scheduled, dialing, ringing, in_progress, completed, busy, no_answer, failed, suppressed, canceled]
+
+    VoiceSenderCredentials:
+      type: object
+      description: Write-only provider credentials encrypted at rest and never returned.
+      properties:
+        account_sid: { type: string }
+        auth_token: { type: string }
+        api_key: { type: string }
+        auth_id: { type: string }
+        connection_id: { type: string }
+        public_key: { type: string }
+        username: { type: string }
+        password: { type: string }
+        callback_secret: { type: string }
+
+    VoiceSenderConfig:
+      type: object
+      properties:
+        base_url: { type: string }
+        endpoint: { type: string }
+        auth_style: { type: string, enum: [bearer, basic, none] }
+        answer_url: { type: string }
+
+    VoiceSender:
+      type: object
+      required: [id, kind, name, enabled, from_number, credentials_set, config, created_at, updated_at]
+      properties:
+        id: { type: string }
+        kind: { $ref: "#/components/schemas/VoiceSenderKind" }
+        name: { type: string }
+        enabled: { type: boolean }
+        from_number: { type: string }
+        credentials_set: { type: boolean }
+        config: { $ref: "#/components/schemas/VoiceSenderConfig" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    VoiceSenderList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/VoiceSender" } }
+
+    CreateVoiceSenderRequest:
+      type: object
+      required: [kind, name, from_number]
+      properties:
+        kind: { $ref: "#/components/schemas/VoiceSenderKind" }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        enabled: { type: boolean }
+        from_number: { type: string }
+        credentials: { $ref: "#/components/schemas/VoiceSenderCredentials" }
+        config: { $ref: "#/components/schemas/VoiceSenderConfig" }
+
+    UpdateVoiceSenderRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        enabled: { type: boolean }
+        from_number: { type: string }
+        credentials: { $ref: "#/components/schemas/VoiceSenderCredentials" }
+        config: { $ref: "#/components/schemas/VoiceSenderConfig" }
+
+    VoiceCall:
+      type: object
+      required: [id, sender_id, to, from, record, status, attempts, metadata, created_at, updated_at]
+      properties:
+        id: { type: string }
+        sender_id: { type: [string, "null"] }
+        to: { type: string }
+        from: { type: string }
+        tts_text: { type: [string, "null"] }
+        tts_voice: { type: [string, "null"] }
+        tts_language: { type: [string, "null"] }
+        audio_url: { type: [string, "null"] }
+        record: { type: boolean }
+        status: { $ref: "#/components/schemas/VoiceCallStatus" }
+        attempts: { type: integer }
+        scheduled_at: { type: [string, "null"], format: date-time }
+        provider_call_id: { type: [string, "null"] }
+        duration_seconds: { type: [integer, "null"] }
+        recording_url: { type: [string, "null"] }
+        has_recording: { type: boolean }
+        last_error: { type: [string, "null"] }
+        started_at: { type: [string, "null"], format: date-time }
+        answered_at: { type: [string, "null"], format: date-time }
+        ended_at: { type: [string, "null"], format: date-time }
+        metadata: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    VoiceCallList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/VoiceCall" } }
+        next_cursor: { type: [string, "null"] }
+
+    CreateVoiceCallRequest:
+      type: object
+      required: [to]
+      properties:
+        to: { type: string }
+        from: { type: string }
+        sender_id: { type: string }
+        tts_text: { type: string, maxLength: 4000 }
+        tts_voice: { type: string, maxLength: 80 }
+        tts_language: { type: string, maxLength: 20 }
+        audio_url: { type: string, maxLength: 2048 }
+        record: { type: boolean }
+        scheduled_at: { type: string, format: date-time }
+        metadata: { type: object, additionalProperties: true }
+        idempotency_key: { type: string, maxLength: 255 }
+
+    VoiceInboundCall:
+      type: object
+      required: [id, sender_id, from_number, to_number, status, raw_payload, created_at]
+      properties:
+        id: { type: string }
+        sender_id: { type: [string, "null"] }
+        from_number: { type: string }
+        to_number: { type: string }
+        provider_call_id: { type: [string, "null"] }
+        status: { type: string }
+        duration_seconds: { type: [integer, "null"] }
+        recording_url: { type: [string, "null"] }
+        digits: { type: [string, "null"] }
+        raw_payload: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+
+    VoiceInboundCallList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/VoiceInboundCall" } }
+        next_cursor: { type: [string, "null"] }

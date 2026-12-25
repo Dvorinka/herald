@@ -91,6 +91,10 @@ const (
 	// Verification/OTP scopes (v1.7) are never implied by legacy bundles.
 	VerificationsRead  Scope = "verifications:read"
 	VerificationsWrite Scope = "verifications:write"
+	// Voice scopes (v1.7) are never implied by legacy bundles.
+	VoiceRead  Scope = "voice:read"
+	VoiceSend  Scope = "voice:send"
+	VoiceAdmin Scope = "voice:admin"
 )
 
 // allScopes is the complete valid vocabulary: legacy bundles first, then the
@@ -113,6 +117,7 @@ var allScopes = []Scope{
 	SMSRead, SMSSend, SMSAdmin,
 	PushRead, PushSend, PushWrite,
 	VerificationsRead, VerificationsWrite,
+	VoiceRead, VoiceSend, VoiceAdmin,
 }
 
 // AllScopes returns every scope a key may carry, legacy and granular.

@@ -114,6 +114,11 @@ func TestInstancePostureClassifiesSelfHostedHybridAndExternal(t *testing.T) {
 	}, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := d.Store.CreateVoiceSender(ctx, store.VoiceSender{
+		ProjectID: p.ID, Kind: "twilio", Name: "Twilio Voice", Enabled: true, FromNumber: "+14155550100", CredentialsEncrypted: []byte(secretMarker),
+	}, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
 
 	rec = jsonRequest(t, r, "GET", "/v1/instance/posture", readKey, nil, nil)
 	if rec.Code != http.StatusOK {
@@ -134,6 +139,9 @@ func TestInstancePostureClassifiesSelfHostedHybridAndExternal(t *testing.T) {
 	}
 	if got := findSubsystem(t, body, "push"); got.Status != "external" {
 		t.Fatalf("push status = %q, want external", got.Status)
+	}
+	if got := findSubsystem(t, body, "voice"); got.Status != "external" || got.ManagePath != "voice/senders" {
+		t.Fatalf("voice posture = %+v, want external with manage_path voice/senders", got)
 	}
 	if body.Summary.SovereigntyPct >= 100 || body.Summary.SovereigntyPct <= 0 {
 		t.Fatalf("mixed sovereignty_pct = %d, want between 1 and 99", body.Summary.SovereigntyPct)

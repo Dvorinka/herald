@@ -40,6 +40,10 @@ var eventTypes = map[string]bool{
 	"settings.rate_limits_changed": true, "settings.alert_thresholds_changed": true,
 	"verification.created": true, "verification.verified": true,
 	"verification.failed": true, "verification.expired": true, "verification.canceled": true,
+	"voice.queued": true, "voice.scheduled": true, "voice.dialing": true, "voice.ringing": true,
+	"voice.in_progress": true, "voice.completed": true, "voice.busy": true, "voice.no_answer": true,
+	"voice.failed": true, "voice.suppressed": true, "voice.canceled": true, "voice.inbound": true,
+	"voice_sender.created": true, "voice_sender.updated": true, "voice_sender.deleted": true,
 }
 
 // eventTypeNamespaces are the catalog-closed system prefixes: an exact type
@@ -51,7 +55,7 @@ var eventTypeNamespaces = map[string]bool{
 	"contact": true, "broadcast": true, "member": true,
 	"apikey": true, "project": true, "inbound_source": true,
 	"webhook_endpoint": true, "provider": true, "settings": true,
-	"verification": true,
+	"verification": true, "voice": true, "voice_sender": true,
 }
 
 func validEventTypeFilter(t string) bool {

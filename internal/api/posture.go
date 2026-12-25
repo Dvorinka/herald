@@ -471,15 +471,51 @@ func (h *handlers) getInstancePosture(c *gin.Context) {
 		ManagePath:       "push/senders",
 	})
 
-	// 8. Voice (populated automatically once voice senders land in Step 5).
+	// 8. Voice.
+	voiceSenders, err := h.store.ListVoiceSenders(ctx, projectID)
+	if err != nil {
+		h.log.ErrorContext(ctx, "posture list voice senders", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not inspect voice senders. Try again shortly.")
+		return
+	}
+	voiceActive, voiceExt := []string{}, []string{}
+	voiceSelf, voiceHasExt := false, false
+	for _, s := range voiceSenders {
+		if !s.Enabled {
+			continue
+		}
+		voiceActive = addUniqueLabel(voiceActive, s.Kind)
+		ext := ""
+		switch s.Kind {
+		case "twilio":
+			ext = "api.twilio.com"
+		case "telnyx":
+			ext = "api.telnyx.com"
+		case "plivo":
+			ext = "api.plivo.com"
+		case "http":
+			var cfg map[string]any
+			if json.Unmarshal(s.ConfigJSON, &cfg) == nil {
+				if ep, ok := cfg["endpoint"].(string); ok && ep != "" && !isPrivateOrLocalHost(ep) {
+					ext = sanitizeHost(ep)
+				}
+			}
+		}
+		if ext != "" {
+			voiceHasExt = true
+			voiceExt = addUniqueLabel(voiceExt, ext)
+		} else {
+			voiceSelf = true
+		}
+	}
 	subsystems = append(subsystems, postureSubsystem{
 		ID:               "voice",
 		Name:             "Voice calls",
-		Status:           "disabled",
-		Active:           []string{},
-		ExternalServices: []string{},
+		Status:           classify(voiceSelf, voiceHasExt),
+		Active:           voiceActive,
+		ExternalServices: voiceExt,
 		SelfHostedOption: "Generic HTTP voice gateway pointing to a self-hosted SIP/Asterisk/FreeSWITCH bridge.",
-		ManagePath:       "",
+		ManagePath:       "voice/senders",
 	})
 
 	// 9. Observability.

@@ -1,0 +1,200 @@
+// Package voiceworker drains queued outbound voice_calls using FOR UPDATE
+// SKIP LOCKED, enforces 'voice' DNC suppressions before every dial, promotes
+// due scheduled calls, and retries transient provider failures.
+package voiceworker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Dvorinka/herald/internal/netguard"
+	"github.com/Dvorinka/herald/internal/secret"
+	"github.com/Dvorinka/herald/internal/store"
+	"github.com/Dvorinka/herald/internal/voiceprovider"
+)
+
+const (
+	Lease       = 2 * time.Minute
+	maxAttempts = 5
+)
+
+type Worker struct {
+	store       *store.Store
+	secretKey   secret.Key
+	log         *slog.Logger
+	interval    time.Duration
+	batch       int
+	concurrency int
+	lease       time.Duration
+	publicURL   string
+	httpClient  *http.Client
+	newSender   func(store.VoiceSender, voiceprovider.Credentials, voiceprovider.Config) (voiceprovider.Sender, error)
+}
+
+type Option func(*Worker)
+
+func WithInterval(d time.Duration) Option {
+	return func(w *Worker) { w.interval = d }
+}
+
+func WithPublicURL(u string) Option {
+	return func(w *Worker) { w.publicURL = strings.TrimRight(strings.TrimSpace(u), "/") }
+}
+
+func WithHTTPClient(c *http.Client) Option {
+	return func(w *Worker) { w.httpClient = c }
+}
+
+func New(st *store.Store, key secret.Key, log *slog.Logger, opts ...Option) *Worker {
+	w := &Worker{
+		store:      st,
+		secretKey:  key,
+		log:        log,
+		interval:   time.Second,
+		batch:      10,
+		lease:      Lease,
+		httpClient: netguard.NewDefault().HTTPClient(30 * time.Second),
+	}
+	w.newSender = func(snd store.VoiceSender, creds voiceprovider.Credentials, cfg voiceprovider.Config) (voiceprovider.Sender, error) {
+		return voiceprovider.New(snd.Kind, creds, cfg, snd.FromNumber, w.httpClient)
+	}
+	for _, opt := range opts {
+		opt(w)
+	}
+	return w
+}
+
+func (w *Worker) Run(ctx context.Context) {
+	for {
+		for {
+			processed, err := w.ProcessOnce(ctx)
+			if err != nil && ctx.Err() == nil {
+				w.log.ErrorContext(ctx, "voice worker pass", "error", err)
+			}
+			if !processed || ctx.Err() != nil {
+				break
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(w.interval):
+		}
+	}
+}
+
+func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
+	if _, err := w.store.ReclaimExpiredVoiceCalls(ctx, w.lease); err != nil {
+		return false, err
+	}
+	promoted, err := w.store.PromoteDueScheduledVoiceCalls(ctx)
+	if err != nil {
+		return false, err
+	}
+	calls, err := w.store.ClaimVoiceCallBatch(ctx, w.batch)
+	if err != nil {
+		return false, err
+	}
+	n := w.concurrency
+	if n <= 0 || n > len(calls) {
+		n = len(calls)
+	}
+	sem := make(chan struct{}, max(n, 1))
+	var wg sync.WaitGroup
+	for _, call := range calls {
+		wg.Add(1)
+		go func(c store.VoiceCall) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if err := w.dial(ctx, c); err != nil {
+				w.log.ErrorContext(ctx, "voice dial", "error", err, "call_id", c.ID)
+			}
+		}(call)
+	}
+	wg.Wait()
+	return len(calls) > 0 || promoted > 0, nil
+}
+
+func (w *Worker) dial(ctx context.Context, call store.VoiceCall) error {
+	// Always re-check DNC voice suppression before dialing a provider.
+	hits, err := w.store.SuppressedAddresses(ctx, call.ProjectID, []string{call.ToNumber})
+	if err != nil {
+		return err
+	}
+	if sup, ok := hits[call.ToNumber]; ok && sup.Type == "voice" {
+		return w.store.MarkVoiceCallSuppressed(ctx, call.ID)
+	}
+	if call.SenderID == nil {
+		return errors.New("voice call has no sender")
+	}
+	snd, err := w.store.GetVoiceSender(ctx, call.ProjectID, *call.SenderID)
+	if err != nil {
+		return w.store.MarkVoiceCallFailed(ctx, call.ID, "voice sender not found")
+	}
+	if !snd.Enabled {
+		return w.store.MarkVoiceCallFailed(ctx, call.ID, "voice sender is disabled")
+	}
+	var creds voiceprovider.Credentials
+	if len(snd.CredentialsEncrypted) > 0 {
+		plain, err := secret.Open(w.secretKey, snd.CredentialsEncrypted)
+		if err != nil {
+			return w.store.MarkVoiceCallFailed(ctx, call.ID, "voice sender credentials cannot be read")
+		}
+		if err := json.Unmarshal(plain, &creds); err != nil {
+			return w.store.MarkVoiceCallFailed(ctx, call.ID, "voice sender credentials are invalid")
+		}
+	}
+	var cfg voiceprovider.Config
+	if len(snd.ConfigJSON) > 0 {
+		_ = json.Unmarshal(snd.ConfigJSON, &cfg)
+	}
+	adapter, err := w.newSender(snd, creds, cfg)
+	if err != nil {
+		return w.store.MarkVoiceCallFailed(ctx, call.ID, err.Error())
+	}
+	cbURL := ""
+	if w.publicURL != "" {
+		cbURL = w.publicURL + "/feedback/voice/" + snd.Kind + "/" + snd.ID
+	}
+	req := voiceprovider.DialRequest{
+		ID:                call.ID,
+		From:              call.FromNumber,
+		To:                call.ToNumber,
+		Record:            call.Record,
+		StatusCallbackURL: cbURL,
+	}
+	if call.TTSText != nil {
+		req.TTSText = *call.TTSText
+	}
+	if call.TTSVoice != nil {
+		req.TTSVoice = *call.TTSVoice
+	}
+	if call.TTSLanguage != nil {
+		req.TTSLanguage = *call.TTSLanguage
+	}
+	if call.AudioURL != nil {
+		req.AudioURL = *call.AudioURL
+	}
+	res, derr := adapter.Dial(ctx, req)
+	if derr == nil {
+		status := res.Status
+		switch status {
+		case "queued", "dialing", "ringing", "in_progress", "completed":
+		default:
+			status = "dialing"
+		}
+		return w.store.MarkVoiceCallDialed(ctx, call.ID, res.ProviderCallID, status)
+	}
+	if voiceprovider.IsTransient(derr) && call.Attempts < maxAttempts {
+		delay := time.Duration(call.Attempts*call.Attempts) * 5 * time.Second
+		return w.store.MarkVoiceCallRetry(ctx, call.ID, derr.Error(), delay)
+	}
+	return w.store.MarkVoiceCallFailed(ctx, call.ID, derr.Error())
+}
