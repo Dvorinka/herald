@@ -2167,10 +2167,230 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Cancel a queued SMS message
-         * @description Requires the `sms:send` scope. Only a queued message can be canceled; anything else answers 409 sms_not_cancellable.
+         * Cancel a queued or scheduled SMS message
+         * @description Requires the `sms:send` scope. Only a queued or scheduled message can be canceled; anything else answers 409 sms_not_cancellable.
          */
         post: operations["cancelSMSMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * SMS templates in this project
+         * @description Requires the `sms:read` scope.
+         */
+        get: operations["listSMSTemplates"];
+        put?: never;
+        /**
+         * Create a versioned SMS template
+         * @description Requires the `sms:admin` scope. Body is 1–1600 characters with optional {{variable}} placeholders; version 1 is created.
+         */
+        post: operations["createSMSTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms/templates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One SMS template
+         * @description Requires the `sms:read` scope.
+         */
+        get: operations["getSMSTemplate"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an SMS template
+         * @description Requires the `sms:admin` scope.
+         */
+        delete: operations["deleteSMSTemplate"];
+        options?: never;
+        head?: never;
+        /**
+         * Update or version an SMS template
+         * @description Requires the `sms:admin` scope. A changed body creates a new version.
+         */
+        patch: operations["updateSMSTemplate"];
+        trace?: never;
+    };
+    "/v1/sms/templates/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Versions of one SMS template, newest first
+         * @description Requires the `sms:read` scope.
+         */
+        get: operations["listSMSTemplateVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms/templates/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Render an SMS template without sending
+         * @description Requires the `sms:read` scope.
+         */
+        post: operations["previewSMSTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue up to 100 SMS messages
+         * @description Requires the `sms:send` scope. Each item follows single-message rules (validation, suppression before handoff, template rendering, scheduling and per-item idempotency_key); per-item failures do not block their neighbours and each result is a created message or an error object in request order.
+         */
+        post: operations["sendSMSBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Validate an E.164 number and optionally look up its carrier
+         * @description Requires the `sms:read` scope. Always returns 200 for an invalid number with valid=false; pass sender_id (twilio or telnyx) for a live carrier lookup, omit it for offline E.164 validation.
+         */
+        post: operations["lookupSMSNumber"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms/broadcasts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * SMS broadcasts in this project
+         * @description Requires the `sms:read` scope.
+         */
+        get: operations["listSMSBroadcasts"];
+        put?: never;
+        /**
+         * Create a draft or scheduled SMS broadcast
+         * @description Requires the `sms:admin` scope. Body or template_id is rendered once; suppression is checked on send.
+         */
+        post: operations["createSMSBroadcast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms/broadcasts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One SMS broadcast with recipient statuses
+         * @description Requires the `sms:read` scope.
+         */
+        get: operations["getSMSBroadcast"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an SMS broadcast
+         * @description Requires the `sms:admin` scope. Active sending broadcasts answer 409 sms_broadcast_active.
+         */
+        delete: operations["deleteSMSBroadcast"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms/broadcasts/{id}/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue a draft or scheduled SMS broadcast
+         * @description Requires the `sms:send` scope. Every recipient is checked against SMS suppressions before queueing.
+         */
+        post: operations["sendSMSBroadcast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms/broadcasts/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a draft or scheduled SMS broadcast
+         * @description Requires the `sms:admin` scope.
+         */
+        post: operations["cancelSMSBroadcast"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6418,7 +6638,7 @@ export interface components {
             /** @description MMS attachment URLs */
             media_urls?: string[];
             /** @enum {string} */
-            status: "queued" | "sending" | "sent" | "delivered" | "failed" | "suppressed" | "canceled";
+            status: "queued" | "scheduled" | "sending" | "sent" | "delivered" | "failed" | "suppressed" | "canceled";
             attempts: number;
             /** Format: date-time */
             next_attempt_at: string;
@@ -6431,6 +6651,17 @@ export interface components {
              * @description When the provider reported delivery (Twilio or Vonage status callback)
              */
             delivered_at?: string;
+            /**
+             * Format: date-time
+             * @description Future queue time when the message was scheduled
+             */
+            scheduled_at?: string | null;
+            template_id?: string | null;
+            template_version?: number | null;
+            variables?: {
+                [key: string]: unknown;
+            };
+            broadcast_id?: string | null;
             metadata?: {
                 [key: string]: unknown;
             };
@@ -6446,7 +6677,21 @@ export interface components {
         SendSMSRequest: {
             /** @description E.164 (spaces/dashes stripped, leading 00 converts to +). Required unless in_reply_to is set; with in_reply_to it must be absent or equal to the inbound message's from_number */
             to?: string;
-            body: string;
+            /** @description Message body. Required unless template_id is set (send body or template_id, not both). */
+            body?: string;
+            /**
+             * Format: date-time
+             * @description Future RFC 3339 time; creates status scheduled until the worker promotes it or /cancel stops it
+             */
+            scheduled_at?: string;
+            /** @description SMS template id to render into body; send variables with it */
+            template_id?: string;
+            /** @description Pin a template version; omit for current */
+            template_version?: number;
+            /** @description Values for {{variable}} placeholders when template_id is set */
+            variables?: {
+                [key: string]: string;
+            };
             /** @description Explicit sender; defaults to the oldest enabled sender, or with in_reply_to to the inbound message's receiving sender (an explicit sender_id must then match it) */
             sender_id?: string;
             /** @description Inbound message id (smsin_...) this send replies to. Defaults recipient and sender from it and records metadata.reply_to automatically */
@@ -6482,6 +6727,135 @@ export interface components {
         };
         SMSHeartbeatResult: {
             min_interval_seconds: number;
+        };
+        SMSTemplate: {
+            /** @example smst_01J */
+            id: string;
+            name: string;
+            version: number;
+            /** @description SMS body template with {{variable}} placeholders */
+            body: string;
+            variables: string[];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SMSTemplateList: {
+            data: components["schemas"]["SMSTemplate"][];
+        };
+        CreateSMSTemplateRequest: {
+            name: string;
+            body: string;
+        };
+        UpdateSMSTemplateRequest: {
+            name?: string;
+            body?: string;
+        };
+        SMSTemplateVersion: {
+            version: number;
+            body: string;
+            variables: string[];
+            /** Format: date-time */
+            created_at: string;
+        };
+        SMSTemplateVersionList: {
+            data: components["schemas"]["SMSTemplateVersion"][];
+        };
+        PreviewSMSTemplateRequest: {
+            variables?: {
+                [key: string]: string;
+            };
+            version?: number;
+        };
+        PreviewSMSTemplateResult: {
+            body: string;
+            version: number;
+            chars: number;
+        };
+        BatchSMSRequest: {
+            messages: components["schemas"]["SendSMSRequest"][];
+        };
+        /** @description One per requested message, in request order; either the created/duplicate SMSMessage fields or an error object. */
+        SMSBatchResult: {
+            id?: string;
+            status?: string;
+            error?: components["schemas"]["BatchItemError"];
+        };
+        SMSBatchResponse: {
+            data: components["schemas"]["SMSBatchResult"][];
+        };
+        SMSLookupRequest: {
+            /** @description Number to validate or look up; normalized to E.164 */
+            number: string;
+            /** @description Optional twilio or telnyx sender for carrier lookup; omit for offline E.164 validation */
+            sender_id?: string;
+        };
+        SMSLookupResult: {
+            input: string;
+            valid: boolean;
+            e164?: string | null;
+            country_code?: string | null;
+            carrier?: string | null;
+            line_type?: string | null;
+            /** @enum {string} */
+            source: "validation" | "twilio" | "telnyx";
+            reason?: string;
+        };
+        SMSBroadcastCounts: {
+            total: number;
+            pending: number;
+            queued: number;
+            suppressed: number;
+            failed: number;
+            canceled: number;
+        };
+        SMSBroadcastRecipient: {
+            to: string;
+            /** @enum {string} */
+            status: "pending" | "queued" | "suppressed" | "failed" | "canceled";
+            sms_message_id?: string | null;
+            detail?: string;
+        };
+        SMSBroadcast: {
+            /** @example smsbc_01J */
+            id: string;
+            name: string;
+            body: string;
+            /** @enum {string} */
+            status: "draft" | "scheduled" | "sending" | "canceled";
+            sender_id?: string | null;
+            /** Format: date-time */
+            scheduled_at?: string | null;
+            template_id?: string | null;
+            template_version?: number | null;
+            variables?: {
+                [key: string]: unknown;
+            };
+            counts: components["schemas"]["SMSBroadcastCounts"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SMSBroadcastDetail: components["schemas"]["SMSBroadcast"] & {
+            recipients?: components["schemas"]["SMSBroadcastRecipient"][];
+        };
+        SMSBroadcastList: {
+            data: components["schemas"]["SMSBroadcast"][];
+        };
+        CreateSMSBroadcastRequest: {
+            name: string;
+            body?: string;
+            template_id?: string;
+            template_version?: number;
+            variables?: {
+                [key: string]: string;
+            };
+            sender_id?: string;
+            recipients: string[];
+            /** Format: date-time */
+            scheduled_at?: string;
         };
         /** @enum {string} */
         SMSInboundAction: "opt_out" | "opt_in" | "ignored";
@@ -12555,6 +12929,404 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SMSMessage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSMSTemplates: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSTemplateList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createSMSTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSMSTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSTemplate"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSMSTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSTemplate"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSMSTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateSMSTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSMSTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSTemplate"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSMSTemplateVersions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSTemplateVersionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    previewSMSTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewSMSTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewSMSTemplateResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    sendSMSBatch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchSMSRequest"];
+            };
+        };
+        responses: {
+            /** @description Batch accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSBatchResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    lookupSMSNumber: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SMSLookupRequest"];
+            };
+        };
+        responses: {
+            /** @description Lookup result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSLookupResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSMSBroadcasts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSBroadcastList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createSMSBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSMSBroadcastRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSBroadcast"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSMSBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSBroadcastDetail"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSMSBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    sendSMSBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSBroadcastDetail"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelSMSBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Canceled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSBroadcast"];
                 };
             };
             default: components["responses"]["Error"];

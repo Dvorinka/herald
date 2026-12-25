@@ -770,27 +770,46 @@ func init() {
 			name:        "send_sms",
 			description: "Queue an SMS (POST /v1/sms/messages). Needs body plus a recipient (to, or in_reply_to naming an inbound SMS).",
 			schema: objectSchema(map[string]any{
-				"to":              stringProp("Recipient number (E.164). Required unless in_reply_to is set."),
-				"body":            stringProp("Message text (1-1600 chars)."),
-				"sender_id":       stringProp("Explicit sender; defaults to the oldest enabled sender."),
-				"in_reply_to":     stringProp("Inbound SMS id (smsin_...) this send replies to."),
-				"media_urls":      stringArrayProp("MMS attachment http(s) URLs (max 10)."),
-				"metadata":        map[string]any{"type": "object", "description": "Free-form metadata stored with the message."},
-				"idempotency_key": stringProp("Idempotency-Key header value. Omit to send none."),
-			}, []string{"body"}),
+				"to":               stringProp("Recipient number (E.164). Required unless in_reply_to is set."),
+				"body":             stringProp("Message text (1-1600 chars)."),
+				"sender_id":        stringProp("Explicit sender; defaults to the oldest enabled sender."),
+				"in_reply_to":      stringProp("Inbound SMS id (smsin_...) this send replies to."),
+				"media_urls":       stringArrayProp("MMS attachment http(s) URLs (max 10)."),
+				"metadata":         map[string]any{"type": "object", "description": "Free-form metadata stored with the message."},
+				"idempotency_key":  stringProp("Idempotency-Key header value. Omit to send none."),
+				"scheduled_at":     stringProp("Future RFC 3339 time to schedule the send."),
+				"template_id":      stringProp("SMS template id; send instead of body."),
+				"template_version": map[string]any{"type": "integer", "minimum": 1, "description": "Optional pinned template version."},
+				"variables":        map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Template variable values."},
+			}, nil),
 			readOnly: false,
 			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
 				var a sendSMSArgs
 				if err := decodeArguments(raw, &a); err != nil {
 					return nil, invalidParams("%s: %v", "send_sms", err)
 				}
-				if strings.TrimSpace(a.Body) == "" {
-					return nil, invalidParams("send_sms needs a non-empty body")
+				if strings.TrimSpace(a.Body) == "" && a.TemplateID == "" {
+					return nil, invalidParams("send_sms needs a non-empty body or template_id")
 				}
 				if a.To == "" && a.InReplyTo == "" {
 					return nil, invalidParams("send_sms needs to (or in_reply_to)")
 				}
-				payload := map[string]any{"body": a.Body}
+				payload := map[string]any{}
+				if a.Body != "" {
+					payload["body"] = a.Body
+				}
+				if a.TemplateID != "" {
+					payload["template_id"] = a.TemplateID
+				}
+				if a.TemplateVersion != nil {
+					payload["template_version"] = *a.TemplateVersion
+				}
+				if len(a.Variables) > 0 {
+					payload["variables"] = a.Variables
+				}
+				if a.ScheduledAt != "" {
+					payload["scheduled_at"] = a.ScheduledAt
+				}
 				if a.To != "" {
 					payload["to"] = a.To
 				}
@@ -924,6 +943,205 @@ func init() {
 				setLimit(q, a.Limit)
 				return s.callAPI(ctx, http.MethodGet, "/v1/sms/conversations/"+url.PathEscape(a.Number), q, nil, nil), nil
 			},
+		},
+		{
+			name:        "list_sms_templates",
+			description: "List versioned SMS templates (GET /v1/sms/templates).",
+			schema:      objectSchema(map[string]any{}, nil),
+			readOnly:    true,
+			call:        noArgsCall(http.MethodGet, "/v1/sms/templates"),
+		},
+		{
+			name:        "get_sms_template",
+			description: "Get one SMS template (GET /v1/sms/templates/{id}).",
+			schema:      objectSchema(map[string]any{"id": stringProp("SMS template id (smst_...).")}, []string{"id"}),
+			readOnly:    true,
+			call:        idOnly("get_sms_template", http.MethodGet, "/v1/sms/templates/", ""),
+		},
+		{
+			name:        "create_sms_template",
+			description: "Create a versioned SMS template (POST /v1/sms/templates).",
+			schema: objectSchema(map[string]any{
+				"name": stringProp("Template name (1-120 chars)."),
+				"body": stringProp("SMS body with {{variable}} placeholders (1-1600 chars)."),
+			}, []string{"name", "body"}),
+			readOnly: false,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a createSMSTemplateArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "create_sms_template", err)
+				}
+				body, _ := json.Marshal(map[string]any{"name": a.Name, "body": a.Body})
+				return s.callAPI(ctx, http.MethodPost, "/v1/sms/templates", nil, body, nil), nil
+			},
+		},
+		{
+			name:        "update_sms_template",
+			description: "Update an SMS template; a changed body creates a new version (PATCH /v1/sms/templates/{id}).",
+			schema: objectSchema(map[string]any{
+				"id":   stringProp("SMS template id."),
+				"name": stringProp("Optional new name."),
+				"body": stringProp("Optional new body."),
+			}, []string{"id"}),
+			readOnly: false,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a updateSMSTemplateArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "update_sms_template", err)
+				}
+				payload := map[string]any{}
+				if a.Name != nil {
+					payload["name"] = *a.Name
+				}
+				if a.Body != nil {
+					payload["body"] = *a.Body
+				}
+				body, _ := json.Marshal(payload)
+				return s.callAPI(ctx, http.MethodPatch, "/v1/sms/templates/"+url.PathEscape(a.ID), nil, body, nil), nil
+			},
+		},
+		{
+			name:        "delete_sms_template",
+			description: "Delete an SMS template (DELETE /v1/sms/templates/{id}).",
+			schema:      objectSchema(map[string]any{"id": stringProp("SMS template id.")}, []string{"id"}),
+			readOnly:    false,
+			call:        idOnly("delete_sms_template", http.MethodDelete, "/v1/sms/templates/", ""),
+		},
+		{
+			name:        "preview_sms_template",
+			description: "Render an SMS template without sending (POST /v1/sms/templates/{id}/preview).",
+			schema: objectSchema(map[string]any{
+				"id":        stringProp("SMS template id."),
+				"variables": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+				"version":   map[string]any{"type": "integer", "minimum": 1},
+			}, []string{"id"}),
+			readOnly: true,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a previewSMSTemplateArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "preview_sms_template", err)
+				}
+				payload := map[string]any{"variables": a.Variables}
+				if a.Version != nil {
+					payload["version"] = *a.Version
+				}
+				body, _ := json.Marshal(payload)
+				return s.callAPI(ctx, http.MethodPost, "/v1/sms/templates/"+url.PathEscape(a.ID)+"/preview", nil, body, nil), nil
+			},
+		},
+		{
+			name:        "send_sms_batch",
+			description: "Queue up to 100 SMS messages in one call (POST /v1/sms/batch).",
+			schema: objectSchema(map[string]any{
+				"messages": map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "items": map[string]any{"type": "object"}, "description": "Message objects like send_sms (to, body or template_id, variables, sender_id, media_urls, metadata, scheduled_at, idempotency_key)."},
+			}, []string{"messages"}),
+			readOnly: false,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a map[string]any
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "send_sms_batch", err)
+				}
+				body, _ := json.Marshal(a)
+				return s.callAPI(ctx, http.MethodPost, "/v1/sms/batch", nil, body, nil), nil
+			},
+		},
+		{
+			name:        "lookup_sms_number",
+			description: "Validate an E.164 number and optionally look up its carrier through a twilio/telnyx sender (POST /v1/sms/lookup).",
+			schema: objectSchema(map[string]any{
+				"number":    stringProp("Number to validate or look up."),
+				"sender_id": stringProp("Optional twilio/telnyx sender id for carrier lookup."),
+			}, []string{"number"}),
+			readOnly: true,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a lookupSMSArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "lookup_sms_number", err)
+				}
+				payload := map[string]any{"number": a.Number}
+				if a.SenderID != "" {
+					payload["sender_id"] = a.SenderID
+				}
+				body, _ := json.Marshal(payload)
+				return s.callAPI(ctx, http.MethodPost, "/v1/sms/lookup", nil, body, nil), nil
+			},
+		},
+		{
+			name:        "list_sms_broadcasts",
+			description: "List SMS broadcasts/campaigns (GET /v1/sms/broadcasts).",
+			schema:      objectSchema(map[string]any{}, nil),
+			readOnly:    true,
+			call:        noArgsCall(http.MethodGet, "/v1/sms/broadcasts"),
+		},
+		{
+			name:        "get_sms_broadcast",
+			description: "Get one SMS broadcast with recipient statuses (GET /v1/sms/broadcasts/{id}).",
+			schema:      objectSchema(map[string]any{"id": stringProp("SMS broadcast id (smsbc_...).")}, []string{"id"}),
+			readOnly:    true,
+			call:        idOnly("get_sms_broadcast", http.MethodGet, "/v1/sms/broadcasts/", ""),
+		},
+		{
+			name:        "create_sms_broadcast",
+			description: "Create a draft or scheduled SMS broadcast (POST /v1/sms/broadcasts).",
+			schema: objectSchema(map[string]any{
+				"name":             stringProp("Broadcast name."),
+				"body":             stringProp("Body, or omit with template_id."),
+				"template_id":      stringProp("Optional SMS template id."),
+				"template_version": map[string]any{"type": "integer", "minimum": 1},
+				"variables":        map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+				"sender_id":        stringProp("Optional SMS sender id."),
+				"recipients":       stringArrayProp("E.164 recipients (1-1000)."),
+				"scheduled_at":     stringProp("Optional future RFC 3339 time."),
+			}, []string{"name", "recipients"}),
+			readOnly: false,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a createSMSBroadcastArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "create_sms_broadcast", err)
+				}
+				payload := map[string]any{"name": a.Name, "recipients": a.Recipients}
+				if a.Body != "" {
+					payload["body"] = a.Body
+				}
+				if a.TemplateID != "" {
+					payload["template_id"] = a.TemplateID
+				}
+				if a.TemplateVersion != nil {
+					payload["template_version"] = *a.TemplateVersion
+				}
+				if len(a.Variables) > 0 {
+					payload["variables"] = a.Variables
+				}
+				if a.SenderID != "" {
+					payload["sender_id"] = a.SenderID
+				}
+				if a.ScheduledAt != "" {
+					payload["scheduled_at"] = a.ScheduledAt
+				}
+				body, _ := json.Marshal(payload)
+				return s.callAPI(ctx, http.MethodPost, "/v1/sms/broadcasts", nil, body, nil), nil
+			},
+		},
+		{
+			name:        "send_sms_broadcast",
+			description: "Queue a draft or scheduled SMS broadcast (POST /v1/sms/broadcasts/{id}/send).",
+			schema:      objectSchema(map[string]any{"id": stringProp("SMS broadcast id.")}, []string{"id"}),
+			readOnly:    false,
+			call:        idOnly("send_sms_broadcast", http.MethodPost, "/v1/sms/broadcasts/", "/send"),
+		},
+		{
+			name:        "cancel_sms_broadcast",
+			description: "Cancel a draft or scheduled SMS broadcast (POST /v1/sms/broadcasts/{id}/cancel).",
+			schema:      objectSchema(map[string]any{"id": stringProp("SMS broadcast id.")}, []string{"id"}),
+			readOnly:    false,
+			call:        idOnly("cancel_sms_broadcast", http.MethodPost, "/v1/sms/broadcasts/", "/cancel"),
+		},
+		{
+			name:        "delete_sms_broadcast",
+			description: "Delete an SMS draft, scheduled, or canceled broadcast (DELETE /v1/sms/broadcasts/{id}).",
+			schema:      objectSchema(map[string]any{"id": stringProp("SMS broadcast id.")}, []string{"id"}),
+			readOnly:    false,
+			call:        idOnly("delete_sms_broadcast", http.MethodDelete, "/v1/sms/broadcasts/", ""),
 		},
 		{
 			name:        "list_push_messages",
@@ -1189,13 +1407,54 @@ type pushListArgs struct {
 }
 
 type sendSMSArgs struct {
-	To             string         `json:"to"`
-	Body           string         `json:"body"`
-	SenderID       string         `json:"sender_id"`
-	InReplyTo      string         `json:"in_reply_to"`
-	MediaURLs      []string       `json:"media_urls"`
-	Metadata       map[string]any `json:"metadata"`
-	IdempotencyKey string         `json:"idempotency_key"`
+	To              string            `json:"to"`
+	Body            string            `json:"body"`
+	SenderID        string            `json:"sender_id"`
+	InReplyTo       string            `json:"in_reply_to"`
+	MediaURLs       []string          `json:"media_urls"`
+	Metadata        map[string]any    `json:"metadata"`
+	IdempotencyKey  string            `json:"idempotency_key"`
+	ScheduledAt     string            `json:"scheduled_at"`
+	TemplateID      string            `json:"template_id"`
+	TemplateVersion *int              `json:"template_version"`
+	Variables       map[string]string `json:"variables"`
+}
+
+type createSMSTemplateArgs struct {
+	Name string `json:"name"`
+	Body string `json:"body"`
+}
+
+type updateSMSTemplateArgs struct {
+	ID   string  `json:"id"`
+	Name *string `json:"name"`
+	Body *string `json:"body"`
+}
+
+type previewSMSTemplateArgs struct {
+	ID        string            `json:"id"`
+	Variables map[string]string `json:"variables"`
+	Version   *int              `json:"version"`
+}
+
+type sendSMSBatchArgs struct {
+	Messages []sendSMSArgs `json:"messages"`
+}
+
+type lookupSMSArgs struct {
+	Number   string `json:"number"`
+	SenderID string `json:"sender_id"`
+}
+
+type createSMSBroadcastArgs struct {
+	Name            string            `json:"name"`
+	Body            string            `json:"body"`
+	TemplateID      string            `json:"template_id"`
+	TemplateVersion *int              `json:"template_version"`
+	Variables       map[string]string `json:"variables"`
+	SenderID        string            `json:"sender_id"`
+	Recipients      []string          `json:"recipients"`
+	ScheduledAt     string            `json:"scheduled_at"`
 }
 
 type sendPushArgs struct {

@@ -34,7 +34,7 @@ export default function SmsMessageDetail() {
   if (msg.isPending) return <div className="p-2"><Loading rows={4} /></div>;
   if (msg.isError) return <ErrorState error={msg.error} retry={() => void msg.refetch()} />;
   const m = msg.data;
-  const cancellable = m.status === "queued";
+  const cancellable = m.status === "queued" || m.status === "scheduled";
   const resendable = m.status === "sent" || m.status === "delivered" || m.status === "failed";
   const runResend = async () => {
     setBusy(true);
@@ -157,7 +157,7 @@ export default function SmsMessageDetail() {
         <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="sms-cancel-dialog">
           <DialogHeader>
             <DialogTitle className="text-lg font-semibold">{t("Cancel this SMS?")}</DialogTitle>
-            <DialogDescription>{t("A queued message that has not been handed to a sender yet will not be sent.")}</DialogDescription>
+            <DialogDescription>{t("A queued or scheduled message that has not been handed to a sender yet will not be sent.")}</DialogDescription>
           </DialogHeader>
           {cancelError && <p className="text-sm text-gules-text" role="alert" data-testid="sms-cancel-error">{cancelError}</p>}
           <DialogFooter>

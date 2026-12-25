@@ -264,6 +264,57 @@ class HeraldClient:
     def list_sms_inbound(self, params: dict | None = None) -> dict:
         return self._request("GET", "/v1/sms/inbound", params=params)
 
+    def send_sms_batch(self, messages: list[dict]) -> dict:
+        return self._request("POST", "/v1/sms/batch", {"messages": messages})
+
+    def lookup_sms_number(self, number: str, sender_id: str = "") -> dict:
+        body = {"number": number}
+        if sender_id:
+            body["sender_id"] = sender_id
+        return self._request("POST", "/v1/sms/lookup", body)
+
+    def list_sms_templates(self) -> dict:
+        return self._request("GET", "/v1/sms/templates")
+
+    def create_sms_template(self, name: str, body: str) -> dict:
+        return self._request("POST", "/v1/sms/templates", {"name": name, "body": body})
+
+    def get_sms_template(self, template_id: str) -> dict:
+        return self._request("GET", f"/v1/sms/templates/{template_id}")
+
+    def update_sms_template(self, template_id: str, patch: dict) -> dict:
+        return self._request("PATCH", f"/v1/sms/templates/{template_id}", patch)
+
+    def delete_sms_template(self, template_id: str) -> None:
+        self._request("DELETE", f"/v1/sms/templates/{template_id}")
+
+    def list_sms_template_versions(self, template_id: str) -> dict:
+        return self._request("GET", f"/v1/sms/templates/{template_id}/versions")
+
+    def preview_sms_template(self, template_id: str, variables: dict | None = None, version: int = 0) -> dict:
+        body: dict = {"variables": variables or {}}
+        if version:
+            body["version"] = version
+        return self._request("POST", f"/v1/sms/templates/{template_id}/preview", body)
+
+    def list_sms_broadcasts(self) -> dict:
+        return self._request("GET", "/v1/sms/broadcasts")
+
+    def create_sms_broadcast(self, req: dict) -> dict:
+        return self._request("POST", "/v1/sms/broadcasts", req)
+
+    def get_sms_broadcast(self, broadcast_id: str) -> dict:
+        return self._request("GET", f"/v1/sms/broadcasts/{broadcast_id}")
+
+    def send_sms_broadcast(self, broadcast_id: str) -> dict:
+        return self._request("POST", f"/v1/sms/broadcasts/{broadcast_id}/send", {})
+
+    def cancel_sms_broadcast(self, broadcast_id: str) -> dict:
+        return self._request("POST", f"/v1/sms/broadcasts/{broadcast_id}/cancel", {})
+
+    def delete_sms_broadcast(self, broadcast_id: str) -> None:
+        self._request("DELETE", f"/v1/sms/broadcasts/{broadcast_id}")
+
     def send_push(self, req: dict, idempotency_key: str = "") -> dict:
         return self._request("POST", "/v1/push/messages", req, idempotency_key=idempotency_key)
 

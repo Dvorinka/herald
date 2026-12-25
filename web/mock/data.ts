@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import type { components } from "../src/api/schema";
 import type { ContactProperties } from "../src/lib/contacts";
 import type { PushMessage, PushSender, PushSubscription } from "../src/lib/push";
-import type { SmsInboundMessage, SmsMessage, SmsSender } from "../src/lib/sms";
+import type { SmsBroadcast, SmsInboundMessage, SmsMessage, SmsSender, SmsTemplate } from "../src/lib/sms";
 
 type S = components["schemas"];
 
@@ -53,6 +53,8 @@ export interface ProjectStore {
   smsSenders: SmsSender[];
   smsMessages: SmsMessage[];
   smsInboundMessages: SmsInboundMessage[];
+  smsTemplates: SmsTemplate[];
+  smsBroadcasts: SmsBroadcast[];
   pushSubscriptions: PushSubscription[];
   pushMessages: PushMessage[];
   pushSenders: PushSender[];
@@ -1414,6 +1416,8 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     smsSenders: [],
     smsMessages: [],
     smsInboundMessages: [],
+    smsTemplates: [],
+    smsBroadcasts: [],
     pushSubscriptions: [],
     pushMessages: [],
     pushSenders: [],

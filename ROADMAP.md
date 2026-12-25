@@ -641,7 +641,7 @@ direction from the maintainer:
 ### v1.7 - Scale, SMS phase 2, voice, verification, and clean-room ownership *(queued)*
 
 - [x] Close §7.4 10M-row `GET /v1/emails?q=` search miss (sampled trigram-window prefilter on the existing pg_trgm indexes; no schema or durability change; 10M list `q` search p95 140.6 ms)
-- [ ] SMS phase 2: SMS templates/variables, scheduled SMS (`scheduled_at`), bulk/batch SMS (`POST /v1/sms/batch`), SMS broadcasts, quiet hours and per-sender throughput pacing, carrier number lookup
+- [x] SMS phase 2: SMS templates/variables, scheduled SMS (`scheduled_at`), bulk/batch SMS (`POST /v1/sms/batch`), SMS broadcasts, quiet hours and per-sender throughput pacing, carrier number lookup
 - [ ] Voice / programmable phone calls (`/v1/voice/*`): outbound TTS/audio playback, call state webhooks (Twilio/Telnyx/Plivo/HTTP), inbound call logs, recording retrieval, DNC suppression check before every dial, dashboard Calls UI, MCP tools, and SDKs
 - [ ] Cross-channel verification / OTP (`/v1/verifications`): unified send + verify over Email, SMS, or Voice with rate limiting, attempt tracking, expiry, and dashboard inspector
 - [x] Clean-room module ownership: replace MPL-2.0 Terraform framework deps with a zero-MPL tfplugin6 gRPC server and replace `github.com/emersion/{go-sasl,go-msgauth,go-smtp}` with `internal/mailproto`

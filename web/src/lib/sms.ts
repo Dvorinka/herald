@@ -13,7 +13,7 @@ import type { JsonValue } from "./contacts";
  */
 
 export type SmsSenderKind = "twilio" | "http" | "android" | "sns" | "vonage" | "plivo" | "telnyx";
-export type SmsMessageStatus = "queued" | "sending" | "sent" | "delivered" | "failed" | "suppressed" | "canceled";
+export type SmsMessageStatus = "queued" | "scheduled" | "sending" | "sent" | "delivered" | "failed" | "suppressed" | "canceled";
 
 /** Sender configuration: flat provider settings (endpoint, auth style, device facts). */
 export type SmsConfigValue = string | number | boolean | null;
@@ -54,7 +54,65 @@ export interface SmsMessage {
   sent_at: string | null;
   /** Stamped when a provider delivery receipt reports the message delivered (Twilio status callback). */
   delivered_at?: string | null;
+  scheduled_at?: string | null;
+  template_id?: string | null;
+  template_version?: number | null;
+  variables?: Record<string, string>;
+  broadcast_id?: string | null;
   metadata?: { [key: string]: JsonValue };
+}
+
+export interface SmsTemplate {
+  id: string;
+  name: string;
+  version: number;
+  body: string;
+  variables: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SmsTemplateVersion {
+  version: number;
+  body: string;
+  variables: string[];
+  created_at: string;
+}
+
+export interface SmsBroadcastCounts {
+  total: number;
+  pending: number;
+  queued: number;
+  suppressed: number;
+  failed: number;
+  canceled: number;
+}
+
+export interface SmsBroadcast {
+  id: string;
+  name: string;
+  body: string;
+  status: string;
+  sender_id: string | null;
+  scheduled_at: string | null;
+  template_id: string | null;
+  template_version: number | null;
+  variables: Record<string, JsonValue>;
+  counts: SmsBroadcastCounts;
+  recipients?: { to: string; status: string; sms_message_id: string | null; detail: string }[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SmsLookupResult {
+  input: string;
+  valid: boolean;
+  e164: string | null;
+  country_code: string | null;
+  carrier: string | null;
+  line_type: string | null;
+  source: string;
+  reason?: string;
 }
 
 export interface SmsList<T> {
@@ -116,6 +174,10 @@ export interface CreateSmsSenderForm {
   apiSecret?: string;
   callbackSecret?: string;
   webhookPublicKey?: string;
+  minIntervalSeconds?: string;
+  quietHoursStart?: string;
+  quietHoursEnd?: string;
+  quietHoursTimezone?: string;
 }
 
 export interface SmsConversationSummary {
@@ -245,6 +307,12 @@ export interface CreateSmsMessageForm {
   inReplyTo?: string;
   /** MMS attachment URLs (twilio/http senders only; the API refuses other kinds). */
   mediaUrls?: string[];
+  /** Schedule the send for a future RFC 3339 time. */
+  scheduledAt?: string;
+  /** Render an SMS template instead of body. */
+  templateId?: string;
+  templateVersion?: number;
+  variables?: Record<string, string>;
 }
 
 /** Whether a scope bundle covers one SMS action (mirrors the server rules). */
@@ -294,7 +362,15 @@ export interface CreateSmsSenderBody {
 /** The create-sender body for one kind, credentials only when filled. */
 export function createSmsSenderBody(form: CreateSmsSenderForm): CreateSmsSenderBody {
   const body: CreateSmsSenderBody = { kind: form.kind, name: form.name.trim() };
-  if (form.kind === "android") return body;
+  const pacingQuiet: Record<string, string | number> = {};
+  if (form.minIntervalSeconds?.trim()) pacingQuiet.min_interval_seconds = Number(form.minIntervalSeconds.trim());
+  if (form.quietHoursStart?.trim()) pacingQuiet.quiet_hours_start = form.quietHoursStart.trim();
+  if (form.quietHoursEnd?.trim()) pacingQuiet.quiet_hours_end = form.quietHoursEnd.trim();
+  if (form.quietHoursTimezone?.trim()) pacingQuiet.quiet_hours_timezone = form.quietHoursTimezone.trim();
+  if (form.kind === "android") {
+    if (Object.keys(pacingQuiet).length > 0) body.config = pacingQuiet;
+    return body;
+  }
   if (form.fromNumber.trim()) body.from_number = form.fromNumber.trim();
   if (form.kind === "twilio") {
     const credentials: Record<string, string> = {};
@@ -317,6 +393,7 @@ export function createSmsSenderBody(form: CreateSmsSenderForm): CreateSmsSenderB
     const config: SmsConfig = {};
     if (form.webhookPublicKey?.trim()) config.webhook_public_key = form.webhookPublicKey.trim();
     if (form.callbackSecret?.trim()) config.callback_secret = form.callbackSecret.trim();
+    Object.assign(config, pacingQuiet);
     if (Object.keys(config).length > 0) body.config = config;
     return body;
   }
@@ -325,7 +402,10 @@ export function createSmsSenderBody(form: CreateSmsSenderForm): CreateSmsSenderB
     if (form.apiKey?.trim()) credentials.api_key = form.apiKey.trim();
     if (form.apiSecret?.trim()) credentials.api_secret = form.apiSecret.trim();
     if (Object.keys(credentials).length > 0) body.credentials = credentials;
-    if (form.callbackSecret?.trim()) body.config = { callback_secret: form.callbackSecret.trim() };
+    const config: SmsConfig = {};
+    Object.assign(config, pacingQuiet);
+    if (form.callbackSecret?.trim()) config.callback_secret = form.callbackSecret.trim();
+    if (Object.keys(config).length > 0) body.config = config;
     return body;
   }
   if (form.kind === "sns") {
@@ -338,6 +418,7 @@ export function createSmsSenderBody(form: CreateSmsSenderForm): CreateSmsSenderB
     if (form.region?.trim()) config.region = form.region.trim();
     if (form.smsType?.trim()) config.sms_type = form.smsType.trim();
     if (form.maxPrice?.trim()) config.max_price = form.maxPrice.trim();
+    Object.assign(config, pacingQuiet);
     if (Object.keys(config).length > 0) body.config = config;
     return body;
   }
@@ -345,6 +426,7 @@ export function createSmsSenderBody(form: CreateSmsSenderForm): CreateSmsSenderB
   if (form.endpoint?.trim()) config.endpoint = form.endpoint.trim();
   if (form.authStyle?.trim()) config.auth_style = form.authStyle.trim();
   if (form.callbackSecret?.trim()) config.callback_secret = form.callbackSecret.trim();
+  Object.assign(config, pacingQuiet);
   if (Object.keys(config).length > 0) body.config = config;
   const credentials: Record<string, string> = {};
   if (form.authStyle === "basic") {
@@ -360,17 +442,29 @@ export function createSmsSenderBody(form: CreateSmsSenderForm): CreateSmsSenderB
 
 export interface CreateSmsMessageBody {
   to?: string;
-  body: string;
+  body?: string;
   sender_id?: string;
   in_reply_to?: string;
   media_urls?: string[];
+  scheduled_at?: string;
+  template_id?: string;
+  template_version?: number;
+  variables?: Record<string, string>;
 }
 
 export function createSmsMessageBody(form: CreateSmsMessageForm): CreateSmsMessageBody {
-  const body: CreateSmsMessageBody = { body: form.body };
+  const body: CreateSmsMessageBody = {};
+  if (form.templateId) {
+    body.template_id = form.templateId;
+    if (form.templateVersion) body.template_version = form.templateVersion;
+    if (form.variables) body.variables = form.variables;
+  } else {
+    body.body = form.body;
+  }
   if (form.to?.trim()) body.to = form.to.trim();
   if (form.senderId) body.sender_id = form.senderId;
   if (form.inReplyTo) body.in_reply_to = form.inReplyTo;
+  if (form.scheduledAt) body.scheduled_at = form.scheduledAt;
   const mediaUrls = (form.mediaUrls ?? []).map((u) => u.trim()).filter((u) => u !== "");
   if (mediaUrls.length > 0) body.media_urls = mediaUrls;
   return body;
@@ -506,4 +600,70 @@ export async function listSmsConversations(project: string, filters: { sender_id
 
 export async function getSmsConversation(project: string, peerNumber: string, limit = 100): Promise<SmsConversationDetail> {
   return request<SmsConversationDetail>(project, "GET", `/v1/sms/conversations/${encodeURIComponent(peerNumber)}?limit=${limit}`);
+}
+
+
+// --- SMS phase 2: templates, broadcasts, lookup ---
+
+export async function listSmsTemplates(project: string): Promise<{ data: SmsTemplate[] }> {
+  return request<{ data: SmsTemplate[] }>(project, "GET", "/v1/sms/templates");
+}
+
+export async function createSmsTemplate(project: string, name: string, body: string): Promise<SmsTemplate> {
+  return request<SmsTemplate>(project, "POST", "/v1/sms/templates", { name, body });
+}
+
+export async function updateSmsTemplate(project: string, id: string, patch: { name?: string; body?: string }): Promise<SmsTemplate> {
+  return request<SmsTemplate>(project, "PATCH", `/v1/sms/templates/${id}`, patch);
+}
+
+export async function deleteSmsTemplate(project: string, id: string): Promise<void> {
+  await request<void>(project, "DELETE", `/v1/sms/templates/${id}`);
+}
+
+export async function listSmsTemplateVersions(project: string, id: string): Promise<{ data: SmsTemplateVersion[] }> {
+  return request<{ data: SmsTemplateVersion[] }>(project, "GET", `/v1/sms/templates/${id}/versions`);
+}
+
+export async function previewSmsTemplate(project: string, id: string, variables: Record<string, string>): Promise<{ body: string; version: number; chars: number }> {
+  return request<{ body: string; version: number; chars: number }>(project, "POST", `/v1/sms/templates/${id}/preview`, { variables });
+}
+
+export async function listSmsBroadcasts(project: string): Promise<{ data: SmsBroadcast[] }> {
+  return request<{ data: SmsBroadcast[] }>(project, "GET", "/v1/sms/broadcasts");
+}
+
+export async function createSmsBroadcast(project: string, body: {
+  name: string;
+  body?: string;
+  template_id?: string;
+  variables?: Record<string, string>;
+  sender_id?: string;
+  recipients: string[];
+  scheduled_at?: string;
+}): Promise<SmsBroadcast> {
+  return request<SmsBroadcast>(project, "POST", "/v1/sms/broadcasts", body);
+}
+
+export async function getSmsBroadcast(project: string, id: string): Promise<SmsBroadcast> {
+  return request<SmsBroadcast>(project, "GET", `/v1/sms/broadcasts/${id}`);
+}
+
+export async function sendSmsBroadcast(project: string, id: string): Promise<SmsBroadcast> {
+  return request<SmsBroadcast>(project, "POST", `/v1/sms/broadcasts/${id}/send`, {});
+}
+
+export async function cancelSmsBroadcast(project: string, id: string): Promise<SmsBroadcast> {
+  return request<SmsBroadcast>(project, "POST", `/v1/sms/broadcasts/${id}/cancel`, {});
+}
+
+export async function deleteSmsBroadcast(project: string, id: string): Promise<void> {
+  await request<void>(project, "DELETE", `/v1/sms/broadcasts/${id}`);
+}
+
+export async function lookupSmsNumber(project: string, number: string, senderId?: string): Promise<SmsLookupResult> {
+  return request<SmsLookupResult>(project, "POST", "/v1/sms/lookup", {
+    number,
+    ...(senderId ? { sender_id: senderId } : {}),
+  });
 }

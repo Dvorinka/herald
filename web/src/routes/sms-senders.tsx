@@ -76,6 +76,10 @@ function CreateSenderDialog({
   const [apiSecret, setApiSecret] = useState("");
   const [callbackSecret, setCallbackSecret] = useState("");
   const [webhookPublicKey, setWebhookPublicKey] = useState("");
+  const [minIntervalSeconds, setMinIntervalSeconds] = useState("");
+  const [quietHoursStart, setQuietHoursStart] = useState("");
+  const [quietHoursEnd, setQuietHoursEnd] = useState("");
+  const [quietHoursTimezone, setQuietHoursTimezone] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const reset = () => {
@@ -84,6 +88,7 @@ function CreateSenderDialog({
     setEndpoint(""); setAuthStyle("bearer"); setUsername(""); setPassword(""); setApiKey("");
     setRegion(""); setAccessKeyId(""); setSecretAccessKey(""); setSessionToken(""); setSmsType("transactional"); setMaxPrice("");
     setApiSecret(""); setCallbackSecret(""); setWebhookPublicKey("");
+    setMinIntervalSeconds(""); setQuietHoursStart(""); setQuietHoursEnd(""); setQuietHoursTimezone("");
     setError(null);
   };
   const close = (next: boolean) => {
@@ -97,6 +102,7 @@ function CreateSenderDialog({
     const form: CreateSmsSenderForm = {
       kind, name, fromNumber, accountSid, authToken, endpoint, authStyle, username, password, apiKey,
       region, accessKeyId, secretAccessKey, sessionToken, smsType, maxPrice, apiSecret, callbackSecret, webhookPublicKey,
+      minIntervalSeconds, quietHoursStart, quietHoursEnd, quietHoursTimezone,
     };
     try {
       const created = await createSmsSender(project, form);
@@ -292,6 +298,24 @@ function CreateSenderDialog({
               {t("herald creates a device token. Install the herald SMS agent app on the phone and paste the token there; the phone's own number becomes the sender.")}
             </p>
           )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="field">
+              <Label htmlFor="sms-min-interval">{t("Throughput pacing (min seconds between sends)")}</Label>
+              <Input id="sms-min-interval" type="number" min={0} value={minIntervalSeconds} onChange={(e) => setMinIntervalSeconds(e.target.value)} placeholder={kind === "android" ? "6" : "0"} data-testid="sms-min-interval" />
+            </div>
+            <div className="field">
+              <Label htmlFor="sms-quiet-tz">{t("Quiet hours timezone (IANA)")}</Label>
+              <Input id="sms-quiet-tz" value={quietHoursTimezone} onChange={(e) => setQuietHoursTimezone(e.target.value)} placeholder="UTC" data-testid="sms-quiet-tz" />
+            </div>
+            <div className="field">
+              <Label htmlFor="sms-quiet-start">{t("Quiet hours start (HH:MM)")}</Label>
+              <Input id="sms-quiet-start" value={quietHoursStart} onChange={(e) => setQuietHoursStart(e.target.value)} placeholder="22:00" data-testid="sms-quiet-start" />
+            </div>
+            <div className="field">
+              <Label htmlFor="sms-quiet-end">{t("Quiet hours end (HH:MM)")}</Label>
+              <Input id="sms-quiet-end" value={quietHoursEnd} onChange={(e) => setQuietHoursEnd(e.target.value)} placeholder="06:00" data-testid="sms-quiet-end" />
+            </div>
+          </div>
           {error && <p className="text-sm text-gules-text" role="alert" data-testid="create-sms-sender-error">{error}</p>}
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={() => close(false)}>{t("Cancel")}</Button>
@@ -320,6 +344,10 @@ function EditSenderDialog({
   const [fromNumber, setFromNumber] = useState(sender?.from_number ?? "");
   const [callbackSecret, setCallbackSecret] = useState("");
   const [webhookPublicKey, setWebhookPublicKey] = useState(typeof sender?.config?.webhook_public_key === "string" ? sender.config.webhook_public_key : "");
+  const [minIntervalSeconds, setMinIntervalSeconds] = useState(typeof sender?.config?.min_interval_seconds === "number" ? String(sender.config.min_interval_seconds) : "");
+  const [quietHoursStart, setQuietHoursStart] = useState(typeof sender?.config?.quiet_hours_start === "string" ? sender.config.quiet_hours_start : "");
+  const [quietHoursEnd, setQuietHoursEnd] = useState(typeof sender?.config?.quiet_hours_end === "string" ? sender.config.quiet_hours_end : "");
+  const [quietHoursTimezone, setQuietHoursTimezone] = useState(typeof sender?.config?.quiet_hours_timezone === "string" ? sender.config.quiet_hours_timezone : "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   if (!sender) return null;
@@ -329,13 +357,17 @@ function EditSenderDialog({
     setError(null);
     setBusy(true);
     try {
-      const config: Record<string, string> = {};
+      const config: Record<string, string | number | null> = {};
       if (callbackSecret.trim() !== "") config.callback_secret = callbackSecret.trim();
       if (sender.kind === "telnyx" && webhookPublicKey.trim() !== "") config.webhook_public_key = webhookPublicKey.trim();
+      config.min_interval_seconds = minIntervalSeconds.trim() === "" ? null : Number(minIntervalSeconds);
+      config.quiet_hours_start = quietHoursStart.trim() || null;
+      config.quiet_hours_end = quietHoursEnd.trim() || null;
+      config.quiet_hours_timezone = quietHoursTimezone.trim() || null;
       await updateSmsSender(project, sender.id, {
         name: name.trim(),
         from_number: fromNumber.trim() || null,
-        ...(Object.keys(config).length > 0 ? { config } : {}),
+        config,
       });
       toast.success(t("SMS sender updated"), { description: name.trim() });
       onSaved();
@@ -374,6 +406,24 @@ function EditSenderDialog({
               <Input id="sms-edit-callback-secret" type="password" value={callbackSecret} onChange={(e) => setCallbackSecret(e.target.value)} placeholder={t("Leave blank to keep existing")} data-testid="sms-edit-callback-secret" />
             </div>
           )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="field">
+              <Label htmlFor="sms-edit-min-interval">{t("Throughput pacing (min seconds between sends)")}</Label>
+              <Input id="sms-edit-min-interval" type="number" min={0} value={minIntervalSeconds} onChange={(e) => setMinIntervalSeconds(e.target.value)} data-testid="sms-edit-min-interval" />
+            </div>
+            <div className="field">
+              <Label htmlFor="sms-edit-quiet-tz">{t("Quiet hours timezone (IANA)")}</Label>
+              <Input id="sms-edit-quiet-tz" value={quietHoursTimezone} onChange={(e) => setQuietHoursTimezone(e.target.value)} placeholder="UTC" data-testid="sms-edit-quiet-tz" />
+            </div>
+            <div className="field">
+              <Label htmlFor="sms-edit-quiet-start">{t("Quiet hours start (HH:MM)")}</Label>
+              <Input id="sms-edit-quiet-start" value={quietHoursStart} onChange={(e) => setQuietHoursStart(e.target.value)} placeholder="22:00" data-testid="sms-edit-quiet-start" />
+            </div>
+            <div className="field">
+              <Label htmlFor="sms-edit-quiet-end">{t("Quiet hours end (HH:MM)")}</Label>
+              <Input id="sms-edit-quiet-end" value={quietHoursEnd} onChange={(e) => setQuietHoursEnd(e.target.value)} placeholder="06:00" data-testid="sms-edit-quiet-end" />
+            </div>
+          </div>
           {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>

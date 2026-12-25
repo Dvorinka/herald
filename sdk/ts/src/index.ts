@@ -295,6 +295,34 @@ export class Herald {
       list: (params?: Params) => this.#req<components["schemas"]["SMSMessageList"]>(`/v1/sms/messages${this.#qs(params)}`),
       listInbound: (params?: Params) =>
         this.#req<components["schemas"]["SMSInboundList"]>(`/v1/sms/inbound${this.#qs(params)}`),
+      batch: (req: components["schemas"]["BatchSMSRequest"]) =>
+        this.#req<components["schemas"]["SMSBatchResponse"]>("/v1/sms/batch", { method: "POST", body: JSON.stringify(req) }),
+      lookup: (req: components["schemas"]["SMSLookupRequest"]) =>
+        this.#req<components["schemas"]["SMSLookupResult"]>("/v1/sms/lookup", { method: "POST", body: JSON.stringify(req) }),
+      templates: {
+        list: () => this.#req<components["schemas"]["SMSTemplateList"]>("/v1/sms/templates"),
+        create: (req: components["schemas"]["CreateSMSTemplateRequest"]) =>
+          this.#req<components["schemas"]["SMSTemplate"]>("/v1/sms/templates", { method: "POST", body: JSON.stringify(req) }),
+        get: (id: string) => this.#req<components["schemas"]["SMSTemplate"]>(`/v1/sms/templates/${encodeURIComponent(id)}`),
+        update: (id: string, req: components["schemas"]["UpdateSMSTemplateRequest"]) =>
+          this.#req<components["schemas"]["SMSTemplate"]>(`/v1/sms/templates/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(req) }),
+        remove: (id: string) =>
+          this.#req<void>(`/v1/sms/templates/${encodeURIComponent(id)}`, { method: "DELETE" }),
+        versions: (id: string) =>
+          this.#req<components["schemas"]["SMSTemplateVersionList"]>(`/v1/sms/templates/${encodeURIComponent(id)}/versions`),
+        preview: (id: string, req: components["schemas"]["PreviewSMSTemplateRequest"]) =>
+          this.#req<components["schemas"]["PreviewSMSTemplateResult"]>(`/v1/sms/templates/${encodeURIComponent(id)}/preview`, { method: "POST", body: JSON.stringify(req) }),
+      },
+      broadcasts: {
+        list: () => this.#req<components["schemas"]["SMSBroadcastList"]>("/v1/sms/broadcasts"),
+        create: (req: components["schemas"]["CreateSMSBroadcastRequest"]) =>
+          this.#req<components["schemas"]["SMSBroadcast"]>("/v1/sms/broadcasts", { method: "POST", body: JSON.stringify(req) }),
+        get: (id: string) => this.#req<components["schemas"]["SMSBroadcastDetail"]>(`/v1/sms/broadcasts/${encodeURIComponent(id)}`),
+        send: (id: string) => this.#req<components["schemas"]["SMSBroadcastDetail"]>(`/v1/sms/broadcasts/${encodeURIComponent(id)}/send`, { method: "POST" }),
+        cancel: (id: string) =>
+          this.#req<components["schemas"]["SMSBroadcast"]>(`/v1/sms/broadcasts/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+        remove: (id: string) => this.#req<void>(`/v1/sms/broadcasts/${encodeURIComponent(id)}`, { method: "DELETE" }),
+      },
     };
   }
 
