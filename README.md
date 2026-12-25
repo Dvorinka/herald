@@ -112,8 +112,8 @@ verification paired with an editable cost estimator powered by real
 that names the exact API call behind every action.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/web/showcase/mobile-dark.webp">
-  <img src="docs/web/showcase/mobile-light.webp" alt="Mobile showcase: Overview, Email journey, and SMS Conversations composed for 390 px screens">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/web/showcase/voice-verifications-dark.webp">
+  <img src="docs/web/showcase/voice-verifications-light.webp" alt="Voice, Verifications and Sovereignty showcase: voice call table, verification challenges and self-hosted posture score">
 </picture>
 
 **06 - Voice, Verifications and Sovereignty.** Programmable calls with DNC

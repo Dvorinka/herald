@@ -854,10 +854,15 @@ type blockingIdleSession struct {
 	fakeSession
 	closedCh  chan struct{}
 	closeOnce sync.Once
+	idleCh    chan struct{}
+	idleOnce  sync.Once
 }
 
 func (s *blockingIdleSession) SupportsIDLE() bool { return true }
 func (s *blockingIdleSession) Idle(ctx context.Context, _ time.Duration) (bool, error) {
+	if s.idleCh != nil {
+		s.idleOnce.Do(func() { close(s.idleCh) })
+	}
 	<-ctx.Done()
 	return false, ctx.Err()
 }
@@ -930,7 +935,7 @@ func TestLeaseLossClosesWatcherSession(t *testing.T) {
 	pool := testdb.New(t)
 	st := store.New(pool)
 	key := testKey()
-	sess := &blockingIdleSession{fakeSession: fakeSession{uidValidity: 9}, closedCh: make(chan struct{})}
+	sess := &blockingIdleSession{fakeSession: fakeSession{uidValidity: 9}, closedCh: make(chan struct{}), idleCh: make(chan struct{})}
 	_, src := setupSource(t, st, key, "imap.example.com", 993, "support@example.com", "pw")
 
 	p := New(st, key, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -957,6 +962,16 @@ func TestLeaseLossClosesWatcherSession(t *testing.T) {
 			t.Fatal("watcher never acquired the lease")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	// Wait until the watcher is actually idling on the dialed session: a
+	// lease lost before that point never opens a session to close, so the
+	// assertion below would race the watcher's startup under load.
+	select {
+	case <-sess.idleCh:
+	case <-done:
+		t.Fatal("watcher exited before idling")
+	case <-time.After(5 * time.Second):
+		t.Fatal("watcher never entered IDLE")
 	}
 	// Expire replica-1's lease and take it over as replica-2.
 	if _, err := pool.Exec(context.Background(), `UPDATE inbound_sources SET lease_until = now() - interval '1 second' WHERE id = $1`, src.ID); err != nil {

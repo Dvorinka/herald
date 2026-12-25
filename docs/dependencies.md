@@ -36,7 +36,7 @@ provider receives the message and envelope recipients.
 | HTTPS push (`POST /v1/inbound`) and a Cloudflare Email Worker reference | Optional | Your worker/source pushes raw MIME to herald over HTTPS with an inbound key | Ingest stops for that source; herald stays healthy | Do not create the source/key |
 | Built-in SMTP MX listener (`HERALD_SMTP_MX_ADDR`) | Optional | Your MX points at herald; TLS certificates are yours or ACME Let's Encrypt (`HERALD_SMTP_MX_ACME=true`); optional rspamd URL | Mail queues at senders and retries | Leave `HERALD_SMTP_MX_ADDR` empty |
 | Provider inbound webhooks: SES/SNS, SendGrid Inbound Parse, Mailgun, Postmark, Cloudflare Worker | Optional | Provider sends parsed/raw mail and feedback events to herald callback URLs; SNS verification fetches the provider's signing certificate URL | Provider retries; missing feedback can affect suppression/status | Delete the source or point provider webhook elsewhere |
-| IMAP, JMAP, Gmail API, Microsoft Graph mailbox pullers | Optional | Herald connects outbound to your mailbox provider (IMAP TLS/IDLE, JMAP over HTTPS, Gmail/Graph HTTPS, OAuth token exchange endpoints) using stored/sealed credentials or OAuth refresh tokens | Polling stops for sources; other mail paths continue | Disable/delete the inbound source |
+| IMAP (Fastmail, any provider), JMAP (Fastmail, any provider), Gmail API, Microsoft Graph mailbox pullers | Optional | Herald connects outbound to your mailbox provider (IMAP TLS/IDLE, JMAP over HTTPS, Gmail/Graph HTTPS, OAuth token exchange endpoints) using stored/sealed credentials or OAuth refresh tokens | Polling stops for sources; other mail paths continue | Disable/delete the inbound source |
 
 ## SMS, voice and push (optional, paid providers)
 

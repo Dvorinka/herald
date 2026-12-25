@@ -46,10 +46,14 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["empty project", "/p/northwind/overview", "setup-checklist"],
 ];
 
+// The preview iframe is deliberately sandboxed without allow-scripts and
+// carries a meta CSP; Chrome logs a console error when an email tries to run
+// script in it, which is the security control doing its job.
+const EXPECTED_SANDBOX_ERROR = /^Blocked script execution in 'about:srcdoc' because the document's frame is sandboxed/;
 function watchErrors(page: Page) {
   const errors: string[] = [];
   page.on("console", (m) => {
-    if (m.type() === "error") errors.push(m.text());
+    if (m.type() === "error" && !EXPECTED_SANDBOX_ERROR.test(m.text())) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(String(e)));
   return errors;

@@ -416,11 +416,12 @@ test("template version rows are keyboard-operable", async ({ page }) => {
 
 test("template block editor has no automated a11y violations and is keyboard-operable", async ({ page }) => {
   await page.goto(`${P}/templates?theme=light`);
-  await expect(page.getByTestId("template-editor")).toBeVisible();
-  await page.getByTestId("template-editor").getByRole("button", { name: "Blocks" }).click();
-  await page.getByTestId("add-block-heading").click();
-  await page.getByTestId("add-block-button").click();
-  await expect(page.getByTestId("block-editor")).toBeVisible();
+  const editor = page.getByTestId("template-editor");
+  await expect(editor).toBeVisible();
+  await editor.getByRole("button", { name: "Blocks" }).click();
+  await editor.getByTestId("add-block-heading").click();
+  await editor.getByTestId("add-block-button").click();
+  await expect(editor.getByTestId("block-editor")).toBeVisible();
   const violations = await page.evaluate(auditDom);
   expect(violations, violations.join("\n")).toEqual([]);
   // Focus lands on the newest block's select button after adding.

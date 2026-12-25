@@ -41,6 +41,7 @@ var manifest = []pageDef{
 	{"docs/first-send.md", "first-send.html", "Guides"},
 	{"docs/deploy.md", "deploy.html", "Guides"},
 	{"docs/transports.md", "transports.html", "Guides"},
+	{"docs/dependencies.md", "dependencies.html", "Guides"},
 	{"docs/backup.md", "backup.html", "Guides"},
 	{"docs/api-stability.md", "api-stability.html", "Guides"},
 	{"docs/api.md", "api.html", "Guides"},
