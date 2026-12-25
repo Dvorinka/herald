@@ -32,6 +32,7 @@ describe("routeForId", () => {
     expect(routeForId("org_SeedAcmeOrg1")).toBe("organizations/org_SeedAcmeOrg1");
     expect(routeForId("sms_2xK9fQ7mRw4k")).toBe("sms/sms_2xK9fQ7mRw4k");
     expect(routeForId("smss_7AndroidPh1")).toBe("sms/senders");
+    expect(routeForId("smsnd_7AndroidPh1")).toBe("sms/senders");
   });
 
   it("rejects ui.md's old prefix spellings, short ids and free text", () => {

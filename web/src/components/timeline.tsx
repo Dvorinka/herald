@@ -41,6 +41,7 @@ const SUMMARY: Record<Ev["type"], [summary: string, status: string]> = {
   "sms.canceled": ["SMS canceled before send", "canceled"],
   "sms.opted_out": ["SMS opted out by keyword reply", "suppressed"],
   "sms.opted_in": ["SMS opted back in by keyword reply", "ok"],
+  "sms.received": ["Inbound SMS received", "received"],
   "sms_sender.created": ["SMS sender created", "neutral"],
   "sms_sender.updated": ["SMS sender updated", "neutral"],
   "sms_sender.deleted": ["SMS sender deleted", "neutral"],

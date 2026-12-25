@@ -2128,7 +2128,7 @@ export interface paths {
         put?: never;
         /**
          * Queue an SMS message
-         * @description Requires the `sms:send` scope (legacy send does NOT imply it). `to` must be E.164 (spaces/dashes are stripped; a leading 00 converts to +); `body` is 1–1600 characters (multipart segmentation is the provider's concern). Sender assignment: the explicit sender_id (any enabled kind, android included) or the oldest enabled sender. Android-assigned messages stay queued until a device polls /v1/sms-gateway/poll. A suppressed number still returns 201 with status suppressed. Idempotency: the Idempotency-Key header takes precedence over the body's idempotency_key when both are sent; a replay with the same payload returns 200 with the original message, a different payload under the same key returns 409 idempotency_conflict. Events: sms.queued on queue, sms.suppressed when suppressed. Replying: set `in_reply_to` to an inbound message id in this project (404 sms_inbound_not_found otherwise). The recipient then defaults to that message's from_number and the sender to the identity that received it — replying FROM the same number or device is the point — and metadata.reply_to is recorded automatically (overwriting any caller-supplied reply_to). With in_reply_to set, `to` and `sender_id` may be repeated only when they match those defaults (400 invalid_request otherwise). A reply is impossible (409 sms_reply_not_possible) when the inbound originator is not a phone number, when the receiving sender no longer exists, or when that sender's from_number is an alphanumeric Sender ID (e.g. INVICO), which cannot receive replies. Suppression applies to replies as to any send: replying to a number that sent STOP returns 201 with status suppressed. MMS: `media_urls` carries up to 10 http(s) attachment URLs (herald does not enforce provider per-file size limits; Twilio's apply at handoff). Only twilio and http senders carry media (Twilio MediaUrl params; the http adapter's media_urls JSON field); media on sns, vonage or android senders answers 400 unsupported_media at send time (a suppressed recipient is recorded-only and skips that check). Resending a message copies its media_urls.
+         * @description Requires the `sms:send` scope (legacy send does NOT imply it). `to` must be E.164 (spaces/dashes are stripped; a leading 00 converts to +); `body` is 1–1600 characters (multipart segmentation is the provider's concern). Sender assignment: the explicit sender_id (any enabled kind, android included) or the oldest enabled sender. Android-assigned messages stay queued until a device polls /v1/sms-gateway/poll. A suppressed number still returns 201 with status suppressed. Idempotency: the Idempotency-Key header takes precedence over the body's idempotency_key when both are sent; a replay with the same payload returns 200 with the original message, a different payload under the same key returns 409 idempotency_conflict. Events: sms.queued on queue, sms.suppressed when suppressed. Replying: set `in_reply_to` to an inbound message id in this project (404 sms_inbound_not_found otherwise). The recipient then defaults to that message's from_number and the sender to the identity that received it — replying FROM the same number or device is the point — and metadata.reply_to is recorded automatically (overwriting any caller-supplied reply_to). With in_reply_to set, `to` and `sender_id` may be repeated only when they match those defaults (400 invalid_request otherwise). A reply is impossible (409 sms_reply_not_possible) when the inbound originator is not a phone number, when the receiving sender no longer exists, or when that sender's from_number is an alphanumeric Sender ID (e.g. ACME), which cannot receive replies. Suppression applies to replies as to any send: replying to a number that sent STOP returns 201 with status suppressed. MMS: `media_urls` carries up to 10 http(s) attachment URLs (herald does not enforce provider per-file size limits; provider limits apply at handoff). Only twilio, plivo, telnyx and http senders carry media (Twilio MediaUrl params; Plivo media_urls; Telnyx media_urls; the http adapter's media_urls JSON field); media on sns, vonage or android senders answers 400 unsupported_media at send time (a suppressed recipient is recorded-only and skips that check). Resending a message copies its media_urls.
          */
         post: operations["sendSMSMessage"];
         delete?: never;
@@ -2246,9 +2246,49 @@ export interface paths {
         };
         /**
          * Inbound SMS messages in this project, newest first
-         * @description Requires the `sms:read` scope. Filters: sender_id (the receiving sender), from_number, action (opt_out, opt_in, ignored). Cursor/limit like the other lists.
+         * @description Requires the `sms:read` scope. Filters: sender_id (the receiving sender), from_number, action (opt_out, opt_in, ignored). Cursor/limit like the other lists. Pass `wait=1..30` (with no cursor) to long-poll until a matching inbound SMS arrives or the window expires.
          */
         get: operations["listSMSInbound"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Two-way SMS conversation threads grouped by peer number
+         * @description Requires the `sms:read` scope. Merges outbound `sms_messages` and inbound `sms_inbound_messages` by peer phone number, newest activity first, with suppression state for each peer.
+         */
+        get: operations["listSMSConversations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms/conversations/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Chronological two-way SMS history with one peer number
+         * @description Requires the `sms:read` scope. Returns outbound and inbound SMS messages for the URL-encoded peer number in ascending chronological order (most recent `limit` messages).
+         */
+        get: operations["getSMSConversation"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2371,6 +2411,146 @@ export interface paths {
          * @description Public webhook: point the Vonage application's delivery receipt webhook URL at this URL (the sender_id names the vonage SMS sender). Vonage receipt webhooks are unsigned by default, so auth is the house path-credential pattern: the unguessable sender id in the path is the credential (unknown, non-vonage or disabled sender 404). When the sender sets config.callback_secret, the callback must also carry ?secret=<value> (constant-time compared; missing/wrong answers 401) — append it to the webhook URL configured in Vonage. Form fields (or query parameters) messageId and status are required; err-code is optional. The message is resolved by (sender_id, provider_message_id = messageId) and the transition is stored before the 200 (a storage failure answers 503 so Vonage retries). Mapping: delivered -> status delivered, delivered_at stamped, sms.delivered event; failed/rejected/expired -> status failed (sms.failed event, error detail from err-code recorded; a permanent-recipient err-code — 3 absent subscriber permanent, 4 call barred, 9 illegal number — also creates a type=sms suppression for the number); accepted -> stays sent (stamps sent_at when missing); buffered and unknown statuses -> no-op. Terminal states are sticky: delivered, failed, suppressed and canceled never regress, and duplicate callbacks are idempotent (one event). An unknown messageId answers 200 and is ignored: a callback for a message herald does not hold (callback raced ahead of the send outcome, or for a message sent outside herald on the same account) is normal noise, and a non-2xx would only make Vonage retry it. Generic http senders have no standard callback and android devices cannot report carrier delivery, so their messages stay sent as the terminal state.
          */
         post: operations["vonageSMSStatusWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms-gateway/vonage/{sender_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Vonage inbound-SMS webhook for one vonage sender
+         * @description Public webhook for Vonage MO inbound messages (form, JSON, or query params). Path sender_id names the enabled vonage sender (404 otherwise). When config.callback_secret is set, ?secret=<value> must match in constant time (401 otherwise). Stored and keyword-processed before 200 (503 on storage failure so Vonage retries).
+         */
+        post: operations["vonageSMSInboundWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms-gateway/plivo/{sender_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Plivo inbound-SMS webhook for one plivo sender
+         * @description Public webhook for Plivo MO inbound messages (form-encoded). Verifies X-Plivo-Signature-V3 (when present) or X-Plivo-Signature-V2 + X-Plivo-Signature-V2-Nonce against the sender's sealed auth_token (401 on missing/invalid signature; 404 on unknown/disabled/non-plivo sender). Stores body, Media0..Media9 URLs, and keyword effects before 200 (503 on storage failure).
+         */
+        post: operations["plivoSMSInboundWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms-gateway/plivo/{sender_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Plivo delivery-receipt callback for one plivo sender
+         * @description Public webhook for Plivo DLR callbacks (form-encoded). Verifies the same Plivo V2/V3 HMAC signature as the inbound route (401 on missing/invalid signature). Applies delivery status before 200 (503 on storage failure).
+         */
+        post: operations["plivoSMSStatusWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms-gateway/telnyx/{sender_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Telnyx v2 messaging webhook (inbound SMS and DLR)
+         * @description Public webhook for Telnyx v2 messaging events. When config.webhook_public_key is set, verifies Ed25519 Telnyx-Signature-Ed25519 + Telnyx-Timestamp (5 min tolerance). When config.callback_secret is set, also requires matching ?secret= or Bearer token. Handles message.received (persists inbound SMS + media before 200) as well as message.sent and message.finalized status updates. Unknown event types answer 200.
+         */
+        post: operations["telnyxSMSInboundWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms-gateway/telnyx/{sender_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Telnyx v2 delivery-receipt webhook for one telnyx sender
+         * @description Public webhook for Telnyx message.sent and message.finalized DLR events, using the same Ed25519 and callback_secret verification rules as the inbound webhook.
+         */
+        post: operations["telnyxSMSStatusWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms-gateway/http/{sender_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generic HTTP gateway inbound-SMS webhook
+         * @description Public webhook for generic HTTP SMS gateways pushing inbound JSON messages. Path sender_id names the enabled http sender (404 otherwise). When config.callback_secret is set, requires matching Authorization: Bearer <secret> or ?secret=<secret> (401 otherwise). Persists inbound message and keyword effects before 201 (503 on storage failure).
+         */
+        post: operations["httpSMSInboundWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms-gateway/http/{sender_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generic HTTP gateway delivery-receipt webhook
+         * @description Public webhook for generic HTTP SMS gateways reporting message delivery status in JSON. Uses the same optional callback_secret Bearer/query authentication as the inbound route.
+         */
+        post: operations["httpSMSStatusWebhook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5703,7 +5883,7 @@ export interface components {
             brand_name?: string | null;
         };
         /** @enum {string} */
-        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled" | "sms.queued" | "sms.sent" | "sms.delivered" | "sms.failed" | "sms.suppressed" | "sms.canceled" | "sms.opted_out" | "sms.opted_in" | "sms_sender.created" | "sms_sender.updated" | "sms_sender.deleted" | "sms_sender.token_rotated" | "push.queued" | "push.sent" | "push.failed" | "push.canceled" | "push.subscription_gone" | "push_subscription.created" | "push_subscription.updated" | "push_subscription.deleted" | "push_sender.created" | "push_sender.updated" | "push_sender.deleted";
+        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled" | "sms.queued" | "sms.sent" | "sms.delivered" | "sms.failed" | "sms.suppressed" | "sms.canceled" | "sms.opted_out" | "sms.opted_in" | "sms.received" | "sms_sender.created" | "sms_sender.updated" | "sms_sender.deleted" | "sms_sender.token_rotated" | "push.queued" | "push.sent" | "push.failed" | "push.canceled" | "push.subscription_gone" | "push_subscription.created" | "push_subscription.updated" | "push_subscription.deleted" | "push_sender.created" | "push_sender.updated" | "push_sender.deleted";
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
@@ -6133,8 +6313,10 @@ export interface components {
             auth_style?: "bearer" | "basic";
             /** @description twilio, sns, vonage, plivo and telnyx kinds only — API base URL override (twilio default https://api.twilio.com; sns default https://sns.{region}.amazonaws.com; vonage default https://rest.nexmo.com; plivo default https://api.plivo.com; telnyx default https://api.telnyx.com) */
             base_url?: string;
-            /** @description vonage kind only — when set, the Vonage delivery-receipt callback must carry ?secret=<value> or it answers 401; when unset, the unguessable sender id in the callback path is the only credential (same optional-auth stance as other provider callbacks) */
+            /** @description vonage, telnyx and http kinds — when set, provider inbound/status callbacks must carry ?secret=<value> (or Authorization Bearer for telnyx/http) or answer 401; never returned in responses */
             callback_secret?: string;
+            /** @description telnyx kind only — base64 Ed25519 public key used to verify Telnyx-Signature-Ed25519 on inbound/status webhooks */
+            webhook_public_key?: string;
             /** @description android kind only — minimum seconds between completed sends on the device (default 6) */
             min_interval_seconds?: number;
             /** @description sns kind only — AWS region of the SNS endpoint, e.g. eu-west-1 */
@@ -6175,7 +6357,7 @@ export interface components {
             kind: components["schemas"]["SMSSenderKind"];
             name: string;
             enabled: boolean;
-            /** @description E.164 number or alphanumeric Sender ID, per kind (twilio/sns/vonage: 1–11 characters, letters/digits/spaces, e.g. INVICO; http: up to 32 characters; android: E.164 only); null for android senders without one. An alphanumeric Sender ID cannot receive replies. */
+            /** @description E.164 number or alphanumeric Sender ID, per kind (twilio/sns/vonage: 1–11 characters, letters/digits/spaces, e.g. ACME; http: up to 32 characters; android: E.164 only); null for android senders without one. An alphanumeric Sender ID cannot receive replies. */
             from_number?: string | null;
             config?: components["schemas"]["SMSConfig"];
             /** @description Whether secret credentials are stored. Never returns them. */
@@ -6269,7 +6451,7 @@ export interface components {
             sender_id?: string;
             /** @description Inbound message id (smsin_...) this send replies to. Defaults recipient and sender from it and records metadata.reply_to automatically */
             in_reply_to?: string;
-            /** @description MMS attachment http(s) URLs (max 10). Twilio and http senders only; other kinds answer 400 unsupported_media. Provider per-file size limits apply at handoff and are not enforced by herald */
+            /** @description MMS attachment http(s) URLs (max 10). Twilio, Plivo, Telnyx and http senders only; other kinds answer 400 unsupported_media. Provider per-file size limits apply at handoff and are not enforced by herald */
             media_urls?: string[];
             /** @description Dedupe key; the Idempotency-Key header takes precedence when both are sent */
             idempotency_key?: string;
@@ -6337,13 +6519,66 @@ export interface components {
             /** @description The receiving number/SIM */
             to_number?: string;
             body: string;
-            /** @description Device report id */
+            /** @description Optional MMS attachment http(s) URLs */
+            media_urls?: string[];
+            /** @description Device report id or provider message id */
             provider_message_id?: string;
             /**
              * Format: date-time
-             * @description When the device received it; defaults to now
+             * @description When the message was received; defaults to now
              */
             received_at?: string;
+        };
+        SMSStatusWebhookRequest: {
+            provider_message_id: string;
+            status: string;
+            error_code?: string;
+            error_message?: string;
+            suppress_recipient?: boolean;
+        };
+        SMSConversationSummary: {
+            peer_number: string;
+            sender_id?: string | null;
+            /** @enum {string} */
+            last_direction: "outbound" | "inbound";
+            last_body: string;
+            last_status?: string | null;
+            last_action?: string | null;
+            /** Format: date-time */
+            last_at: string;
+            message_count: number;
+            outbound_count: number;
+            inbound_count: number;
+            suppressed: boolean;
+        };
+        SMSConversationList: {
+            data: components["schemas"]["SMSConversationSummary"][];
+        };
+        SMSConversationItem: {
+            id: string;
+            /** @enum {string} */
+            direction: "outbound" | "inbound";
+            sender_id?: string | null;
+            from_number?: string | null;
+            to_number?: string | null;
+            body: string;
+            media_urls: string[];
+            status?: string | null;
+            action?: string | null;
+            keyword?: string | null;
+            provider_message_id?: string | null;
+            last_error?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            sent_at?: string | null;
+            /** Format: date-time */
+            delivered_at?: string | null;
+        };
+        SMSConversationDetail: {
+            peer_number: string;
+            suppressed: boolean;
+            messages: components["schemas"]["SMSConversationItem"][];
         };
         PushSubscription: {
             /** @example pushsub_01J */
@@ -12413,6 +12648,8 @@ export interface operations {
                 sender_id?: string;
                 from_number?: string;
                 action?: "opt_out" | "opt_in" | "ignored";
+                /** @description Optional long-poll hold in seconds (0..30) when the initial query is empty. */
+                wait?: number;
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
@@ -12433,6 +12670,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SMSInboundList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSMSConversations: {
+        parameters: {
+            query?: {
+                /** @description Substring filter on peer phone number or latest message body. */
+                q?: string;
+                /** @description Only conversations touching this SMS sender. */
+                sender_id?: string;
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSConversationList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSMSConversation: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                /** @description Peer phone number (URL-encoded E.164 or raw originator). */
+                number: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSConversationDetail"];
                 };
             };
             default: components["responses"]["Error"];
@@ -12617,6 +12913,229 @@ export interface operations {
         };
         responses: {
             /** @description Recorded (or a documented no-op/ignore) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    vonageSMSInboundWebhook: {
+        parameters: {
+            query?: {
+                /** @description Required only when config.callback_secret is set. */
+                secret?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The vonage SMS sender id */
+                sender_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    msisdn?: string;
+                    from?: string;
+                    to?: string;
+                    text?: string;
+                    body?: string;
+                    messageId?: string;
+                };
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Stored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    plivoSMSInboundWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The plivo SMS sender id */
+                sender_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    From?: string;
+                    To?: string;
+                    Text?: string;
+                    MessageUUID?: string;
+                    Media0?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Stored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    plivoSMSStatusWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The plivo SMS sender id */
+                sender_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    MessageUUID: string;
+                    Status: string;
+                    ErrorCode?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Recorded (or documented no-op) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    telnyxSMSInboundWebhook: {
+        parameters: {
+            query?: {
+                /** @description Required only when config.callback_secret is set. */
+                secret?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The telnyx SMS sender id */
+                sender_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Stored or recorded */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    telnyxSMSStatusWebhook: {
+        parameters: {
+            query?: {
+                /** @description Required only when config.callback_secret is set. */
+                secret?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The telnyx SMS sender id */
+                sender_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Recorded (or documented no-op) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    httpSMSInboundWebhook: {
+        parameters: {
+            query?: {
+                /** @description Required only when config.callback_secret is set (or send Authorization: Bearer). */
+                secret?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The http SMS sender id */
+                sender_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SMSInboundRequest"];
+            };
+        };
+        responses: {
+            /** @description Stored (and keyword-processed) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSInboundMessage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    httpSMSStatusWebhook: {
+        parameters: {
+            query?: {
+                /** @description Required only when config.callback_secret is set (or send Authorization: Bearer). */
+                secret?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The http SMS sender id */
+                sender_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SMSStatusWebhookRequest"];
+            };
+        };
+        responses: {
+            /** @description Recorded (or documented no-op) */
             200: {
                 headers: {
                     [name: string]: unknown;

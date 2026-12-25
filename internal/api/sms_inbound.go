@@ -37,6 +37,10 @@ func smsInboundJSON(m store.SMSInboundMessage) gin.H {
 }
 
 func (h *handlers) listSMSInbound(c *gin.Context) {
+	wait, ok := parseInboundWait(c)
+	if !ok {
+		return
+	}
 	f := store.SMSInboundFilter{
 		SenderID: c.Query("sender_id"), Action: c.Query("action"),
 	}
@@ -47,7 +51,28 @@ func (h *handlers) listSMSInbound(c *gin.Context) {
 			f.FromNumber = from
 		}
 	}
-	msgs, next, err := h.store.ListSMSInbound(c.Request.Context(), keyOf(c).ProjectID, f, c.Query("cursor"), pageLimit(c))
+	ctx := c.Request.Context()
+	projectID := keyOf(c).ProjectID
+	cursor := c.Query("cursor")
+	limit := pageLimit(c)
+	deadline := time.Now().Add(wait)
+	var msgs []store.SMSInboundMessage
+	var next string
+	var err error
+	for {
+		msgs, next, err = h.store.ListSMSInbound(ctx, projectID, f, cursor, limit)
+		if err != nil || len(msgs) > 0 || wait == 0 || cursor != "" || time.Now().After(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			break
+		case <-time.After(250 * time.Millisecond):
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
 		return

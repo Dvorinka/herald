@@ -816,11 +816,12 @@ func init() {
 		},
 		{
 			name:        "list_sms_inbound",
-			description: "List inbound SMS messages (GET /v1/sms/inbound).",
+			description: "List inbound SMS messages (GET /v1/sms/inbound). Supports optional long-poll wait (0..30s).",
 			schema: objectSchema(map[string]any{
 				"sender_id":   stringProp("Only messages on this sender."),
 				"from_number": stringProp("Only messages from this number."),
 				"action":      stringProp("Only messages with this routed action."),
+				"wait":        map[string]any{"type": "integer", "minimum": 0, "maximum": 30, "description": "Optional long-poll hold in seconds (0..30) when empty."},
 				"limit":       limitProp(),
 				"cursor":      cursorProp(),
 			}, nil),
@@ -833,13 +834,95 @@ func init() {
 				if err := checkLimit("list_sms_inbound", a.Limit); err != nil {
 					return nil, err
 				}
+				if a.Wait != nil && (*a.Wait < 0 || *a.Wait > 30) {
+					return nil, invalidParams("list_sms_inbound wait must be between 0 and 30")
+				}
 				q := url.Values{}
 				setStr(q, "sender_id", a.SenderID)
 				setStr(q, "from_number", a.FromNumber)
 				setStr(q, "action", a.Action)
+				if a.Wait != nil {
+					q.Set("wait", fmt.Sprint(*a.Wait))
+				}
 				setLimit(q, a.Limit)
 				setStr(q, "cursor", a.Cursor)
 				return s.callAPI(ctx, http.MethodGet, "/v1/sms/inbound", q, nil, nil), nil
+			},
+		},
+		{
+			name:        "get_sms",
+			description: "Get one outbound SMS message (GET /v1/sms/messages/{id}).",
+			schema:      objectSchema(map[string]any{"id": stringProp("SMS message id (sms_...).")}, []string{"id"}),
+			readOnly:    true,
+			call:        idOnly("get_sms", http.MethodGet, "/v1/sms/messages/", ""),
+		},
+		{
+			name:        "cancel_sms",
+			description: "Cancel a queued SMS message (POST /v1/sms/messages/{id}/cancel).",
+			schema:      objectSchema(map[string]any{"id": stringProp("SMS message id (sms_...).")}, []string{"id"}),
+			readOnly:    false,
+			call:        idOnly("cancel_sms", http.MethodPost, "/v1/sms/messages/", "/cancel"),
+		},
+		{
+			name:        "resend_sms",
+			description: "Resend a finished SMS message as a new message (POST /v1/sms/messages/{id}/resend).",
+			schema:      objectSchema(map[string]any{"id": stringProp("SMS message id (sms_...).")}, []string{"id"}),
+			readOnly:    false,
+			call:        idOnly("resend_sms", http.MethodPost, "/v1/sms/messages/", "/resend"),
+		},
+		{
+			name:        "list_sms_senders",
+			description: "List configured SMS senders (GET /v1/sms/senders).",
+			schema:      objectSchema(map[string]any{}, nil),
+			readOnly:    true,
+			call:        noArgsCall(http.MethodGet, "/v1/sms/senders"),
+		},
+		{
+			name:        "list_sms_conversations",
+			description: "List two-way SMS conversations grouped by peer phone number (GET /v1/sms/conversations).",
+			schema: objectSchema(map[string]any{
+				"q":         stringProp("Substring filter on peer phone number or latest body."),
+				"sender_id": stringProp("Only conversations touching this sender."),
+				"limit":     limitProp(),
+			}, nil),
+			readOnly: true,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a smsConversationsArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "list_sms_conversations", err)
+				}
+				if err := checkLimit("list_sms_conversations", a.Limit); err != nil {
+					return nil, err
+				}
+				q := url.Values{}
+				setStr(q, "q", a.Q)
+				setStr(q, "sender_id", a.SenderID)
+				setLimit(q, a.Limit)
+				return s.callAPI(ctx, http.MethodGet, "/v1/sms/conversations", q, nil, nil), nil
+			},
+		},
+		{
+			name:        "get_sms_conversation",
+			description: "Get chronological two-way SMS history for one peer phone number (GET /v1/sms/conversations/{number}).",
+			schema: objectSchema(map[string]any{
+				"number": stringProp("Peer phone number (E.164 or raw originator)."),
+				"limit":  limitProp(),
+			}, []string{"number"}),
+			readOnly: true,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a smsConversationArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("%s: %v", "get_sms_conversation", err)
+				}
+				if strings.TrimSpace(a.Number) == "" {
+					return nil, invalidParams("get_sms_conversation needs a non-empty number")
+				}
+				if err := checkLimit("get_sms_conversation", a.Limit); err != nil {
+					return nil, err
+				}
+				q := url.Values{}
+				setLimit(q, a.Limit)
+				return s.callAPI(ctx, http.MethodGet, "/v1/sms/conversations/"+url.PathEscape(a.Number), q, nil, nil), nil
 			},
 		},
 		{
@@ -1081,8 +1164,20 @@ type smsInboundArgs struct {
 	SenderID   string `json:"sender_id"`
 	FromNumber string `json:"from_number"`
 	Action     string `json:"action"`
+	Wait       *int   `json:"wait"`
 	Limit      *int   `json:"limit"`
 	Cursor     string `json:"cursor"`
+}
+
+type smsConversationsArgs struct {
+	Q        string `json:"q"`
+	SenderID string `json:"sender_id"`
+	Limit    *int   `json:"limit"`
+}
+
+type smsConversationArgs struct {
+	Number string `json:"number"`
+	Limit  *int   `json:"limit"`
 }
 
 type pushListArgs struct {

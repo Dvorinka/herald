@@ -22,6 +22,7 @@ import {
   smsBattery,
   smsDeviceOnline,
   smsSignal,
+  smsWebhookUrls,
   type CreateSmsSenderForm,
   type SmsSender,
   type SmsSenderKind,
@@ -32,6 +33,7 @@ const KINDS: { value: SmsSenderKind; label: string }[] = [
   { value: "twilio", label: "Twilio" },
   { value: "vonage", label: "Vonage" },
   { value: "plivo", label: "Plivo" },
+  { value: "telnyx", label: "Telnyx" },
   { value: "sns", label: "AWS SNS" },
   { value: "http", label: "HTTP gateway" },
   { value: "android", label: "Android device" },
@@ -73,6 +75,7 @@ function CreateSenderDialog({
   const [maxPrice, setMaxPrice] = useState("");
   const [apiSecret, setApiSecret] = useState("");
   const [callbackSecret, setCallbackSecret] = useState("");
+  const [webhookPublicKey, setWebhookPublicKey] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const reset = () => {
@@ -80,7 +83,7 @@ function CreateSenderDialog({
     setName(""); setFromNumber(""); setAccountSid(""); setAuthToken("");
     setEndpoint(""); setAuthStyle("bearer"); setUsername(""); setPassword(""); setApiKey("");
     setRegion(""); setAccessKeyId(""); setSecretAccessKey(""); setSessionToken(""); setSmsType("transactional"); setMaxPrice("");
-    setApiSecret(""); setCallbackSecret("");
+    setApiSecret(""); setCallbackSecret(""); setWebhookPublicKey("");
     setError(null);
   };
   const close = (next: boolean) => {
@@ -93,7 +96,7 @@ function CreateSenderDialog({
     setBusy(true);
     const form: CreateSmsSenderForm = {
       kind, name, fromNumber, accountSid, authToken, endpoint, authStyle, username, password, apiKey,
-      region, accessKeyId, secretAccessKey, sessionToken, smsType, maxPrice, apiSecret, callbackSecret,
+      region, accessKeyId, secretAccessKey, sessionToken, smsType, maxPrice, apiSecret, callbackSecret, webhookPublicKey,
     };
     try {
       const created = await createSmsSender(project, form);
@@ -141,7 +144,7 @@ function CreateSenderDialog({
               <div className="field">
                 <Label htmlFor="sms-twilio-from">{t("From number")}</Label>
                 <Input id="sms-twilio-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} placeholder="+15551234567" data-testid="sms-twilio-from" />
-                <p className="field-help">{t("E.164 number, or an alphanumeric Sender ID of 1–11 characters (letters, digits and spaces, e.g. INVICO). An alphanumeric Sender ID cannot receive replies.")}</p>
+                <p className="field-help">{t("E.164 number, or an alphanumeric Sender ID of 1–11 characters (letters, digits and spaces, e.g. ACME). An alphanumeric Sender ID cannot receive replies.")}</p>
               </div>
             </>
           )}
@@ -157,8 +160,8 @@ function CreateSenderDialog({
               </div>
               <div className="field">
                 <Label htmlFor="sms-vonage-from">{t("From number")}</Label>
-                <Input id="sms-vonage-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} placeholder="INVICO" data-testid="sms-vonage-from" />
-                <p className="field-help">{t("E.164 number, or an alphanumeric Sender ID of 1–11 characters (letters, digits and spaces, e.g. INVICO). An alphanumeric Sender ID cannot receive replies.")}</p>
+                <Input id="sms-vonage-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} placeholder="ACME" data-testid="sms-vonage-from" />
+                <p className="field-help">{t("E.164 number, or an alphanumeric Sender ID of 1–11 characters (letters, digits and spaces, e.g. ACME). An alphanumeric Sender ID cannot receive replies.")}</p>
               </div>
               <div className="field">
                 <Label htmlFor="sms-vonage-callback-secret">{t("Delivery callback secret (optional)")}</Label>
@@ -184,6 +187,28 @@ function CreateSenderDialog({
               </div>
             </>
           )}
+          {kind === "telnyx" && (
+            <>
+              <div className="field">
+                <Label htmlFor="sms-telnyx-api-key">{t("API key")}</Label>
+                <Input id="sms-telnyx-api-key" type="password" required value={apiKey} onChange={(e) => setApiKey(e.target.value)} data-testid="sms-telnyx-api-key" />
+              </div>
+              <div className="field">
+                <Label htmlFor="sms-telnyx-from">{t("From number")}</Label>
+                <Input id="sms-telnyx-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} placeholder="+15551234567" data-testid="sms-telnyx-from" />
+                <p className="field-help">{t("An E.164 number provisioned in Telnyx. Telnyx cannot send from an alphanumeric Sender ID.")}</p>
+              </div>
+              <div className="field">
+                <Label htmlFor="sms-telnyx-webhook-key">{t("Webhook Ed25519 public key (optional)")}</Label>
+                <Input id="sms-telnyx-webhook-key" value={webhookPublicKey} onChange={(e) => setWebhookPublicKey(e.target.value)} data-testid="sms-telnyx-webhook-key" />
+                <p className="field-help">{t("Base64 public key from Telnyx to verify Telnyx-Signature-Ed25519 on inbound and delivery callbacks.")}</p>
+              </div>
+              <div className="field">
+                <Label htmlFor="sms-telnyx-callback-secret">{t("Delivery callback secret (optional)")}</Label>
+                <Input id="sms-telnyx-callback-secret" type="password" value={callbackSecret} onChange={(e) => setCallbackSecret(e.target.value)} data-testid="sms-telnyx-callback-secret" />
+              </div>
+            </>
+          )}
           {kind === "sns" && (
             <>
               <div className="field">
@@ -204,8 +229,8 @@ function CreateSenderDialog({
               </div>
               <div className="field">
                 <Label htmlFor="sms-sns-from">{t("From number")}</Label>
-                <Input id="sms-sns-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} placeholder="INVICO" data-testid="sms-sns-from" />
-                <p className="field-help">{t("E.164 number, or an alphanumeric Sender ID of 1–11 characters (letters, digits and spaces, e.g. INVICO). An alphanumeric Sender ID cannot receive replies.")}</p>
+                <Input id="sms-sns-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} placeholder="ACME" data-testid="sms-sns-from" />
+                <p className="field-help">{t("E.164 number, or an alphanumeric Sender ID of 1–11 characters (letters, digits and spaces, e.g. ACME). An alphanumeric Sender ID cannot receive replies.")}</p>
               </div>
               <div className="field">
                 <Label htmlFor="sms-sns-sms-type">{t("SMS type")}</Label>
@@ -236,34 +261,30 @@ function CreateSenderDialog({
                 <select id="sms-http-auth-style" className="h-9 rounded-md border border-border bg-bg px-3 text-sm" value={authStyle} onChange={(e) => setAuthStyle(e.target.value)} data-testid="sms-http-auth-style">
                   <option value="bearer">{t("Bearer token")}</option>
                   <option value="basic">{t("Basic auth")}</option>
-                  <option value="api_key">{t("API key")}</option>
-                  <option value="none">{t("None")}</option>
                 </select>
               </div>
               {authStyle === "bearer" && (
                 <div className="field">
                   <Label htmlFor="sms-http-token">{t("Bearer token")}</Label>
-                  <Input id="sms-http-token" type="password" value={authToken} onChange={(e) => setAuthToken(e.target.value)} data-testid="sms-http-token" />
+                  <Input id="sms-http-token" type="password" required value={apiKey} onChange={(e) => setApiKey(e.target.value)} data-testid="sms-http-token" />
                 </div>
               )}
               {authStyle === "basic" && (
                 <>
                   <div className="field">
                     <Label htmlFor="sms-http-username">{t("Username")}</Label>
-                    <Input id="sms-http-username" value={username} onChange={(e) => setUsername(e.target.value)} data-testid="sms-http-username" />
+                    <Input id="sms-http-username" required value={username} onChange={(e) => setUsername(e.target.value)} data-testid="sms-http-username" />
                   </div>
                   <div className="field">
                     <Label htmlFor="sms-http-password">{t("Password")}</Label>
-                    <Input id="sms-http-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} data-testid="sms-http-password" />
+                    <Input id="sms-http-password" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} data-testid="sms-http-password" />
                   </div>
                 </>
               )}
-              {authStyle === "api_key" && (
-                <div className="field">
-                  <Label htmlFor="sms-http-api-key">{t("API key")}</Label>
-                  <Input id="sms-http-api-key" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} data-testid="sms-http-api-key" />
-                </div>
-              )}
+              <div className="field">
+                <Label htmlFor="sms-http-callback-secret">{t("Delivery callback secret (optional)")}</Label>
+                <Input id="sms-http-callback-secret" type="password" value={callbackSecret} onChange={(e) => setCallbackSecret(e.target.value)} data-testid="sms-http-callback-secret" />
+              </div>
             </>
           )}
           {kind === "android" && (
@@ -284,6 +305,125 @@ function CreateSenderDialog({
   );
 }
 
+function EditSenderDialog({
+  sender,
+  onOpenChange,
+  onSaved,
+}: {
+  sender: SmsSender | null;
+  onOpenChange: (open: boolean) => void;
+  onSaved: () => void;
+}) {
+  useLocale();
+  const project = useProject();
+  const [name, setName] = useState(sender?.name ?? "");
+  const [fromNumber, setFromNumber] = useState(sender?.from_number ?? "");
+  const [callbackSecret, setCallbackSecret] = useState("");
+  const [webhookPublicKey, setWebhookPublicKey] = useState(typeof sender?.config?.webhook_public_key === "string" ? sender.config.webhook_public_key : "");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!sender) return null;
+  const supportsCallbackSecret = sender.kind === "vonage" || sender.kind === "telnyx" || sender.kind === "http";
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      const config: Record<string, string> = {};
+      if (callbackSecret.trim() !== "") config.callback_secret = callbackSecret.trim();
+      if (sender.kind === "telnyx" && webhookPublicKey.trim() !== "") config.webhook_public_key = webhookPublicKey.trim();
+      await updateSmsSender(project, sender.id, {
+        name: name.trim(),
+        from_number: fromNumber.trim() || null,
+        ...(Object.keys(config).length > 0 ? { config } : {}),
+      });
+      toast.success(t("SMS sender updated"), { description: name.trim() });
+      onSaved();
+      onOpenChange(false);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="edit-sms-sender-dialog">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">{t("Edit SMS sender")}</DialogTitle>
+          <DialogDescription>{t("Update sender details or webhook verification settings.")}</DialogDescription>
+        </DialogHeader>
+        <form className="grid gap-4" onSubmit={(e) => void submit(e)}>
+          <div className="field">
+            <Label htmlFor="sms-edit-name">{t("Name")}</Label>
+            <Input id="sms-edit-name" required value={name} onChange={(e) => setName(e.target.value)} data-testid="sms-edit-name" />
+          </div>
+          <div className="field">
+            <Label htmlFor="sms-edit-from">{t("From number")}</Label>
+            <Input id="sms-edit-from" value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} data-testid="sms-edit-from" />
+          </div>
+          {sender.kind === "telnyx" && (
+            <div className="field">
+              <Label htmlFor="sms-edit-webhook-key">{t("Webhook Ed25519 public key (optional)")}</Label>
+              <Input id="sms-edit-webhook-key" value={webhookPublicKey} onChange={(e) => setWebhookPublicKey(e.target.value)} data-testid="sms-edit-webhook-key" />
+            </div>
+          )}
+          {supportsCallbackSecret && (
+            <div className="field">
+              <Label htmlFor="sms-edit-callback-secret">{t("Delivery callback secret (optional)")}</Label>
+              <Input id="sms-edit-callback-secret" type="password" value={callbackSecret} onChange={(e) => setCallbackSecret(e.target.value)} placeholder={t("Leave blank to keep existing")} data-testid="sms-edit-callback-secret" />
+            </div>
+          )}
+          {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
+            <Button type="submit" disabled={busy} data-testid="sms-edit-submit">{busy ? t("Saving…") : t("Save changes")}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function WebhooksDialog({ sender, onOpenChange }: { sender: SmsSender | null; onOpenChange: (open: boolean) => void }) {
+  useLocale();
+  const origin = typeof window !== "undefined" ? window.location.origin : "https://herald.example.com";
+  const urls = sender ? smsWebhookUrls(origin, sender) : null;
+  if (!sender || !urls) return null;
+  const copy = (value: string) => {
+    void navigator.clipboard.writeText(value).then(() => toast.success(t("URL copied")));
+  };
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="sms-webhooks-dialog">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">{t("Webhook URLs for {name}", { name: sender.name })}</DialogTitle>
+          <DialogDescription>{urls.note}</DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-4">
+          <div className="field">
+            <span className="field-label">{t("Inbound SMS webhook URL")}</span>
+            <div className="flex items-center gap-2">
+              <code className="min-w-0 flex-1 overflow-x-auto rounded-md bg-bg-sunken px-3 py-2 font-mono text-xs" data-testid="sms-inbound-webhook-url">{urls.inboundUrl}</code>
+              <Button type="button" variant="secondary" size="sm" onClick={() => copy(urls.inboundUrl)}>{t("Copy")}</Button>
+            </div>
+          </div>
+          <div className="field">
+            <span className="field-label">{t("Delivery receipt URL")}</span>
+            <div className="flex items-center gap-2">
+              <code className="min-w-0 flex-1 overflow-x-auto rounded-md bg-bg-sunken px-3 py-2 font-mono text-xs" data-testid="sms-status-webhook-url">{urls.statusUrl}</code>
+              <Button type="button" variant="secondary" size="sm" onClick={() => copy(urls.statusUrl)}>{t("Copy")}</Button>
+            </div>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button onClick={() => onOpenChange(false)}>{t("Done")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export default function SmsSenders() {
   useLocale();
   const project = useProject();
@@ -292,6 +432,8 @@ export default function SmsSenders() {
   const canAdmin = canAdminSms(role);
   const senders = useSmsSenders();
   const [createOpen, setCreateOpen] = useState(false);
+  const [editing, setEditing] = useState<SmsSender | null>(null);
+  const [webhooksFor, setWebhooksFor] = useState<SmsSender | null>(null);
   const [tokenDialog, setTokenDialog] = useState<{ token: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState<SmsSender | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -405,7 +547,7 @@ export default function SmsSenders() {
                     </td>
                     <td>
                       <div className="flex flex-wrap gap-1">
-                        {(s.kind === "twilio" || s.kind === "http" || s.kind === "sns" || s.kind === "vonage" || s.kind === "plivo") && (
+                        {(s.kind === "twilio" || s.kind === "http" || s.kind === "sns" || s.kind === "vonage" || s.kind === "plivo" || s.kind === "telnyx") && (
                           <Button
                             variant="ghost" size="sm" disabled={!canAdmin || busyId === s.id}
                             data-testid={`sms-test-${s.id}`}
@@ -418,6 +560,22 @@ export default function SmsSenders() {
                             {t("Test")}
                           </Button>
                         )}
+                        {(s.kind === "twilio" || s.kind === "vonage" || s.kind === "plivo" || s.kind === "telnyx" || s.kind === "http") && (
+                          <Button
+                            variant="ghost" size="sm"
+                            data-testid={`sms-webhooks-${s.id}`}
+                            onClick={() => setWebhooksFor(s)}
+                          >
+                            {t("Webhooks")}
+                          </Button>
+                        )}
+                        <Button
+                          variant="ghost" size="sm" disabled={!canAdmin || busyId === s.id}
+                          data-testid={`sms-edit-${s.id}`}
+                          onClick={() => setEditing(s)}
+                        >
+                          {t("Edit")}
+                        </Button>
                         {s.kind === "android" && (
                           <Button
                             variant="ghost" size="sm" disabled={!canAdmin || busyId === s.id}
@@ -458,6 +616,8 @@ export default function SmsSenders() {
       )}
 
       <CreateSenderDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={onCreated} />
+      <EditSenderDialog key={editing?.id ?? "none"} sender={editing} onOpenChange={(next) => { if (!next) setEditing(null); }} onSaved={invalidate} />
+      <WebhooksDialog sender={webhooksFor} onOpenChange={(next) => { if (!next) setWebhooksFor(null); }} />
       <SmsTokenDialog
         open={tokenDialog !== null}
         onOpenChange={(next) => { if (!next) setTokenDialog(null); }}

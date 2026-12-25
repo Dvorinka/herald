@@ -337,7 +337,9 @@ func TestToolsList(t *testing.T) {
 		"list_webhook_deliveries": true, "replay_webhook_delivery": true, "list_templates": true,
 		"preview_template": true, "list_contacts": true, "list_broadcasts": true,
 		"get_stats": true, "get_audit_log": true, "search": true, "list_sms": true,
-		"send_sms": true, "list_sms_inbound": true, "list_push_messages": true, "send_push": true,
+		"send_sms": true, "list_sms_inbound": true, "get_sms": true, "cancel_sms": true,
+		"resend_sms": true, "list_sms_senders": true, "list_sms_conversations": true,
+		"get_sms_conversation": true, "list_push_messages": true, "send_push": true,
 		"list_inbound_addresses": true, "get_inbound_address": true, "create_inbound_address": true, "delete_inbound_address": true,
 	}
 	wantReadOnly := map[string]bool{
@@ -347,7 +349,9 @@ func TestToolsList(t *testing.T) {
 		"get_domain_health_history": true, "list_suppressions": true, "list_webhooks": true,
 		"list_webhook_deliveries": true, "list_templates": true, "preview_template": true,
 		"list_contacts": true, "list_broadcasts": true, "get_stats": true, "get_audit_log": true,
-		"search": true, "list_sms": true, "list_sms_inbound": true, "list_push_messages": true,
+		"search": true, "list_sms": true, "list_sms_inbound": true, "get_sms": true,
+		"list_sms_senders": true, "list_sms_conversations": true, "get_sms_conversation": true,
+		"list_push_messages":     true,
 		"list_inbound_addresses": true, "get_inbound_address": true,
 	}
 	if len(res.Tools) != len(want) {
@@ -709,8 +713,14 @@ func TestToolsCallExpanded(t *testing.T) {
 		{"get_audit_log", `{"type":"apikey.created","limit":4}`, "GET", "/v1/audit-log", []string{"type=apikey.created", "limit=4"}, nil},
 		{"search", `{"q":"acme"}`, "GET", "/v1/search", []string{"q=acme"}, nil},
 		{"list_sms", `{"status":"sent","limit":2}`, "GET", "/v1/sms/messages", []string{"status=sent", "limit=2"}, nil},
+		{"get_sms", `{"id":"sms_1"}`, "GET", "/v1/sms/messages/sms_1", nil, nil},
+		{"cancel_sms", `{"id":"sms_1"}`, "POST", "/v1/sms/messages/sms_1/cancel", nil, nil},
+		{"resend_sms", `{"id":"sms_1"}`, "POST", "/v1/sms/messages/sms_1/resend", nil, nil},
+		{"list_sms_senders", `{}`, "GET", "/v1/sms/senders", nil, nil},
+		{"list_sms_conversations", `{"q":"420","limit":10}`, "GET", "/v1/sms/conversations", []string{"q=420", "limit=10"}, nil},
+		{"get_sms_conversation", `{"number":"+14155550101","limit":25}`, "GET", "/v1/sms/conversations/+14155550101", []string{"limit=25"}, nil},
 		{"send_sms", `{"to":"+1000","body":"hi","idempotency_key":"sms-k"}`, "POST", "/v1/sms/messages", nil, []string{`"body":"hi"`}},
-		{"list_sms_inbound", `{"from_number":"+1000"}`, "GET", "/v1/sms/inbound", []string{"from_number=%2B1000"}, nil},
+		{"list_sms_inbound", `{"from_number":"+1000","wait":10}`, "GET", "/v1/sms/inbound", []string{"from_number=%2B1000", "wait=10"}, nil},
 		{"list_push_messages", `{"status":"sent"}`, "GET", "/v1/push/messages", []string{"status=sent"}, nil},
 		{"send_push", `{"subscription_id":"ps_1","title":"t","body":"b","url":"/inbox"}`, "POST", "/v1/push/messages", nil, []string{`"subscription_id":"ps_1"`}},
 	}

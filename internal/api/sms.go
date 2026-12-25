@@ -60,11 +60,11 @@ func normalizeE164(raw string) (string, bool) {
 // do not apply to them.
 //
 //	twilio:  1–11 chars, letters/digits/spaces, at least one letter
-//	         (Twilio alphanumeric Sender ID; e.g. "INVICO").
+//	         (Twilio alphanumeric Sender ID; e.g. "ACME").
 //	vonage:  same alphanumeric Sender ID family as twilio (≤11 chars,
-//	         letters/digits/spaces, at least one letter; e.g. "INVICO").
+//	         letters/digits/spaces, at least one letter; e.g. "ACME").
 //	sns:     1–11 chars starting with a letter, letters/digits/spaces
-//	         only (AWS SNS SenderID rules; e.g. "INVICO").
+//	         only (AWS SNS SenderID rules; e.g. "ACME").
 //	http:    the legacy generic short string (≤32 chars); the far-end
 //	         gateway decides what it accepts.
 //	android: E.164 only — a device's SIM number; an alphanumeric
@@ -119,11 +119,11 @@ func validSMSFromForKind(kind, raw string) (string, bool) {
 func smsFromNumberError(kind string) string {
 	switch kind {
 	case "twilio":
-		return "from_number must be an E.164 number or an alphanumeric Sender ID of 1–11 characters (letters, digits and spaces, at least one letter, e.g. INVICO)."
+		return "from_number must be an E.164 number or an alphanumeric Sender ID of 1–11 characters (letters, digits and spaces, at least one letter, e.g. ACME)."
 	case "vonage":
-		return "from_number must be an E.164 number or an alphanumeric Sender ID of 1–11 characters (letters, digits and spaces, at least one letter, e.g. INVICO)."
+		return "from_number must be an E.164 number or an alphanumeric Sender ID of 1–11 characters (letters, digits and spaces, at least one letter, e.g. ACME)."
 	case "sns":
-		return "from_number must be an E.164 origination number or an alphanumeric Sender ID of 1–11 characters starting with a letter (letters, digits and spaces only, e.g. INVICO)."
+		return "from_number must be an E.164 origination number or an alphanumeric Sender ID of 1–11 characters starting with a letter (letters, digits and spaces only, e.g. ACME)."
 	case "android":
 		return "from_number must be an E.164 number; an Android device sends from its SIM number and cannot use an alphanumeric Sender ID."
 	case "plivo":
@@ -742,7 +742,7 @@ func validSMSMediaURLs(raw []string) ([]string, bool) {
 // (media_urls JSON field). sns, vonage and android refuse media at
 // send-acceptance time instead of silently dropping it.
 func smsSenderSupportsMedia(kind string) bool {
-	return kind == "twilio" || kind == "http"
+	return kind == "twilio" || kind == "http" || kind == "plivo" || kind == "telnyx"
 }
 
 func smsMessageJSON(m store.SMSMessage) gin.H {
@@ -995,7 +995,7 @@ func (h *handlers) sendSMS(c *gin.Context) {
 	// dropping attachments. A suppressed recipient is recorded-only
 	// (never handed over), so the kind check does not apply to it.
 	if len(mediaURLs) > 0 && !suppressed && senderID != nil && !smsSenderSupportsMedia(chosenKind) {
-		fail(c, http.StatusBadRequest, "unsupported_media", "MMS media_urls are only supported by twilio and http senders; the sns, vonage and android kinds cannot carry attachments.")
+		fail(c, http.StatusBadRequest, "unsupported_media", "MMS media_urls are only supported by twilio, plivo, telnyx and http senders; the sns, vonage and android kinds cannot carry attachments.")
 		return
 	}
 	created, duplicate, err := h.store.CreateSMSMessage(ctx, store.CreateSMSInput{
@@ -1167,7 +1167,7 @@ func (h *handlers) resendSMSMessage(c *gin.Context) {
 		return
 	}
 	if len(src.MediaURLs) > 0 && !suppressed && senderID != nil && !smsSenderSupportsMedia(chosenKind) {
-		fail(c, http.StatusBadRequest, "unsupported_media", "MMS media_urls are only supported by twilio and http senders; the sns, vonage and android kinds cannot carry attachments.")
+		fail(c, http.StatusBadRequest, "unsupported_media", "MMS media_urls are only supported by twilio, plivo, telnyx and http senders; the sns, vonage and android kinds cannot carry attachments.")
 		return
 	}
 	created, duplicate, err := h.store.CreateSMSMessage(ctx, store.CreateSMSInput{
@@ -1359,6 +1359,8 @@ func (h *handlers) registerSMSRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/sms/messages/:id/resend", need(apikey.SMSSend), h.resendSMSMessage)
 	v1.GET("/sms/inbound", need(apikey.SMSRead), h.listSMSInbound)
 	v1.GET("/sms/inbound/:id", need(apikey.SMSRead), h.getSMSInbound)
+	v1.GET("/sms/conversations", need(apikey.SMSRead), h.listSMSConversations)
+	v1.GET("/sms/conversations/:number", need(apikey.SMSRead), h.getSMSConversation)
 	v1.POST("/sms/senders", need(apikey.SMSAdmin), h.createSMSSender)
 	v1.GET("/sms/senders", need(apikey.SMSRead), h.listSMSSenders)
 	v1.GET("/sms/senders/:id", need(apikey.SMSRead), h.getSMSSender)

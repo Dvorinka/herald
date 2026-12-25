@@ -111,11 +111,12 @@ type RecordSMSInboundInput struct {
 //   - opt_in: delete the type='sms' suppression for FromNumber if present.
 //   - ignored: stored only.
 //
-// Events are system-actor events (insertEventTx): sms.opted_out /
-// sms.opted_in on subject type sms_inbound; ignored messages emit no event.
-// The suppression change itself carries no separate event or audit row —
-// the opted_out/opted_in event on the inbound row is the audit record, and
-// the suppression row's notes point back at the keyword and sender.
+// Events are system-actor events (insertEventTx): sms.received is always
+// emitted on subject type sms_inbound, and opt_out/opt_in additionally emit
+// sms.opted_out / sms.opted_in in the same transaction. The suppression
+// change itself carries no separate event or audit row — the event on the
+// inbound row is the audit record, and the suppression row's notes point
+// back at the keyword and sender.
 func (s *Store) RecordSMSInbound(ctx context.Context, in RecordSMSInboundInput) (SMSInboundMessage, error) {
 	keyword, action := SMSKeywordFor(in.Body)
 	receivedAt := in.ReceivedAt
@@ -199,6 +200,31 @@ func (s *Store) RecordSMSInbound(ctx context.Context, in RecordSMSInboundInput) 
 		m.Keyword, m.Action, m.SuppressionID, m.ProviderMessageID, m.ReceivedAt).Scan(&m.CreatedAt)
 	if err != nil {
 		return SMSInboundMessage{}, fmt.Errorf("insert sms inbound message: %w", err)
+	}
+
+	receivedData := map[string]any{
+		"from_number": m.FromNumber, "body": m.Body, "action": action,
+	}
+	if m.ToNumber != nil {
+		receivedData["to_number"] = *m.ToNumber
+	}
+	if keyword != "" {
+		receivedData["keyword"] = keyword
+	}
+	if in.SenderID != nil {
+		receivedData["sender_id"] = *in.SenderID
+	}
+	if suppressionID != nil {
+		receivedData["suppression_id"] = *suppressionID
+	}
+	if m.ProviderMessageID != nil {
+		receivedData["provider_message_id"] = *m.ProviderMessageID
+	}
+	if len(m.MediaURLs) > 0 {
+		receivedData["media_urls"] = m.MediaURLs
+	}
+	if _, err := insertEventTx(ctx, tx, in.ProjectID, "sms.received", "sms_inbound", m.ID, receivedData); err != nil {
+		return SMSInboundMessage{}, err
 	}
 
 	if action == "opt_out" || action == "opt_in" {

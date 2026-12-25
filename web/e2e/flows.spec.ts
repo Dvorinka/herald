@@ -1946,24 +1946,42 @@ test("create an android SMS sender, see its token once, and send an SMS through 
   await page.getByTestId("sms-sns-region").fill("eu-west-1");
   await page.getByTestId("sms-sns-access-key").fill("AKIAEXAMPLE");
   await page.getByTestId("sms-sns-secret-key").fill("secret");
-  await page.getByTestId("sms-sender-name").fill("INVICO SNS");
-  await page.getByTestId("sms-sns-from").fill("INVICO");
+  await page.getByTestId("sms-sender-name").fill("ACME SNS");
+  await page.getByTestId("sms-sns-from").fill("ACME");
   await page.getByTestId("create-sms-sender-submit").click();
-  const snsRow = page.getByTestId("sms-sender-row").filter({ hasText: "INVICO SNS" });
+  const snsRow = page.getByTestId("sms-sender-row").filter({ hasText: "ACME SNS" });
   await expect(snsRow).toContainText("AWS SNS");
-  await expect(snsRow).toContainText("INVICO");
+  await expect(snsRow).toContainText("ACME");
 
   // A Vonage sender with an alphanumeric Sender ID can be created too.
   await page.getByTestId("open-create-sms-sender").click();
   await page.getByRole("button", { name: "Vonage" }).click();
   await page.getByTestId("sms-vonage-api-key").fill("vnkey");
   await page.getByTestId("sms-vonage-api-secret").fill("vnsecret");
-  await page.getByTestId("sms-sender-name").fill("INVICO Vonage");
-  await page.getByTestId("sms-vonage-from").fill("INVICO");
+  await page.getByTestId("sms-sender-name").fill("ACME Vonage");
+  await page.getByTestId("sms-vonage-from").fill("ACME");
   await page.getByTestId("create-sms-sender-submit").click();
-  const vonageRow = page.getByTestId("sms-sender-row").filter({ hasText: "INVICO Vonage" });
+  const vonageRow = page.getByTestId("sms-sender-row").filter({ hasText: "ACME Vonage" });
   await expect(vonageRow).toContainText("Vonage");
-  await expect(vonageRow).toContainText("INVICO");
+  await expect(vonageRow).toContainText("ACME");
+
+  // A Telnyx sender can be created, edited, and shows its webhook URLs.
+  await page.getByTestId("open-create-sms-sender").click();
+  await page.getByRole("button", { name: "Telnyx" }).click();
+  await page.getByTestId("sms-telnyx-api-key").fill("KEY_E2E");
+  await page.getByTestId("sms-sender-name").fill("ACME Telnyx");
+  await page.getByTestId("sms-telnyx-from").fill("+15559990000");
+  await page.getByTestId("create-sms-sender-submit").click();
+  const telnyxRow = page.getByTestId("sms-sender-row").filter({ hasText: "ACME Telnyx" });
+  await expect(telnyxRow).toContainText("Telnyx");
+  await telnyxRow.getByRole("button", { name: "Webhooks" }).click();
+  await expect(page.getByTestId("sms-inbound-webhook-url")).toContainText("/v1/sms-gateway/telnyx/");
+  await expect(page.getByTestId("sms-status-webhook-url")).toContainText("/status");
+  await page.getByRole("button", { name: "Done" }).click();
+  await telnyxRow.getByRole("button", { name: "Edit" }).click();
+  await page.getByTestId("sms-edit-name").fill("ACME Telnyx Primary");
+  await page.getByTestId("sms-edit-submit").click();
+  await expect(page.getByTestId("sms-sender-row").filter({ hasText: "ACME Telnyx Primary" })).toBeVisible();
 
   await page.getByTestId("open-create-sms-sender").click();
   await page.getByRole("button", { name: "Android device" }).click();
@@ -1984,6 +2002,7 @@ test("create an android SMS sender, see its token once, and send an SMS through 
   await page.getByTestId("open-send-sms").click();
   await page.getByTestId("sms-to").fill("+420 777 111 222");
   await page.getByTestId("sms-body").fill(body);
+  await expect(page.getByTestId("sms-segment-meter")).toContainText("GSM-7");
   const senderValue = await page.getByTestId("sms-sender-select").locator(`option:has-text("${device}")`).getAttribute("value");
   // SAFETY: the option for the just-created sender exists, so its value attribute is set.
   await page.getByTestId("sms-sender-select").selectOption(senderValue ?? "");
@@ -2035,6 +2054,25 @@ test("create an android SMS sender, see its token once, and send an SMS through 
   await expect(page.getByTestId("sms-body-text")).toContainText("Your invoice INV-2026-0142 is ready");
   await expect(page).not.toHaveURL(/sms_7DeliveredM1$/);
   await expect(page.getByTestId("sms-resend")).toBeVisible();
+});
+
+test("sms conversations merge outbound and inbound threads with inline reply", async ({ page }) => {
+  await page.goto(`${P}/sms/conversations`);
+  await expect(page.getByTestId("sms-conversations-layout")).toBeVisible();
+  const threadRow = page.getByTestId("sms-conv-row").filter({ hasText: "+420 602 111 222" });
+  await threadRow.click();
+  await expect(page.getByTestId("sms-conv-thread")).toContainText("Thanks, got it");
+  await expect(page.getByTestId("sms-conv-thread")).toContainText("Updated ETA is 14:20 today.");
+
+  const reply = `On the way ${Date.now().toString(36)}`;
+  await page.getByTestId("sms-conv-reply-input").fill(reply);
+  await expect(page.getByTestId("sms-segment-counter")).toContainText("GSM-7");
+  await page.getByTestId("sms-conv-reply-send").click();
+  await expect(page.getByTestId("sms-conv-thread")).toContainText(reply);
+
+  // Suppressed peer shows the warning notice.
+  await page.getByTestId("sms-conv-row").filter({ hasText: "+420 777 000 222" }).click();
+  await expect(page.getByTestId("sms-conv-suppressed-notice")).toBeVisible();
 });
 
 test("push subscriptions list and send a push through the mock", async ({ page }) => {
