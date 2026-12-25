@@ -157,6 +157,9 @@ func BuildMIME(e store.Email, to, cc []string) ([]byte, error) {
 			return nil, fmt.Errorf("header contains a newline")
 		}
 	}
+	if e.ReplyTo != nil && !cleanHeader(*e.ReplyTo) {
+		return nil, fmt.Errorf("reply-to contains a newline")
+	}
 	for k, v := range e.Headers {
 		if !ValidCustomHeader(k, v) {
 			return nil, fmt.Errorf("custom header %q is not allowed", k)

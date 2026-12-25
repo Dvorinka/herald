@@ -156,6 +156,24 @@ func TestInboundRouteForwardEvaluation(t *testing.T) {
 		t.Fatalf("emails after duplicate push = %d, want still 1 (no double-forward)", emailCount())
 	}
 
+	// Auto-replies, bulk/list mail and an already-forwarded copy are not
+	// forwarded again (mail loop guard); ingest still acknowledges and stores.
+	for i, hdr := range []string{
+		"Auto-Submitted: auto-replied\r\n",
+		"Precedence: bulk\r\n",
+		"X-Herald-Forwarded-From: em_earlier\r\n",
+		"Content-Type: multipart/report; report-type=delivery-status; boundary=\"b\"\r\n",
+	} {
+		raw := fmt.Sprintf("From: Alice Liddell <alice@other.example>\r\nTo: in@example.com\r\nSubject: Loop %d\r\nMessage-ID: <loop-%d@routes.test>\r\n%s\r\nbody\r\n", i, i, hdr)
+		_, code := pushRaw(raw, "in@example.com")
+		if code != http.StatusAccepted {
+			t.Fatalf("loop-guard push %d: %d, want 202", i, code)
+		}
+		if emailCount() != 1 {
+			t.Fatalf("loop-guard push %d queued a forward; emails=%d, want 1", i, emailCount())
+		}
+	}
+
 	// First match wins over the forward: the invoice store rule (0)
 	// stores quietly and queues nothing.
 	id = push("fwd-invoice", "Vendor <ap@supplier.example>", "in@example.com", "Your invoice is ready", "in@example.com")

@@ -413,6 +413,33 @@ type CreateSMSInput struct {
 	TemplateVersion *int
 	Variables       json.RawMessage
 	BroadcastID     *string
+	// DailyCap bounds how many live SMS rows a project may create per UTC
+	// day; zero disables the cap. Checked in the same transaction as the
+	// insert under a per-project/day advisory lock.
+	DailyCap int
+}
+
+// ErrSMSDailyLimit signals HERALD_SMS_DAILY_CAP was reached for a project.
+var ErrSMSDailyLimit = errors.New("sms daily cap reached")
+
+// CountSMSMessagesSince counts every SMS row (including suppressed and
+// canceled) a project created at or after since.
+func (s *Store) CountSMSMessagesSince(ctx context.Context, projectID string, since time.Time) (int, error) {
+	var n int
+	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM sms_messages WHERE project_id = $1 AND created_at >= $2`, projectID, since).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count sms messages: %w", err)
+	}
+	return n, nil
+}
+
+// CountSMSHandedOffSince counts messages a provider accepted at or after
+// since, the worker-side budget check before another handoff.
+func (s *Store) CountSMSHandedOffSince(ctx context.Context, projectID string, since time.Time) (int, error) {
+	var n int
+	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM sms_messages WHERE project_id = $1 AND sent_at >= $2`, projectID, since).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count sms handed off: %w", err)
+	}
+	return n, nil
 }
 
 func (s *Store) smsByIdempotencyTx(ctx context.Context, tx pgx.Tx, projectID, key string, hash []byte) (SMSMessage, bool, error) {
@@ -461,6 +488,19 @@ func (s *Store) CreateSMSMessage(ctx context.Context, in CreateSMSInput) (SMSMes
 		}
 		if found {
 			return existing, true, nil
+		}
+	}
+	if in.DailyCap > 0 {
+		dayStart := time.Now().UTC().Truncate(24 * time.Hour)
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "sms_daily|"+in.ProjectID+"|"+dayStart.Format("2006-01-02")); err != nil {
+			return SMSMessage{}, false, fmt.Errorf("lock sms daily cap: %w", err)
+		}
+		var today int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM sms_messages WHERE project_id = $1 AND created_at >= $2`, in.ProjectID, dayStart).Scan(&today); err != nil {
+			return SMSMessage{}, false, fmt.Errorf("count sms daily cap: %w", err)
+		}
+		if today >= in.DailyCap {
+			return SMSMessage{}, false, ErrSMSDailyLimit
 		}
 	}
 	status := "queued"

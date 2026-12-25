@@ -114,7 +114,9 @@ func (p *Telnyx) FetchRecording(ctx context.Context, recordingURL string) ([]byt
 	if err != nil {
 		return nil, "", err
 	}
-	httpReq.Header.Set("Authorization", "Bearer "+p.cfg.APIKey)
+	if providerHostAllowed(recordingURL, p.cfg.BaseURL, "telnyx.com") {
+		httpReq.Header.Set("Authorization", "Bearer "+p.cfg.APIKey)
+	}
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
 		return nil, "", err

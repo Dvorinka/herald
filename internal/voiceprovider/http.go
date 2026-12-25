@@ -120,7 +120,11 @@ func (p *HTTP) FetchRecording(ctx context.Context, recordingURL string) ([]byte,
 	if err != nil {
 		return nil, "", err
 	}
-	p.applyAuth(httpReq)
+	// Gateway credentials only go back to the configured endpoint origin;
+	// an external recording host receives an unauthenticated request.
+	if sameOrigin(recordingURL, p.cfg.Endpoint) {
+		p.applyAuth(httpReq)
+	}
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
 		return nil, "", err

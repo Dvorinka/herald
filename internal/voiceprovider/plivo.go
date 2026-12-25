@@ -108,7 +108,9 @@ func (p *Plivo) FetchRecording(ctx context.Context, recordingURL string) ([]byte
 	if err != nil {
 		return nil, "", err
 	}
-	httpReq.SetBasicAuth(p.cfg.AuthID, p.cfg.AuthToken)
+	if providerHostAllowed(recordingURL, p.cfg.BaseURL, "plivo.com") {
+		httpReq.SetBasicAuth(p.cfg.AuthID, p.cfg.AuthToken)
+	}
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
 		return nil, "", err

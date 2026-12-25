@@ -26,6 +26,8 @@ const (
 	defaultVerificationMaxAtt  = 5
 	verificationBurstLimit     = 5
 	verificationBurstWindow    = 10 * time.Minute
+	verificationDailyLimit     = 20
+	verificationDailyWindow    = 24 * time.Hour
 )
 
 type createVerificationRequest struct {
@@ -164,17 +166,9 @@ func (h *handlers) createVerification(c *gin.Context) {
 			return
 		}
 		recipient = norm
-	}
-
-	recent, err := h.store.CountRecentVerifications(ctx, projectID, mode, channel, recipient, time.Now().Add(-verificationBurstWindow))
-	if err != nil {
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check verification limits. Try again shortly.")
-		return
-	}
-	if recent >= verificationBurstLimit {
-		c.Header("Retry-After", "60")
-		fail(c, http.StatusTooManyRequests, "verification_rate_limited", "Too many active verification codes for that destination. Wait before requesting another.")
-		return
+		if mode == string(apikey.Live) && !h.requireDestinationAllowed(c, recipient) {
+			return
+		}
 	}
 
 	// Enforce channel suppressions before generating or dispatching a code.
@@ -309,7 +303,16 @@ func (h *handlers) createVerification(c *gin.Context) {
 		Metadata:    meta,
 		ExpiresAt:   time.Now().Add(time.Duration(ttlSec) * time.Second),
 		Actor:       actorOf(c),
+		BurstLimit:  verificationBurstLimit,
+		BurstWindow: verificationBurstWindow,
+		DailyLimit:  verificationDailyLimit,
+		DailyWindow: verificationDailyWindow,
 	})
+	if errors.Is(err, store.ErrVerificationRateLimited) {
+		c.Header("Retry-After", "60")
+		fail(c, http.StatusTooManyRequests, "verification_rate_limited", "Too many verification codes requested for that destination. Wait before requesting another.")
+		return
+	}
 	if err != nil {
 		h.log.ErrorContext(ctx, "create verification", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create verification. Try again shortly.")
@@ -360,7 +363,13 @@ func (h *handlers) createVerification(c *gin.Context) {
 				Body:      body,
 				Metadata:  json.RawMessage(`{"purpose":"verification"}`),
 				Actor:     actorOf(c),
+				DailyCap:  h.smsDailyCap,
 			})
+			if errors.Is(err, store.ErrSMSDailyLimit) {
+				failChallenge("Daily SMS cap reached.")
+				fail(c, http.StatusTooManyRequests, "daily_cap_reached", smsDailyCapMessage)
+				return
+			}
 			if err != nil {
 				h.log.ErrorContext(ctx, "queue verification sms", "error", err)
 				failChallenge("Could not queue verification SMS.")
@@ -383,7 +392,13 @@ func (h *handlers) createVerification(c *gin.Context) {
 				TTSText:    &tts,
 				Metadata:   json.RawMessage(`{"purpose":"verification"}`),
 				Actor:      actorOf(c),
+				DailyCap:   h.voiceDailyCap,
 			})
+			if errors.Is(err, store.ErrVoiceDailyLimit) {
+				failChallenge("Daily voice call cap reached.")
+				fail(c, http.StatusTooManyRequests, "daily_cap_reached", voiceDailyCapMessage)
+				return
+			}
 			if err != nil {
 				h.log.ErrorContext(ctx, "queue verification voice call", "error", err)
 				failChallenge("Could not queue verification voice call.")

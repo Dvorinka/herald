@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -173,5 +175,77 @@ func TestVerificationsEmailSMSLifecycleAndGuards(t *testing.T) {
 	}
 	if rec := jsonRequest(t, r, "POST", "/v1/verifications", testKey, map[string]any{"channel": "sms", "to": "+14155550123"}, nil); rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("6th burst = %d, want 429", rec.Code)
+	}
+}
+
+func TestVerificationBurstIsAtomicAndDailyCapped(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	d := deps(pool)
+	p, _, _, err := d.Store.CreateProject(ctx, "otp-race", "OTP Race", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, testKey, err := d.Store.CreateAPIKey(ctx, p.ID, "test-otp", []apikey.Scope{apikey.VerificationsRead, apikey.VerificationsWrite}, apikey.Test)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+
+	// Eight concurrent requests for one destination must yield exactly the
+	// five burst slots, not a stampede past the cap.
+	const n = 8
+	codes := make(chan int, n)
+	var wg sync.WaitGroup
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rec := jsonRequest(t, r, "POST", "/v1/verifications", testKey, map[string]any{"channel": "sms", "to": "+14155550155"}, nil)
+			codes <- rec.Code
+		}()
+	}
+	wg.Wait()
+	close(codes)
+	created, limited := 0, 0
+	for code := range codes {
+		switch code {
+		case http.StatusCreated:
+			created++
+		case http.StatusTooManyRequests:
+			limited++
+		default:
+			t.Fatalf("unexpected concurrent burst code %d", code)
+		}
+	}
+	if created != 5 || limited != 3 {
+		t.Fatalf("concurrent burst: created=%d limited=%d, want 5 and 3", created, limited)
+	}
+
+	// Seed twenty challenges two hours old: outside the 10-minute burst
+	// window, inside the 24-hour daily window.
+	recipient := "+14155550156"
+	for i := range 20 {
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO verifications (id, project_id, mode, channel, recipient, code_hash, code_salt, status, max_attempts, expires_at, created_at)
+			VALUES ($1, $2, 'test', 'sms', $3, '\x00'::bytea, '\x00'::bytea, 'failed', 5, now() + interval '1 hour', now() - interval '2 hours')`,
+			fmt.Sprintf("ver_seed_%02d", i), p.ID, recipient); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := jsonRequest(t, r, "POST", "/v1/verifications", testKey, map[string]any{"channel": "sms", "to": recipient}, nil)
+	if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), "verification_rate_limited") {
+		t.Fatalf("daily cap = %d %s, want 429 verification_rate_limited", rec.Code, rec.Body)
+	}
+	// Removing one old row leaves one slot for a new challenge, and the
+	// next request is limited again.
+	if _, err := pool.Exec(ctx, `DELETE FROM verifications WHERE id = 'ver_seed_00'`); err != nil {
+		t.Fatal(err)
+	}
+	if rec := jsonRequest(t, r, "POST", "/v1/verifications", testKey, map[string]any{"channel": "sms", "to": recipient}, nil); rec.Code != http.StatusCreated {
+		t.Fatalf("slot at daily boundary = %d %s, want 201", rec.Code, rec.Body)
+	}
+	if rec := jsonRequest(t, r, "POST", "/v1/verifications", testKey, map[string]any{"channel": "sms", "to": recipient}, nil); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("after refill = %d %s, want 429", rec.Code, rec.Body)
 	}
 }

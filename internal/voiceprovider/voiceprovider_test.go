@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -95,6 +96,66 @@ func TestAdaptersDialAndFetchRecording(t *testing.T) {
 	failSender, _ := New("http", Credentials{}, Config{Endpoint: srv.URL + "/fail"}, "+14155550100", srv.Client())
 	if _, err := failSender.Dial(ctx, DialRequest{ID: "vc_2", To: "+14155550199", TTSText: "Hello"}); !IsTransient(err) {
 		t.Fatalf("expected transient error on 503, got %v", err)
+	}
+}
+
+func TestRecordingFetchDoesNotLeakCredentialsToForeignHost(t *testing.T) {
+	var mu sync.Mutex
+	calls := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls[r.URL.Path] = r.Header.Get("Authorization")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("MP3BYTES"))
+	}))
+	defer srv.Close()
+	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls["foreign"] = r.Header.Get("Authorization")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("FOREIGN"))
+	}))
+	defer foreign.Close()
+
+	ctx := context.Background()
+	cases := []struct {
+		name  string
+		kind  string
+		creds Credentials
+		cfg   Config
+	}{
+		{"twilio", "twilio", Credentials{AccountSID: "AC1", AuthToken: "tok"}, Config{BaseURL: srv.URL}},
+		{"telnyx", "telnyx", Credentials{APIKey: "key", ConnectionID: "conn"}, Config{BaseURL: srv.URL}},
+		{"plivo", "plivo", Credentials{AuthID: "MA1", AuthToken: "tok"}, Config{BaseURL: srv.URL}},
+		{"http", "http", Credentials{APIKey: "gateway-token"}, Config{Endpoint: srv.URL + "/bridge/dial", AuthStyle: "bearer"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			snd, err := New(tc.kind, tc.creds, tc.cfg, "+14155550100", srv.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := snd.FetchRecording(ctx, foreign.URL+"/rec.mp3"); err != nil {
+				t.Fatal(err)
+			}
+			mu.Lock()
+			foreignAuth := calls["foreign"]
+			mu.Unlock()
+			if foreignAuth != "" {
+				t.Fatalf("provider credentials sent to foreign recording host: Authorization=%q", foreignAuth)
+			}
+			if _, _, err := snd.FetchRecording(ctx, srv.URL+"/trusted.mp3"); err != nil {
+				t.Fatal(err)
+			}
+			mu.Lock()
+			trustedAuth := calls["/trusted.mp3"]
+			mu.Unlock()
+			if trustedAuth == "" {
+				t.Fatal("configured provider origin did not receive credentials")
+			}
+		})
 	}
 }
 

@@ -36,6 +36,7 @@ type Worker struct {
 	publicURL   string
 	httpClient  *http.Client
 	guard       *netguard.Guard
+	dailyCap    int
 	newSender   func(store.VoiceSender, voiceprovider.Credentials, voiceprovider.Config) (voiceprovider.Sender, error)
 }
 
@@ -65,6 +66,12 @@ func WithGuard(g *netguard.Guard) Option {
 			w.guard = g
 		}
 	}
+}
+
+// WithDailyCap bounds live dials per project per UTC day; zero disables the
+// cap. Calls over the cap are retried after the next UTC midnight.
+func WithDailyCap(n int) Option {
+	return func(w *Worker) { w.dailyCap = n }
 }
 
 // WithConcurrency bounds how many claimed voice calls are dialed at once.
@@ -130,16 +137,43 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// Reserve today's dial budget per project before concurrent dials start;
+	// calls over the cap are requeued for the next UTC day.
+	dialable := make([]store.VoiceCall, 0, len(calls))
+	if w.dailyCap > 0 {
+		dayStart := time.Now().UTC().Truncate(24 * time.Hour)
+		budget := map[string]int{}
+		for _, c := range calls {
+			left, ok := budget[c.ProjectID]
+			if !ok {
+				dialed, err := w.store.CountVoiceCallsDialedSince(ctx, c.ProjectID, dayStart)
+				if err != nil {
+					return false, err
+				}
+				left = max(w.dailyCap-dialed, 0)
+			}
+			if left == 0 {
+				if err := w.store.MarkVoiceCallRetry(ctx, c.ID, "daily voice call cap reached", time.Until(dayStart.Add(24*time.Hour))); err != nil {
+					w.log.ErrorContext(ctx, "defer voice call over daily cap", "error", err, "call_id", c.ID)
+				}
+				continue
+			}
+			budget[c.ProjectID] = left - 1
+			dialable = append(dialable, c)
+		}
+	} else {
+		dialable = append(dialable, calls...)
+	}
 	n := w.concurrency
-	if n > len(calls) {
-		n = len(calls)
+	if n > len(dialable) {
+		n = len(dialable)
 	}
 	if n < 1 {
 		n = 1
 	}
 	sem := make(chan struct{}, n)
 	var wg sync.WaitGroup
-	for _, call := range calls {
+	for _, call := range dialable {
 		wg.Add(1)
 		go func(c store.VoiceCall) {
 			defer wg.Done()

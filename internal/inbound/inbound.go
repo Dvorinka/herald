@@ -320,6 +320,10 @@ func queueForward(ctx context.Context, st *store.Store, projectID string, m stor
 		fail(fmt.Errorf("message has no From header to forward"))
 		return
 	}
+	if forwardingLoop(raw) {
+		fail(fmt.Errorf("forward skipped to prevent a mail loop (auto-submitted, bulk, or already forwarded message)"))
+		return
+	}
 	forwardTo := route.ActionConfig.ForwardTo
 	subject := ""
 	if parsed.Subject != nil {
@@ -361,6 +365,36 @@ func queueForward(ctx context.Context, st *store.Store, projectID string, m stor
 	if err := st.RecordRouteForwarded(ctx, projectID, m.ID, route.ID, forwardTo, e.ID); err != nil {
 		slog.Default().ErrorContext(ctx, "record route forward", "inbound_id", m.ID, "email_id", e.ID, "error", err)
 	}
+}
+
+// forwardingLoop reports whether raw looks like an auto-reply, bulk/list
+// mail, bounce/DSN or an earlier herald forward. Forwarding those creates
+// loops between two auto-responders or bounces back the forward itself.
+func forwardingLoop(raw []byte) bool {
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return false
+	}
+	h := msg.Header
+	if strings.TrimSpace(h.Get("X-Herald-Forwarded-From")) != "" {
+		return true
+	}
+	if strings.TrimSpace(h.Get("X-Autoreply")) != "" || strings.TrimSpace(h.Get("X-Autorespond")) != "" || strings.TrimSpace(h.Get("X-Autoresponder")) != "" {
+		return true
+	}
+	if v := strings.ToLower(strings.TrimSpace(h.Get("Auto-Submitted"))); v != "" && v != "no" {
+		return true
+	}
+	if v := strings.ToLower(strings.TrimSpace(h.Get("Precedence"))); v == "bulk" || v == "list" || v == "junk" {
+		return true
+	}
+	if ct := strings.ToLower(strings.TrimSpace(h.Get("Content-Type"))); strings.HasPrefix(ct, "multipart/report") {
+		return true
+	}
+	if v := strings.TrimSpace(h.Get("Return-Path")); v == "<>" || v == "" && h.Get("Return-Path") != "" {
+		return true
+	}
+	return false
 }
 
 // plainTextBody extracts a single-part text/plain body for the

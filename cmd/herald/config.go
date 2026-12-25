@@ -93,7 +93,23 @@ type config struct {
 
 	airgap bool // HERALD_AIRGAP=true: disables DNSBL lookups and public-IP discovery
 
+	allowedDestPrefixes []string // HERALD_ALLOWED_DESTINATION_PREFIXES: E.164 prefixes allowed for live SMS/voice/OTP; empty allows all
+	smsDailyCap         int      // HERALD_SMS_DAILY_CAP: per-project live SMS rows per UTC day, default 5000, 0 disables
+	voiceDailyCap       int      // HERALD_VOICE_DAILY_CAP: per-project live voice calls per UTC day, default 500, 0 disables
+
 	otel telemetry.Config // HERALD_OTLP_ENDPOINT (fallback OTEL_EXPORTER_OTLP_*), HERALD_OTLP_SAMPLE_RATIO; empty endpoint disables tracing
+}
+
+func validDestinationPrefix(p string) bool {
+	if len(p) < 2 || len(p) > 16 || p[0] != '+' {
+		return false
+	}
+	for i := 1; i < len(p); i++ {
+		if p[i] < '0' || p[i] > '9' {
+			return false
+		}
+	}
+	return p[1] != '0'
 }
 
 // oidcConfigFrom derives the API layer's SSO config from the validated
@@ -301,6 +317,28 @@ func loadConfig(getenv func(string) string) (config, error) {
 			return config{}, fmt.Errorf("HERALD_RATE_LIMIT_PROJECT_PER_MINUTE %q is not a non-negative integer", v)
 		}
 		c.rateLimitProjectPerMinute = n
+	}
+	for _, p := range splitCSV(getenv("HERALD_ALLOWED_DESTINATION_PREFIXES")) {
+		if !validDestinationPrefix(p) {
+			return config{}, fmt.Errorf("HERALD_ALLOWED_DESTINATION_PREFIXES item %q is not a valid E.164 prefix like +1 or +44", p)
+		}
+		c.allowedDestPrefixes = append(c.allowedDestPrefixes, p)
+	}
+	c.smsDailyCap = 5000
+	if v := strings.TrimSpace(getenv("HERALD_SMS_DAILY_CAP")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return config{}, fmt.Errorf("HERALD_SMS_DAILY_CAP %q is not a non-negative integer", v)
+		}
+		c.smsDailyCap = n
+	}
+	c.voiceDailyCap = 500
+	if v := strings.TrimSpace(getenv("HERALD_VOICE_DAILY_CAP")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return config{}, fmt.Errorf("HERALD_VOICE_DAILY_CAP %q is not a non-negative integer", v)
+		}
+		c.voiceDailyCap = n
 	}
 	trustedProxies, err := parseTrustedProxies(getenv("HERALD_TRUSTED_PROXIES"))
 	if err != nil {

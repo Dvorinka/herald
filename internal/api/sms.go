@@ -434,6 +434,9 @@ func (h *handlers) sendSMS(c *gin.Context) {
 		}
 		to = normalized
 	}
+	if !h.requireDestinationAllowed(c, to) {
+		return
+	}
 	hashSender := requestedSender
 	if replySender != nil {
 		hashSender = replySender.ID
@@ -519,9 +522,14 @@ func (h *handlers) sendSMS(c *gin.Context) {
 		IdempotencyKey: idemKey, IdempotencyHash: hash, Metadata: metadata,
 		Suppressed: suppressed, Actor: actorOf(c), ScheduledAt: scheduledAt,
 		TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: variables,
+		DailyCap: h.smsDailyCap,
 	})
 	if errors.Is(err, store.ErrIdempotencyConflict) {
 		fail(c, http.StatusConflict, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.")
+		return
+	}
+	if errors.Is(err, store.ErrSMSDailyLimit) {
+		fail(c, http.StatusTooManyRequests, "daily_cap_reached", smsDailyCapMessage)
 		return
 	}
 	if err != nil {
@@ -593,6 +601,9 @@ func (h *handlers) resendSMSMessage(c *gin.Context) {
 	}
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the SMS message. Try again shortly.")
+		return
+	}
+	if !h.requireDestinationAllowed(c, src.ToNumber) {
 		return
 	}
 	switch src.Status {
@@ -691,9 +702,14 @@ func (h *handlers) resendSMSMessage(c *gin.Context) {
 		ProjectID: projectID, SenderID: senderID, ToNumber: src.ToNumber, Body: src.Body, MediaURLs: src.MediaURLs,
 		IdempotencyKey: idemKey, IdempotencyHash: hash, Metadata: metadata,
 		Suppressed: suppressed, Actor: actorOf(c),
+		DailyCap: h.smsDailyCap,
 	})
 	if errors.Is(err, store.ErrIdempotencyConflict) {
 		fail(c, http.StatusConflict, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.")
+		return
+	}
+	if errors.Is(err, store.ErrSMSDailyLimit) {
+		fail(c, http.StatusTooManyRequests, "daily_cap_reached", smsDailyCapMessage)
 		return
 	}
 	if err != nil {

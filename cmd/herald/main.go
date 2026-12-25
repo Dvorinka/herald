@@ -466,6 +466,8 @@ type background struct {
 	dnsblDomainZones []string
 	dnsblIPZones     []string
 	inboundMaxBytes  int64
+	smsDailyCap      int
+	voiceDailyCap    int
 	vapid            pushprovider.Config
 	// pushClient rides the SSRF guard for subscription endpoints.
 	pushClient *http.Client
@@ -500,7 +502,7 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 	}
 	pushClient := guard.HTTPClient(15 * time.Second)
 	voiceClient := guard.HTTPClient(30 * time.Second)
-	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, dnsblDomainZones: cfg.dnsblDomainZones, dnsblIPZones: cfg.dnsblIPZones, inboundMaxBytes: cfg.inboundMaxBytes, vapid: vapidConfigFrom(cfg), pushClient: pushClient, voiceClient: voiceClient}, nil
+	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, dnsblDomainZones: cfg.dnsblDomainZones, dnsblIPZones: cfg.dnsblIPZones, inboundMaxBytes: cfg.inboundMaxBytes, smsDailyCap: cfg.smsDailyCap, voiceDailyCap: cfg.voiceDailyCap, vapid: vapidConfigFrom(cfg), pushClient: pushClient, voiceClient: voiceClient}, nil
 }
 
 // backgroundLoops is how many background goroutines start runs:
@@ -550,9 +552,9 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 		gmailPoller.HTTPClient = b.guard.HTTPClient(30 * time.Second)
 	}
 	go gmailPoller.Run(ctx)
-	go smsworker.New(b.store, b.secret, log).Run(ctx)
+	go smsworker.New(b.store, b.secret, log, smsworker.WithHTTPClient(b.guard.HTTPClient(30*time.Second)), smsworker.WithDailyCap(b.smsDailyCap)).Run(ctx)
 	go pushworker.New(b.store, b.secret, b.vapid, log, pushworker.WithHTTPClient(b.pushClient)).Run(ctx)
-	go voiceworker.New(b.store, b.secret, log, voiceworker.WithPublicURL(b.publicURL), voiceworker.WithHTTPClient(b.voiceClient), voiceworker.WithGuard(b.guard)).Run(ctx)
+	go voiceworker.New(b.store, b.secret, log, voiceworker.WithPublicURL(b.publicURL), voiceworker.WithHTTPClient(b.voiceClient), voiceworker.WithGuard(b.guard), voiceworker.WithDailyCap(b.voiceDailyCap)).Run(ctx)
 }
 
 // worker runs only the background loops — outbox drain, webhook
@@ -644,7 +646,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: backgroundLoops, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg, Posture: posture}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, AllowedDestinationPrefixes: cfg.allowedDestPrefixes, SMSDailyCap: cfg.smsDailyCap, VoiceDailyCap: cfg.voiceDailyCap, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: backgroundLoops, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg, Posture: posture}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

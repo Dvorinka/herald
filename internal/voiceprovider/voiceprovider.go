@@ -99,6 +99,40 @@ func defaultClient(c *http.Client) *http.Client {
 	return &http.Client{Timeout: 30 * time.Second}
 }
 
+// sameOrigin reports whether two URLs share scheme and host (including port).
+func sameOrigin(a, b string) bool {
+	ua, errA := url.Parse(strings.TrimSpace(a))
+	ub, errB := url.Parse(strings.TrimSpace(b))
+	if errA != nil || errB != nil || ua.Host == "" || ua.Scheme == "" || ub.Scheme == "" {
+		return false
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+}
+
+// providerHostAllowed reports whether rawURL points at the configured API
+// base origin or an official HTTPS provider domain. Recording fetches only
+// carry provider credentials to those origins: a callback-controlled or
+// compromised recording URL on any other host gets an unauthenticated GET.
+func providerHostAllowed(rawURL, baseURL string, officialDomains ...string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	if baseURL != "" && sameOrigin(rawURL, baseURL) {
+		return true
+	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, domain := range officialDomains {
+		if host == domain || strings.HasSuffix(host, "."+domain) {
+			return true
+		}
+	}
+	return false
+}
+
 func readRecordingBody(resp *http.Response) ([]byte, string, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

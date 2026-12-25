@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/Dvorinka/herald/web"
 )
 
 type dashboardAsset struct {
@@ -145,8 +147,22 @@ func (a dashboardAsset) serve(c *gin.Context, name string) {
 // (webui.FS, or Deps.WebFS in tests) and keeps the JSON 404 for everything
 // that is not a dashboard page. Assets are read and pre-compressed once when
 // the handler is constructed, so requests only copy bytes and set headers.
+// embeddedDashboardAssets pre-compresses the embedded web/dist tree once per
+// process. Every api.New call (and every test) used to repeat the walk and
+// gzip pass, which dominated internal/api test runtime.
+var embeddedDashboardAssets = sync.OnceValue(func() dashboardAssets {
+	sub, err := fs.Sub(webui.FS, "dist")
+	if err != nil {
+		return dashboardAssets{}
+	}
+	return buildDashboardAssets(sub)
+})
+
 func dashboardHandler(files fs.FS) gin.HandlerFunc {
-	assets := buildDashboardAssets(files)
+	return dashboardHandlerWithAssets(files, buildDashboardAssets(files))
+}
+
+func dashboardHandlerWithAssets(files fs.FS, assets dashboardAssets) gin.HandlerFunc {
 	var mu sync.RWMutex
 	get := func(name string) (dashboardAsset, bool) {
 		mu.RLock()

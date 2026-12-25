@@ -454,6 +454,9 @@ func (h *handlers) createVoiceCall(c *gin.Context) {
 	if mode != string(apikey.Test) {
 		mode = string(apikey.Live)
 	}
+	if mode == string(apikey.Live) && !h.requireDestinationAllowed(c, to) {
+		return
+	}
 
 	var meta json.RawMessage
 	if len(req.Metadata) > 0 {
@@ -562,9 +565,14 @@ func (h *handlers) createVoiceCall(c *gin.Context) {
 		IdempotencyKey: idemKey,
 		Metadata:       meta,
 		Actor:          actorOf(c),
+		DailyCap:       h.voiceDailyCap,
 	})
 	if errors.Is(err, store.ErrIdempotencyConflict) {
 		fail(c, http.StatusConflict, "idempotency_conflict", "That Idempotency-Key was already used with a different call payload.")
+		return
+	}
+	if errors.Is(err, store.ErrVoiceDailyLimit) {
+		fail(c, http.StatusTooManyRequests, "daily_cap_reached", voiceDailyCapMessage)
 		return
 	}
 	if err != nil {

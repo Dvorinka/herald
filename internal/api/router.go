@@ -106,6 +106,13 @@ type Deps struct {
 	Metrics *Metrics
 	// Posture carries non-secret deployment metadata for GET /v1/instance/posture.
 	Posture PostureConfig
+	// AllowedDestinationPrefixes restricts outbound SMS/voice/OTP numbers to
+	// the listed E.164 prefixes; empty allows every valid E.164 number.
+	AllowedDestinationPrefixes []string
+	// SMSDailyCap and VoiceDailyCap cap live SMS messages and voice calls a
+	// project may create/queue per UTC day; zero disables the cap.
+	SMSDailyCap   int
+	VoiceDailyCap int
 }
 
 type handlers struct {
@@ -133,6 +140,9 @@ type handlers struct {
 	vapid               pushprovider.Config
 	pushHTTPClient      *http.Client
 	posture             PostureConfig
+	allowedDestPrefixes []string
+	smsDailyCap         int
+	voiceDailyCap       int
 }
 
 const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
@@ -155,15 +165,17 @@ func New(d Deps) *gin.Engine {
 	}
 	mw = append(mw, accessLog(d.Log), recovery(d.Log), m.middleware(), gzipMiddleware())
 	r.Use(mw...)
-	webFS := d.WebFS
-	if webFS == nil {
+	var webHandler gin.HandlerFunc
+	if d.WebFS == nil {
 		sub, err := fs.Sub(webui.FS, "dist")
 		if err != nil {
 			panic(err) // web/dist is embedded; Sub only fails on a bad pattern
 		}
-		webFS = sub
+		webHandler = dashboardHandlerWithAssets(sub, embeddedDashboardAssets())
+	} else {
+		webHandler = dashboardHandler(d.WebFS)
 	}
-	r.NoRoute(dashboardHandler(webFS))
+	r.NoRoute(webHandler)
 	r.NoMethod(func(c *gin.Context) {
 		fail(c, http.StatusMethodNotAllowed, "method_not_allowed", "This route does not take "+c.Request.Method+".")
 	})
@@ -202,7 +214,7 @@ func New(d Deps) *gin.Engine {
 	if attachmentGuard == nil {
 		attachmentGuard = webhookGuard
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupCNAME: lookupCNAME, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC, vapid: d.VAPID, pushHTTPClient: d.PushHTTPClient, posture: d.Posture}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupCNAME: lookupCNAME, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC, vapid: d.VAPID, pushHTTPClient: d.PushHTTPClient, posture: d.Posture, allowedDestPrefixes: d.AllowedDestinationPrefixes, smsDailyCap: d.SMSDailyCap, voiceDailyCap: d.VoiceDailyCap}
 	if d.OIDC.Enabled() {
 		h.oidcClient = oidc.New(d.OIDC)
 	}

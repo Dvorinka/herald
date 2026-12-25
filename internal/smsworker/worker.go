@@ -37,6 +37,7 @@ type Worker struct {
 	concurrency int
 	lease       time.Duration
 	httpClient  *http.Client
+	dailyCap    int
 	// newSender builds the adapter for a row; tests inject a fake.
 	newSender func(store.SMSSender, store.SMSCredentials) (smsprovider.Sender, error)
 }
@@ -77,6 +78,12 @@ func WithConcurrency(n int) Option {
 // private/loopback targets unless explicitly allowlisted.
 func WithHTTPClient(c *http.Client) Option {
 	return func(w *Worker) { w.httpClient = c }
+}
+
+// WithDailyCap bounds provider handoffs per project per UTC day; zero
+// disables the cap. Messages over the cap are deferred to the next UTC day.
+func WithDailyCap(n int) Option {
+	return func(w *Worker) { w.dailyCap = n }
 }
 
 func New(st *store.Store, key secret.Key, log *slog.Logger, opts ...Option) *Worker {
@@ -131,13 +138,40 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// Reserve today's handoff budget per project before any concurrent
+	// delivery starts; rows over the cap are deferred to the next UTC day.
+	deliverable := make([]store.SMSMessage, 0, len(msgs))
+	if w.dailyCap > 0 {
+		dayStart := time.Now().UTC().Truncate(24 * time.Hour)
+		budget := map[string]int{}
+		for _, m := range msgs {
+			left, ok := budget[m.ProjectID]
+			if !ok {
+				sent, err := w.store.CountSMSHandedOffSince(ctx, m.ProjectID, dayStart)
+				if err != nil {
+					return false, err
+				}
+				left = max(w.dailyCap-sent, 0)
+			}
+			if left == 0 {
+				if err := w.store.DeferSMS(ctx, m.ID, dayStart.Add(24*time.Hour)); err != nil {
+					w.log.ErrorContext(ctx, "defer sms over daily cap", "error", err, "message_id", m.ID)
+				}
+				continue
+			}
+			budget[m.ProjectID] = left - 1
+			deliverable = append(deliverable, m)
+		}
+	} else {
+		deliverable = append(deliverable, msgs...)
+	}
 	n := w.concurrency
-	if n <= 0 || n > len(msgs) {
-		n = len(msgs)
+	if n <= 0 || n > len(deliverable) {
+		n = len(deliverable)
 	}
 	sem := make(chan struct{}, max(n, 1))
 	var wg sync.WaitGroup
-	for _, m := range msgs {
+	for _, m := range deliverable {
 		wg.Add(1)
 		go func(m store.SMSMessage) {
 			defer wg.Done()

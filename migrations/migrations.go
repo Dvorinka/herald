@@ -9,6 +9,10 @@ import (
 	"context"
 	"embed"
 	"fmt"
+	"io/fs"
+	"strconv"
+	"strings"
+	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -32,12 +36,51 @@ func Provider(pool *pgxpool.Pool) (*goose.Provider, error) {
 	return p, nil
 }
 
-// Pending reports whether the database is behind the binary.
+// latestMigrationVersion returns the highest numeric prefix among the
+// embedded migration files. Parsed once; files are embedded at build time.
+var latestMigrationVersion = sync.OnceValues(func() (int64, error) {
+	entries, err := fs.ReadDir(files, ".")
+	if err != nil {
+		return 0, err
+	}
+	var latest int64
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
+			continue
+		}
+		prefix, _, ok := strings.Cut(e.Name(), "_")
+		if !ok {
+			continue
+		}
+		v, err := strconv.ParseInt(prefix, 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("migration %q has no numeric version prefix", e.Name())
+		}
+		if v > latest {
+			latest = v
+		}
+	}
+	return latest, nil
+})
+
+// Pending reports whether the database is behind the binary. It answers from
+// the goose version table directly rather than rebuilding a goose provider
+// on every call (readyz latency and test speed).
 func Pending(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
-	p, err := Provider(pool)
+	latest, err := latestMigrationVersion()
 	if err != nil {
 		return false, err
 	}
-	defer p.Close()
-	return p.HasPending(ctx)
+	var exists bool
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('goose_db_version') IS NOT NULL`).Scan(&exists); err != nil {
+		return false, err
+	}
+	if !exists {
+		return latest > 0, nil
+	}
+	var applied int64
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(max(version_id), 0) FROM goose_db_version WHERE is_applied`).Scan(&applied); err != nil {
+		return false, err
+	}
+	return applied < latest, nil
 }

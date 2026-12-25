@@ -33,21 +33,6 @@ type Verification struct {
 	CreatedAt   time.Time
 }
 
-type CreateVerificationInput struct {
-	ID          string // optional pre-generated id; empty mints one
-	ProjectID   string
-	Mode        string
-	Channel     string
-	Recipient   string
-	CodeHash    []byte
-	CodeSalt    []byte
-	MaxAttempts int
-	MessageID   *string
-	Metadata    json.RawMessage
-	ExpiresAt   time.Time
-	Actor       EventActor
-}
-
 const verificationCols = `id, project_id, mode, channel, recipient, code_hash, code_salt, status, attempts, max_attempts, message_id, metadata, expires_at, verified_at, created_at`
 
 func scanVerification(row pgx.Row) (Verification, error) {
@@ -66,21 +51,47 @@ func scanVerification(row pgx.Row) (Verification, error) {
 	return v, err
 }
 
-// CountRecentVerifications counts every challenge created for the same
-// destination inside the burst window, regardless of status: canceling or
-// resolving a challenge must never reset the burst limit.
-func (s *Store) CountRecentVerifications(ctx context.Context, projectID, mode, channel, recipient string, since time.Time) (int, error) {
+// ErrVerificationRateLimited signals the per-destination burst or daily cap
+// was reached. The check and the insert share one advisory-locked transaction
+// so concurrent requests cannot jump past the cap.
+var ErrVerificationRateLimited = errors.New("verification rate limited")
+
+type CreateVerificationInput struct {
+	ID          string // optional pre-generated id; empty mints one
+	ProjectID   string
+	Mode        string
+	Channel     string
+	Recipient   string
+	CodeHash    []byte
+	CodeSalt    []byte
+	MaxAttempts int
+	MessageID   *string
+	Metadata    json.RawMessage
+	ExpiresAt   time.Time
+	Actor       EventActor
+	// BurstLimit/BurstWindow and DailyLimit/DailyWindow cap how many
+	// challenges one destination may receive. Zero disables that cap.
+	BurstLimit  int
+	BurstWindow time.Duration
+	DailyLimit  int
+	DailyWindow time.Duration
+}
+
+// VerificationRateLimited reports whether destination has received limit
+// challenges since `since`, including rows in any status: canceling or
+// resolving a challenge never resets the budget.
+func verificationRateLimited(ctx context.Context, tx pgx.Tx, in CreateVerificationInput, limit int, since time.Time) (bool, error) {
 	var count int
-	err := s.db.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		SELECT count(*) FROM verifications
 		WHERE project_id = $1 AND mode = $2 AND channel = $3 AND recipient = $4
 		  AND created_at >= $5`,
-		projectID, mode, channel, recipient, since,
+		in.ProjectID, in.Mode, in.Channel, in.Recipient, since,
 	).Scan(&count)
 	if err != nil {
-		return 0, fmt.Errorf("count recent verifications: %w", err)
+		return false, fmt.Errorf("count recent verifications: %w", err)
 	}
-	return count, nil
+	return count >= limit, nil
 }
 
 // CreateVerification persists a new pending OTP challenge and records
@@ -95,6 +106,34 @@ func (s *Store) CreateVerification(ctx context.Context, in CreateVerificationInp
 		return Verification{}, fmt.Errorf("begin create verification: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	if (in.BurstLimit > 0 && in.BurstWindow > 0) || (in.DailyLimit > 0 && in.DailyWindow > 0) {
+		// Serialize inserts for one destination inside the transaction:
+		// the count below is only exact if concurrent requests for the same
+		// destination wait for each other.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+			in.ProjectID+"|"+in.Mode+"|"+in.Channel+"|"+in.Recipient); err != nil {
+			return Verification{}, fmt.Errorf("lock verification destination: %w", err)
+		}
+		if in.BurstLimit > 0 && in.BurstWindow > 0 {
+			limited, err := verificationRateLimited(ctx, tx, in, in.BurstLimit, time.Now().Add(-in.BurstWindow))
+			if err != nil {
+				return Verification{}, err
+			}
+			if limited {
+				return Verification{}, ErrVerificationRateLimited
+			}
+		}
+		if in.DailyLimit > 0 && in.DailyWindow > 0 {
+			limited, err := verificationRateLimited(ctx, tx, in, in.DailyLimit, time.Now().Add(-in.DailyWindow))
+			if err != nil {
+				return Verification{}, err
+			}
+			if limited {
+				return Verification{}, ErrVerificationRateLimited
+			}
+		}
+	}
 
 	vid := in.ID
 	if vid == "" {

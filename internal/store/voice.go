@@ -365,6 +365,23 @@ type CreateVoiceCallInput struct {
 	IdempotencyKey string
 	Metadata       json.RawMessage
 	Actor          EventActor
+	// DailyCap bounds how many live calls a project may create per UTC
+	// day; zero disables the cap. Checked transactionally after the
+	// idempotency replay lookup.
+	DailyCap int
+}
+
+// ErrVoiceDailyLimit signals HERALD_VOICE_DAILY_CAP was reached for a project.
+var ErrVoiceDailyLimit = errors.New("voice daily cap reached")
+
+// CountVoiceCallsDialedSince counts outbound live calls that started at or
+// after since, the worker-side budget check before another dial.
+func (s *Store) CountVoiceCallsDialedSince(ctx context.Context, projectID string, since time.Time) (int, error) {
+	var n int
+	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM voice_calls WHERE project_id = $1 AND mode = 'live' AND started_at >= $2`, projectID, since).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count voice calls dialed: %w", err)
+	}
+	return n, nil
 }
 
 func normalizeVoiceMetadata(raw json.RawMessage) (json.RawMessage, error) {
@@ -439,6 +456,19 @@ func (s *Store) CreateVoiceCall(ctx context.Context, in CreateVoiceCallInput) (V
 		}
 		if !errors.Is(gerr, pgx.ErrNoRows) {
 			return VoiceCall{}, false, fmt.Errorf("lookup voice idempotency: %w", gerr)
+		}
+	}
+	if in.DailyCap > 0 && mode == "live" {
+		dayStart := time.Now().UTC().Truncate(24 * time.Hour)
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "voice_daily|"+in.ProjectID+"|"+dayStart.Format("2006-01-02")); err != nil {
+			return VoiceCall{}, false, fmt.Errorf("lock voice daily cap: %w", err)
+		}
+		var today int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM voice_calls WHERE project_id = $1 AND mode = 'live' AND created_at >= $2`, in.ProjectID, dayStart).Scan(&today); err != nil {
+			return VoiceCall{}, false, fmt.Errorf("count voice daily cap: %w", err)
+		}
+		if today >= in.DailyCap {
+			return VoiceCall{}, false, ErrVoiceDailyLimit
 		}
 	}
 

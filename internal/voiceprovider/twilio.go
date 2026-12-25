@@ -131,7 +131,9 @@ func (p *Twilio) FetchRecording(ctx context.Context, recordingURL string) ([]byt
 	if err != nil {
 		return nil, "", err
 	}
-	httpReq.SetBasicAuth(p.cfg.AccountSID, p.cfg.AuthToken)
+	if providerHostAllowed(recordingURL, p.cfg.BaseURL, "twilio.com", "twiliocdn.com") {
+		httpReq.SetBasicAuth(p.cfg.AccountSID, p.cfg.AuthToken)
+	}
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
 		return nil, "", err

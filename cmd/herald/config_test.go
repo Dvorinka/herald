@@ -90,6 +90,37 @@ func TestLoadConfig(t *testing.T) {
 	}
 }
 
+func TestLoadConfigOutboundLimits(t *testing.T) {
+	env := func(kv map[string]string) func(string) string { return func(k string) string { return kv[k] } }
+	const url = "postgres://herald@localhost/herald"
+	c, err := loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url}))
+	if err != nil || c.smsDailyCap != 5000 || c.voiceDailyCap != 500 || len(c.allowedDestPrefixes) != 0 {
+		t.Fatalf("outbound limit defaults: sms=%d voice=%d prefixes=%v err=%v", c.smsDailyCap, c.voiceDailyCap, c.allowedDestPrefixes, err)
+	}
+	c, err = loadConfig(env(map[string]string{
+		"HERALD_DATABASE_URL": url, "HERALD_SMS_DAILY_CAP": "0", "HERALD_VOICE_DAILY_CAP": "12",
+		"HERALD_ALLOWED_DESTINATION_PREFIXES": "+1, +44, +420",
+	}))
+	if err != nil || c.smsDailyCap != 0 || c.voiceDailyCap != 12 || len(c.allowedDestPrefixes) != 3 || c.allowedDestPrefixes[1] != "+44" {
+		t.Fatalf("outbound limit overrides: sms=%d voice=%d prefixes=%v err=%v", c.smsDailyCap, c.voiceDailyCap, c.allowedDestPrefixes, err)
+	}
+	for _, tc := range []map[string]string{
+		{"HERALD_ALLOWED_DESTINATION_PREFIXES": "1"},
+		{"HERALD_ALLOWED_DESTINATION_PREFIXES": "+0"},
+		{"HERALD_ALLOWED_DESTINATION_PREFIXES": "+1x"},
+		{"HERALD_SMS_DAILY_CAP": "-1"},
+		{"HERALD_VOICE_DAILY_CAP": "many"},
+	} {
+		kv := map[string]string{"HERALD_DATABASE_URL": url}
+		for k, v := range tc {
+			kv[k] = v
+		}
+		if _, err := loadConfig(env(kv)); err == nil {
+			t.Fatalf("invalid outbound limit accepted: %v", tc)
+		}
+	}
+}
+
 func TestLoadConfigOIDC(t *testing.T) {
 	env := func(kv map[string]string) func(string) string { return func(k string) string { return kv[k] } }
 	const url = "postgres://herald@localhost/herald"
