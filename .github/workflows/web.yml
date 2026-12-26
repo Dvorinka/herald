@@ -1,3 +1,8 @@
+# Cancel superseded runs on the same ref.
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
 name: web
 
 on:
@@ -10,6 +15,12 @@ on:
       - 'docs/web/screens/**'
       - '.github/workflows/web.yml'
   pull_request:
+    paths:
+      - 'web/**'
+      - 'sdk/ts/**'
+      - 'api/openapi.yaml'
+      - 'docs/web/screens/**'
+      - '.github/workflows/web.yml'
 
 # The dashboard and the landing page: generated client in sync with
 # api/openapi.yaml, lint, types, unit tests, both builds, then the e2e suite
