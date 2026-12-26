@@ -10,6 +10,9 @@ import (
 )
 
 func verificationsCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"verifications"}, args...), stdout)
+	}
 	args, g, err := stripGlobalFlags(args)
 	if err != nil {
 		return err

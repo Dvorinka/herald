@@ -177,8 +177,6 @@ func TestAPIKeyCreationValidation(t *testing.T) {
 		{"missing name", map[string]any{"scopes": []string{"send"}}},
 		{"blank name", map[string]any{"name": "  ", "scopes": []string{"send"}}},
 		{"long name", map[string]any{"name": strings.Repeat("x", 121), "scopes": []string{"send"}}},
-		{"missing scopes", map[string]any{"name": "app"}},
-		{"empty scopes", map[string]any{"name": "app", "scopes": []string{}}},
 		{"unknown scope", map[string]any{"name": "app", "scopes": []string{"send", "owner"}}},
 	}
 	for _, tc := range cases {
@@ -188,6 +186,25 @@ func TestAPIKeyCreationValidation(t *testing.T) {
 				t.Fatalf("%d %s, want 400 invalid_request", rec.Code, bodyForLog(rec))
 			}
 		})
+	}
+
+	for _, body := range []map[string]any{
+		{"name": "default-scopes-omitted"},
+		{"name": "default-scopes-empty", "scopes": []string{}},
+	} {
+		rec := jsonRequest(t, r, "POST", "/v1/api-keys", adminToken, body, nil)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("default scopes key %v: %d %s", body, rec.Code, rec.Body)
+		}
+		var created struct {
+			Scopes []string `json:"scopes"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+			t.Fatal(err)
+		}
+		if len(created.Scopes) != 1 || created.Scopes[0] != "read" {
+			t.Fatalf("default scopes = %v, want [read] (tokens default read-only)", created.Scopes)
+		}
 	}
 
 	rec := jsonRequest(t, r, "POST", "/v1/api-keys", adminToken, map[string]any{

@@ -42,9 +42,10 @@ event.
   webhooks, conversations API and inbox UI, keyword opt-out/opt-in handling,
   and live GSM-7/UCS-2 segment counting.
 - **API-first and agent-ready.** OpenAPI 3.1 drives backend route tests, the
-  dashboard client, zero-dependency Go/TypeScript/Python SDKs, the CLI, a
-  71-tool stdio MCP server (`cmd/herald-mcp`), a standalone Terraform provider,
-  and an n8n community node.
+  dashboard client, zero-dependency Go/TypeScript/Python SDKs, the `herald`
+  CLI, and a task-shaped MCP server (32 tools over stdio and streamable HTTP
+  `POST /mcp`, with the 71 Phase 1 tool names kept as aliases), a standalone
+  Terraform provider, and an n8n community node.
 - **Programmable voice and cross-channel OTP.** Outbound text-to-speech or
   audio calls (`/v1/voice/*`) with Twilio, Telnyx, Plivo or a self-hosted HTTP
   SIP bridge, DNC checks before every dial, forward-only call state, recording
@@ -128,6 +129,15 @@ and the live self-hosting posture inspector.
 **07 - Mobile (390 px).** Overview, Email detail, and SMS Conversations
 composed for touch screens rather than squeezed down from desktop.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/connect-dark.webp">
+  <img src="docs/web/screens/connect-light.webp" alt="Connect showcase: scoped agent token, client config snippets and last agent connection">
+</picture>
+
+**08 - Connect.** One page creates a read-only-default scoped token, copies the
+client config for Claude Code, Codex, Cursor, OpenCode or VS Code, and shows
+when an agent last connected (with MCP writes audited as `agent.write`).
+
 ## Quickstart
 
 Install the single binary (dashboard embedded; PostgreSQL 16+ required):
@@ -158,6 +168,15 @@ credential-free local verification against Mailpit, run `just first-send`. For
 API-first bootstrap, run `herald init` and follow
 [First send](docs/first-send.md).
 
+Connect an AI agent after the server is running (or use Developers -> Connect
+in the dashboard):
+
+```sh
+herald login --url http://localhost:8080   # token from HERALD_API_KEY or stdin
+herald mcp install claude                  # also codex, cursor, opencode, vscode
+herald domains list --json
+```
+
 The `main` branch also carries the next, unreleased wave (programmable voice,
 cross-channel OTP verifications, sovereignty posture, and the v1.8 speed and
 UX overhaul). Build from source or run the Docker image from `main` to try
@@ -177,7 +196,7 @@ is the only required one.
 | **Audiences & broadcasts** | Contacts, dynamic segments, subscription topics, double opt-in, preference center, RFC 8058 one-click unsubscribe, throttled broadcasts, event-triggered sends, opt-in open/click tracking with bot filtering |
 | **Deliverability & insight** | Live DNS verification, DMARC `rua` and TLS-RPT ingestion, MTA-STS hosting and outbound enforcement, blocklist checks, provider failover chains, warm-up schedules, `/costs` estimator, Prometheus `/metrics`, OTLP traces |
 | **Security & ops** | OIDC SSO, TOTP 2FA, 50 granular API key scopes with expiry/CIDR limits, optional organizations and monthly quotas, destination allowlists and daily SMS/voice caps, `internal/netguard` SSRF guard, hash-chained audit export, GDPR export/erasure, S3/R2/MinIO storage, `herald backup verify`, Helm chart, [external dependency map](docs/dependencies.md) |
-| **Ecosystem** | `/resend/*` compatibility layer, `herald` CLI, `herald-mcp` (71 tools), Go/TS/Python SDKs, `integrations/terraform-provider-herald`, `integrations/n8n-nodes-herald`, `android/sms-agent` |
+| **Ecosystem** | `/resend/*` compatibility layer, `herald` CLI (profiles, completion, `mcp install`), task-shaped MCP server (`herald-mcp` / `herald mcp serve` and streamable HTTP `POST /mcp`, 71 tool aliases), Connect page in the dashboard, Go/TS/Python SDKs, `integrations/terraform-provider-herald`, `integrations/n8n-nodes-herald`, `android/sms-agent` |
 
 ## API at a glance
 
@@ -252,7 +271,10 @@ Full guide and checklists for adding transports: [docs/transports.md](docs/trans
 - [First send](docs/first-send.md) - empty machine to verified domain and sent email
 - [Deploy](docs/deploy.md) - Docker Compose, systemd, Fly, Railway, HA replicas, Helm
 - [Backup and restore](docs/backup.md) - database, env/secrets, object store, `herald backup verify`
-- [MCP server](docs/mcp.md) - 71 scoped tools for AI agents
+- [MCP server](docs/mcp.md) - task-shaped stdio and streamable HTTP MCP server, resources, prompts and safety
+- [CLI](docs/cli.md) - profiles, `<noun> <verb>` commands, JSON output, `mcp install`, completion, doctor
+- [API coverage map](docs/api-coverage.md) - every API operation mapped to CLI, MCP or an explicit exclusion
+- [llms.txt](llms.txt) - compact map of the docs for AI tools
 - [External dependencies](docs/dependencies.md) - required Postgres, optional providers and every third-party endpoint
 - [Migrating from Resend](docs/migrating-from-resend.md) - drop-in `/resend/*` guide
 - [Development setup](docs/development.md) - Go, Postgres, dashboard, testing

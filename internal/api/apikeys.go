@@ -31,7 +31,7 @@ func apiKeyJSON(k store.APIKey) gin.H {
 		cidrs = []string{}
 	}
 	return gin.H{"id": k.ID, "name": k.Name, "prefix": k.Prefix, "mode": mode, "scopes": k.Scopes,
-		"created_at": k.CreatedAt, "last_used_at": k.LastUsedAt, "revoked_at": k.RevokedAt,
+		"created_at": k.CreatedAt, "last_used_at": k.LastUsedAt, "last_mcp_at": k.LastMcpAt, "revoked_at": k.RevokedAt,
 		"expires_at": k.ExpiresAt, "allowed_cidrs": cidrs}
 }
 
@@ -52,9 +52,14 @@ func (h *handlers) createAPIKey(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid API-key JSON.")
 		return
 	}
-	scopes, ok := validScopes(req.Scopes)
+	requestedScopes := req.Scopes
+	if len(requestedScopes) == 0 {
+		// Tokens default to read-only; writes are opt-in.
+		requestedScopes = []string{string(apikey.Read)}
+	}
+	scopes, ok := validScopes(requestedScopes)
 	if strings.TrimSpace(req.Name) == "" || utf8.RuneCountInString(req.Name) > 120 || !ok || !apikey.ValidMode(req.Mode) {
-		fail(c, http.StatusBadRequest, "invalid_request", "name, at least one valid scope and a valid mode (live or test) are required.")
+		fail(c, http.StatusBadRequest, "invalid_request", "name, valid scopes (omitted defaults to read) and a valid mode (live or test) are required.")
 		return
 	}
 	// A key may mint only scopes it effectively holds, so an apikeys:admin

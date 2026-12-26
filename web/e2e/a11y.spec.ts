@@ -22,6 +22,7 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["domains", `${P}/domains`, "verify"],
   ["providers", `${P}/providers`, "providers-table"],
   ["api keys", `${P}/api-keys`, "api-keys-table"],
+  ["connect", `${P}/connect`, "connect-page"],
   ["suppressions", `${P}/suppressions`, "suppressions-table"],
   ["contacts", `${P}/contacts`, "contacts-table"],
   ["webhooks", `${P}/webhooks`, "inspector"],
@@ -249,20 +250,23 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
-test.describe("audit mobile", () => {
-  test.use({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
-  for (const [name, path, ready] of [
-    ["overview", `${P}/overview`, "attn-card"],
-    ["emails", `${P}/emails`, "emails-table"],
-  ] as const) {
-    test(`${name} has no automated a11y violations at 390px`, async ({ page }) => {
-      await page.goto(`${path}?theme=light`);
-      await expect(page.getByTestId(ready).first()).toBeVisible();
-      const violations = await page.evaluate(auditDom);
-      expect(violations, violations.join("\n")).toEqual([]);
-    });
-  }
-});
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`audit mobile ${theme}`, () => {
+    test.use({ viewport: { width: 390, height: 844 }, colorScheme: theme });
+    for (const [name, path, ready] of [
+      ["overview", `${P}/overview`, "attn-card"],
+      ["emails", `${P}/emails`, "emails-table"],
+      ["connect", `${P}/connect`, "connect-page"],
+    ] as const) {
+      test(`${name} has no automated a11y violations at 390px in ${theme}`, async ({ page }) => {
+        await page.goto(`${path}?theme=${theme}`);
+        await expect(page.getByTestId(ready).first()).toBeVisible();
+        const violations = await page.evaluate(auditDom);
+        expect(violations, violations.join("\n")).toEqual([]);
+      });
+    }
+  });
+}
 
 test("single-workspace settings hides Instance nav and has no automated a11y violations", async ({ page }) => {
   const base = test.info().project.use.baseURL;

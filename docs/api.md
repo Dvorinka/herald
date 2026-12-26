@@ -604,18 +604,18 @@ With object storage on, new bodies are written to the store before their row
 commits (the durability rule above is unchanged) and Postgres keeps only the
 object key and hash. Reads verify the hash / size before returning bytes, and
 `GET /v1/inbound/:id/raw` is byte-identical either way. Existing `bytea` rows
-move over with `herald storage-migrate` (add `dry-run` to only count); each
+move over with `herald storage-migrate dry-run` then `herald storage-migrate --yes`; each
 row is verified, copied, then pointed at its object, so the tool is safe to
 rerun and both storage modes can read a half-migrated database. A process
 without object storage configured answers `503` for object-backed bodies.
 Best-effort object deletes (create rollback, sandbox clear, retention
 sweep) can fail silently and leave an object no row references;
-`herald storage-gc` lists the bucket, reads the referenced keys from
+`herald storage-gc dry-run` lists candidates, then `herald storage-gc --yes` lists the bucket, reads the referenced keys from
 Postgres, and deletes unreferenced objects older than `--grace` (default
 `24h`, covering a create that stored its object before committing its row).
 Add `dry-run` to only count candidates; the tool is safe to rerun.
 
-To go back, `herald storage-migrate reverse` (again `dry-run` only counts)
+To go back, `herald storage-migrate reverse dry-run` then `herald storage-migrate reverse --yes`
 fetches each object, verifies it the same way, writes the bytes back to the
 `bytea` column, clears the pointer, and only then deletes the object; a
 missing or corrupt object is skipped and left object-backed (reported in the

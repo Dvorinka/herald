@@ -6,6 +6,7 @@
 // Writes:
 //   docs/web/screens/<name>-{light,dark}.webp   1440x900 @ 2x raw captures
 //   docs/web/screens/phones-{light,dark}.webp   3-phone responsive strip
+//   docs/web/screens/connect-mobile-{light,dark}.webp  390x844 Connect capture
 //   assets/hero-showcase-{light,dark}.webp      1600x920 hero composition
 //   assets/hero.png                             1600x920 dark PNG fallback
 //   docs/web/showcase/<card>-{light,dark}.webp  1600x1000 studio cards
@@ -46,6 +47,7 @@ const SCREENS: Shot[] = [
     },
   },
   { name: "domains", path: `${P}/domains`, ready: "verify" },
+  { name: "connect", path: `${P}/connect`, ready: "connect-page" },
   { name: "webhooks", path: `${P}/webhooks`, ready: "inspector" },
   { name: "setup", path: `${P}/setup`, ready: "setup" },
   {
@@ -243,7 +245,7 @@ function buildHeroHTML(theme: "light" | "dark", imgs: Record<string, string>, ph
   const t = TOKENS[theme];
   const w = 1600;
   const h = 920;
-  const specs = ["ONE GO BINARY", "POSTGRESQL OUTBOX", "EMAIL + SMS + VOICE + OTP + PUSH", "71 MCP TOOLS", "MIT LICENSE"];
+  const specs = ["ONE GO BINARY", "POSTGRESQL OUTBOX", "EMAIL + SMS + VOICE + OTP + PUSH", "32 MCP TOOLS", "MIT LICENSE"];
   const pills = specs
     .map(
       (s) =>
@@ -421,7 +423,7 @@ const CARDS: CardSpec[] = [
     title: "Programmable voice and cross-channel OTP",
     subtitle: "Call state, DNC checks and recording proxying alongside email, SMS and voice verification challenges and a live self-hosting posture.",
     footerLeft: "POST /v1/voice/calls · POST /v1/verifications · GET /v1/instance/posture",
-    footerRight: "DNC before every dial · 71 MCP tools · Go/TS/Python SDKs",
+    footerRight: "DNC before every dial · 32 MCP tools · Go/TS/Python SDKs",
     dither: [820, 900, Math.PI / 2, 0.9],
     stage: (t, imgs) => `
       ${windowFrame(imgs["voice"]!, "GET /v1/voice/calls", t, {
@@ -603,6 +605,10 @@ try {
     const stripFile = path.join(SCREENS_OUT, `phones-${theme}.webp`);
     await writeFile(stripFile, await webp(page, await phoneStrip(page, phoneBufs, theme), 0.8));
     process.stdout.write(`${path.relative(process.cwd(), stripFile)}\n`);
+    const connectMobilePng = await capture(pp, base, { name: "connect", path: `${P}/connect`, ready: "connect-page" }, theme);
+    const connectMobileFile = path.join(SCREENS_OUT, `connect-mobile-${theme}.webp`);
+    await writeFile(connectMobileFile, await webp(page, connectMobilePng, 0.8));
+    process.stdout.write(`${path.relative(process.cwd(), connectMobileFile)}\n`);
     await phone.close();
     await ctx.close();
 

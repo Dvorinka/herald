@@ -52,6 +52,34 @@ var AuditTypes = []string{
 	"push_sender.created", "push_sender.updated", "push_sender.deleted",
 	"push.canceled",
 	"settings.retention_changed", "settings.tracking_changed", "settings.rate_limits_changed", "settings.alert_thresholds_changed",
+	"agent.write",
+}
+
+// RecordAgentWrite appends an agent.write audit event for one mutating
+// CLI/MCP API call. The actor is the authenticated token identity (or the
+// signed-in user for a session-driven call), so operators can see exactly
+// which key an agent used, from where, and which request it made. Fan-out is
+// suppressed: audit records are not webhook payloads.
+func (s *Store) RecordAgentWrite(ctx context.Context, projectID string, actor EventActor, client, method, path string, status int) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	subjectType, subjectID := "api_key", actor.APIKeyID
+	if subjectID == "" {
+		subjectType, subjectID = "project", projectID
+	}
+	data := map[string]any{
+		"client": client,
+		"method": method,
+		"path":   path,
+		"status": status,
+	}
+	if _, err := insertEventRoutedTx(ctx, tx, projectID, "agent.write", subjectType, subjectID, data, actor, "", true); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // ListAuditEvents pages the project's audit events newest first, cursor

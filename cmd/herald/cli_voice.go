@@ -39,6 +39,9 @@ func boolFlag(f map[string]string, name string) (bool, bool, error) {
 }
 
 func voiceCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"voice"}, args...), stdout)
+	}
 	args, g, err := stripGlobalFlags(args)
 	if err != nil {
 		return err

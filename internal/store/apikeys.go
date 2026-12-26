@@ -26,6 +26,7 @@ type APIKey struct {
 	Scopes      []string
 	CreatedAt   time.Time
 	LastUsedAt  *time.Time
+	LastMcpAt   *time.Time
 	RevokedAt   *time.Time
 	// ExpiresAt, when set, is the moment the key stops authenticating
 	// (checked against Postgres now() in Authenticate, so a key past
@@ -50,12 +51,12 @@ func (s *Store) Authenticate(ctx context.Context, hash []byte) (APIKey, error) {
 	var k APIKey
 	var dbNow time.Time
 	err := s.db.QueryRow(ctx, `
-		SELECT k.id, k.project_id, p.slug, k.name, k.prefix, k.mode, k.scopes, k.created_at, k.last_used_at, k.revoked_at,
+		SELECT k.id, k.project_id, p.slug, k.name, k.prefix, k.mode, k.scopes, k.created_at, k.last_used_at, k.last_mcp_at, k.revoked_at,
 			k.expires_at, k.allowed_cidrs,
 			p.rate_limit_key_per_minute, p.rate_limit_project_per_minute, now()
 		FROM api_keys k JOIN projects p ON p.id = k.project_id
 		WHERE k.hash = $1 AND k.revoked_at IS NULL`, hash,
-	).Scan(&k.ID, &k.ProjectID, &k.ProjectSlug, &k.Name, &k.Prefix, &k.Mode, &k.Scopes, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt,
+	).Scan(&k.ID, &k.ProjectID, &k.ProjectSlug, &k.Name, &k.Prefix, &k.Mode, &k.Scopes, &k.CreatedAt, &k.LastUsedAt, &k.LastMcpAt, &k.RevokedAt,
 		&k.ExpiresAt, &k.AllowedCIDRs,
 		&k.RateLimitKeyPerMinute, &k.RateLimitProjectPerMinute, &dbNow)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -84,6 +85,20 @@ func (s *Store) Authenticate(ctx context.Context, hash []byte) (APIKey, error) {
 		}
 	}
 	return k, nil
+}
+
+// TouchAPIKeyMCP records that an MCP/agent client used this API key. The
+// write is throttled to once a minute per key and is best-effort, like
+// last_used_at. Unknown or revoked keys update nothing.
+func (s *Store) TouchAPIKeyMCP(ctx context.Context, keyID string) error {
+	if keyID == "" {
+		return nil
+	}
+	_, err := s.db.Exec(ctx, `
+		UPDATE api_keys SET last_mcp_at = now()
+		WHERE id = $1 AND revoked_at IS NULL
+		  AND (last_mcp_at IS NULL OR last_mcp_at < now() - interval '1 minute')`, keyID)
+	return err
 }
 
 // CreateAPIKey stores only the hash and returns the plaintext key once.
@@ -138,7 +153,7 @@ func (s *Store) CreateAPIKeyWithPolicy(ctx context.Context, projectID, name stri
 
 func (s *Store) ListAPIKeys(ctx context.Context, projectID string) ([]APIKey, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT id, project_id, name, prefix, mode, scopes, created_at, last_used_at, revoked_at, expires_at, allowed_cidrs
+		SELECT id, project_id, name, prefix, mode, scopes, created_at, last_used_at, last_mcp_at, revoked_at, expires_at, allowed_cidrs
 		FROM api_keys WHERE project_id = $1 ORDER BY created_at DESC, id DESC`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list api keys: %w", err)
@@ -147,7 +162,7 @@ func (s *Store) ListAPIKeys(ctx context.Context, projectID string) ([]APIKey, er
 	var out []APIKey
 	for rows.Next() {
 		var k APIKey
-		if err := rows.Scan(&k.ID, &k.ProjectID, &k.Name, &k.Prefix, &k.Mode, &k.Scopes, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt, &k.ExpiresAt, &k.AllowedCIDRs); err != nil {
+		if err := rows.Scan(&k.ID, &k.ProjectID, &k.Name, &k.Prefix, &k.Mode, &k.Scopes, &k.CreatedAt, &k.LastUsedAt, &k.LastMcpAt, &k.RevokedAt, &k.ExpiresAt, &k.AllowedCIDRs); err != nil {
 			return nil, fmt.Errorf("scan api key: %w", err)
 		}
 		out = append(out, k)

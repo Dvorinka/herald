@@ -147,6 +147,8 @@ svg.mark { color: var(--hue, var(--argent)); }
 .bordure > i { display: block; height: 100%; }
 
 .section { margin-top: var(--space-10); }
+.connect-page .page-head { margin-bottom: 0; }
+.connect-page .section { margin-top: 0; }
 .section-head { display: flex; align-items: baseline; gap: var(--space-3); margin-bottom: var(--space-4); }
 .section-head h2 { font-size: var(--text-xl); line-height: var(--leading-xl); letter-spacing: -0.015em; }
 .section-head .meta { color: var(--fg-subtle); font-size: var(--text-sm); }

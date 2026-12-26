@@ -148,6 +148,16 @@ func gzipMiddleware() gin.HandlerFunc {
 		}
 		c.Writer = gw
 		defer func() {
+			if p := recover(); p != nil {
+				// A handler panicked after buffering or recording a 2xx
+				// status. Do not flush that partial response over the
+				// 500 recovery() is about to write: drop the buffer,
+				// recycle any gzip writer without touching orig, and
+				// let the outer recovery middleware see the panic.
+				gw.abort()
+				c.Writer = orig
+				panic(p)
+			}
 			_ = gw.finish()
 			c.Writer = orig
 		}()
@@ -286,6 +296,25 @@ func (w *gzipResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 		return nil, nil, errors.New("hijack not supported")
 	}
 	return hj.Hijack()
+}
+
+// abort discards a partially produced response after a panic. Any bytes
+// already flushed to the underlying writer cannot be recalled, but the
+// buffered prefix is dropped and the pooled writer is returned without a
+// trailer so it never writes to the connection after abort. Limitation: once
+// startCompress or startBypass has written the status/headers to the
+// underlying writer (compressed responses over 512 bytes or identity
+// bypasses), that response is already committed and recovery cannot turn it
+// into a 500; only buffered responses are fully replaceable.
+func (w *gzipResponseWriter) abort() {
+	w.buf.Reset()
+	if w.gz != nil {
+		w.gz.Reset(io.Discard)
+		gzipWriterPool.Put(w.gz)
+		w.gz = nil
+	}
+	w.decided = true
+	w.compressing = false
 }
 
 func (w *gzipResponseWriter) finish() error {

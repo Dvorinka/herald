@@ -359,7 +359,10 @@ test("create an API key, store it once, then revoke it", async ({ page }) => {
   await page.goto(`${P}/api-keys`);
   await page.getByTestId("open-create-key").click();
   await page.getByTestId("key-name").fill(name);
-  await page.getByTestId("scope-read").check();
+  // New tokens default read-only; writes are opt-in.
+  await expect(page.getByTestId("scope-read")).toBeChecked();
+  await expect(page.getByTestId("scope-send")).not.toBeChecked();
+  await page.getByTestId("scope-send").check();
   await page.getByTestId("create-key-submit").click();
   await expect(page.getByTestId("created-key-value")).toContainText("hk_live_");
   await expect(page.getByTestId("done-create-key")).toBeDisabled();
@@ -371,6 +374,37 @@ test("create an API key, store it once, then revoke it", async ({ page }) => {
   await row.getByRole("button", { name: "Revoke" }).click();
   await page.getByTestId("confirm-revoke-key").click();
   await expect(row).toContainText("Revoked");
+});
+
+test("Connect page creates a read-only agent token, shows client configs and last agent connection", async ({ page }) => {
+  await page.goto(`${P}/connect`);
+  await expect(page.getByTestId("connect-page")).toBeVisible();
+  await expect(page.getByTestId("agent-activity")).toContainText("Production sender");
+  const seeded = page.getByTestId("connect-key-row").filter({ hasText: "Production sender" });
+  await expect(seeded.getByTestId("agent-last-connected")).not.toHaveText("Never");
+  await page.getByTestId("open-connect-token").click();
+  const name = `Agent ${Date.now().toString(36)}`;
+  await page.getByTestId("key-name").fill(name);
+  await expect(page.getByTestId("scope-read")).toBeChecked();
+  await expect(page.getByTestId("scope-send")).not.toBeChecked();
+  await page.getByTestId("create-key-submit").click();
+  const secret = await page.getByTestId("created-key-value").innerText();
+  expect(secret).toContain("hk_live_");
+  await page.getByTestId("stored-key").check();
+  await page.getByTestId("done-create-key").click();
+  await expect(page.getByTestId("connect-created-token")).toBeVisible();
+  await expect(page.getByTestId("client-snippet")).toContainText(secret);
+  await expect(page.getByTestId("client-snippet")).toContainText("HERALD_API_KEY");
+  await expect(page.getByTestId("client-snippet")).toContainText("HERALD_BASE_URL");
+  await page.getByTestId("tab-codex").click();
+  await expect(page.getByTestId("client-snippet")).toContainText("[mcp_servers.herald]");
+  await page.getByTestId("tab-vscode").click();
+  await expect(page.getByTestId("client-snippet")).toContainText('"servers"');
+  await page.getByTestId("tab-opencode").click();
+  await expect(page.getByTestId("client-snippet")).toContainText('"environment"');
+  const created = page.getByTestId("connect-key-row").filter({ hasText: name });
+  await expect(created).toContainText("read");
+  await expect(created.getByTestId("agent-last-connected")).toHaveText("Never");
 });
 
 test("an empty project shows the setup checklist and sidebar counter, a set-up one does not", async ({ page }) => {
@@ -1137,6 +1171,32 @@ test.describe("block editor on a phone", () => {
     await editor.getByTestId("add-block-paragraph").click();
     await expect(editor.getByTestId("block-editor")).toBeVisible();
     await editor.getByLabel("Text", { exact: true }).fill("Fits on a phone");
+    const [scroll, inner] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+    expect(scroll).toBeLessThanOrEqual(inner);
+  });
+});
+
+test.describe("connect on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, colorScheme: "dark" });
+  test("creates a read-only token and shows client configs without sideways scroll", async ({ page }) => {
+    await page.goto(`${P}/connect?theme=dark`);
+    await expect(page.getByTestId("connect-page")).toBeVisible();
+    await page.getByTestId("open-connect-token").click();
+    const name = `Phone ${Date.now().toString(36)}`;
+    await page.getByTestId("key-name").fill(name);
+    await expect(page.getByTestId("scope-read")).toBeChecked();
+    await expect(page.getByTestId("scope-send")).not.toBeChecked();
+    await page.getByTestId("create-key-submit").click();
+    const secret = await page.getByTestId("created-key-value").innerText();
+    expect(secret).toContain("hk_live_");
+    await page.getByTestId("stored-key").check();
+    await page.getByTestId("done-create-key").click();
+    await expect(page.getByTestId("client-snippet")).toContainText(secret);
+    for (const tab of ["codex", "cursor", "claude", "vscode", "opencode"]) {
+      await page.getByTestId(`tab-${tab}`).click();
+      await expect(page.getByTestId("client-snippet")).toBeVisible();
+    }
+    await expect(page.getByTestId("connect-key-row").filter({ hasText: name })).toContainText("read");
     const [scroll, inner] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
     expect(scroll).toBeLessThanOrEqual(inner);
   });

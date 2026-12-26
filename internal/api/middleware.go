@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
@@ -30,7 +31,23 @@ const (
 	ctxUser        = "herald.user"
 	ctxSession     = "herald.session"
 	ctxMemberships = "herald.memberships"
+	ctxMCPTouched  = "herald.mcp_touched"
 )
+
+type internalMCPKey struct{}
+
+// withInternalMCP marks an in-process MCP tool call created by the streamable
+// HTTP handler after the outer /mcp request already authenticated and paid
+// its rate-limit allowance. It is an unexported context value, never a client
+// header, so external callers cannot skip auth, scopes or the limiter.
+func withInternalMCP(ctx context.Context) context.Context {
+	return context.WithValue(ctx, internalMCPKey{}, true)
+}
+
+func isInternalMCP(ctx context.Context) bool {
+	v, _ := ctx.Value(internalMCPKey{}).(bool)
+	return v
+}
 
 // fail writes the error shape from api/openapi.yaml (#/components/schemas/Error)
 // and stops the chain. Messages say what happened and what to do; they never
@@ -102,10 +119,26 @@ func recovery(log *slog.Logger) gin.HandlerFunc {
 			}
 			log.ErrorContext(c.Request.Context(), "panic",
 				"error", fmt.Sprint(v), "stack", string(debug.Stack()), "request_id", c.GetString(ctxRequestID))
+			sanitizeRecoveryHeaders(c)
 			fail(c, http.StatusInternalServerError, "internal_error", "Something went wrong on our side. Quote the request id if you report it.")
 		}()
 		c.Next()
 	}
+}
+
+// sanitizeRecoveryHeaders clears entity/cache headers a panicking handler may
+// have set so the recovery 500 cannot inherit a public cache lifetime, an
+// entity encoding, or an attachment disposition from the lost response.
+func sanitizeRecoveryHeaders(c *gin.Context) {
+	h := c.Writer.Header()
+	for _, k := range []string{
+		"Cache-Control", "Expires", "Pragma", "Age", "Surrogate-Control",
+		"Content-Type", "Content-Encoding", "Content-Length", "Content-Disposition", "Content-Range",
+		"Content-Language", "ETag", "Last-Modified",
+	} {
+		h.Del(k)
+	}
+	h.Set("Cache-Control", "no-store")
 }
 
 // failFunc writes an error response; /v1 uses fail, /resend/* uses
@@ -166,6 +199,16 @@ func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, fa
 			}
 			c.Set(ctxKey, key)
 			c.Request = c.Request.WithContext(egress.WithScope(c.Request.Context(), key.ProjectID))
+			internal := isInternalMCP(c.Request.Context())
+			if !internal {
+				if client := strings.TrimSpace(c.GetHeader("X-Herald-Client")); strings.HasPrefix(client, "herald-mcp/") || strings.HasPrefix(client, "herald-cli/") {
+					if err := st.TouchAPIKeyMCP(c.Request.Context(), key.ID); err != nil {
+						log.WarnContext(c.Request.Context(), "touch agent key", "error", err, "request_id", c.GetString(ctxRequestID))
+					} else {
+						c.Set(ctxMCPTouched, true)
+					}
+				}
+			}
 			// The project's stored overrides ride along on Authenticate's
 			// projects join, so resolving the effective limit costs no
 			// extra query per key request (a stored override wins per
@@ -177,7 +220,7 @@ func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, fa
 			if key.RateLimitProjectPerMinute != nil {
 				eff.ProjectPerMinute = *key.RateLimitProjectPerMinute
 			}
-			if eff.Enabled() {
+			if eff.Enabled() && !internal {
 				allowed, wait, err := st.AllowRate(c.Request.Context(), key.ProjectID, key.ID, eff)
 				if err != nil {
 					log.ErrorContext(c.Request.Context(), "rate limit", "error", err, "request_id", c.GetString(ctxRequestID))
@@ -239,7 +282,7 @@ func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, fa
 		if k.ProjectID != "" {
 			bucketKey = "session:" + k.ProjectID + ":" + u.ID
 		}
-		if eff.Enabled() && !enforceSessionRateLimit(c, log, st, eff, failFn, k.ProjectID, bucketKey) {
+		if eff.Enabled() && !isInternalMCP(c.Request.Context()) && !enforceSessionRateLimit(c, log, st, eff, failFn, k.ProjectID, bucketKey) {
 			return
 		}
 		c.Next()
@@ -279,6 +322,34 @@ func enforceSessionRateLimit(c *gin.Context, log *slog.Logger, st *store.Store, 
 		return false
 	}
 	return true
+}
+
+// agentAuditWrites records one agent.write audit event for every mutating
+// CLI or MCP request that reaches an API handler. The event carries the
+// token identity, peer IP and the client that made the call; it runs after
+// the handler so the recorded status is the real response status. Fan-out is
+// suppressed so audit events do not become webhook payloads.
+func agentAuditWrites(log *slog.Logger, st *store.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		client := strings.TrimSpace(c.GetHeader("X-Herald-Client"))
+		agent := strings.HasPrefix(client, "herald-mcp/") || strings.HasPrefix(client, "herald-cli/")
+		switch c.Request.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			agent = false
+		}
+		if !agent {
+			c.Next()
+			return
+		}
+		c.Next()
+		k := keyOf(c)
+		if k.ProjectID == "" {
+			return
+		}
+		if err := st.RecordAgentWrite(context.WithoutCancel(c.Request.Context()), k.ProjectID, actorOf(c), client, c.Request.Method, c.Request.URL.Path, c.Writer.Status()); err != nil {
+			log.WarnContext(c.Request.Context(), "record agent write", "error", err, "request_id", c.GetString(ctxRequestID))
+		}
+	}
 }
 
 // callbackRateLimit caps unauthenticated machine-to-machine callback

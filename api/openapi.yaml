@@ -10987,6 +10987,7 @@ components:
             unknown scope strings are rejected with `400 invalid_request`.
         created_at: { type: string, format: date-time }
         last_used_at: { type: [string, "null"], format: date-time }
+        last_mcp_at: { type: [string, "null"], format: date-time, description: "Last time an MCP/agent client used this key, if ever; shown on the Connect page" }
         revoked_at: { type: [string, "null"], format: date-time }
         expires_at: { type: [string, "null"], format: date-time, description: "When the key stops authenticating; null means it never expires. An expired key is indistinguishable from a revoked one (401)" }
         allowed_cidrs:
@@ -11002,16 +11003,16 @@ components:
 
     CreateApiKeyRequest:
       type: object
-      required: [name, scopes]
+      required: [name]
       properties:
         name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
         scopes:
           type: array
-          minItems: 1
           items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin, push:read, push:send, push:write, verifications:read, verifications:write, voice:read, voice:send, voice:admin] }
           description: >-
             Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained
-            `<resource>:<action>` scopes (v1.0). Legacy bundles keep their
+            `<resource>:<action>` scopes (v1.0). Omitted or empty defaults to
+            `[read]` (read-only; writes are opt-in). Legacy bundles keep their
             original rights exactly: `admin` passes every scope check, `read` passes
             every `:read` check, `send` passes `emails:send`, `templates:send`
             and `events:send`, and `inbound` passes `inbound:write` (inbound
@@ -11172,6 +11173,7 @@ components:
         - verification.failed
         - verification.expired
         - verification.canceled
+        - agent.write
 
     Event:
       type: object

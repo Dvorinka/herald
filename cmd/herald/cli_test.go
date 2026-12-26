@@ -45,7 +45,7 @@ func TestSendCLI(t *testing.T) {
 	defer srv.Close()
 	env := map[string]string{"HERALD_API_URL": srv.URL, "HERALD_API_KEY": "hk_live_secret"}
 	var out bytes.Buffer
-	err := sendCLI(context.Background(), []string{"--from", "a@b.co", "--to", "c@d.co,e@f.co", "--subject", "Hi", "--text", "hello", "--idempotency-key", "k1"}, func(k string) string { return env[k] }, &out, nil)
+	err := sendCLI(context.Background(), []string{"--from", "a@b.co", "--to", "c@d.co,e@f.co", "--subject", "Hi", "--text", "hello", "--idempotency-key", "k1", "--yes"}, func(k string) string { return env[k] }, &out, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestKeysCLIAndReplay(t *testing.T) {
 		t.Fatalf("revoke out=%q", out.String())
 	}
 	out.Reset()
-	if err := replayCLI(context.Background(), []string{"wd_9"}, getenv, &out, nil); err != nil {
+	if err := replayCLI(context.Background(), []string{"wd_9", "--yes"}, getenv, &out, nil); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "wd_10 pending\n" {
@@ -179,7 +179,7 @@ func TestBulkWebhookReplayCLI(t *testing.T) {
 	}
 	// Top-level dispatch reaches the same command without a database.
 	out.Reset()
-	if err := run(context.Background(), []string{"webhooks", "replay", "we_1"}, getenv, &out); err != nil {
+	if err := run(context.Background(), []string{"webhooks", "replay", "we_1", "--yes"}, getenv, &out); err != nil {
 		t.Fatal(err)
 	}
 	if out.String() != "matched=2 replayed=2 truncated=false\n" {
@@ -561,7 +561,7 @@ func TestSMSPushCLIAndProjectJSON(t *testing.T) {
 	}
 	// send honours --project/--json too.
 	out.Reset()
-	if err := sendCLI(context.Background(), []string{"--from", "a@b.co", "--to", "c@d.co", "--subject", "Hi", "--text", "x", "--project", "acme", "--json"}, getenv, &out, nil); err != nil {
+	if err := sendCLI(context.Background(), []string{"--from", "a@b.co", "--to", "c@d.co", "--subject", "Hi", "--text", "x", "--project", "acme", "--json", "--yes"}, getenv, &out, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), `"id":"x_1"`) || projects[len(projects)-1] != "acme" {
