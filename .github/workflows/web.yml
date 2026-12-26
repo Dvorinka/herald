@@ -61,11 +61,35 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - run: pnpm exec vite build --config vite.site.config.ts
-      - name: e2e (system Chrome)
-        run: pnpm e2e
+
+  # The e2e suite dominates the web lane (~3.7-4.2m of a ~4.6m job). Shard
+  # it across two jobs on pinned per-shard preview ports; the static/unit job
+  # above stays fast and independent for quicker failure signals.
+  e2e:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: e2e (system Chrome) shard ${{ matrix.shard }}/2
+        run: |
+          export HERALD_E2E_PORT=$((42100 + ${{ matrix.shard }}))
+          export HERALD_E2E_SITE_PORT=$((42110 + ${{ matrix.shard }}))
+          pnpm exec playwright test --shard=${{ matrix.shard }}/2
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: web/playwright-report
           retention-days: 7
