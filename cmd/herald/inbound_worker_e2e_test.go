@@ -84,7 +84,9 @@ func TestCloudflareWorkerToHeraldEndToEnd(t *testing.T) {
 	})
 
 	baseURL := "http://" + addr
-	client := &http.Client{Timeout: 2 * time.Second}
+	// Generous enough for a -race server sharing Postgres with the parallel
+	// package test binaries; the assertions below still check every reply.
+	client := &http.Client{Timeout: 15 * time.Second}
 	waitReady(t, client, baseURL, serverDone, &serverErr)
 
 	inboundKey := createScopedKey(t, client, baseURL, adminKey, "worker-push", []string{"inbound"})

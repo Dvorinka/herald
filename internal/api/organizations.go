@@ -168,13 +168,24 @@ func (h *handlers) addOrganizationMember(c *gin.Context) {
 		fail(c, http.StatusConflict, "last_owner", "The organization must keep an owner.")
 		return
 	} else if errors.Is(err, store.ErrOrgForbidden) {
-		fail(c, http.StatusForbidden, "forbidden", "Only an owner may demote or grant the owner role.")
+		h.orgForbidden(c, "Only an owner may demote or grant the owner role.")
 		return
 	} else if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not add the member. Try again shortly.")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"user_id": target.ID, "email": target.Email, "name": target.Name, "role": req.Role})
+}
+
+// orgForbidden answers 403, unless the caller's own membership was removed
+// concurrently after loadOrg ran (the org is no longer visible to them), in
+// which case it answers 404 like any other non-member.
+func (h *handlers) orgForbidden(c *gin.Context, msg string) {
+	if _, err := h.store.OrganizationForUser(c.Request.Context(), userOf(c).ID, c.Param("orgId")); errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "organization_not_found", "No such organization.")
+		return
+	}
+	fail(c, http.StatusForbidden, "forbidden", msg)
 }
 
 func (h *handlers) removeOrganizationMember(c *gin.Context) {
@@ -193,7 +204,7 @@ func (h *handlers) removeOrganizationMember(c *gin.Context) {
 		fail(c, http.StatusConflict, "last_owner", "The organization must keep an owner.")
 		return
 	} else if errors.Is(err, store.ErrOrgForbidden) {
-		fail(c, http.StatusForbidden, "forbidden", "Only an owner may remove an owner.")
+		h.orgForbidden(c, "Only an owner may remove an owner.")
 		return
 	} else if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "member_not_found", "No such member in this organization.")

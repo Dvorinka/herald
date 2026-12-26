@@ -130,7 +130,7 @@ func TestWorkerProcessDrainsWithoutHTTP(t *testing.T) {
 	apiAddr := reserveAddr(t)
 	_, apiDone, apiErr := start([]string{"serve", "--no-worker"}, apiAddr)
 	baseURL := "http://" + apiAddr
-	client := &http.Client{Timeout: 2 * time.Second}
+	client := &http.Client{Timeout: 15 * time.Second}
 	waitReady(t, client, baseURL, apiDone, apiErr)
 
 	var endpoint struct {
