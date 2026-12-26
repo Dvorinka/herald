@@ -2616,7 +2616,7 @@ export const cs = {
   "Connect Claude Code, Codex, Cursor, OpenCode or VS Code to herald over MCP. Create a scoped token, copy a client config, and see when an agent last connected.": "Připojte Claude Code, Codex, Cursor, OpenCode nebo VS Code k heraldovi přes MCP. Vytvořte token s omezenými oprávněními, zkopírujte konfiguraci klienta a sledujte, kdy se agent naposledy připojil.",
   "Copy client config": "Kopírovat konfiguraci klienta",
   "Create a scoped token above, then configure your MCP client.": "Nahoře vytvořte token s omezenými oprávněními a poté nakonfigurujte svého MCP klienta.",
-  "Create a token below, add the client config, then ask the agent to list domains. Its first MCP request stamps the last-connected time here.": "Níže vytvořte token, přidejte konfiguraci klienta a poté požádejte agenta o výpis domén. Jeho první požadavek MCP zde zaznamená čas posledního připojení.",
+  "Create a token, add the client config, then ask the agent to list domains. Its first MCP request stamps the last-connected time here.": "Vytvořte token, přidejte konfiguraci klienta a poté požádejte agenta o výpis domén. Jeho první požadavek MCP zde zaznamená čas posledního připojení.",
   "Create agent token": "Vytvořit token agenta",
   "It is already filled into the client config below. Copy it now: herald stores only its hash and will not show it again.": "Je již vyplněný v konfiguraci klienta níže. Zkopírujte ho nyní: herald ukládá jen jeho hash a znovu ho neukáže.",
   "Keys authenticate the public API. New keys start read-only; add write scopes only when needed.": "Klíče ověřují veřejné API. Nové klíče začínají jen pro čtení; rozsahy pro zápis přidejte jen tehdy, když jsou potřeba.",

@@ -712,6 +712,9 @@ func TestInboundRawTruncatedPreviewAndResource(t *testing.T) {
 	if tr.StructuredContent["encoding"] != "utf-8" || tr.StructuredContent["raw"] != small {
 		t.Errorf("small raw structured = %+v", tr.StructuredContent)
 	}
+	if note, _ := tr.StructuredContent["untrusted_note"].(string); !strings.Contains(note, "untrusted data") || tr.StructuredContent["untitled_note"] != nil {
+		t.Errorf("small raw untrusted note = %+v", tr.StructuredContent)
+	}
 	if !strings.Contains(tr.Content[0].Text, "Subject: hi") || !strings.HasPrefix(tr.Content[0].Text, "[UNTRUSTED DATA") {
 		t.Errorf("small raw text = %q", tr.Content[0].Text)
 	}
@@ -729,6 +732,9 @@ func TestInboundRawTruncatedPreviewAndResource(t *testing.T) {
 	}
 	if _, full := tr.StructuredContent["raw"]; full {
 		t.Error("truncated raw must not include the full raw field")
+	}
+	if note, _ := tr.StructuredContent["untrusted_note"].(string); !strings.Contains(note, "untrusted data") || tr.StructuredContent["untitled_note"] != nil {
+		t.Errorf("large raw untrusted note = %+v", tr.StructuredContent)
 	}
 }
 

@@ -178,7 +178,7 @@ export default function SmsConversations() {
           ))}
         </select>
         <form
-          className="relative ms-auto"
+          className="relative w-full sm:ms-auto sm:w-auto"
           onSubmit={(e) => {
             e.preventDefault();
             setSearch(searchDraft.trim());
@@ -190,7 +190,7 @@ export default function SmsConversations() {
             onChange={(e) => setSearchDraft(e.target.value)}
             placeholder={t("Search by number or message")}
             aria-label={t("Search by number or message")}
-            className="w-64 ps-9"
+            className="w-full ps-9 sm:w-64"
             data-testid="sms-conv-search"
           />
         </form>

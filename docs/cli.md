@@ -22,7 +22,7 @@ Credentials never come from an argument (`--token` is rejected). Profiles are st
 
 - **`--json`** on every API command prints the raw API JSON body with stable field names; human output is concise rows (`id`, `type`, `name`, `status`, ...).
 - **Exit codes:** `0` success, `1` network/server failure, `2` usage or validation, `3` authentication/authorization, `4` not found, `5` conflict.
-- **Non-interactive by default:** errors say what to do next; use `--help` after any command for its flags and types.
+- **Non-interactive by default:** errors say what to do next; use `--help`, `-h` or a trailing `help` word after any command for its flags and types without loading config, profiles or making requests.
 - **Risky actions** (delete, send, publish, replay, rotate) preview with `--dry-run` and require `--yes`; previews mask credentials.
 - **Streaming:** `herald events tail [--subject ID]` follows Server-Sent Events; `--once` prints one page. `herald inbound raw ID` streams raw RFC 822 to stdout (or base64 JSON with `--json`). Binary downloads (attachments, voice recordings) and CSV/NDJSON exports stream verbatim with no 1 MiB cap; `--json` wraps them as `{content_type, bytes, filename?, content_base64}`.
 - **Completion:** `herald completion bash`, `zsh` or `fish`.

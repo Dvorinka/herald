@@ -18,6 +18,15 @@ func helpFlagRequested(args []string) bool {
 	return false
 }
 
+// trailingHelpRequested recognizes `<noun> help` / `<noun> <verb> help`
+// without treating a flag value such as `--subject help` as a help request.
+func trailingHelpRequested(args []string) bool {
+	if len(args) < 2 || !strings.EqualFold(args[len(args)-1], "help") {
+		return false
+	}
+	return !strings.HasPrefix(args[len(args)-2], "-")
+}
+
 var legacyHelpText = map[string]string{
 	"version":         "usage: herald version",
 	"login":           "usage: herald login [--url URL] [--profile NAME] [--project SLUG] [--json]  (token from HERALD_API_KEY or stdin)",
@@ -67,6 +76,9 @@ func printCLIHelp(args []string, stdout io.Writer) error {
 			continue
 		}
 		cleaned = append(cleaned, a)
+	}
+	if len(cleaned) > 1 && strings.EqualFold(cleaned[len(cleaned)-1], "help") {
+		cleaned = cleaned[:len(cleaned)-1]
 	}
 	if len(cleaned) == 0 {
 		fmt.Fprintln(stdout, usage)

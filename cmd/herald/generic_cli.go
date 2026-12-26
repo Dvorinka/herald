@@ -491,12 +491,8 @@ func runGenericPlan(ctx context.Context, c apiClient, op *surface.Operation, p *
 		base := failBody(body)
 		return exitErr(statusExitCode(resp.StatusCode), fmt.Errorf("%v (HTTP %d)", base, resp.StatusCode))
 	}
-	if isStreamContentType(resp.Header.Get("Content-Type")) {
+	if streamOnlyOps[op.ID] || isStreamContentType(resp.Header.Get("Content-Type")) {
 		return writeCLIStream(stdout, p.jsonOut, resp)
-	}
-	if streamOnlyOps[op.ID] {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		return exitErr(exitGeneral, fmt.Errorf("expected a binary or export stream from %s, got %q: %s", op.Method+" "+path, resp.Header.Get("Content-Type"), strings.TrimSpace(string(body))))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
@@ -544,37 +540,63 @@ func writeCLIStream(stdout io.Writer, jsonOut bool, resp *http.Response) error {
 		}
 		return nil
 	}
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return exitErr(exitGeneral, err)
-	}
 	ct := strings.TrimSpace(resp.Header.Get("Content-Type"))
-	out := map[string]any{
-		"content_type":   ct,
-		"bytes":          len(body),
-		"content_base64": base64.StdEncoding.EncodeToString(body),
-	}
+	fields := [][2]any{{"content_type", ct}}
 	if ct != "" {
 		if media, params, err := mime.ParseMediaType(ct); err == nil {
-			out["media_type"] = media
+			fields = append(fields, [2]any{"media_type", media})
 			if cs := params["charset"]; cs != "" {
-				out["charset"] = cs
+				fields = append(fields, [2]any{"charset", cs})
 			}
 		}
 	}
 	if cd := resp.Header.Get("Content-Disposition"); cd != "" {
 		if _, params, err := mime.ParseMediaType(cd); err == nil {
 			if fn := params["filename"]; fn != "" {
-				out["filename"] = fn
+				fields = append(fields, [2]any{"filename", fn})
 			}
 		}
 	}
-	raw, err := json.Marshal(out)
-	if err != nil {
+	if _, err := io.WriteString(stdout, "{"); err != nil {
 		return exitErr(exitGeneral, err)
 	}
-	_, err = fmt.Fprintln(stdout, string(raw))
-	return err
+	first := true
+	for _, f := range fields {
+		if !first {
+			if _, err := io.WriteString(stdout, ","); err != nil {
+				return exitErr(exitGeneral, err)
+			}
+		}
+		first = false
+		key, err := json.Marshal(f[0])
+		if err != nil {
+			return exitErr(exitGeneral, err)
+		}
+		val, err := json.Marshal(f[1])
+		if err != nil {
+			return exitErr(exitGeneral, err)
+		}
+		if _, err := stdout.Write(append(append(key, ':'), val...)); err != nil {
+			return exitErr(exitGeneral, err)
+		}
+	}
+	if _, err := io.WriteString(stdout, `,"content_base64":"`); err != nil {
+		return exitErr(exitGeneral, err)
+	}
+	enc := base64.NewEncoder(base64.StdEncoding, stdout)
+	n, copyErr := io.Copy(enc, resp.Body)
+	closeErr := enc.Close()
+	if copyErr != nil {
+		return exitErr(exitGeneral, copyErr)
+	}
+	if closeErr != nil {
+		return exitErr(exitGeneral, closeErr)
+	}
+	if _, err := fmt.Fprintf(stdout, `","bytes":%d}
+`, n); err != nil {
+		return exitErr(exitGeneral, err)
+	}
+	return nil
 }
 
 func statusExitCode(status int) int {

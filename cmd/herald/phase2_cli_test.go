@@ -691,6 +691,10 @@ func TestCLIHelpIsSideEffectFreeAcrossCommands(t *testing.T) {
 		{[]string{"keys", "--help"}, "herald keys"},
 		{[]string{"config", "check", "--help"}, "herald config check"},
 		{[]string{"--profile", "prod", "emails", "send", "--help"}, "herald emails send"},
+		{[]string{"domains", "help"}, "herald domains"},
+		{[]string{"emails", "list", "help"}, "usage: herald emails list"},
+		{[]string{"emails", "send", "help"}, "usage: herald emails send"},
+		{[]string{"mcp", "install", "claude", "help"}, "herald mcp install"},
 	}
 	for _, tc := range cases {
 		out, err := runWithEnv(t, tc.args, env)
@@ -896,19 +900,59 @@ func TestCLIStreamingDownloadsAboveOneMiB(t *testing.T) {
 	if out != "" {
 		t.Fatalf("missing attachment wrote stdout: %q", out)
 	}
-	// A 2xx JSON body on a binary-download operation is rejected, not emitted as a file.
-	jsonSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"unexpected":"json"}`))
-	}))
-	defer jsonSrv.Close()
-	badEnv = map[string]string{"HERALD_API_URL": jsonSrv.URL, "HERALD_API_KEY": "hk_live_stream"}
-	out, err = runWithEnv(t, []string{"emails", "attachment", "em_bad", "0"}, badEnv)
-	if err == nil || !strings.Contains(err.Error(), "expected a binary or export stream") {
-		t.Fatalf("json-on-binary err = %v, want rejection", err)
-	}
-	if out != "" {
-		t.Fatalf("json-on-binary wrote stdout: %q", out)
+	// Stream-only operations must stream valid text/JSON/XML/HTML attachments too.
+	for _, tc := range []struct {
+		name, ct, filename string
+		body               []byte
+	}{
+		{"text/plain", "text/plain; charset=utf-8", "notes.txt", []byte("From: notes\r\nhello\n")},
+		{"text/html", "text/html; charset=utf-8", "note.html", []byte("<h1>hello</h1>")},
+		{"application/xml", "application/xml", "note.xml", []byte("<note>hello</note>")},
+		{"image/svg+xml", "image/svg+xml", "note.svg", []byte("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>")},
+		{"application/json", "application/json", "note.json", []byte(`{"hello":"world"}`)},
+		{"application/vnd.api+json", "application/vnd.api+json", "note.api.json", []byte(`{"data":[]}`)},
+	} {
+		t.Run("mime "+tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", tc.ct)
+				w.Header().Set("Content-Disposition", `attachment; filename="`+tc.filename+`"`)
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write(tc.body)
+			}))
+			defer srv.Close()
+			localEnv := map[string]string{"HERALD_API_URL": srv.URL, "HERALD_API_KEY": "hk_live_stream"}
+			out, err := runWithEnv(t, []string{"emails", "attachment", "em_file", "0"}, localEnv)
+			if err != nil {
+				t.Fatalf("human stream: %v", err)
+			}
+			if out != string(tc.body) {
+				t.Fatalf("human bytes = %q, want %q", out, tc.body)
+			}
+			out, err = runWithEnv(t, []string{"emails", "attachment", "em_file", "0", "--json"}, localEnv)
+			if err != nil {
+				t.Fatalf("json stream: %v", err)
+			}
+			var wrapped struct {
+				ContentType   string `json:"content_type"`
+				MediaType     string `json:"media_type"`
+				Charset       string `json:"charset"`
+				Filename      string `json:"filename"`
+				Bytes         int    `json:"bytes"`
+				ContentBase64 string `json:"content_base64"`
+			}
+			if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &wrapped); err != nil {
+				t.Fatalf("json stream output = %q: %v", out, err)
+			}
+			decoded, err := base64.StdEncoding.DecodeString(wrapped.ContentBase64)
+			if err != nil || !bytes.Equal(decoded, tc.body) {
+				t.Fatalf("json base64 = %v (err %v), want %q", decoded, err, tc.body)
+			}
+			if wrapped.ContentType != tc.ct || wrapped.Bytes != len(tc.body) || wrapped.Filename != tc.filename {
+				t.Fatalf("json metadata = %+v, want ct=%q filename=%q bytes=%d", wrapped, tc.ct, tc.filename, len(tc.body))
+			}
+			if strings.Contains(tc.ct, "text/plain") && (wrapped.MediaType != "text/plain" || wrapped.Charset != "utf-8") {
+				t.Errorf("text/plain media metadata = %+v", wrapped)
+			}
+		})
 	}
 }

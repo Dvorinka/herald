@@ -90,7 +90,7 @@ export default function Connect() {
   const selected = CLIENTS.find((c) => c.value === client) ?? FALLBACK_CLIENT;
 
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-6" data-testid="connect-page">
+    <div className="connect-page grid min-w-0 grid-cols-1 gap-5" data-testid="connect-page">
       <PageHead
         eyebrow={t("Agent access")}
         title={t("Connect")}
@@ -101,25 +101,6 @@ export default function Connect() {
           </Button>
         }
       />
-
-      <section className="section min-w-0" aria-labelledby="connect-activity-heading" data-testid="agent-activity">
-        <div className="section-head">
-          <h2 id="connect-activity-heading">{t("Agent activity")}</h2>
-          <span className="meta">{agentKeys.length > 0 ? (agentKeys.length === 1 ? t("1 key used by agents") : t("{count} keys used by agents", { count: formatNumber(agentKeys.length) })) : t("No agent yet")}</span>
-        </div>
-        <div className={"notice" + (latest ? " t-vert" : "")}>
-          <div className="title">{latest ? t("Latest agent connection") : t("No agent has connected yet")}</div>
-          <div className="text">
-            {latest ? (
-              <>
-                <span className="mono">{latest.name}</span> · {latest.last_mcp_at ? formatRelative(latest.last_mcp_at) : t("Never")} · {t("MCP writes by this token appear in the audit log as agent.write.")}
-              </>
-            ) : (
-              t("Create a token below, add the client config, then ask the agent to list domains. Its first MCP request stamps the last-connected time here.")
-            )}
-          </div>
-        </div>
-      </section>
 
       <section className="section min-w-0" aria-labelledby="connect-token-heading">
         <div className="section-head">
@@ -139,9 +120,6 @@ export default function Connect() {
           </p>
         )}
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button variant="secondary" onClick={() => setCreating(true)} data-testid="connect-create-token">
-            <Plus />{t("Create agent token")}
-          </Button>
           <Link to={`/p/${project}/api-keys`} className="link inline-flex min-h-6 items-center gap-1 py-0.5 text-sm">
             {t("Manage all API keys")} <ArrowUpRight size={14} />
           </Link>
@@ -174,6 +152,25 @@ export default function Connect() {
               {t("Or let the CLI write it for you:")} <span className="mono">herald mcp install {selected.install}</span> {t("(shows a diff, keeps existing settings, sets file mode 0600).")}
               {" "}{t("Remote clients can use the streamable HTTP endpoint")} <span className="mono">{origin}/mcp</span> {t("with the same token as Bearer.")}
             </span>
+          </div>
+        </div>
+      </section>
+
+      <section className="section min-w-0" aria-labelledby="connect-activity-heading" data-testid="agent-activity">
+        <div className="section-head">
+          <h2 id="connect-activity-heading">{t("Agent activity")}</h2>
+          <span className="meta">{agentKeys.length > 0 ? (agentKeys.length === 1 ? t("1 key used by agents") : t("{count} keys used by agents", { count: formatNumber(agentKeys.length) })) : t("No agent yet")}</span>
+        </div>
+        <div className={"notice" + (latest ? " t-vert" : "")}>
+          <div className="title">{latest ? t("Latest agent connection") : t("No agent has connected yet")}</div>
+          <div className="text">
+            {latest ? (
+              <>
+                <span className="mono">{latest.name}</span> · {latest.last_mcp_at ? formatRelative(latest.last_mcp_at) : t("Never")} · {t("MCP writes by this token appear in the audit log as agent.write.")}
+              </>
+            ) : (
+              t("Create a token, add the client config, then ask the agent to list domains. Its first MCP request stamps the last-connected time here.")
+            )}
           </div>
         </div>
       </section>
