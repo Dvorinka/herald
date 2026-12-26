@@ -20,6 +20,9 @@ import (
 
 // mcpCLI handles `herald mcp install <client>` and `herald mcp serve`.
 func mcpCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(args, stdout)
+	}
 	if len(args) == 0 {
 		return exitErr(exitUsage, errors.New("usage: herald mcp install <claude|codex|cursor|opencode|vscode> | herald mcp serve"))
 	}
@@ -102,6 +105,9 @@ func mcpClientPath(spec mcpClientSpec, getenv func(string) string) (string, erro
 }
 
 func mcpInstallCLI(args []string, getenv func(string) string, stdout io.Writer) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"mcp", "install"}, args...), stdout)
+	}
 	args, jsonOut := stripJSONFlag(args)
 	var pathOverride, baseOverride, projectOverride string
 	dryRun := false
@@ -189,7 +195,7 @@ func mcpInstallCLI(args []string, getenv func(string) string, stdout io.Writer) 
 		return exitErr(exitUsage, fmt.Errorf("%s: %w", path, err))
 	}
 	changed := !exists || !bytes.Equal(oldRaw, newRaw)
-	diff := maskedDiff(path, string(oldRaw), string(newRaw), token)
+	diff := maskedDiff(path, maskConfigText(spec, oldRaw, token), maskConfigText(spec, newRaw, token), token)
 	written := false
 	if changed && !dryRun {
 		if err := writeFileAtomic(path, newRaw, 0o600); err != nil {
@@ -377,13 +383,94 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	return os.Rename(tmpName, path)
 }
 
-var tokenLike = regexp.MustCompile(`hk_(live|test)_[A-Za-z0-9]+`)
+var (
+	tokenLike       = regexp.MustCompile(`hk_(live|test)_[A-Za-z0-9]+`)
+	otherSecretLike = regexp.MustCompile(`(?i)(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})`)
+	bearerLike      = regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._-]{8,}`)
+	urlUserinfoLike = regexp.MustCompile(`(https?://[^/\s:@]+):([^/\s@]+)@`)
+)
+
+const redactedValue = "[redacted]"
+
+func sensitiveConfigKey(k string) bool {
+	lk := strings.ToLower(strings.TrimSpace(k))
+	if lk == "" {
+		return false
+	}
+	switch lk {
+	case "key", "apikey", "api_key", "api-key", "token", "secret", "password", "passwd", "authorization", "auth", "cookie", "credentials", "credential":
+		return true
+	}
+	return strings.HasSuffix(lk, "_secret") || strings.HasSuffix(lk, "_token") || strings.HasSuffix(lk, "_key") ||
+		strings.HasSuffix(lk, "_password") || strings.HasSuffix(lk, "_passwd") || strings.HasSuffix(lk, "-token") ||
+		strings.HasSuffix(lk, "-key") || strings.HasSuffix(lk, "-secret") || strings.Contains(lk, "secret") ||
+		strings.Contains(lk, "token") || strings.Contains(lk, "password") || strings.Contains(lk, "api_key") ||
+		strings.Contains(lk, "api-key")
+}
 
 func maskSecretText(s, token string) string {
 	if token != "" {
-		s = strings.ReplaceAll(s, token, "[redacted-token]")
+		s = strings.ReplaceAll(s, token, redactedValue)
 	}
-	return tokenLike.ReplaceAllString(s, "hk_$1_[redacted]")
+	s = tokenLike.ReplaceAllString(s, "hk_$1_[redacted]")
+	s = urlUserinfoLike.ReplaceAllString(s, "$1:"+redactedValue+"@")
+	s = bearerLike.ReplaceAllString(s, "Bearer "+redactedValue)
+	return otherSecretLike.ReplaceAllString(s, redactedValue)
+}
+
+func maskConfigText(spec mcpClientSpec, raw []byte, token string) string {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return ""
+	}
+	var root map[string]any
+	if spec.style == "toml" {
+		if err := toml.Unmarshal(raw, &root); err != nil {
+			return maskSecretText(string(raw), token)
+		}
+	} else if err := json.Unmarshal(raw, &root); err != nil {
+		return maskSecretText(string(raw), token)
+	}
+	root = maskConfigValue(root, token).(map[string]any)
+	if spec.style == "toml" {
+		out, err := toml.Marshal(root)
+		if err != nil {
+			return maskSecretText(string(raw), token)
+		}
+		if !bytes.HasSuffix(out, []byte("\n")) {
+			out = append(out, '\n')
+		}
+		return string(out)
+	}
+	out, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		return maskSecretText(string(raw), token)
+	}
+	return string(append(out, '\n'))
+}
+
+func maskConfigValue(v any, token string) any {
+	switch t := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, val := range t {
+			if sensitiveConfigKey(k) && val != nil {
+				out[k] = redactedValue
+				continue
+			}
+			out[k] = maskConfigValue(val, token)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, el := range t {
+			out[i] = maskConfigValue(el, token)
+		}
+		return out
+	case string:
+		return maskSecretText(t, token)
+	default:
+		return v
+	}
 }
 
 func maskedDiff(path, oldText, newText, token string) []string {

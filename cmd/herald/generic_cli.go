@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"sort"
@@ -461,15 +462,119 @@ func runGenericPlan(ctx context.Context, c apiClient, op *surface.Operation, p *
 	if op.ID == "getInboundRaw" {
 		return cliRawInbound(ctx, c, path, query, p.jsonOut, stdout)
 	}
-	body, status, err := apiCall(ctx, c, op.Method, path, query, payload, extra)
+	var rdr io.Reader
+	if payload != nil {
+		raw, _ := json.Marshal(payload)
+		rdr = bytes.NewReader(raw)
+	}
+	u := c.base + path
+	if len(query) > 0 {
+		u += "?" + query.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, op.Method, u, rdr)
 	if err != nil {
 		return exitErr(exitGeneral, err)
 	}
-	if status < 200 || status >= 300 {
-		base := failBody(body)
-		return exitErr(statusExitCode(status), fmt.Errorf("%v (HTTP %d)", base, status))
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
-	return printGenericResult(stdout, p.jsonOut, body, status, op)
+	for k, v := range extra {
+		req.Header.Set(k, v)
+	}
+	resp, err := c.open(req)
+	if err != nil {
+		return exitErr(exitGeneral, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		base := failBody(body)
+		return exitErr(statusExitCode(resp.StatusCode), fmt.Errorf("%v (HTTP %d)", base, resp.StatusCode))
+	}
+	if isStreamContentType(resp.Header.Get("Content-Type")) {
+		return writeCLIStream(stdout, p.jsonOut, resp)
+	}
+	if streamOnlyOps[op.ID] {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		return exitErr(exitGeneral, fmt.Errorf("expected a binary or export stream from %s, got %q: %s", op.Method+" "+path, resp.Header.Get("Content-Type"), strings.TrimSpace(string(body))))
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return exitErr(exitGeneral, err)
+	}
+	return printGenericResult(stdout, p.jsonOut, body, resp.StatusCode, op)
+}
+
+var streamOnlyOps = map[string]bool{
+	"getEmailAttachment":     true,
+	"getInboundAttachment":   true,
+	"getVoiceCallRecording":  true,
+	"exportAuditLog":         true,
+	"exportInstanceAuditLog": true,
+}
+
+func isStreamContentType(ct string) bool {
+	ct = strings.TrimSpace(ct)
+	if ct == "" {
+		return false
+	}
+	media, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return !strings.HasPrefix(strings.ToLower(ct), "application/json")
+	}
+	media = strings.ToLower(media)
+	switch {
+	case media == "application/json" || strings.HasSuffix(media, "+json"):
+		return false
+	case media == "text/plain", media == "text/html", media == "application/xml", strings.HasSuffix(media, "+xml"):
+		// Preserve the existing text/JSON handling path for plain-text
+		// payloads that may still be JSON (for example a tiny test server
+		// sniffing text/plain); binary and tabular streams below are explicit.
+		return false
+	default:
+		return true
+	}
+}
+
+func writeCLIStream(stdout io.Writer, jsonOut bool, resp *http.Response) error {
+	if !jsonOut {
+		_, err := io.Copy(stdout, resp.Body)
+		if err != nil {
+			return exitErr(exitGeneral, err)
+		}
+		return nil
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return exitErr(exitGeneral, err)
+	}
+	ct := strings.TrimSpace(resp.Header.Get("Content-Type"))
+	out := map[string]any{
+		"content_type":   ct,
+		"bytes":          len(body),
+		"content_base64": base64.StdEncoding.EncodeToString(body),
+	}
+	if ct != "" {
+		if media, params, err := mime.ParseMediaType(ct); err == nil {
+			out["media_type"] = media
+			if cs := params["charset"]; cs != "" {
+				out["charset"] = cs
+			}
+		}
+	}
+	if cd := resp.Header.Get("Content-Disposition"); cd != "" {
+		if _, params, err := mime.ParseMediaType(cd); err == nil {
+			if fn := params["filename"]; fn != "" {
+				out["filename"] = fn
+			}
+		}
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return exitErr(exitGeneral, err)
+	}
+	_, err = fmt.Fprintln(stdout, string(raw))
+	return err
 }
 
 func statusExitCode(status int) int {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -407,5 +408,287 @@ func TestMCPStreamableHTTPBadRequests(t *testing.T) {
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("DELETE /mcp = %d", rec.Code)
+	}
+}
+
+func TestMCPResponseWriterBounded(t *testing.T) {
+	mw := &memoryResponseWriter{header: http.Header{}, limit: 1024}
+	chunk := bytes.Repeat([]byte("x"), 256)
+	for i := 0; i < 20; i++ {
+		n, err := mw.Write(chunk)
+		if err != nil || n != len(chunk) {
+			t.Fatalf("Write = %d, %v", n, err)
+		}
+	}
+	if mw.buf.Len() != 1024 || mw.buf.Cap() > 4096 || !mw.overflow {
+		t.Fatalf("buffer len=%d cap=%d overflow=%v, want capped around 1024 and overflow true", mw.buf.Len(), mw.buf.Cap(), mw.overflow)
+	}
+	engine := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(bytes.Repeat([]byte("z"), 4096))
+	})
+	c := &routerMCPClient{engine: engine, headers: http.Header{}, remoteAddr: "127.0.0.1:1", clientName: "herald-mcp/http"}
+	_, body, err := c.do(context.Background(), http.MethodGet, "/v1/test", nil, nil, nil, 1024)
+	if err == nil || !strings.Contains(err.Error(), "response exceeds 1024 bytes") {
+		t.Fatalf("do err = %v, want response exceeds 1024 bytes", err)
+	}
+	if body != nil {
+		t.Fatalf("overflow body = %d bytes, want nil", len(body))
+	}
+}
+
+func paddedPingJSON(size int) string {
+	prefix := `{"jsonrpc":"2.0","id":1,"method":"ping","params":{"pad":"`
+	suffix := `"}}`
+	return prefix + strings.Repeat("a", size-len(prefix)-len(suffix)) + suffix
+}
+
+func TestMCPStreamableHTTPBodyLimitsAndMediaType(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	postRaw := func(ct, body string) (*httptest.ResponseRecorder, map[string]any) {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+key)
+		if ct != "" {
+			req.Header.Set("Content-Type", ct)
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		var env map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &env)
+		return rec, env
+	}
+	// Media type is parsed, not prefix-matched; JSON with parameters is valid.
+	rec, env := postRaw("application/json; charset=utf-8", `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+	if rec.Code != http.StatusOK || env["error"] != nil {
+		t.Fatalf("json+charset ping = %d %s", rec.Code, rec.Body)
+	}
+	for _, ct := range []string{"application/jsonx", "application/json-patch+json", "text/plain", "application/json; charset"} {
+		rec, _ := postRaw(ct, `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+		if rec.Code != http.StatusUnsupportedMediaType {
+			t.Errorf("Content-Type %q = %d, want 415", ct, rec.Code)
+		}
+	}
+	// Exactly 2 MiB is accepted and executed.
+	rec, env = postRaw("application/json", paddedPingJSON(2<<20))
+	if rec.Code != http.StatusOK || env["error"] != nil {
+		t.Fatalf("2 MiB ping = %d %s", rec.Code, rec.Body)
+	}
+	// 2 MiB + 1 whose first 2 MiB is valid JSON is rejected with 413 and never executed.
+	rec, env = postRaw("application/json", paddedPingJSON(2<<20)+" ")
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("2 MiB+1 = %d %s, want 413", rec.Code, rec.Body)
+	}
+	errObj, _ := env["error"].(map[string]any)
+	if errObj == nil || errObj["code"] != float64(-32600) {
+		t.Fatalf("2 MiB+1 envelope = %s, want JSON-RPC -32600 error", rec.Body)
+	}
+	if _, hasResult := env["result"]; hasResult {
+		t.Fatalf("oversized request executed: %s", rec.Body)
+	}
+}
+
+func TestMCPStreamableHTTPRateAndTouchSingleConsumption(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	d := deps(pool)
+	d.RateLimitKeyPerMinute = 10
+	d.RateLimitProjectPerMinute = 10
+	project, _, keyPlain, err := d.Store.CreateProject(ctx, "probe", "Probe", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := d.Store.ListAPIKeys(ctx, project.ID)
+	if err != nil || len(rows) == 0 {
+		t.Fatalf("list keys: %v %v", rows, err)
+	}
+	keyID := rows[0].ID
+	for _, q := range []string{
+		`CREATE TABLE mcp_touch_statements (n int)`,
+		`INSERT INTO mcp_touch_statements VALUES (0)`,
+		`CREATE FUNCTION mcp_touch_bump() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF current_query() LIKE '%last_mcp_at%' THEN UPDATE mcp_touch_statements SET n=n+1; END IF; RETURN NULL; END $$`,
+		`CREATE TRIGGER mcp_touch_statements_trg AFTER UPDATE ON api_keys FOR EACH STATEMENT EXECUTE FUNCTION mcp_touch_bump()`,
+	} {
+		if _, err := pool.Exec(ctx, q); err != nil {
+			t.Fatalf("trigger setup %q: %v", q, err)
+		}
+	}
+	r := New(d)
+	reset := func() {
+		if _, err := pool.Exec(ctx, `UPDATE mcp_touch_statements SET n=0`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO rate_limit_buckets(subject,tokens,updated_at) VALUES ($1,10,now()),($2,10,now())
+			ON CONFLICT (subject) DO UPDATE SET tokens=10, updated_at=now()`, "key:"+keyID, "project:"+project.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	measure := func(label, body string) (int, float64, float64) {
+		reset()
+		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+keyPlain)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status=%d body=%s", label, rec.Code, rec.Body)
+		}
+		var touches int
+		if err := pool.QueryRow(ctx, `SELECT n FROM mcp_touch_statements`).Scan(&touches); err != nil {
+			t.Fatal(err)
+		}
+		var keyTokens, projTokens float64
+		if err := pool.QueryRow(ctx, `SELECT tokens FROM rate_limit_buckets WHERE subject=$1`, "key:"+keyID).Scan(&keyTokens); err != nil {
+			t.Fatal(err)
+		}
+		if err := pool.QueryRow(ctx, `SELECT tokens FROM rate_limit_buckets WHERE subject=$1`, "project:"+project.ID).Scan(&projTokens); err != nil {
+			t.Fatal(err)
+		}
+		return touches, 10 - keyTokens, 10 - projTokens
+	}
+	for _, tc := range []struct{ name, body string }{
+		{"ping local", `{"jsonrpc":"2.0","id":1,"method":"ping"}`},
+		{"tools/list local", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`},
+		{"routed tools/call", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"domains","arguments":{"action":"list"}}}`},
+		{"openapi resource routed unauthenticated", `{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"herald://openapi"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			touches, keyUsed, projUsed := measure(tc.name, tc.body)
+			if touches != 1 {
+				t.Errorf("touches = %d, want 1 (one /mcp request stamps last_mcp_at once)", touches)
+			}
+			if keyUsed < 0.85 || keyUsed > 1.05 {
+				t.Errorf("key rate tokens consumed = %.3f, want 1", keyUsed)
+			}
+			if projUsed < 0.85 || projUsed > 1.05 {
+				t.Errorf("project rate tokens consumed = %.3f, want 1", projUsed)
+			}
+		})
+	}
+}
+
+func TestMCPStreamableHTTPDashboardSessionAndResendLimitation(t *testing.T) {
+	pool := testdb.New(t)
+	d := deps(pool)
+	r := New(d)
+	boot, me, eb := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, nil)
+	if boot.Code != http.StatusCreated || eb.Error.Code != "" {
+		t.Fatalf("bootstrap: %d %s", boot.Code, boot.Body)
+	}
+	cookie, csrf := sessionCookie(t, boot), csrfCookie(t, boot)
+	projects, _ := me["projects"].([]any)
+	if len(projects) != 1 {
+		t.Fatalf("bootstrap projects = %v", me["projects"])
+	}
+	slug, _ := projects[0].(map[string]any)["slug"].(string)
+	postSession := func(body string) (*httptest.ResponseRecorder, *mcpRPCResp) {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+		req.Host = "mail.example.test"
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(&http.Cookie{Name: "herald_session", Value: cookie})
+		req.AddCookie(&http.Cookie{Name: "herald_csrf", Value: csrf})
+		req.Header.Set("X-Herald-CSRF", csrf)
+		req.Header.Set("Herald-Project", slug)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		var resp *mcpRPCResp
+		if rec.Code == http.StatusOK && rec.Body.Len() > 0 {
+			var rr mcpRPCResp
+			if err := json.Unmarshal(rec.Body.Bytes(), &rr); err != nil {
+				t.Fatalf("decode session MCP response %q: %v", rec.Body.String(), err)
+			}
+			resp = &rr
+		}
+		return rec, resp
+	}
+	sessionTool := func(name string, args map[string]any) mcpToolResp {
+		t.Helper()
+		params, _ := json.Marshal(map[string]any{"name": name, "arguments": args})
+		rec, resp := postSession(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":` + string(params) + `}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("session %s status=%d body=%s", name, rec.Code, rec.Body)
+		}
+		if resp.Error != nil {
+			t.Fatalf("session %s JSON-RPC error %d: %s", name, resp.Error.Code, resp.Error.Message)
+		}
+		var tr mcpToolResp
+		if err := json.Unmarshal(resp.Result, &tr); err != nil {
+			t.Fatalf("decode session tool result: %v", err)
+		}
+		return tr
+	}
+	// Native /v1 action works behind dashboard-session auth.
+	native := sessionTool("domains", map[string]any{"action": "list"})
+	if native.IsError {
+		t.Fatalf("session native domains list failed: %+v", native.Content)
+	}
+	if native.StructuredContent["data"] == nil {
+		t.Fatalf("session native domains list structured = %+v", native.StructuredContent)
+	}
+	// Native inbound attachment resolves /v1 (404 not_found), not /resend 401.
+	att := sessionTool("inbound", map[string]any{"action": "attachment", "id": "in_missing", "part": "1"})
+	if !att.IsError || !strings.Contains(att.Content[0].Text, "not_found") {
+		t.Fatalf("session native inbound attachment = %+v, want native not_found", att)
+	}
+	// Resend-only actions stay API-key-only and fail clearly for sessions.
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"domains", map[string]any{"action": "get", "id": "d_missing"}},
+		{"emails", map[string]any{"action": "update", "id": "em_missing", "scheduled_at": "2030-01-01T00:00:00Z", "confirm": true}},
+		{"broadcasts", map[string]any{"action": "update", "id": "bc_missing", "name": "Renamed", "confirm": true}},
+	} {
+		tr := sessionTool(tc.name, tc.args)
+		if !tr.IsError || len(tr.Content) == 0 {
+			t.Fatalf("session %v = %+v, want tool error for API-key-only /resend action", tc.args, tr)
+		}
+		text := tr.Content[0].Text
+		if !strings.Contains(text, "API key") && !strings.Contains(text, "401") {
+			t.Errorf("session %v error = %q, want API-key-only limitation", tc.args, text)
+		}
+	}
+}
+
+func TestMCPResendOnlyAPIKeyActionAndUILink(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	created := mcpToolCall(t, r, key, "domains", map[string]any{"action": "create", "name": "ui.acme.test"})
+	if created.IsError {
+		t.Fatalf("create domain: %+v", created.Content)
+	}
+	id, _ := created.StructuredContent["id"].(string)
+	if id == "" {
+		t.Fatal("create domain missing id")
+	}
+	got := mcpToolCall(t, r, key, "domains", map[string]any{"action": "get", "id": id})
+	if got.IsError {
+		t.Fatalf("domains get via Resend-only API-key action: %+v", got.Content)
+	}
+	ui, _ := got.StructuredContent["ui_url"].(string)
+	if !strings.HasSuffix(ui, "/domains/"+id) {
+		t.Fatalf("ui_url = %q, want /domains/%s (not /overview)", ui, id)
+	}
+}
+
+func TestResendAgentWriteAudited(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	rec := jsonRequest(t, r, "POST", "/resend/domains", key, map[string]any{"name": "resend-audit.acme.test"}, map[string]string{"X-Herald-Client": "herald-cli/1.0"})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("resend create domain: %d %s", rec.Code, rec.Body)
+	}
+	entries, _ := listAudit(t, r, key, "type=agent.write&limit=20")
+	found := false
+	for _, e := range entries {
+		data, _ := json.Marshal(e.Data)
+		if strings.Contains(string(data), `"path":"/resend/domains"`) && strings.Contains(string(data), "herald-cli/1.0") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("agent write through /resend not audited: %+v", entries)
 	}
 }

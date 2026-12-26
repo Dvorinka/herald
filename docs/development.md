@@ -2,8 +2,8 @@
 
 > **Status note:** `v1.6.0` is the latest release, adding two-way SMS
 > conversations, `sms.received`, bounded SMS `?wait=` long-poll, verified
-> inbound/DLR webhooks for Vonage/Plivo/Telnyx/HTTP, Plivo/Telnyx MMS, 71 MCP
-> tools, studio showcase graphics, and the documentation cleanup. Open
+> inbound/DLR webhooks for Vonage/Plivo/Telnyx/HTTP, Plivo/Telnyx MMS, task-shaped MCP server
+> (32 tools with 71 legacy aliases), studio showcase graphics, and the documentation cleanup. Open
 > external/measurement work is tracked in [PROMPT.md](../PROMPT.md) and
 > [ROADMAP.md](../ROADMAP.md).
 

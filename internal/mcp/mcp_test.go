@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -313,6 +314,7 @@ func TestToolListPayloadBudgetAndConsolidation(t *testing.T) {
 	}
 	// Keep the consolidated list smaller than the old 71-tool endpoint list
 	// (34,197 JSON bytes) so agents are not given a larger prompt surface.
+	t.Logf("tools/list payload = %d bytes", len(raw))
 	const budget = 34000
 	if len(raw) > budget {
 		t.Fatalf("tools/list payload = %d bytes, over %d-byte budget (old 71-tool list was 34,197)", len(raw), budget)
@@ -1011,3 +1013,112 @@ func TestClientUnreachableDoesNotLeakKey(t *testing.T) {
 }
 
 var _ io.Reader = strings.NewReader("")
+
+func TestToolExamplesDeclaredPropertiesAndPaginationFields(t *testing.T) {
+	tools, err := CanonicalTools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tl := range tools {
+		props, _ := tl.Schema["properties"].(map[string]any)
+		for _, ex := range tl.Examples {
+			for k := range ex {
+				if _, ok := props[k]; !ok {
+					t.Errorf("%s example key %q is not a declared schema property", tl.Name, k)
+				}
+			}
+		}
+	}
+	requireProps := map[string][]string{
+		"emails":  {"limit", "cursor"},
+		"events":  {"cursor"},
+		"inbound": {"part", "wait", "cursor", "limit"},
+	}
+	byName := map[string]*Tool{}
+	for _, tl := range tools {
+		byName[tl.Name] = tl
+	}
+	for name, keys := range requireProps {
+		tl := byName[name]
+		if tl == nil {
+			t.Fatalf("tool %q missing", name)
+		}
+		props, _ := tl.Schema["properties"].(map[string]any)
+		for _, k := range keys {
+			if _, ok := props[k]; !ok {
+				t.Errorf("%s schema missing %q property", name, k)
+			}
+		}
+	}
+}
+
+func TestInboundAttachmentNativeAction(t *testing.T) {
+	fake := &fakeClient{rawBody: []byte{0, 1, 2, 255, 'a', 'b'}}
+	s := &Server{Client: fake, Version: "test"}
+	tr := callLine(t, s, "inbound", map[string]any{"action": "attachment", "id": "in_1", "part": "2"})
+	if tr.IsError || !tr.Untrusted {
+		t.Fatalf("attachment result = %+v", tr)
+	}
+	last := fake.last()
+	if last.path != "/v1/inbound/in_1/attachments/2" || !last.raw {
+		t.Fatalf("attachment request = %+v, want native raw GET", last)
+	}
+	if tr.StructuredContent["id"] != "in_1" || tr.StructuredContent["part"] != "2" {
+		t.Fatalf("attachment identity = %+v", tr.StructuredContent)
+	}
+	if tr.StructuredContent["bytes"] != float64(6) || tr.StructuredContent["truncated"] != false {
+		t.Fatalf("attachment size = %+v", tr.StructuredContent)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(tr.StructuredContent["content_base64"].(string))
+	if err != nil || !bytes.Equal(decoded, fake.rawBody) {
+		t.Fatalf("attachment base64 decoded = %v, want %v (err %v)", decoded, fake.rawBody, err)
+	}
+	if ui, _ := tr.StructuredContent["ui_url"].(string); !strings.HasSuffix(ui, "/inbound/in_1") {
+		t.Errorf("attachment ui_url = %q", ui)
+	}
+	// Missing part is rejected before any API request.
+	before := fake.count()
+	if e := callErrorLine(t, s, "inbound", map[string]any{"action": "attachment", "id": "in_1"}); e.Code != codeInvalidParams || !strings.Contains(e.Message, "requires part") {
+		t.Fatalf("missing part error = %+v", e)
+	}
+	if fake.count() != before {
+		t.Fatal("missing part reached the API")
+	}
+	// Oversized attachment returns a bounded base64 preview plus a CLI hint.
+	big := bytes.Repeat([]byte{0xfe}, maxRawPreviewBytes+100)
+	fake.rawBody = big
+	tr = callLine(t, s, "inbound", map[string]any{"action": "attachment", "id": "in_big", "part": "1"})
+	if tr.StructuredContent["truncated"] != true || tr.StructuredContent["bytes"] != float64(len(big)) {
+		t.Fatalf("big attachment structured = %+v", tr.StructuredContent)
+	}
+	preview, _ := base64.StdEncoding.DecodeString(tr.StructuredContent["content_base64"].(string))
+	if len(preview) != maxRawPreviewBytes {
+		t.Errorf("preview length = %d, want %d", len(preview), maxRawPreviewBytes)
+	}
+	if hint, _ := tr.StructuredContent["hint"].(string); !strings.Contains(hint, "herald inbound attachment in_big 1") {
+		t.Errorf("attachment hint = %q", hint)
+	}
+}
+
+func TestResendUILinkRoutes(t *testing.T) {
+	spec := surface.MustLoad()
+	cases := []struct {
+		opID, path, action, id, want string
+	}{
+		{"resendGetDomain", "/resend/domains/d_1", "get", "d_1", "https://ui.example/domains/d_1"},
+		{"resendUpdateEmail", "/resend/emails/em_1", "update", "em_1", "https://ui.example/emails/em_1"},
+		{"resendUpdateBroadcast", "/resend/broadcasts/bc_1", "update", "bc_1", "https://ui.example/broadcasts/bc_1"},
+		{"resendGetReceivedEmail", "/resend/emails/receiving/in_1", "get", "in_1", "https://ui.example/inbound/in_1"},
+		{"getInboundAttachment", "/v1/inbound/in_1/attachments/2", "attachment", "in_1", "https://ui.example/inbound/in_1"},
+	}
+	for _, tc := range cases {
+		op := spec.ByID[tc.opID]
+		if op == nil {
+			t.Fatalf("operation %q missing", tc.opID)
+		}
+		s := &Server{Client: &fakeClient{ui: "https://ui.example"}}
+		if got := s.uiURL(op, tc.action, tc.path, map[string]any{"id": tc.id}); got != tc.want {
+			t.Errorf("%s uiURL = %q, want %q", tc.opID, got, tc.want)
+		}
+	}
+}

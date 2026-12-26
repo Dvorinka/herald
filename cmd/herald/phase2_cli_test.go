@@ -653,3 +653,262 @@ func TestMCPServeOverStdio(t *testing.T) {
 		t.Fatalf("stdio output leaked API key: %s", out)
 	}
 }
+
+func TestCLIHelpIsSideEffectFreeAcrossCommands(t *testing.T) {
+	srv, reqs, mu := newCLIServer(t, http.StatusOK, `{}`)
+	defer srv.Close()
+	badConfig := filepath.Join(t.TempDir(), "profiles.json")
+	if err := os.WriteFile(badConfig, []byte(`{not valid json`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"HERALD_API_URL":     srv.URL,
+		"HERALD_API_KEY":     "hk_live_help_secret",
+		"HERALD_CONFIG_PATH": badConfig,
+	}
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--help"}, "usage:"},
+		{[]string{"-h"}, "usage:"},
+		{[]string{"help"}, "usage:"},
+		{[]string{"domains", "--help"}, "herald domains"},
+		{[]string{"emails", "--help"}, "herald emails"},
+		{[]string{"emails", "list", "--help"}, "usage: herald emails list"},
+		{[]string{"emails", "send", "-h"}, "usage: herald emails send"},
+		{[]string{"events", "tail", "--help"}, "herald events tail"},
+		{[]string{"mcp", "install", "claude", "--help"}, "herald mcp install"},
+		{[]string{"mcp", "install", "--help"}, "herald mcp install"},
+		{[]string{"mcp", "serve", "--help"}, "herald mcp serve"},
+		{[]string{"doctor", "--help"}, "herald doctor"},
+		{[]string{"doctor", "direct", "--help"}, "herald doctor direct"},
+		{[]string{"completion", "--help"}, "herald completion"},
+		{[]string{"login", "--help"}, "herald login"},
+		{[]string{"profiles", "--help"}, "herald profiles"},
+		{[]string{"profiles", "list", "--help"}, "herald profiles list"},
+		{[]string{"send", "--help"}, "herald send"},
+		{[]string{"keys", "--help"}, "herald keys"},
+		{[]string{"config", "check", "--help"}, "herald config check"},
+		{[]string{"--profile", "prod", "emails", "send", "--help"}, "herald emails send"},
+	}
+	for _, tc := range cases {
+		out, err := runWithEnv(t, tc.args, env)
+		if err != nil {
+			t.Fatalf("help %v: %v", tc.args, err)
+		}
+		if !strings.Contains(out, tc.want) {
+			t.Errorf("help %v output = %q, want %q", tc.args, out, tc.want)
+		}
+	}
+	if got, _ := os.ReadFile(badConfig); string(got) != `{not valid json` {
+		t.Errorf("help modified profile config: %q", got)
+	}
+	mu.Lock()
+	if len(*reqs) != 0 {
+		t.Fatalf("help made %d network requests: %+v", len(*reqs), *reqs)
+	}
+	mu.Unlock()
+	// Every generated coverage command supports side-effect-free --help.
+	spec := surface.MustLoad()
+	cov := surface.MustCoverage()
+	idx := surface.BuildCommands(spec, cov)
+	for _, cmd := range idx.Commands {
+		out, err := runWithEnv(t, append(append([]string{}, cmd.Words...), "--help"), env)
+		if err != nil {
+			t.Fatalf("help %q: %v", cmd.Text, err)
+		}
+		if !strings.Contains(out, "usage: herald "+cmd.Text) {
+			t.Errorf("help %q output = %q", cmd.Text, out)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(*reqs) != 0 {
+		t.Fatalf("generated command help made network requests: %d", len(*reqs))
+	}
+}
+
+func TestMCPInstallMasksOtherServerSecrets(t *testing.T) {
+	env := map[string]string{
+		"HERALD_API_KEY":  "hk_live_install_secret",
+		"HERALD_BASE_URL": "http://localhost:9090",
+		"HERALD_PROJECT":  "acme",
+	}
+	ghToken := "ghp_" + strings.Repeat("a", 24)
+	openAIKey := "sk-proj-" + strings.Repeat("b", 20)
+	jsonSeed := fmt.Sprintf(`{"mcpServers":{"other":{"command":"x","env":{"GITHUB_TOKEN":"%s","OPENAI_API_KEY":"%s"}}}}`, ghToken, openAIKey)
+	tomlSeed := fmt.Sprintf("model = \"gpt\"\n\n[mcp_servers.other]\ncommand = \"x\"\n\n[mcp_servers.other.env]\nGITHUB_TOKEN = \"%s\"\nOPENAI_API_KEY = \"%s\"\n", ghToken, openAIKey)
+	secrets := []string{ghToken, openAIKey, "hk_live_install_secret"}
+	for _, tc := range []struct {
+		client, seed string
+	}{
+		{"claude", jsonSeed},
+		{"codex", tomlSeed},
+	} {
+		for _, dry := range []bool{true, false} {
+			for _, asJSON := range []bool{true, false} {
+				t.Run(tc.client+map[bool]string{true: "-dry", false: "-write"}[dry]+map[bool]string{true: "-json", false: "-text"}[asJSON], func(t *testing.T) {
+					path := filepath.Join(t.TempDir(), "config")
+					if err := os.WriteFile(path, []byte(tc.seed), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					args := []string{"mcp", "install", tc.client, "--path", path}
+					if dry {
+						args = append(args, "--dry-run")
+					}
+					if asJSON {
+						args = append(args, "--json")
+					}
+					out, err := runWithEnv(t, args, env)
+					if err != nil {
+						t.Fatalf("install: %v", err)
+					}
+					for _, sec := range secrets {
+						if strings.Contains(out, sec) {
+							t.Fatalf("install output leaked %q: %s", sec, out)
+						}
+					}
+					if !strings.Contains(out, "herald") {
+						t.Errorf("install output missing herald change: %s", out)
+					}
+					raw, err := os.ReadFile(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if dry {
+						if string(raw) != tc.seed {
+							t.Errorf("dry-run modified config")
+						}
+					} else {
+						if !strings.Contains(string(raw), secrets[0]) || !strings.Contains(string(raw), secrets[1]) {
+							t.Errorf("normal install lost other server secrets")
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestCLIStreamingDownloadsAboveOneMiB(t *testing.T) {
+	payload := make([]byte, (2<<20)+123)
+	for i := range payload {
+		payload[i] = byte(i % 256)
+	}
+	var mu sync.Mutex
+	var lastPath, lastQuery, lastCT string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		lastPath, lastQuery = r.URL.Path, r.URL.RawQuery
+		mu.Unlock()
+		ct := "application/octet-stream"
+		switch {
+		case r.URL.Path == "/v1/audit-log/export":
+			ct = "application/x-ndjson"
+		case (r.URL.Path == "/v1/suppressions" || r.URL.Path == "/v1/contacts") && r.URL.Query().Get("format") == "csv":
+			ct = "text/csv; charset=utf-8"
+		case strings.HasSuffix(r.URL.Path, "/recording"):
+			ct = "audio/mpeg"
+		case strings.Contains(r.URL.Path, "/attachments/"):
+			ct = "application/octet-stream"
+			w.Header().Set("Content-Disposition", `attachment; filename="big.bin"`)
+		}
+		mu.Lock()
+		lastCT = ct
+		mu.Unlock()
+		w.Header().Set("Content-Type", ct)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+	env := map[string]string{"HERALD_API_URL": srv.URL, "HERALD_API_KEY": "hk_live_stream"}
+	cases := []struct {
+		name  string
+		args  []string
+		path  string
+		query string
+		ct    string
+	}{
+		{"emails attachment", []string{"emails", "attachment", "em_big", "0"}, "/v1/emails/em_big/attachments/0", "", "application/octet-stream"},
+		{"inbound attachment", []string{"inbound", "attachment", "in_big", "2"}, "/v1/inbound/in_big/attachments/2", "", "application/octet-stream"},
+		{"voice recording", []string{"voice", "calls", "recording", "vc_big"}, "/v1/voice/calls/vc_big/recording", "", "audio/mpeg"},
+		{"audit export", []string{"audit", "export", "--format", "jsonl"}, "/v1/audit-log/export", "format=jsonl", "application/x-ndjson"},
+		{"suppressions csv", []string{"suppressions", "list", "--format", "csv"}, "/v1/suppressions", "format=csv", "text/csv; charset=utf-8"},
+		{"contacts csv", []string{"contacts", "list", "--format", "csv"}, "/v1/contacts", "format=csv", "text/csv; charset=utf-8"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := runWithEnv(t, tc.args, env)
+			if err != nil {
+				t.Fatalf("human download: %v", err)
+			}
+			if out != string(payload) {
+				t.Fatalf("human bytes len=%d, want %d (prefix match=%v)", len(out), len(payload), strings.HasPrefix(out, string(payload[:64])))
+			}
+			mu.Lock()
+			path, query, ct := lastPath, lastQuery, lastCT
+			mu.Unlock()
+			queryOK := query == tc.query
+			if tc.query != "" {
+				queryOK = strings.Contains(query, tc.query)
+			}
+			if path != tc.path || !queryOK || ct != tc.ct {
+				t.Fatalf("request path=%q query=%q ct=%q, want %q containing %q %q", path, query, ct, tc.path, tc.query, tc.ct)
+			}
+			out, err = runWithEnv(t, append(append([]string{}, tc.args...), "--json"), env)
+			if err != nil {
+				t.Fatalf("json download: %v", err)
+			}
+			var wrapped struct {
+				ContentType   string `json:"content_type"`
+				Bytes         int    `json:"bytes"`
+				ContentBase64 string `json:"content_base64"`
+				Filename      string `json:"filename"`
+			}
+			if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &wrapped); err != nil {
+				t.Fatalf("json download output = %q: %v", out[:min(len(out), 200)], err)
+			}
+			if wrapped.Bytes != len(payload) || wrapped.ContentType != tc.ct {
+				t.Fatalf("json download metadata = %+v, want bytes=%d ct=%q", wrapped, len(payload), tc.ct)
+			}
+			decoded, err := base64.StdEncoding.DecodeString(wrapped.ContentBase64)
+			if err != nil || !bytes.Equal(decoded, payload) {
+				t.Fatalf("json base64 decoded len=%d, want %d (err %v)", len(decoded), len(payload), err)
+			}
+			if strings.Contains(tc.path, "/attachments/") && wrapped.Filename != "big.bin" {
+				t.Errorf("json filename = %q, want big.bin", wrapped.Filename)
+			}
+		})
+	}
+	// Non-2xx JSON errors are rejected and print nothing as binary.
+	errSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"There is no attachment at that index."}}`))
+	}))
+	defer errSrv.Close()
+	badEnv := map[string]string{"HERALD_API_URL": errSrv.URL, "HERALD_API_KEY": "hk_live_stream"}
+	out, err := runWithEnv(t, []string{"emails", "attachment", "em_missing", "0"}, badEnv)
+	if err == nil || exitCodeOf(err) != exitNotFound || !strings.Contains(err.Error(), "not_found") {
+		t.Fatalf("missing attachment err = %v code=%d, want exitNotFound not_found", err, exitCodeOf(err))
+	}
+	if out != "" {
+		t.Fatalf("missing attachment wrote stdout: %q", out)
+	}
+	// A 2xx JSON body on a binary-download operation is rejected, not emitted as a file.
+	jsonSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"unexpected":"json"}`))
+	}))
+	defer jsonSrv.Close()
+	badEnv = map[string]string{"HERALD_API_URL": jsonSrv.URL, "HERALD_API_KEY": "hk_live_stream"}
+	out, err = runWithEnv(t, []string{"emails", "attachment", "em_bad", "0"}, badEnv)
+	if err == nil || !strings.Contains(err.Error(), "expected a binary or export stream") {
+		t.Fatalf("json-on-binary err = %v, want rejection", err)
+	}
+	if out != "" {
+		t.Fatalf("json-on-binary wrote stdout: %q", out)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -18,9 +19,13 @@ import (
 
 // routerMCPClient executes MCP tool calls through the same Gin engine with
 // the caller's original credentials and project header. The internal request
-// passes through authenticate/need and the agent audit middleware exactly
-// once, so scopes, tenant isolation and auditing are identical to any other
-// API client.
+// passes through authenticate/need and the agent audit middleware, so scopes,
+// tenant isolation and auditing are identical to any other API client; an
+// unexported context marker tells authenticate this is the already-counted
+// in-process leg from POST /mcp, so it does not spend a second rate-limit
+// token or repeat the MCP key touch.
+const mcpMaxBodyBytes = 2 << 20
+
 type routerMCPClient struct {
 	engine      http.Handler
 	headers     http.Header
@@ -53,7 +58,7 @@ func (c *routerMCPClient) do(ctx context.Context, method, path string, query url
 	if body != nil {
 		rdr = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, rdr)
+	req, err := http.NewRequestWithContext(withInternalMCP(ctx), method, target, rdr)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -70,24 +75,27 @@ func (c *routerMCPClient) do(ctx context.Context, method, path string, query url
 	for k, v := range extra {
 		req.Header.Set(k, v)
 	}
-	rec := &memoryResponseWriter{header: http.Header{}}
+	rec := &memoryResponseWriter{header: http.Header{}, limit: limit}
 	c.engine.ServeHTTP(rec, req)
 	status := rec.status
 	if status == 0 {
 		status = http.StatusOK
 	}
-	out := rec.buf.Bytes()
-	if int64(len(out)) > limit {
-		return status, out, fmt.Errorf("response exceeds %d bytes", limit)
+	if rec.overflow {
+		return status, nil, fmt.Errorf("response exceeds %d bytes", limit)
 	}
-	return status, out, nil
+	return status, rec.buf.Bytes(), nil
 }
 
-// memoryResponseWriter captures one in-process Gin response.
+// memoryResponseWriter captures one in-process Gin response, retaining at
+// most limit bytes so an oversized handler response cannot grow memory before
+// the limit is reported.
 type memoryResponseWriter struct {
-	header http.Header
-	status int
-	buf    bytes.Buffer
+	header   http.Header
+	status   int
+	limit    int64
+	overflow bool
+	buf      bytes.Buffer
 }
 
 func (w *memoryResponseWriter) Header() http.Header { return w.header }
@@ -100,9 +108,35 @@ func (w *memoryResponseWriter) Write(p []byte) (int, error) {
 	if w.status == 0 {
 		w.status = http.StatusOK
 	}
-	return w.buf.Write(p)
+	if w.limit > 0 && !w.overflow {
+		remaining := w.limit - int64(w.buf.Len())
+		if remaining <= 0 {
+			if len(p) > 0 {
+				w.overflow = true
+			}
+			return len(p), nil
+		}
+		if int64(len(p)) > remaining {
+			_, _ = w.buf.Write(p[:remaining])
+			w.overflow = true
+			return len(p), nil
+		}
+	}
+	if w.limit > 0 && w.overflow {
+		return len(p), nil
+	}
+	_, _ = w.buf.Write(p)
+	return len(p), nil
 }
 func (w *memoryResponseWriter) Flush() {}
+
+func writeMCPBodyTooLarge(c *gin.Context) {
+	c.Header("Content-Type", "application/json")
+	c.JSON(http.StatusRequestEntityTooLarge, map[string]any{
+		"jsonrpc": "2.0", "id": nil,
+		"error": map[string]any{"code": -32600, "message": "invalid request: body exceeds the 2 MiB MCP request limit"},
+	})
+}
 
 // registerMCPRoutes mounts the streamable HTTP MCP endpoint at /mcp behind
 // the same authenticate middleware as /v1. POST carries JSON-RPC messages
@@ -110,22 +144,35 @@ func (w *memoryResponseWriter) Flush() {}
 // GET is 405 because this server offers no server-initiated SSE stream.
 func (h *handlers) registerMCPRoutes(r *gin.Engine, authMW gin.HandlerFunc) {
 	post := func(c *gin.Context) {
-		if key := keyOf(c); key.ID != "" {
+		if key := keyOf(c); key.ID != "" && !c.GetBool(ctxMCPTouched) && !strings.HasPrefix(key.ID, "session:") {
 			if err := h.store.TouchAPIKeyMCP(c.Request.Context(), key.ID); err != nil {
 				h.log.WarnContext(c.Request.Context(), "touch mcp key", "error", err, "request_id", c.GetString(ctxRequestID))
+			} else {
+				c.Set(ctxMCPTouched, true)
 			}
 		}
-		if ct := c.GetHeader("Content-Type"); ct != "" && !strings.HasPrefix(strings.ToLower(ct), "application/json") {
-			c.Header("Content-Type", "application/json")
-			c.JSON(http.StatusUnsupportedMediaType, map[string]any{
-				"jsonrpc": "2.0", "id": nil,
-				"error": map[string]any{"code": -32600, "message": "invalid request: Content-Type must be application/json"},
-			})
+		if ct := c.GetHeader("Content-Type"); ct != "" {
+			mediaType, _, err := mime.ParseMediaType(ct)
+			if err != nil || !strings.EqualFold(mediaType, "application/json") {
+				c.Header("Content-Type", "application/json")
+				c.JSON(http.StatusUnsupportedMediaType, map[string]any{
+					"jsonrpc": "2.0", "id": nil,
+					"error": map[string]any{"code": -32600, "message": "invalid request: Content-Type must be application/json"},
+				})
+				return
+			}
+		}
+		if c.Request.ContentLength > mcpMaxBodyBytes {
+			writeMCPBodyTooLarge(c)
 			return
 		}
-		body, err := io.ReadAll(io.LimitReader(c.Request.Body, 2<<20))
+		body, err := io.ReadAll(io.LimitReader(c.Request.Body, mcpMaxBodyBytes+1))
 		if err != nil {
 			fail(c, http.StatusBadRequest, "invalid_request", "Could not read the MCP request body.")
+			return
+		}
+		if len(body) > mcpMaxBodyBytes {
+			writeMCPBodyTooLarge(c)
 			return
 		}
 		if len(strings.TrimSpace(string(body))) == 0 {

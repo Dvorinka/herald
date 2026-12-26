@@ -145,6 +145,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	if len(args) == 0 {
 		return exitErr(exitUsage, errors.New(usage))
 	}
+	if args[0] == "help" || helpFlagRequested(args) {
+		return printCLIHelp(args, stdout)
+	}
 	if args[0] != "login" && args[0] != "profiles" {
 		cleaned, profile, err := extractProfileFlag(args)
 		if err != nil {

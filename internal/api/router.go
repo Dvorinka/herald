@@ -322,7 +322,7 @@ func New(d Deps) *gin.Engine {
 	resend := r.Group("/resend", authenticateWith(d.Log, d.Store, store.RateLimit{
 		KeyPerMinute:     d.RateLimitKeyPerMinute,
 		ProjectPerMinute: d.RateLimitProjectPerMinute,
-	}, resendFail, false))
+	}, resendFail, false), agentAuditWrites(d.Log, d.Store))
 	h.registerResendRoutes(resend)
 
 	return r

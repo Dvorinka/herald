@@ -301,7 +301,11 @@ func (w *gzipResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // abort discards a partially produced response after a panic. Any bytes
 // already flushed to the underlying writer cannot be recalled, but the
 // buffered prefix is dropped and the pooled writer is returned without a
-// trailer so it never writes to the connection after abort.
+// trailer so it never writes to the connection after abort. Limitation: once
+// startCompress or startBypass has written the status/headers to the
+// underlying writer (compressed responses over 512 bytes or identity
+// bypasses), that response is already committed and recovery cannot turn it
+// into a 500; only buffered responses are fully replaceable.
 func (w *gzipResponseWriter) abort() {
 	w.buf.Reset()
 	if w.gz != nil {

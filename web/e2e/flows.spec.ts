@@ -1176,6 +1176,32 @@ test.describe("block editor on a phone", () => {
   });
 });
 
+test.describe("connect on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, colorScheme: "dark" });
+  test("creates a read-only token and shows client configs without sideways scroll", async ({ page }) => {
+    await page.goto(`${P}/connect?theme=dark`);
+    await expect(page.getByTestId("connect-page")).toBeVisible();
+    await page.getByTestId("open-connect-token").click();
+    const name = `Phone ${Date.now().toString(36)}`;
+    await page.getByTestId("key-name").fill(name);
+    await expect(page.getByTestId("scope-read")).toBeChecked();
+    await expect(page.getByTestId("scope-send")).not.toBeChecked();
+    await page.getByTestId("create-key-submit").click();
+    const secret = await page.getByTestId("created-key-value").innerText();
+    expect(secret).toContain("hk_live_");
+    await page.getByTestId("stored-key").check();
+    await page.getByTestId("done-create-key").click();
+    await expect(page.getByTestId("client-snippet")).toContainText(secret);
+    for (const tab of ["codex", "cursor", "claude", "vscode", "opencode"]) {
+      await page.getByTestId(`tab-${tab}`).click();
+      await expect(page.getByTestId("client-snippet")).toBeVisible();
+    }
+    await expect(page.getByTestId("connect-key-row").filter({ hasText: name })).toContainText("read");
+    const [scroll, inner] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+    expect(scroll).toBeLessThanOrEqual(inner);
+  });
+});
+
 test("create a project, rename it, then delete it", async ({ page }) => {
   const slug = `temp-${Date.now().toString(36)}`;
   await page.goto(`${P}/projects`);

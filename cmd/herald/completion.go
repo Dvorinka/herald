@@ -60,6 +60,9 @@ func completionTokens() []string {
 }
 
 func completionCLI(args []string, stdout io.Writer) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"completion"}, args...), stdout)
+	}
 	args, _ = stripJSONFlag(args)
 	if len(args) != 1 {
 		return exitErr(exitUsage, errors.New("usage: herald completion bash|zsh|fish"))

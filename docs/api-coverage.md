@@ -5,10 +5,13 @@
 Every operation in [api/openapi.yaml](../api/openapi.yaml) has a decision: a CLI command, an MCP task tool and action, or an explicit reason it is deliberately excluded from agent surfaces. [internal/surface/coverage.yaml](../internal/surface/coverage.yaml) is the source of truth; `TestAPICoverageComplete` and `go run ./scripts/surface_docs --check` fail CI when a new API operation lacks a decision.
 
 - API operations: **328**
-- Covered by the CLI + MCP surface: **261**
+- Non-excluded operations: **261**
+- CLI decisions: **261** (mapping to **212** unique CLI commands)
+- MCP decisions: **248** (mapping to **201** unique tool/action pairs)
+- MCP-excluded operations: **13**
 - Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **67**
 
-Resend-compatibility endpoints (`/resend/*`) map to the native CLI/MCP capability they emulate; the CLI and MCP servers speak the native `/v1` contract.
+Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with the native or compatibility capability where one exists; they are not additional distinct reachable operations. Three Resend-only operations (`resendGetDomain`, `resendUpdateBroadcast`, `resendUpdateEmail`) route through `/resend/*` with API-key auth only, so dashboard sessions cannot call them; `resendGetReceivedEmailAttachment` is CLI-shared with native `getInboundAttachment` and MCP-excluded because agent surfaces use the native binary attachment action. All other CLI/MCP traffic speaks the native `/v1` contract.
 
 | Operation | Method | Path | CLI | MCP | Decision / notes |
 |---|---|---|---|---|---|
@@ -95,7 +98,7 @@ Resend-compatibility endpoints (`/resend/*`) map to the native CLI/MCP capabilit
 | `getEvent` | GET | `/v1/events/{id}` | `herald events get` | `events` / `get` |  |
 | `getInbound` | GET | `/v1/inbound/{id}` | `herald inbound get` | `inbound` / `get` |  |
 | `getInboundAddress` | GET | `/v1/inbound-addresses/{id}` | `herald inbound-addresses get` | `inbound_addresses` / `get` |  |
-| `getInboundAttachment` | GET | `/v1/inbound/{id}/attachments/{part}` | `herald inbound attachment` | excluded: Binary attachment download; use the CLI or inbound raw resource. |  |
+| `getInboundAttachment` | GET | `/v1/inbound/{id}/attachments/{part}` | `herald inbound attachment` | `inbound` / `attachment` | Binary attachment download; MCP returns a bounded base64 preview with the full byte count and a CLI hint. |
 | `getInboundRaw` | GET | `/v1/inbound/{id}/raw` | `herald inbound raw` | `inbound` / `raw` | Bounded preview plus the herald://inbound/{id}/raw resource URI for the full RFC 822 message. |
 | `getInboundRoute` | GET | `/v1/inbound-routes/{id}` | `herald inbound-routes get` | `inbound_routes` / `get` |  |
 | `getInboundSource` | GET | `/v1/inbound-sources/{id}` | `herald inbound-sources get` | `inbound_sources` / `get` |  |
@@ -246,10 +249,10 @@ Resend-compatibility endpoints (`/resend/*`) map to the native CLI/MCP capabilit
 | `resendGetAudienceContact` | GET | `/resend/audiences/{audience_id}/contacts/{contact_id}` | `herald contacts get` | `contacts` / `get` | Resend compatibility alias (get//resend/audiences/{audience_id}/contacts/{contact_id}); CLI and MCP use the native equivalent. |
 | `resendGetBroadcast` | GET | `/resend/broadcasts/{broadcast_id}` | `herald broadcasts get` | `broadcasts` / `get` | Resend compatibility alias (get//resend/broadcasts/{broadcast_id}); CLI and MCP use the native equivalent. |
 | `resendGetContact` | GET | `/resend/contacts/{contact_id}` | `herald contacts get` | `contacts` / `get` | Resend compatibility alias (get//resend/contacts/{contact_id}); CLI and MCP use the native equivalent. |
-| `resendGetDomain` | GET | `/resend/domains/{domain_id}` | `herald domains get` | `domains` / `get` | Resend compatibility alias (get//resend/domains/{domain_id}); CLI and MCP use the native equivalent. |
+| `resendGetDomain` | GET | `/resend/domains/{domain_id}` | `herald domains get` | `domains` / `get` | Resend-only operation (no native GET /v1/domains/{id}); shared CLI/MCP decision calls /resend with API-key auth only, so dashboard sessions cannot use it. |
 | `resendGetEmail` | GET | `/resend/emails/{email_id}` | `herald emails get` | `emails` / `get` | Resend compatibility alias (get//resend/emails/{email_id}); CLI and MCP use the native equivalent. |
 | `resendGetReceivedEmail` | GET | `/resend/emails/receiving/{email_id}` | `herald inbound get` | `inbound` / `get` | Resend compatibility alias (get//resend/emails/receiving/{email_id}); CLI and MCP use the native equivalent. |
-| `resendGetReceivedEmailAttachment` | GET | `/resend/emails/receiving/{email_id}/attachments/{attachment_id}` | `herald inbound attachment` | `inbound` / `attachment` | Resend compatibility alias (get//resend/emails/receiving/{email_id}/attachments/{attachment_id}); CLI and MCP use the native equivalent. |
+| `resendGetReceivedEmailAttachment` | GET | `/resend/emails/receiving/{email_id}/attachments/{attachment_id}` | `herald inbound attachment` | excluded: Resend metadata shape; agent surfaces use the native binary getInboundAttachment action instead. | Resend compatibility metadata endpoint; CLI and MCP resolve to native getInboundAttachment. |
 | `resendGetTemplate` | GET | `/resend/templates/{template_id}` | `herald templates get` | `templates` / `get` | Resend compatibility alias (get//resend/templates/{template_id}); CLI and MCP use the native equivalent. |
 | `resendGetWebhook` | GET | `/resend/webhooks/{webhook_id}` | `herald webhooks get` | `webhooks` / `get` | Resend compatibility alias (get//resend/webhooks/{webhook_id}); CLI and MCP use the native equivalent. |
 | `resendListApiKeys` | GET | `/resend/api-keys` | `herald keys list` | `api_keys` / `list` | Resend compatibility alias (get//resend/api-keys); CLI and MCP use the native equivalent. |
@@ -271,10 +274,10 @@ Resend-compatibility endpoints (`/resend/*`) map to the native CLI/MCP capabilit
 | `resendSendEmail` | POST | `/resend/emails` | `herald emails send` | `emails` / `send` | Resend compatibility alias (post//resend/emails); CLI and MCP use the native equivalent. |
 | `resendUpdateAudience` | PATCH | `/resend/audiences/{audience_id}` | `herald topics update` | `topics` / `update` | Resend compatibility alias (patch//resend/audiences/{audience_id}); CLI and MCP use the native equivalent. |
 | `resendUpdateAudienceContact` | PATCH | `/resend/audiences/{audience_id}/contacts/{contact_id}` | `herald contacts update` | `contacts` / `update` | Resend compatibility alias (patch//resend/audiences/{audience_id}/contacts/{contact_id}); CLI and MCP use the native equivalent. |
-| `resendUpdateBroadcast` | PATCH | `/resend/broadcasts/{broadcast_id}` | `herald broadcasts update` | `broadcasts` / `update` | Resend compatibility alias (patch//resend/broadcasts/{broadcast_id}); CLI and MCP use the native equivalent. |
+| `resendUpdateBroadcast` | PATCH | `/resend/broadcasts/{broadcast_id}` | `herald broadcasts update` | `broadcasts` / `update` | Resend-only operation (no native PATCH /v1/broadcasts/{id}); shared CLI/MCP decision calls /resend with API-key auth only, so dashboard sessions cannot use it. |
 | `resendUpdateContact` | PATCH | `/resend/contacts/{contact_id}` | `herald contacts update` | `contacts` / `update` | Resend compatibility alias (patch//resend/contacts/{contact_id}); CLI and MCP use the native equivalent. |
 | `resendUpdateDomain` | PATCH | `/resend/domains/{domain_id}` | `herald domains update` | `domains` / `update` | Resend compatibility alias (patch//resend/domains/{domain_id}); CLI and MCP use the native equivalent. |
-| `resendUpdateEmail` | PATCH | `/resend/emails/{email_id}` | `herald emails update` | `emails` / `update` | Resend compatibility alias (patch//resend/emails/{email_id}); CLI and MCP use the native equivalent. |
+| `resendUpdateEmail` | PATCH | `/resend/emails/{email_id}` | `herald emails update` | `emails` / `update` | Resend-only operation (no native PATCH /v1/emails/{id}); shared CLI/MCP decision calls /resend with API-key auth only, so dashboard sessions cannot use it. |
 | `resendUpdateTemplate` | PATCH | `/resend/templates/{template_id}` | `herald templates update` | `templates` / `update` | Resend compatibility alias (patch//resend/templates/{template_id}); CLI and MCP use the native equivalent. |
 | `resendUpdateWebhook` | PATCH | `/resend/webhooks/{webhook_id}` | `herald webhooks update` | `webhooks` / `update` | Resend compatibility alias (patch//resend/webhooks/{webhook_id}); CLI and MCP use the native equivalent. |
 | `resendVerifyDomain` | POST | `/resend/domains/{domain_id}/verify` | `herald domains verify` | `domains` / `verify` | Resend compatibility alias (post//resend/domains/{domain_id}/verify); CLI and MCP use the native equivalent. |

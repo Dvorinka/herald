@@ -625,6 +625,9 @@ func doctorCLI(ctx context.Context, args []string, getenv func(string) string, s
 }
 
 func doctorCLIWithDeps(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, deps *doctorDeps) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"doctor"}, args...), stdout)
+	}
 	if len(args) == 0 || strings.HasPrefix(args[0], "--") {
 		return doctorServerCLI(ctx, args, getenv, stdout, nil)
 	}

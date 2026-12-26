@@ -161,6 +161,9 @@ func validHTTPBase(raw string) (string, error) {
 }
 
 func loginCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"login"}, args...), stdout)
+	}
 	args, jsonOut := stripJSONFlag(args)
 	opts := map[string]string{}
 	var positional []string
@@ -292,6 +295,9 @@ func loginCLI(ctx context.Context, args []string, getenv func(string) string, st
 
 func profilesCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer) error {
 	_ = ctx
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"profiles"}, args...), stdout)
+	}
 	args, jsonOut := stripJSONFlag(args)
 	usage := "usage: herald profiles list | use <name> | remove <name> [--json]"
 	if len(args) == 0 {
@@ -406,6 +412,9 @@ func sortStrings(s []string) {
 
 // doctorServerCLI checks the local profile/token against a running server.
 func doctorServerCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"doctor"}, args...), stdout)
+	}
 	args, jsonOut := stripJSONFlag(args)
 	if len(args) > 0 {
 		return exitErr(exitUsage, fmt.Errorf("unknown doctor flag %q\nusage: herald doctor [--json] | herald doctor direct [...]", args[0]))

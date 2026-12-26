@@ -10,7 +10,7 @@ follows the additive-only compatibility policy in
 - Programmable voice (`/v1/voice/*`): Twilio, Telnyx, Plivo and self-hosted
   HTTP SIP bridge senders, outbound TTS/audio calls, DNC suppression checks
   before every dial, forward-only call state, recording proxy and inbound call
-  logs; CLI, 71-tool MCP server, Go/TypeScript/Python SDKs and dashboard UI.
+  logs; CLI, task-shaped MCP server (32 tools with 71 legacy aliases), Go/TypeScript/Python SDKs and dashboard UI.
 - Cross-channel OTP verifications (`/v1/verifications`) over email, SMS and
   voice with transactionally enforced burst/daily destination limits, salted
   HMAC code digests, expiries and attempt lockouts, plus dashboard inspector.

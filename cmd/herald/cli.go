@@ -36,15 +36,27 @@ func newAPIClient(getenv func(string) string) (apiClient, error) {
 	return apiClient{base: base, key: key, project: project, hc: &http.Client{Timeout: 30 * time.Second}}, nil
 }
 
-func (c apiClient) do(req *http.Request) ([]byte, int, error) {
+func (c apiClient) applyHeaders(req *http.Request) {
 	req.Header.Set("Authorization", "Bearer "+c.key)
 	req.Header.Set("X-Herald-Client", "herald-cli/"+version)
 	if c.project != "" {
 		req.Header.Set("Herald-Project", c.project)
 	}
+}
+
+func (c apiClient) open(req *http.Request) (*http.Response, error) {
+	c.applyHeaders(req)
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("%s %s: %w (is herald serving at %s?)", req.Method, req.URL.Path, err, c.base)
+		return nil, fmt.Errorf("%s %s: %w (is herald serving at %s?)", req.Method, req.URL.Path, err, c.base)
+	}
+	return resp, nil
+}
+
+func (c apiClient) do(req *http.Request) ([]byte, int, error) {
+	resp, err := c.open(req)
+	if err != nil {
+		return nil, 0, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -167,6 +179,9 @@ func stripDryRunFlag(args []string) ([]string, bool) {
 }
 
 func sendCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"send"}, args...), stdout)
+	}
 	args, jsonOut := stripJSONFlag(args)
 	var dryRun bool
 	args, dryRun = stripDryRunFlag(args)
@@ -260,6 +275,9 @@ func sendCLI(ctx context.Context, args []string, getenv func(string) string, std
 // create (the plaintext key is printed once, to stdout, for the operator
 // running the command), and revoke by id.
 func keysCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"keys"}, args...), stdout)
+	}
 	if len(args) == 0 {
 		return errors.New("usage: herald keys list | herald keys create --name N --scopes send,read | herald keys revoke <id>")
 	}
@@ -376,6 +394,9 @@ func keysCLI(ctx context.Context, args []string, getenv func(string) string, std
 // are optional filters the server validates; --dry-run previews the match
 // count (200) without replaying, a real replay answers 202.
 func webhooksCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"webhooks"}, args...), stdout)
+	}
 	const useReplay = "usage: herald webhooks replay <endpoint-id> [--status failed|delivered|retrying|pending] [--after <RFC3339>] [--before <RFC3339>] [--dry-run]"
 	if len(args) == 0 || args[0] != "replay" {
 		if len(args) > 0 {
@@ -455,6 +476,9 @@ func webhooksCLI(ctx context.Context, args []string, getenv func(string) string,
 // replayCLI re-queues one webhook delivery via
 // POST /v1/webhook-deliveries/{id}/replay and prints the new delivery id.
 func replayCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"replay"}, args...), stdout)
+	}
 	args, jsonOut := stripJSONFlag(args)
 	var dryRun bool
 	args, dryRun = stripDryRunFlag(args)
@@ -666,6 +690,9 @@ func streamEventsOnce(ctx context.Context, hc *http.Client, c apiClient, subject
 // delay, doubling up to 30s on repeated drops and resetting after a
 // stream that delivered an event. Only Ctrl-C (ctx) ends a healthy tail.
 func eventsTail(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"events", "tail"}, args...), stdout)
+	}
 	args, jsonOut := stripJSONFlag(args)
 	if len(args) > 0 && args[0] != "tail" && args[0] != "list" {
 		return fmt.Errorf("unknown events command %q; use `herald events tail [--subject <id>] [--type <type>] [--once] [--interval 2s] [--json]`", args[0])
@@ -883,6 +910,9 @@ func flagQuery(f map[string]string, pairs ...[2]string) url.Values {
 }
 
 func domainsCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"domains"}, args...), stdout)
+	}
 	args, g, err := stripGlobalFlags(args)
 	if err != nil {
 		return err
@@ -934,6 +964,9 @@ func domainsCLI(ctx context.Context, args []string, getenv func(string) string, 
 }
 
 func providersCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"providers"}, args...), stdout)
+	}
 	args, g, err := stripGlobalFlags(args)
 	if err != nil {
 		return err
@@ -949,6 +982,9 @@ func providersCLI(ctx context.Context, args []string, getenv func(string) string
 }
 
 func warmupCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"warmup"}, args...), stdout)
+	}
 	args, g, err := stripGlobalFlags(args)
 	if err != nil {
 		return err
@@ -1040,6 +1076,9 @@ func warmupCLI(ctx context.Context, args []string, getenv func(string) string, s
 }
 
 func inboundCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"inbound"}, args...), stdout)
+	}
 	args, g, err := stripGlobalFlags(args)
 	if err != nil {
 		return err
@@ -1109,6 +1148,9 @@ func inboundCLI(ctx context.Context, args []string, getenv func(string) string, 
 }
 
 func suppressionsCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"suppressions"}, args...), stdout)
+	}
 	args, g, err := stripGlobalFlags(args)
 	if err != nil {
 		return err
@@ -1165,6 +1207,9 @@ func suppressionsCLI(ctx context.Context, args []string, getenv func(string) str
 }
 
 func smsCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"sms"}, args...), stdout)
+	}
 	args, g, err := stripGlobalFlags(args)
 	if err != nil {
 		return err
@@ -1217,6 +1262,9 @@ func smsCLI(ctx context.Context, args []string, getenv func(string) string, stdo
 }
 
 func pushCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	if helpFlagRequested(args) {
+		return printCLIHelp(append([]string{"push"}, args...), stdout)
+	}
 	args, g, err := stripGlobalFlags(args)
 	if err != nil {
 		return err

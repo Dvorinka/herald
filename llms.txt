@@ -16,8 +16,8 @@
 
 ## Facts
 
-- API operations: 328 (261 covered by CLI+MCP, 67 deliberately excluded)
+- API operations: 328 (261 non-excluded: 261 CLI decisions to 212 unique commands; 248 MCP decisions to 201 unique tool/action pairs; 13 MCP-excluded; 67 deliberately excluded)
 - Advertised MCP tools: 32; legacy aliases: 71
-- CLI commands: 212
+- Resend compatibility aliases share CLI/MCP decisions with native capabilities; three Resend-only operations (`domains/get`, `emails/update`, `broadcasts/update`) are API-key-only and dashboard sessions cannot call them
 - Transports: stdio and streamable HTTP behind normal API auth; same scopes and project isolation as the REST API
 - Safety: read-only default keys; preview + confirm on risky actions; untrusted mail/SMS/voice/webhook marking; secrets never returned over MCP; agent writes audited with token identity

@@ -241,7 +241,8 @@ operations:
     mcp: inbound_addresses/get
   getInboundAttachment:
     cli: inbound attachment
-    mcp_excluded: Binary attachment download; use the CLI or inbound raw resource.
+    mcp: inbound/attachment
+    note: Binary attachment download; MCP returns a bounded base64 preview with the full byte count and a CLI hint.
   getInboundRaw:
     cli: inbound raw
     mcp: inbound/raw
@@ -682,7 +683,7 @@ operations:
   resendGetDomain:
     cli: domains get
     mcp: domains/get
-    note: Resend compatibility alias (get//resend/domains/{domain_id}); CLI and MCP use the native equivalent.
+    note: Resend-only operation (no native GET /v1/domains/{id}); shared CLI/MCP decision calls /resend with API-key auth only, so dashboard sessions cannot use it.
   resendGetEmail:
     cli: emails get
     mcp: emails/get
@@ -693,8 +694,8 @@ operations:
     note: Resend compatibility alias (get//resend/emails/receiving/{email_id}); CLI and MCP use the native equivalent.
   resendGetReceivedEmailAttachment:
     cli: inbound attachment
-    mcp: inbound/attachment
-    note: Resend compatibility alias (get//resend/emails/receiving/{email_id}/attachments/{attachment_id}); CLI and MCP use the native equivalent.
+    mcp_excluded: Resend metadata shape; agent surfaces use the native binary getInboundAttachment action instead.
+    note: Resend compatibility metadata endpoint; CLI and MCP resolve to native getInboundAttachment.
   resendGetTemplate:
     cli: templates get
     mcp: templates/get
@@ -781,7 +782,7 @@ operations:
   resendUpdateBroadcast:
     cli: broadcasts update
     mcp: broadcasts/update
-    note: Resend compatibility alias (patch//resend/broadcasts/{broadcast_id}); CLI and MCP use the native equivalent.
+    note: Resend-only operation (no native PATCH /v1/broadcasts/{id}); shared CLI/MCP decision calls /resend with API-key auth only, so dashboard sessions cannot use it.
   resendUpdateContact:
     cli: contacts update
     mcp: contacts/update
@@ -793,7 +794,7 @@ operations:
   resendUpdateEmail:
     cli: emails update
     mcp: emails/update
-    note: Resend compatibility alias (patch//resend/emails/{email_id}); CLI and MCP use the native equivalent.
+    note: Resend-only operation (no native PATCH /v1/emails/{id}); shared CLI/MCP decision calls /resend with API-key auth only, so dashboard sessions cannot use it.
   resendUpdateTemplate:
     cli: templates update
     mcp: templates/update
