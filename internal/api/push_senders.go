@@ -426,5 +426,5 @@ func (h *handlers) registerPushSenderRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/push/senders/:id", need(apikey.PushRead), h.getPushSender)
 	v1.PATCH("/push/senders/:id", need(apikey.PushWrite), h.updatePushSender)
 	v1.DELETE("/push/senders/:id", need(apikey.PushWrite), h.deletePushSender)
-	v1.POST("/push/senders/:id/test", need(apikey.PushWrite), h.testPushSender)
+	v1.POST("/push/senders/:id/test", need(apikey.PushWrite), needLiveKey(), h.testPushSender)
 }

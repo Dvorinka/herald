@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Dvorinka/herald/internal/egress"
 	"github.com/Dvorinka/herald/internal/inbound"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
@@ -439,6 +440,7 @@ func (p *Poller) reconcileWatchers(ctx context.Context, watchers map[string]cont
 // ingests instead of the dial-per-poll churn PollOnce does; a source
 // therefore holds at most two connections at once (watcher + backstop).
 func (p *Poller) watchSource(ctx context.Context, src store.InboundSource) {
+	ctx = egress.WithScope(ctx, src.ProjectID)
 	log := p.log()
 	if !p.claimLocal(src.ID) {
 		return
@@ -583,6 +585,7 @@ launched:
 }
 
 func (p *Poller) pollSource(ctx context.Context, src store.InboundSource) Stats {
+	ctx = egress.WithScope(ctx, src.ProjectID)
 	var stats Stats
 	// One owner per source: if this replica's watcher (or another
 	// in-flight poll) already manages it, skip — the lease check

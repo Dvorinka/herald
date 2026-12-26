@@ -14,13 +14,13 @@ func TestQueueMetricsAndPoolStat(t *testing.T) {
 	pool := testdb.New(t)
 	s := store.New(pool)
 
-	// Empty instance: all four channels present at zero.
+	// Empty instance: all five channels present at zero.
 	got, err := s.QueueMetrics(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 4 {
-		t.Fatalf("channels=%d, want 4 (%v)", len(got), got)
+	if len(got) != 5 {
+		t.Fatalf("channels=%d, want 5 (%v)", len(got), got)
 	}
 	for _, m := range got {
 		if m.Depth != 0 || m.OldestAgeSeconds != 0 {
@@ -71,8 +71,8 @@ func TestQueueMetricsAndPoolStat(t *testing.T) {
 	// api metrics tests build routers that way).
 	empty := store.New(nil)
 	got, err = empty.QueueMetrics(ctx)
-	if err != nil || len(got) != 4 {
-		t.Fatalf("nil-pool QueueMetrics=%v err=%v, want 4 zero channels", got, err)
+	if err != nil || len(got) != 5 {
+		t.Fatalf("nil-pool QueueMetrics=%v err=%v, want 5 zero channels", got, err)
 	}
 	if ps := empty.PoolStat(); ps != (store.PoolStat{}) {
 		t.Fatalf("nil-pool PoolStat=%+v, want zero", ps)

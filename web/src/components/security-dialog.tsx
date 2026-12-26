@@ -2,7 +2,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { ApiError } from "@/api/client";
-import { useChangePassword, useMe, useMySessions, useRevokeOtherSessions, useRevokeSession, useTotpConfirm, useTotpDisable, useTotpEnroll, useTotpRecoveryCodes } from "@/api/queries";
+import { useChangePassword, useMe, useMySessions, useRevokeOtherSessions, useRevokeSession, useTotpConfirm, useTotpDisable, useTotpEnroll, useTotpRecoveryCodes } from "@/api/queries/auth";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";

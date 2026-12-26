@@ -283,12 +283,10 @@ func TestRetentionSweepDeletesObjectsConcurrently(t *testing.T) {
 	if got := len(blobs.objects); got != n {
 		t.Fatalf("objects before sweep = %d, want %d", got, n)
 	}
-	start := time.Now()
 	res, err := s.SweepRetentionOnce(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	elapsed := time.Since(start)
 	if res.InboundNulled != n {
 		t.Fatalf("inbound nulled = %d, want %d", res.InboundNulled, n)
 	}
@@ -297,9 +295,5 @@ func TestRetentionSweepDeletesObjectsConcurrently(t *testing.T) {
 	}
 	if m := blobs.max.Load(); m < 3 {
 		t.Errorf("max concurrent deletes = %d, want >=3 (sequential sweep gives 1)", m)
-	}
-	// Sequential deletes would take n*250ms = 2s for the deletes alone.
-	if elapsed >= 900*time.Millisecond {
-		t.Errorf("sweep took %v, want <900ms (bounded-concurrent deletes)", elapsed)
 	}
 }

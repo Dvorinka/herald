@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -103,6 +104,15 @@ type Deps struct {
 	// shares one with the outbox worker's provider observer so attempts
 	// made outside HTTP still appear. Nil builds a fresh registry.
 	Metrics *Metrics
+	// Posture carries non-secret deployment metadata for GET /v1/instance/posture.
+	Posture PostureConfig
+	// AllowedDestinationPrefixes restricts outbound SMS/voice/OTP numbers to
+	// the listed E.164 prefixes; empty allows every valid E.164 number.
+	AllowedDestinationPrefixes []string
+	// SMSDailyCap and VoiceDailyCap cap live SMS messages and voice calls a
+	// project may create/queue per UTC day; zero disables the cap.
+	SMSDailyCap   int
+	VoiceDailyCap int
 }
 
 type handlers struct {
@@ -129,6 +139,10 @@ type handlers struct {
 	oidcClient          *oidc.Client
 	vapid               pushprovider.Config
 	pushHTTPClient      *http.Client
+	posture             PostureConfig
+	allowedDestPrefixes []string
+	smsDailyCap         int
+	voiceDailyCap       int
 }
 
 const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
@@ -149,24 +163,27 @@ func New(d Deps) *gin.Engine {
 	if d.TracerProvider != nil {
 		mw = append(mw, traceMiddleware(d.TracerProvider))
 	}
-	mw = append(mw, accessLog(d.Log), recovery(d.Log), m.middleware())
+	mw = append(mw, accessLog(d.Log), recovery(d.Log), m.middleware(), gzipMiddleware())
 	r.Use(mw...)
-	webFS := d.WebFS
-	if webFS == nil {
+	var webHandler gin.HandlerFunc
+	if d.WebFS == nil {
 		sub, err := fs.Sub(webui.FS, "dist")
 		if err != nil {
 			panic(err) // web/dist is embedded; Sub only fails on a bad pattern
 		}
-		webFS = sub
+		webHandler = dashboardHandlerWithAssets(sub, embeddedDashboardAssets())
+	} else {
+		webHandler = dashboardHandler(d.WebFS)
 	}
-	r.NoRoute(dashboardHandler(webFS))
+	r.NoRoute(webHandler)
 	r.NoMethod(func(c *gin.Context) {
 		fail(c, http.StatusMethodNotAllowed, "method_not_allowed", "This route does not take "+c.Request.Method+".")
 	})
 
 	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
 	r.GET("/readyz", ready(d))
-	r.GET("/openapi.json", func(c *gin.Context) { c.Data(http.StatusOK, "application/json; charset=utf-8", openapi.JSON()) })
+	r.GET("/openapi.json", serveOpenAPI)
+	r.HEAD("/openapi.json", serveOpenAPI)
 	// Prometheus scrape surface (unauthenticated, like /healthz; keep it on
 	// a private network or behind your scraper's own controls).
 	r.GET("/metrics", m.handler())
@@ -197,7 +214,7 @@ func New(d Deps) *gin.Engine {
 	if attachmentGuard == nil {
 		attachmentGuard = webhookGuard
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupCNAME: lookupCNAME, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC, vapid: d.VAPID, pushHTTPClient: d.PushHTTPClient}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupCNAME: lookupCNAME, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC, vapid: d.VAPID, pushHTTPClient: d.PushHTTPClient, posture: d.Posture, allowedDestPrefixes: d.AllowedDestinationPrefixes, smsDailyCap: d.SMSDailyCap, voiceDailyCap: d.VoiceDailyCap}
 	if d.OIDC.Enabled() {
 		h.oidcClient = oidc.New(d.OIDC)
 	}
@@ -238,6 +255,8 @@ func New(d Deps) *gin.Engine {
 	h.registerSMSVonageStatusRoute(cb)
 	h.registerSMSProviderWebhookRoutes(cb)
 	h.registerPushRoutes(v1)
+	h.registerVerificationRoutes(v1)
+	h.registerVoiceRoutes(v1, cb)
 	h.registerRetentionRoutes(v1)
 	h.registerThresholdRoutes(v1)
 	h.registerProjectRoutes(v1)
@@ -305,6 +324,36 @@ func New(d Deps) *gin.Engine {
 	h.registerResendRoutes(resend)
 
 	return r
+}
+
+// serveOpenAPI answers /openapi.json with pre-compressed gzip and identity
+// variants, per-encoding strong ETags, Vary: Accept-Encoding and HEAD/304
+// support (token-wise If-None-Match parsing).
+func serveOpenAPI(c *gin.Context) {
+	data := openapi.JSONBytes()
+	etag := openapi.ETag()
+	gzipEncoded := acceptsGzip(c.GetHeader("Accept-Encoding"))
+	if gzipEncoded {
+		data = openapi.JSONGzip()
+		etag = openapi.ETagGzip()
+	}
+	c.Header("ETag", etag)
+	c.Header("Cache-Control", "public, max-age=300")
+	c.Header("Vary", "Accept-Encoding")
+	if gzipEncoded {
+		c.Header("Content-Encoding", "gzip")
+	}
+	if etagMatches(c.GetHeader("If-None-Match"), etag) {
+		c.Status(http.StatusNotModified)
+		return
+	}
+	c.Header("Content-Type", "application/json; charset=utf-8")
+	if c.Request.Method == http.MethodHead {
+		c.Header("Content-Length", strconv.Itoa(len(data)))
+		c.Status(http.StatusOK)
+		return
+	}
+	c.Data(http.StatusOK, "application/json; charset=utf-8", data)
 }
 
 // ready is 200 when the database answers and is fully migrated, so a load

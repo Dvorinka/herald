@@ -5,8 +5,13 @@ import { toast } from "sonner";
 import { KeyRound, Trash2 } from "lucide-react";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useAuditEvents, useCreateInvite, useInvites, useMe, useMembers, useProjectRateLimits, useProjectRecord, useProviders, useRemoveMember, useRetentionSettings, useRevokeInvite, useSetProjectDefaultProvider, useSetProjectRateLimits, useTrackingSettings, useUpdateMemberRole, useUpdateRetentionSettings, useUpdateTrackingSettings, useVerifyTrackingDomain } from "@/api/queries";
+import { useMe } from "@/api/queries/auth";
+import { useCreateInvite, useInvites, useMembers, useRemoveMember, useRevokeInvite, useUpdateMemberRole } from "@/api/queries/members";
+import { useProjectRecord, useSetProjectDefaultProvider } from "@/api/queries/projects";
+import { useProviders } from "@/api/queries/providers";
+import { useAuditEvents, useProjectRateLimits, useRetentionSettings, useSetProjectRateLimits, useTrackingSettings, useUpdateRetentionSettings, useUpdateTrackingSettings, useVerifyTrackingDomain } from "@/api/queries/settings";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
+import { PosturePanel } from "@/components/posture-panel";
 import { actorLabel } from "@/components/timeline";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,7 +21,7 @@ import { t, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 import { routeForId } from "@/shell/nav";
 
-type Tab = "project" | "members" | "retention" | "tracking" | "rate-limits" | "audit";
+type Tab = "project" | "sovereignty" | "members" | "retention" | "tracking" | "rate-limits" | "audit";
 type Retention = Schemas["RetentionSettings"];
 type Member = Schemas["Member"];
 type Role = Member["role"];
@@ -754,12 +759,14 @@ export default function Settings() {
   useLocale();
   const [searchParams, setSearchParams] = useSearchParams();
   const raw = searchParams.get("tab");
-  const tab: Tab = raw === "members" || raw === "retention" || raw === "tracking" || raw === "rate-limits" || raw === "audit" ? raw : "project";
+  const tab: Tab = raw === "sovereignty" || raw === "members" || raw === "retention" || raw === "tracking" || raw === "rate-limits" || raw === "audit" ? raw : "project";
   return (
     <div>
       <PageHead
         title={t("Settings")}
-        sub={tab === "retention"
+        sub={tab === "sovereignty"
+          ? t("Live audit of every subsystem and external service this instance relies on.")
+          : tab === "retention"
           ? t("How long herald keeps message bodies for this project.")
           : tab === "tracking"
             ? t("Open/click tracking and its custom domain for this project.")
@@ -768,7 +775,7 @@ export default function Settings() {
               : tab === "audit"
                 ? t("Every admin action in this project, by whom and from where.")
                 : t("This project, as the API sees it.")}
-        actions={tab === "retention" ? <CurlButton path="/v1/settings/retention" /> : undefined}
+        actions={tab === "sovereignty" ? <CurlButton path="/v1/instance/posture" /> : tab === "retention" ? <CurlButton path="/v1/settings/retention" /> : undefined}
       />
       <Tabs
         label={t("Settings sections")}
@@ -777,6 +784,7 @@ export default function Settings() {
         onChange={(next) => setSearchParams(next === "project" ? {} : { tab: next })}
         tabs={[
           { value: "project", label: t("Project") },
+          { value: "sovereignty", label: t("Sovereignty") },
           { value: "members", label: t("Members") },
           { value: "retention", label: t("Retention") },
           { value: "tracking", label: t("Tracking") },
@@ -786,6 +794,7 @@ export default function Settings() {
       />
       <div role="tabpanel" id={`settings-sections-panel-${tab}`} aria-labelledby={`settings-sections-${tab}`}>
         {tab === "project" && <ProjectTab />}
+        {tab === "sovereignty" && <PosturePanel />}
         {tab === "members" && <MembersTab />}
         {tab === "retention" && <RetentionTab />}
         {tab === "tracking" && <TrackingTab />}

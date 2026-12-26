@@ -24,6 +24,7 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["trigger", `${P}/triggers/trg_2xK9fQ7mRw4k`, "trigger-firings-table"],
   ["webhooks", `${P}/webhooks`, "inspector"],
   ["settings", `${P}/settings`, "project-info"],
+  ["settings sovereignty", `${P}/settings?tab=sovereignty`, "posture-panel"],
   ["settings members", `${P}/settings?tab=members`, "members-table"],
   ["event log", `${P}/events`, "event-table"],
   ["projects", `${P}/projects`, "projects-list"],
@@ -35,15 +36,24 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["sms senders", `${P}/sms/senders`, "sms-senders-table"],
   ["sms message", `${P}/sms/sms_2xK9fQ7mRw4k`, "sms-timeline"],
   ["sms inbound", `${P}/sms/inbound`, "sms-inbound-table"],
+  ["voice calls", `${P}/voice`, "voice-calls-table"],
+  ["voice call", `${P}/voice/vc_2DoneMock1234`, "voice-script"],
+  ["voice senders", `${P}/voice/senders`, "voice-senders-table"],
+  ["voice inbound", `${P}/voice/inbound`, "voice-inbound-table"],
+  ["playground", `${P}/playground`, "playground"],
   ["setup", `${P}/setup`, "setup"],
   ["invite", "/invite", "invite-form"],
   ["empty project", "/p/northwind/overview", "setup-checklist"],
 ];
 
+// The preview iframe is deliberately sandboxed without allow-scripts and
+// carries a meta CSP; Chrome logs a console error when an email tries to run
+// script in it, which is the security control doing its job.
+const EXPECTED_SANDBOX_ERROR = /^Blocked script execution in 'about:srcdoc' because the document's frame is sandboxed/;
 function watchErrors(page: Page) {
   const errors: string[] = [];
   page.on("console", (m) => {
-    if (m.type() === "error") errors.push(m.text());
+    if (m.type() === "error" && !EXPECTED_SANDBOX_ERROR.test(m.text())) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(String(e)));
   return errors;

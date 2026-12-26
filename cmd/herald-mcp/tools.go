@@ -664,6 +664,13 @@ func init() {
 			call:        noArgsCall(http.MethodGet, "/v1/broadcasts"),
 		},
 		{
+			name:        "get_instance_posture",
+			description: "Inspect self-hosted sovereignty posture and external service dependencies without exposing secrets (GET /v1/instance/posture).",
+			schema:      objectSchema(map[string]any{}, nil),
+			readOnly:    true,
+			call:        noArgsCall(http.MethodGet, "/v1/instance/posture"),
+		},
+		{
 			name:        "get_stats",
 			description: "Delivery/receive totals, buckets and thresholds for a range (GET /v1/stats).",
 			schema: objectSchema(map[string]any{
@@ -1210,7 +1217,132 @@ func init() {
 				return s.callAPI(ctx, http.MethodPost, "/v1/push/messages", nil, body, extra), nil
 			},
 		},
+		{
+			name:        "list_verifications",
+			description: "List cross-channel OTP verification challenges in the caller key's mode (GET /v1/verifications).",
+			schema: objectSchema(map[string]any{
+				"status":  enumProp([]string{"pending", "verified", "failed", "expired", "canceled"}, "Filter by verification status."),
+				"channel": enumProp([]string{"email", "sms", "voice"}, "Filter by delivery channel."),
+				"to":      stringProp("Filter by exact recipient address or E.164 phone number."),
+				"limit":   limitProp(),
+				"cursor":  cursorProp(),
+			}, nil),
+			readOnly: true,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a verificationListArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("list_verifications: %v", err)
+				}
+				if err := checkLimit("list_verifications", a.Limit); err != nil {
+					return nil, err
+				}
+				q := url.Values{}
+				setStr(q, "status", a.Status)
+				setStr(q, "channel", a.Channel)
+				setStr(q, "to", a.To)
+				setLimit(q, a.Limit)
+				setStr(q, "cursor", a.Cursor)
+				return s.callAPI(ctx, http.MethodGet, "/v1/verifications", q, nil, nil), nil
+			},
+		},
+		{
+			name:        "get_verification",
+			description: "Get one OTP verification challenge without exposing its code or hash (GET /v1/verifications/{id}).",
+			schema:      objectSchema(map[string]any{"id": stringProp("The verification id (ver_...).")}, []string{"id"}),
+			readOnly:    true,
+			call:        idOnly("get_verification", http.MethodGet, "/v1/verifications/", ""),
+		},
+		{
+			name:        "create_verification",
+			description: "Generate and send a numeric OTP verification over email, sms, or voice (POST /v1/verifications). Test-mode keys return test_code without sending SMS/voice.",
+			schema: objectSchema(map[string]any{
+				"channel":         enumProp([]string{"email", "sms", "voice"}, "Delivery channel."),
+				"to":              stringProp("Recipient email address or E.164 phone number."),
+				"from":            stringProp("Sender address (required for email)."),
+				"sender_id":       stringProp("Optional SMS/voice sender id."),
+				"template_id":     stringProp("Optional email template id."),
+				"code_length":     map[string]any{"type": "integer", "minimum": 4, "maximum": 8, "description": "OTP length (default 6)."},
+				"ttl_seconds":     map[string]any{"type": "integer", "minimum": 60, "maximum": 3600, "description": "Expiry in seconds (default 600)."},
+				"max_attempts":    map[string]any{"type": "integer", "minimum": 1, "maximum": 10, "description": "Max wrong guesses before lockout (default 5)."},
+				"subject":         stringProp("Optional email subject."),
+				"brand_name":      stringProp("Optional brand label shown in the message."),
+				"metadata":        map[string]any{"type": "object", "description": "Free-form metadata stored with the challenge."},
+				"idempotency_key": stringProp("Optional Idempotency-Key header for this request (never forwarded into the internal verification dispatch)."),
+			}, []string{"channel", "to"}),
+			readOnly: false,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a createVerificationArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("create_verification: %v", err)
+				}
+				if a.Channel == "" || a.To == "" {
+					return nil, invalidParams("create_verification needs channel and to")
+				}
+				payload := map[string]any{"channel": a.Channel, "to": a.To}
+				if a.From != "" {
+					payload["from"] = a.From
+				}
+				if a.SenderID != "" {
+					payload["sender_id"] = a.SenderID
+				}
+				if a.TemplateID != "" {
+					payload["template_id"] = a.TemplateID
+				}
+				if a.CodeLength != nil {
+					payload["code_length"] = *a.CodeLength
+				}
+				if a.TTLSeconds != nil {
+					payload["ttl_seconds"] = *a.TTLSeconds
+				}
+				if a.MaxAttempts != nil {
+					payload["max_attempts"] = *a.MaxAttempts
+				}
+				if a.Subject != "" {
+					payload["subject"] = a.Subject
+				}
+				if a.BrandName != "" {
+					payload["brand_name"] = a.BrandName
+				}
+				if len(a.Metadata) > 0 {
+					payload["metadata"] = a.Metadata
+				}
+				body, _ := json.Marshal(payload)
+				var extra map[string]string
+				if a.IdempotencyKey != "" {
+					extra = map[string]string{"Idempotency-Key": a.IdempotencyKey}
+				}
+				return s.callAPI(ctx, http.MethodPost, "/v1/verifications", nil, body, extra), nil
+			},
+		},
+		{
+			name:        "check_verification",
+			description: "Check a user-submitted OTP code against a verification challenge (POST /v1/verifications/{id}/check).",
+			schema: objectSchema(map[string]any{
+				"id":   stringProp("The verification id (ver_...)."),
+				"code": stringProp("Candidate OTP code (4-12 chars)."),
+			}, []string{"id", "code"}),
+			readOnly: false,
+			call: func(s *server, ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+				var a checkVerificationArgs
+				if err := decodeArguments(raw, &a); err != nil {
+					return nil, invalidParams("check_verification: %v", err)
+				}
+				if strings.TrimSpace(a.ID) == "" || strings.TrimSpace(a.Code) == "" {
+					return nil, invalidParams("check_verification needs id and code")
+				}
+				body, _ := json.Marshal(map[string]any{"code": a.Code})
+				return s.callAPI(ctx, http.MethodPost, "/v1/verifications/"+url.PathEscape(a.ID)+"/check", nil, body, nil), nil
+			},
+		},
+		{
+			name:        "cancel_verification",
+			description: "Cancel a pending OTP verification challenge (POST /v1/verifications/{id}/cancel).",
+			schema:      objectSchema(map[string]any{"id": stringProp("The verification id (ver_...).")}, []string{"id"}),
+			readOnly:    false,
+			call:        idOnly("cancel_verification", http.MethodPost, "/v1/verifications/", "/cancel"),
+		},
 	}
+	toolRegistry = append(toolRegistry, voiceToolDefs()...)
 }
 
 // idOnly builds a handler for a tool whose only argument is an id path
@@ -1465,6 +1597,34 @@ type sendPushArgs struct {
 	URL            string         `json:"url"`
 	Metadata       map[string]any `json:"metadata"`
 	IdempotencyKey string         `json:"idempotency_key"`
+}
+
+type verificationListArgs struct {
+	Status  string `json:"status"`
+	Channel string `json:"channel"`
+	To      string `json:"to"`
+	Limit   *int   `json:"limit"`
+	Cursor  string `json:"cursor"`
+}
+
+type createVerificationArgs struct {
+	Channel        string         `json:"channel"`
+	To             string         `json:"to"`
+	From           string         `json:"from"`
+	SenderID       string         `json:"sender_id"`
+	TemplateID     string         `json:"template_id"`
+	CodeLength     *int           `json:"code_length"`
+	TTLSeconds     *int           `json:"ttl_seconds"`
+	MaxAttempts    *int           `json:"max_attempts"`
+	Subject        string         `json:"subject"`
+	BrandName      string         `json:"brand_name"`
+	Metadata       map[string]any `json:"metadata"`
+	IdempotencyKey string         `json:"idempotency_key"`
+}
+
+type checkVerificationArgs struct {
+	ID   string `json:"id"`
+	Code string `json:"code"`
 }
 
 func setStr(q url.Values, name, value string) {

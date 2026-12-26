@@ -1,0 +1,128 @@
+import type { Route, S } from "../shared.ts";
+import { dmarcReports, dmarcSummary, stats, tlsrptReports } from "../data.ts";
+import { HttpError, dmarcBound, domainFilter, find, page, postureStateOf, storeFor } from "../shared.ts";
+
+function day(v: string | null) {
+  if (v === null) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v))) throw new HttpError(400, "invalid_filter", "dates must be YYYY-MM-DD.");
+  return v;
+}
+
+export const routes: Route[] = [
+  ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "1.8.0", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
+  ["GET", /^\/v1\/instance\/posture$/, (_m, req) => {
+    const s = storeFor(req);
+    const outTypes = [...new Set(s.providers.map((p) => p.type))];
+    const hasOutSelf = outTypes.some((kind) => kind === "direct" || kind === "smtp");
+    const hasOutExt = outTypes.some((kind) => kind !== "direct" && kind !== "smtp");
+    const outExt = outTypes.filter((kind) => kind !== "direct" && kind !== "smtp");
+    const inTypes = [...new Set(s.inboundSources.filter((src) => src.enabled).map((src) => src.type))];
+    const hasInSelf = inTypes.some((kind) => kind === "push" || kind === "smtp" || kind === "webhook");
+    const hasInExt = inTypes.some((kind) => kind !== "push" && kind !== "smtp" && kind !== "webhook");
+    const smsKinds = [...new Set(s.smsSenders.filter((x) => x.enabled).map((x) => x.kind))];
+    const hasSmsSelf = smsKinds.includes("android");
+    const hasSmsExt = smsKinds.some((k) => k !== "android");
+    const pushKinds = [...new Set(s.pushSenders.filter((x) => x.enabled).map((x) => x.kind))];
+    const hasPushSelf = pushKinds.some((k) => k === "gotify");
+    const hasPushExt = pushKinds.some((k) => k !== "gotify");
+    const voiceKinds = [...new Set(s.voiceSenders.filter((x) => x.enabled).map((x) => x.kind))];
+    const voiceExtLabels: string[] = [];
+    let hasVoiceSelf = false;
+    for (const kind of voiceKinds) {
+      if (kind === "twilio") voiceExtLabels.push("api.twilio.com");
+      else if (kind === "telnyx") voiceExtLabels.push("api.telnyx.com");
+      else if (kind === "plivo") voiceExtLabels.push("api.plivo.com");
+      else if (kind === "http") {
+        const sender = s.voiceSenders.find((x) => x.kind === "http" && x.enabled);
+        const endpoint = sender?.config?.endpoint;
+        let host = "";
+        try {
+          host = endpoint ? new URL(endpoint).hostname : "";
+        } catch {
+          host = "";
+        }
+        if (host && !/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) voiceExtLabels.push(host);
+        else hasVoiceSelf = true;
+      }
+    }
+    const hasVoiceExt = voiceExtLabels.length > 0;
+    const stateOf = postureStateOf;
+    const subsystems: S["PostureSubsystem"][] = [
+      { id: "database", name: "Database & job queue", status: "self_hosted", active: ["postgres"], external_services: [], self_hosted_option: "PostgreSQL handles storage, outbox queues, rate limits, sessions, and event streams with zero external brokers.", manage_path: "settings" },
+      { id: "storage", name: "MIME & attachment storage", status: "self_hosted", active: ["postgres"], external_services: [], self_hosted_option: "Store raw MIME and attachments inside PostgreSQL bytea or a self-hosted MinIO S3 endpoint.", manage_path: "settings?tab=retention" },
+      { id: "auth", name: "Dashboard authentication", status: "self_hosted", active: ["sessions", "totp"], external_services: [], self_hosted_option: "Local Argon2id passwords, Postgres-backed sessions, and TOTP 2FA require no external identity provider.", manage_path: "settings?tab=members" },
+      { id: "outbound_mail", name: "Outbound email", status: stateOf(hasOutSelf, hasOutExt), active: outTypes, external_services: outExt, self_hosted_option: "Built-in direct MX delivery (port 25) or a local SMTP relay (Postfix/Stalwart).", manage_path: "providers" },
+      { id: "inbound_mail", name: "Inbound email", status: stateOf(hasInSelf, hasInExt), active: inTypes, external_services: inTypes.filter((k) => k !== "push" && k !== "smtp" && k !== "webhook"), self_hosted_option: "Built-in SMTP MX listener (HERALD_SMTP_MX_ADDR) with self-provided TLS certs, or HTTPS push from your own relay.", manage_path: "providers?tab=inbound" },
+      { id: "sms", name: "SMS & MMS", status: stateOf(hasSmsSelf, hasSmsExt), active: smsKinds, external_services: smsKinds.filter((k) => k !== "android"), self_hosted_option: "Built-in Android SMS gateway agent (android/sms-agent) using your own SIM hardware.", manage_path: "sms/senders" },
+      { id: "push", name: "Push notifications", status: stateOf(hasPushSelf, hasPushExt), active: pushKinds, external_services: pushKinds.filter((k) => k !== "gotify"), self_hosted_option: "Self-hosted Gotify or ntfy server on your own infrastructure.", manage_path: "push/senders" },
+      { id: "voice", name: "Voice calls", status: stateOf(hasVoiceSelf, hasVoiceExt), active: voiceKinds, external_services: voiceExtLabels, self_hosted_option: "Generic HTTP voice gateway pointing to a self-hosted SIP/Asterisk/FreeSWITCH bridge.", manage_path: "voice/senders" },
+      { id: "observability", name: "Observability & metrics", status: "self_hosted", active: ["slog", "prometheus"], external_services: [], self_hosted_option: "Structured JSON logs and /metrics Prometheus scraping stay local; point OTLP at a self-hosted collector.", manage_path: "events" },
+      { id: "network_helpers", name: "DNSBL & preflight helpers", status: "external", active: ["dnsbl"], external_services: ["dbl.spamhaus.org", "zen.spamhaus.org"], self_hosted_option: "Set HERALD_DNSBL_DOMAIN_ZONES=none and HERALD_DNSBL_IP_ZONES=none (and --ip for doctor direct) to run fully offline.", manage_path: "domains" },
+    ];
+    const selfHosted = subsystems.filter((x) => x.status === "self_hosted").length;
+    const external = subsystems.filter((x) => x.status === "external").length;
+    const hybrid = subsystems.filter((x) => x.status === "hybrid").length;
+    const disabled = subsystems.filter((x) => x.status === "disabled").length;
+    const totalActive = selfHosted + external + hybrid;
+    const sovereigntyPct = totalActive > 0 ? Math.floor((selfHosted * 100 + hybrid * 50) / totalActive) : 100;
+    return [200, { summary: { self_hosted: selfHosted, external, hybrid, disabled, total_active: totalActive, sovereignty_pct: sovereigntyPct }, subsystems, airgap: false, observed_external_hosts: [] } satisfies S["InstancePosture"]];
+  }],
+  ["GET", /^\/v1\/stats$/, (_m, req, url) => {
+    const r = url.searchParams.get("range");
+    const range = r === "7d" || r === "30d" ? r : "24h";
+    let domain: string | undefined;
+    const rawDomain = url.searchParams.get("domain");
+    if (rawDomain !== null) {
+      const d = rawDomain.trim().toLowerCase().replace(/\.$/, "");
+      if (d === "" || d.length > 253 || /[\s@/\\<>]/.test(d)) throw new HttpError(400, "invalid_filter", "domain must be a plain domain name like mail.example.com.");
+      domain = d;
+    }
+    const rawTag = url.searchParams.get("tag");
+    const sep = rawTag?.indexOf("=") ?? -1;
+    if (rawTag !== null && (sep <= 0 || sep === rawTag.length - 1)) throw new HttpError(400, "invalid_filter", "tag must be an exact key=value pair.");
+    const rawGroupBy = url.searchParams.get("group_by");
+    if (rawGroupBy !== null && rawGroupBy !== "domain" && rawGroupBy !== "tag" && rawGroupBy !== "provider" && rawGroupBy !== "template" && rawGroupBy !== "topic") throw new HttpError(400, "invalid_filter", "group_by must be domain, tag, provider, template or topic.");
+    return [200, stats(storeFor(req), range, domain, rawTag ?? undefined, rawGroupBy ?? undefined)];
+  }],
+  ["GET", /^\/v1\/stats\/rollups$/, (_m, _req, url) => {
+    const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+    const fromDate = day(url.searchParams.get("from")) ?? new Date(today.getTime() - 29 * 864e5).toISOString().slice(0, 10);
+    const toDate = day(url.searchParams.get("to")) ?? today.toISOString().slice(0, 10);
+    if (toDate < fromDate || (Date.parse(toDate) - Date.parse(fromDate)) / 864e5 > 366) throw new HttpError(400, "invalid_filter", "to must be on or after from, at most 366 days later.");
+    const buckets = stats(storeFor(_req), "30d").buckets;
+    const days = buckets.filter((b) => { const d = b.start.slice(0, 10); return d >= fromDate && d <= toDate; }).map((b) => ({ day: b.start.slice(0, 10), sent: b.sent, delivered: b.delivered, bounced: b.bounced, complained: b.complained, failed: b.failed, suppressed: b.suppressed, received: 0 }));
+    return [200, { from: fromDate, to: toDate, days }];
+  }],
+  ["GET", /^\/v1\/dmarc\/reports$/, (_m, req, url) => {
+    const from = dmarcBound(url, "from");
+    const to = dmarcBound(url, "to");
+    if (from !== null && to !== null && from > to) throw new HttpError(400, "invalid_filter", "from must not be after to.");
+    const domain = domainFilter(url) ?? undefined;
+    return [200, page(dmarcReports(storeFor(req), domain, from ?? undefined, to ?? undefined), url)];
+  }],
+  ["GET", /^\/v1\/dmarc\/summary$/, (_m, req, url) => {
+    const rawRange = url.searchParams.get("range");
+    if (rawRange !== null && rawRange !== "24h" && rawRange !== "7d" && rawRange !== "30d") throw new HttpError(400, "invalid_filter", "range must be 24h, 7d or 30d.");
+    const from = dmarcBound(url, "from");
+    const to = dmarcBound(url, "to");
+    if (from !== null && to !== null && from > to) throw new HttpError(400, "invalid_filter", "from must not be after to.");
+    const domain = domainFilter(url) ?? undefined;
+    const range = rawRange === "7d" || rawRange === "30d" || rawRange === "24h" ? rawRange : undefined;
+    return [200, dmarcSummary(storeFor(req), range, domain, from ?? undefined, to ?? undefined)];
+  }],
+  ["GET", /^\/v1\/tlsrpt\/reports$/, (_m, req, url) => {
+    const from = dmarcBound(url, "from");
+    const to = dmarcBound(url, "to");
+    if (from !== null && to !== null && from > to) throw new HttpError(400, "invalid_filter", "from must not be after to.");
+    const domain = domainFilter(url) ?? undefined;
+    return [200, page(tlsrptReports(storeFor(req), domain, from ?? undefined, to ?? undefined), url)];
+  }],
+  ["GET", /^\/v1\/domains\/([\w-]+)\/mta-sts\.txt$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const d = find(s.domains, id, "domain");
+    if (!d.receiving) throw new HttpError(409, "domain_not_receiving", "MTA-STS policies are only published for receiving domains; turn receiving on for this domain first.");
+    const mode = d.mta_sts_mode ?? "off";
+    if (mode === "off") throw new HttpError(404, "not_found", "MTA-STS is not enabled for this domain; set mta_sts_mode to testing or enforce first.");
+    return [200, `v=STSv1\nmode: ${mode}\nmx: *.${d.name}\nmax_age: 604800\n`, "text/plain; charset=utf-8"];
+  }],
+];

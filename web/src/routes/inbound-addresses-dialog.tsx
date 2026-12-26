@@ -4,7 +4,8 @@ import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError } from "@/api/client";
-import { useCreateInboundAddress, useDeleteInboundAddress, useDomains, useInboundAddresses } from "@/api/queries";
+import { useDomains } from "@/api/queries/domains";
+import { useCreateInboundAddress, useDeleteInboundAddress, useInboundAddresses } from "@/api/queries/inbound";
 import { Status } from "@/components/brand/marks";
 import { ErrorState, Loading } from "@/components/common";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,13 @@ const TTL_OPTIONS = [
   { value: "604800", label: "7 days" },
   { value: "2592000", label: "30 days" },
 ] as const;
+
+const copyAddress = (address: string) => {
+  void navigator.clipboard
+    .writeText(address)
+    .then(() => toast.success(t("Address copied")))
+    .catch(() => toast.error(t("Could not copy address")));
+};
 
 export function InboundAddressesDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   useLocale();
@@ -41,12 +49,7 @@ export function InboundAddressesDialog({ open, onClose }: { open: boolean; onClo
     onClose();
   };
 
-  const copy = (address: string) => {
-    void navigator.clipboard
-      .writeText(address)
-      .then(() => toast.success(t("Address copied")))
-      .catch(() => toast.error(t("Could not copy address")));
-  };
+  const copy = copyAddress;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();

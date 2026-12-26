@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { NAV, navGroups, routeForId } from "./nav";
@@ -15,6 +16,8 @@ describe("navGroups", () => {
     expect(groups).toBe(NAV);
     const instance = groups.find((g) => g.key === "instance");
     expect(instance?.items.map((i) => i.key)).toEqual(["projects", "organizations"]);
+    const voice = groups.find((g) => g.label === "Voice");
+    expect(voice?.items.map((i) => i.key)).toEqual(["voice", "voice-senders", "voice-inbound"]);
   });
 });
 
@@ -33,6 +36,9 @@ describe("routeForId", () => {
     expect(routeForId("sms_2xK9fQ7mRw4k")).toBe("sms/sms_2xK9fQ7mRw4k");
     expect(routeForId("smss_7AndroidPh1")).toBe("sms/senders");
     expect(routeForId("smsnd_7AndroidPh1")).toBe("sms/senders");
+    expect(routeForId("vc_7MockCall1234")).toBe("voice/vc_7MockCall1234");
+    expect(routeForId("vcs_7TwilioVoice1")).toBe("voice/senders");
+    expect(routeForId("vcin_2DoneMock1234")).toBe("voice/inbound");
   });
 
   it("rejects ui.md's old prefix spellings, short ids and free text", () => {

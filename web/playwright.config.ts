@@ -40,14 +40,14 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `pnpm exec vite build && pnpm exec vite preview --port ${PORT} --strictPort`,
+      command: `node ./node_modules/vite/bin/vite.js build && node ./node_modules/vite/bin/vite.js preview --port ${PORT} --strictPort`,
       env: { HERALD_MOCK: "1", HERALD_API_URL: "" },
       url: `http://localhost:${PORT}`,
       reuseExistingServer: !process.env["CI"],
       timeout: 180_000,
     },
     {
-      command: `pnpm exec vite build --config vite.site.config.ts && pnpm exec vite preview --config vite.site.config.ts --port ${SITE_PORT} --strictPort`,
+      command: `node ./node_modules/vite/bin/vite.js build --config vite.site.config.ts && node ./node_modules/vite/bin/vite.js preview --config vite.site.config.ts --port ${SITE_PORT} --strictPort`,
       url: `http://localhost:${SITE_PORT}/`,
       reuseExistingServer: !process.env["CI"],
       timeout: 180_000,

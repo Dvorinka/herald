@@ -1,11 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Download, RotateCw } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { inboundAttachmentQuery, inboundRawQuery, useEvents, useInbound, useInboundList, useInboundRaw, useLiveDetail, useReprocessInbound, type RawMessage } from "@/api/queries";
+import { useEvents, useLiveDetail } from "@/api/queries/events";
+import { inboundAttachmentQuery, inboundRawQuery, useInbound, useInboundList, useInboundRaw, useReprocessInbound, type RawMessage } from "@/api/queries/inbound";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { Mark, Status } from "@/components/brand/marks";
@@ -16,6 +17,7 @@ import { formatBytes, formatDateTime, formatNumber, formatRelative, formatRetent
 import { t, tn, useLocale } from "@/lib/i18n";
 import { useDetailKeys } from "@/lib/keyboard";
 import { mimeLines } from "@/lib/mime";
+import { buildLineOffsets, visibleLineRange } from "@/lib/raw-window";
 import { useFirstTime } from "@/lib/motion";
 import { useProject } from "@/lib/project";
 import { statusOf } from "@/lib/status";
@@ -54,35 +56,110 @@ export function inboundJourney(m: Msg, events: Ev[]): JourneyStep[] {
   return [received, stored, parsed, routed];
 }
 
+const ROW_HEIGHT = 21;
+const RAW_OVERSCAN = 8;
+
 function RawView({ raw, failingPart, expected }: { raw: RawMessage; failingPart: string | null; expected: string }) {
   useLocale();
   const lines = useMemo(() => mimeLines(raw.text), [raw.text]);
-  // ponytail: renders up to 4,000 lines without virtualising; the download has the rest.
-  const shown = lines.slice(0, 4000);
-  const first = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    first.current?.scrollIntoView({ block: "center" });
-  }, []);
   const [wrap, setWrap] = useState(false);
   const [gotoText, setGotoText] = useState("");
   const [gotoLine, setGotoLine] = useState<number | null>(null);
-  useEffect(() => {
-    if (gotoLine !== null) document.getElementById(`raw-line-${gotoLine}`)?.scrollIntoView({ block: "center" });
-  }, [gotoLine]);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewport, setViewport] = useState(480);
+  const [measured, setMeasured] = useState<Map<number, number>>(() => new Map());
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const initialisedRef = useRef(false);
+  const anchorRef = useRef<number | null>(null);
+
   const match = raw.sha256 === null ? null : raw.sha256 === expected;
   const isBad = (l: (typeof lines)[number]) => failingPart !== null && l.kind === "header" && l.part === failingPart;
-  const firstBad = shown.findIndex(isBad);
+  const firstBad = useMemo(
+    () => lines.findIndex((l) => failingPart !== null && l.kind === "header" && l.part === failingPart),
+    [lines, failingPart],
+  );
+
+  // Unwrapped rows are fixed height; wrapped rows report their laid-out height
+  // after render and the offset table is rebuilt from the measurements.
+  const offsets = useMemo(
+    () => buildLineOffsets(lines.length, ROW_HEIGHT, wrap ? measured : undefined),
+    [lines.length, wrap, measured],
+  );
+  const { start, end } = visibleLineRange(offsets, scrollTop, viewport, RAW_OVERSCAN);
+
+  useLayoutEffect(() => {
+    const el = scrollerRef.current;
+    if (!el || initialisedRef.current) return;
+    initialisedRef.current = true;
+    const h = el.clientHeight;
+    if (h > 0) setViewport(h);
+    if (firstBad >= 0) {
+      const height = h > 0 ? h : 480;
+      const top = Math.max(0, (offsets[firstBad] ?? 0) - Math.max(0, height - ROW_HEIGHT) / 2);
+      el.scrollTop = top;
+      setScrollTop(top);
+    }
+  }, [firstBad, offsets]);
+
+  useLayoutEffect(() => {
+    if (!wrap || end <= start) return;
+    const el = scrollerRef.current;
+    if (!el) return;
+    let next: Map<number, number> | null = null;
+    for (const row of el.querySelectorAll<HTMLElement>(".raw-row")) {
+      const idx = Number(row.dataset["lineIndex"]);
+      if (!Number.isInteger(idx)) continue;
+      const h = row.getBoundingClientRect().height;
+      if (h > 0 && Math.abs((measured.get(idx) ?? 0) - h) > 0.01) {
+        next ??= new Map(measured);
+        next.set(idx, h);
+      }
+    }
+    // Wrapped rows only report their height after layout; the offset table
+    // rebuilds from the measurements on the next commit.
+    // oxlint-disable-next-line react/set-state-in-effect
+    if (next) setMeasured(next);
+  }, [wrap, start, end, measured]);
+
+  useEffect(() => {
+    const idx = anchorRef.current;
+    if (idx === null) return;
+    anchorRef.current = null;
+    const el = scrollerRef.current;
+    if (!el) return;
+    const top = offsets[idx] ?? 0;
+    el.scrollTop = top;
+    setScrollTop(top);
+  }, [offsets]);
+
+  const toggleWrap = () => {
+    const el = scrollerRef.current;
+    const top = el ? el.scrollTop : scrollTop;
+    anchorRef.current = visibleLineRange(offsets, top, viewport, 0).start;
+    setMeasured(new Map());
+    setWrap((v) => !v);
+  };
+
   const go = () => {
     const n = Number.parseInt(gotoText, 10);
-    if (Number.isFinite(n) && n >= 1 && n <= shown.length) setGotoLine(n);
+    if (!Number.isFinite(n) || n < 1 || n > lines.length) return;
+    setGotoLine(n);
+    const el = scrollerRef.current;
+    const maxTop = Math.max(0, (offsets[lines.length] ?? 0) - viewport);
+    const top = Math.min(maxTop, Math.max(0, (offsets[n - 1] ?? 0) - Math.max(0, viewport - ROW_HEIGHT) / 2));
+    if (el) el.scrollTop = top;
+    setScrollTop(top);
   };
+
+  const gutter = `${Math.max(3, String(lines.length).length) * 8 + 24}px`;
+
   return (
     <div>
       <div className="rawbar">
         {match === true && <span className="pill t-vert" data-testid="byte-identical"><Mark status="ok" label="" />{t("Byte-identical")}</span>}
         {match === false && <span className="pill t-gules"><Mark status="failed" label="" />{t("Hash differs")}</span>}
         <span className="mono subtle" title={expected}>sha256 {expected.slice(0, 6)}...{expected.slice(-4)}</span>
-        <Button variant="ghost" size="sm" onClick={() => setWrap((v) => !v)} aria-pressed={wrap} data-testid="raw-wrap">{t("Wrap")}</Button>
+        <Button variant="ghost" size="sm" onClick={toggleWrap} aria-pressed={wrap} data-testid="raw-wrap">{t("Wrap")}</Button>
         <span className="flex items-center gap-2">
           <label className="subtle" htmlFor="raw-goto">{t("Line")}</label>
           <input id="raw-goto" className="raw-goto" inputMode="numeric" value={gotoText} onChange={(e) => setGotoText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") go(); }} data-testid="raw-goto-input" />
@@ -91,24 +168,41 @@ function RawView({ raw, failingPart, expected }: { raw: RawMessage; failingPart:
         <div className="right">{t("{lines} lines, {size}", { lines: formatNumber(lines.length), size: formatBytes(raw.bytes.byteLength) })}</div>
       </div>
       {match === null && <p className="subtle mb-3 text-sm">{t("This browser cannot hash the download over plain http, so the stored hash is shown unchecked.")}</p>}
-      <div className={`raw${wrap ? " wrap" : ""}`} data-testid="raw">
-        <div className="ln" aria-hidden="true">{shown.map((_, i) => i + 1).join("\n")}</div>
-        <div className="src">
-          {shown.map((l, i) => {
-            const hl = isBad(l) || gotoLine === i + 1;
-            const ref = i === firstBad ? first : undefined;
-            const k = l.kind === "header" ? /^([\w-]+:)(.*)$/.exec(l.text) : null;
-            const body = k ? <><span className="hk">{k[1]}</span>{k[2]}</> : l.kind === "boundary" ? <span className="bd">{l.text}</span> : l.text;
-            return (
-              <span key={i} id={`raw-line-${i + 1}`}>
-                {hl ? <span className="hl" ref={ref}>{body}</span> : body}
-                {"\n"}
-              </span>
-            );
-          })}
+      <div className={`raw${wrap ? " wrap" : ""}`} data-testid="raw" style={{ "--ln-w": gutter }}>
+        <div
+          ref={scrollerRef}
+          className="raw-scroll"
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the scrollable raw viewer must be keyboard reachable (WCAG 2.1.1).
+          tabIndex={0}
+          role="region"
+          aria-label={t("Raw MIME")}
+          onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        >
+          <div className="raw-window" style={{ height: offsets[lines.length] ?? 0 }}>
+            {Array.from({ length: Math.max(0, end - start) }, (_, k) => {
+              const i = start + k;
+              const l = lines[i];
+              if (!l) return null;
+              const hl = isBad(l) || gotoLine === i + 1;
+              const colon = l.kind === "header" ? /^([\w-]+:)(.*)$/.exec(l.text) : null;
+              const body = colon ? <><span className="hk">{colon[1]}</span>{colon[2]}</> : l.kind === "boundary" ? <span className="bd">{l.text}</span> : l.text;
+              return (
+                <div
+                  key={i}
+                  className="raw-row"
+                  data-line-index={i}
+                  style={wrap ? { top: offsets[i] ?? 0 } : { top: offsets[i] ?? 0, height: ROW_HEIGHT }}
+                >
+                  <span className="ln-no" aria-hidden="true">{i + 1}</span>
+                  <span id={`raw-line-${i + 1}`} className="src-line">
+                    {hl ? <span className="hl">{body}</span> : body}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
-      {lines.length > shown.length && <p className="subtle mt-3 text-sm">{t("Showing the first {count} lines. Download the .eml for all of it.", { count: formatNumber(shown.length) })}</p>}
     </div>
   );
 }

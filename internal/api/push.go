@@ -516,7 +516,7 @@ func (h *handlers) registerPushRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/push/subscriptions/:id", need(apikey.PushRead), h.getPushSubscription)
 	v1.DELETE("/push/subscriptions/:id", need(apikey.PushWrite), h.deletePushSubscription)
 	v1.GET("/push/vapid-public-key", need(apikey.PushRead), h.getPushVapidPublicKey)
-	v1.POST("/push/messages", need(apikey.PushSend), h.sendPush)
+	v1.POST("/push/messages", need(apikey.PushSend), needLiveKey(), h.sendPush)
 	v1.GET("/push/messages", need(apikey.PushRead), h.listPushMessages)
 	v1.GET("/push/messages/:id", need(apikey.PushRead), h.getPushMessage)
 	v1.POST("/push/messages/:id/cancel", need(apikey.PushSend), h.cancelPushMessage)

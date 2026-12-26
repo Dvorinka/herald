@@ -329,23 +329,29 @@ func (s *Store) CreateSession(ctx context.Context, userID string, tokenHash, csr
 func (s *Store) SessionByTokenHash(ctx context.Context, tokenHash []byte) (Session, User, error) {
 	var sess Session
 	var u User
+	var dbNow time.Time
 	err := s.db.QueryRow(ctx, `
 		SELECT s.id, s.user_id, s.token_hash, s.csrf_hash, s.created_at, s.expires_at, s.last_seen_at, s.revoked_at,
-		       u.id, u.name, u.email, u.password_hash, u.created_at
+		       u.id, u.name, u.email, u.password_hash, u.created_at, now()
 		FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()`, tokenHash,
 	).Scan(&sess.ID, &sess.UserID, &sess.TokenHash, &sess.CSRFHash, &sess.CreatedAt, &sess.ExpiresAt, &sess.LastSeenAt, &sess.RevokedAt,
-		&u.ID, &u.Name, &u.Email, &u.PasswordHash, &u.CreatedAt)
+		&u.ID, &u.Name, &u.Email, &u.PasswordHash, &u.CreatedAt, &dbNow)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, User{}, ErrNotFound
 	}
 	if err != nil {
 		return Session{}, User{}, fmt.Errorf("session by token: %w", err)
 	}
-	// A write per request is wasted work; minute precision is plenty.
-	if sess.LastSeenAt == nil || time.Since(*sess.LastSeenAt) > time.Minute {
-		if _, err := s.db.Exec(ctx, `UPDATE sessions SET last_seen_at = now() WHERE id = $1`, sess.ID); err != nil {
-			return Session{}, User{}, fmt.Errorf("mark session used: %w", err)
+	// Minute precision is plenty: judge staleness against Postgres time and
+	// guard the UPDATE with the same predicate so concurrent tabs never stampede.
+	// Marking is best-effort so transient lock contention cannot 503 a valid session.
+	if sess.LastSeenAt == nil || dbNow.Sub(*sess.LastSeenAt) >= time.Minute {
+		tag, err := s.db.Exec(ctx, `
+			UPDATE sessions SET last_seen_at = now()
+			WHERE id = $1 AND (last_seen_at IS NULL OR last_seen_at < now() - interval '1 minute')`, sess.ID)
+		if err == nil && tag.RowsAffected() == 1 {
+			sess.LastSeenAt = &dbNow
 		}
 	}
 	return sess, u, nil

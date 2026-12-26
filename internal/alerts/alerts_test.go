@@ -559,15 +559,11 @@ func TestEvaluateOnceConcurrentProjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), guard, "", WithConcurrency(4))
-	start := time.Now()
 	if err := e.EvaluateOnce(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	if got := maxInflight.Load(); got < 3 {
 		t.Fatalf("max concurrent webhook deliveries = %d, want >=3", got)
-	}
-	if elapsed := time.Since(start); elapsed >= 700*time.Millisecond {
-		t.Fatalf("EvaluateOnce elapsed = %v, want <700ms (sequential would be >=1000ms)", elapsed)
 	}
 }
 

@@ -130,6 +130,10 @@ export class Herald {
     return this.#req<InstanceHealth>("/v1/instance/health");
   }
 
+  getInstancePosture() {
+    return this.#req<components["schemas"]["InstancePosture"]>("/v1/instance/posture");
+  }
+
   // -- Resource groups (same /v1 operations, grouped for discoverability) --
 
   get emails() {
@@ -335,6 +339,71 @@ export class Herald {
           headers: this.#idem(opts?.idempotencyKey),
         }),
       list: (params?: Params) => this.#req<components["schemas"]["PushMessageList"]>(`/v1/push/messages${this.#qs(params)}`),
+    };
+  }
+
+  get verifications() {
+    return {
+      create: (req: components["schemas"]["CreateVerificationRequest"], opts?: { idempotencyKey?: string }) =>
+        this.#req<components["schemas"]["Verification"]>("/v1/verifications", {
+          method: "POST",
+          body: JSON.stringify(req),
+          headers: this.#idem(opts?.idempotencyKey),
+        }),
+      list: (params?: Params) => this.#req<components["schemas"]["VerificationList"]>(`/v1/verifications${this.#qs(params)}`),
+      get: (id: string) => this.#req<components["schemas"]["Verification"]>(`/v1/verifications/${encodeURIComponent(id)}`),
+      check: (id: string, code: string) =>
+        this.#req<components["schemas"]["CheckVerificationResult"]>(`/v1/verifications/${encodeURIComponent(id)}/check`, {
+          method: "POST",
+          body: JSON.stringify({ code }),
+        }),
+      cancel: (id: string) =>
+        this.#req<components["schemas"]["Verification"]>(`/v1/verifications/${encodeURIComponent(id)}/cancel`, {
+          method: "POST",
+        }),
+    };
+  }
+
+  get voice() {
+    return {
+      senders: {
+        list: () => this.#req<components["schemas"]["VoiceSenderList"]>("/v1/voice/senders"),
+        create: (req: components["schemas"]["CreateVoiceSenderRequest"]) =>
+          this.#req<components["schemas"]["VoiceSender"]>("/v1/voice/senders", {
+            method: "POST",
+            body: JSON.stringify(req),
+          }),
+        get: (id: string) => this.#req<components["schemas"]["VoiceSender"]>(`/v1/voice/senders/${encodeURIComponent(id)}`),
+        update: (id: string, req: components["schemas"]["UpdateVoiceSenderRequest"]) =>
+          this.#req<components["schemas"]["VoiceSender"]>(`/v1/voice/senders/${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            body: JSON.stringify(req),
+          }),
+        remove: (id: string) =>
+          this.#req<Record<string, never>>(`/v1/voice/senders/${encodeURIComponent(id)}`, { method: "DELETE" }),
+      },
+      calls: {
+        create: (req: components["schemas"]["CreateVoiceCallRequest"], opts?: { idempotencyKey?: string }) =>
+          this.#req<components["schemas"]["VoiceCall"]>("/v1/voice/calls", {
+            method: "POST",
+            body: JSON.stringify(req),
+            headers: this.#idem(opts?.idempotencyKey),
+          }),
+        list: (params?: Params) =>
+          this.#req<components["schemas"]["VoiceCallList"]>(`/v1/voice/calls${this.#qs(params)}`),
+        get: (id: string) => this.#req<components["schemas"]["VoiceCall"]>(`/v1/voice/calls/${encodeURIComponent(id)}`),
+        cancel: (id: string) =>
+          this.#req<components["schemas"]["VoiceCall"]>(`/v1/voice/calls/${encodeURIComponent(id)}/cancel`, {
+            method: "POST",
+          }),
+        recording: (id: string) => this.#reqBytes(`/v1/voice/calls/${encodeURIComponent(id)}/recording`),
+      },
+      inbound: {
+        list: (params?: Params) =>
+          this.#req<components["schemas"]["VoiceInboundCallList"]>(`/v1/voice/inbound${this.#qs(params)}`),
+        get: (id: string) =>
+          this.#req<components["schemas"]["VoiceInboundCall"]>(`/v1/voice/inbound/${encodeURIComponent(id)}`),
+      },
     };
   }
 }

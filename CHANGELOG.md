@@ -6,7 +6,33 @@ follows the additive-only compatibility policy in
 
 ## [Unreleased]
 
+### Added
+- Programmable voice (`/v1/voice/*`): Twilio, Telnyx, Plivo and self-hosted
+  HTTP SIP bridge senders, outbound TTS/audio calls, DNC suppression checks
+  before every dial, forward-only call state, recording proxy and inbound call
+  logs; CLI, 71-tool MCP server, Go/TypeScript/Python SDKs and dashboard UI.
+- Cross-channel OTP verifications (`/v1/verifications`) over email, SMS and
+  voice with transactionally enforced burst/daily destination limits, salted
+  HMAC code digests, expiries and attempt lockouts, plus dashboard inspector.
+- Live platform posture (`GET /v1/instance/posture`), Settings -> Sovereignty
+  self-hosting advisor, test-mode multi-channel playground, `?` hotkey sheet,
+  and `HERALD_AIRGAP=true` restricted-egress mode.
+- Outbound abuse limits: `HERALD_ALLOWED_DESTINATION_PREFIXES`,
+  `HERALD_SMS_DAILY_CAP` (default 5000/project/UTC day) and
+  `HERALD_VOICE_DAILY_CAP` (default 500), enforced at accept and before
+  provider handoff.
+- External dependency map in [docs/dependencies.md](docs/dependencies.md).
+
 ### Changed
+- Provider delivery is more measurable and safer: inbound forwarding skips
+  auto-replies/DSNs/bulk mail and already-forwarded copies, MIME building
+  rejects newlines in Reply-To, voice recording fetches carry provider
+  credentials only to the configured origin or official provider domains, and
+  the SMS worker rides the operator-configured netguard client.
+- Test infrastructure reuses reset scratch databases, pre-compresses embedded
+  dashboard assets once per process and answers `/readyz` migration state with
+  a direct version query, cutting the `internal/api` suite and `/readyz`
+  latency substantially.
 - Replaced the Terraform provider's MPL-2.0 HashiCorp framework dependencies
   with a clean-room Terraform plugin protocol v6 gRPC server and wire codec
   under `integrations/terraform-provider-herald`, leaving only permissive

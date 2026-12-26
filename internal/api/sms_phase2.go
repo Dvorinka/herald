@@ -318,6 +318,10 @@ func (h *handlers) sendSMSBatch(c *gin.Context) {
 			results[i] = batchError("invalid_request", "to must be an E.164 number like +14155550132.")
 			continue
 		}
+		if !destinationAllowed(h.allowedDestPrefixes, to) {
+			results[i] = batchError("destination_not_allowed", "Destination is blocked by this instance's HERALD_ALLOWED_DESTINATION_PREFIXES setting.")
+			continue
+		}
 		var templateIDPtr *string
 		var templateVersionPtr *int
 		variables := json.RawMessage("{}")
@@ -423,9 +427,14 @@ func (h *handlers) sendSMSBatch(c *gin.Context) {
 			IdempotencyKey: item.IdempotencyKey, IdempotencyHash: hash, Metadata: metadata,
 			Suppressed: suppressed, Actor: actorOf(c), ScheduledAt: scheduledAt,
 			TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: variables,
+			DailyCap: h.smsDailyCap,
 		})
 		if errors.Is(err, store.ErrIdempotencyConflict) {
 			results[i] = batchError("idempotency_conflict", "That idempotency_key was already used with a different payload.")
+			continue
+		}
+		if errors.Is(err, store.ErrSMSDailyLimit) {
+			results[i] = batchError("daily_cap_reached", smsDailyCapMessage)
 			continue
 		}
 		if err != nil {
@@ -585,6 +594,11 @@ func (h *handlers) createSMSBroadcast(c *gin.Context) {
 			recipients = append(recipients, n)
 		}
 	}
+	for _, n := range recipients {
+		if !h.requireDestinationAllowed(c, n) {
+			return
+		}
+	}
 	var templateIDPtr *string
 	var templateVersionPtr *int
 	variables := json.RawMessage("{}")
@@ -688,7 +702,39 @@ func (h *handlers) deleteSMSBroadcast(c *gin.Context) {
 }
 
 func (h *handlers) sendSMSBroadcast(c *gin.Context) {
-	b, err := h.store.SendSMSBroadcast(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), actorOf(c))
+	ctx := c.Request.Context()
+	projectID := keyOf(c).ProjectID
+	b, err := h.store.GetSMSBroadcast(ctx, projectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "sms_broadcast_not_found", "There is no SMS broadcast with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the SMS broadcast. Try again shortly.")
+		return
+	}
+	recips, err := h.store.ListSMSBroadcastRecipients(ctx, b.ID)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the SMS broadcast recipients. Try again shortly.")
+		return
+	}
+	for _, r := range recips {
+		if !h.requireDestinationAllowed(c, r.ToNumber) {
+			return
+		}
+	}
+	if h.smsDailyCap > 0 {
+		today, err := h.store.CountSMSMessagesSince(ctx, projectID, time.Now().UTC().Truncate(24*time.Hour))
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the SMS daily cap. Try again shortly.")
+			return
+		}
+		if today+len(recips) > h.smsDailyCap {
+			fail(c, http.StatusTooManyRequests, "daily_cap_reached", smsDailyCapMessage)
+			return
+		}
+	}
+	b, err = h.store.SendSMSBroadcast(ctx, projectID, b.ID, actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "sms_broadcast_not_found", "There is no SMS broadcast with that id in this project.")
 		return
@@ -705,7 +751,10 @@ func (h *handlers) sendSMSBroadcast(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not send the SMS broadcast. Try again shortly.")
 		return
 	}
-	recips, _ := h.store.ListSMSBroadcastRecipients(c.Request.Context(), b.ID)
+	recips, err = h.store.ListSMSBroadcastRecipients(ctx, b.ID)
+	if err != nil {
+		recips = nil
+	}
 	out := smsBroadcastJSON(b)
 	out["recipients"] = recips
 	c.JSON(http.StatusOK, out)

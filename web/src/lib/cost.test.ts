@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { DEFAULT_BENCHMARK_RATE, DEFAULT_PROVIDER_RATES, defaultRateFor, estimateCost, formatUsd, parseRatePerThousand, providerShare } from "./cost";

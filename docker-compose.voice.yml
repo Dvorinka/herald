@@ -1,0 +1,26 @@
+# Self-hosted SIP voice bridge reference: herald's generic HTTP voice
+# sender talks to a local Asterisk/FreeSWITCH bridge, which is private on
+# the Compose network and explicitly allowlisted for netguard egress.
+# See deploy/voice-bridge/README.md.
+#   docker compose -f docker-compose.yml -f docker-compose.voice.yml --profile voice up --build
+services:
+  voice-bridge:
+    build: ./deploy/voice-bridge
+    profiles: ["voice"]
+    environment:
+      BRIDGE_LISTEN: ${BRIDGE_LISTEN:-:8090}
+      ARI_URL: ${VOICE_BRIDGE_ARI_URL:-http://asterisk:8088}
+      ARI_USERNAME: ${VOICE_BRIDGE_ARI_USER:-herald}
+      ARI_PASSWORD: ${VOICE_BRIDGE_ARI_PASSWORD:-}
+      ARI_ENDPOINT_PREFIX: ${VOICE_BRIDGE_ENDPOINT_PREFIX:-PJSIP}
+      BRIDGE_APP: ${VOICE_BRIDGE_APP:-herald-voice}
+      BRIDGE_AUTH_TOKEN: ${VOICE_BRIDGE_AUTH_TOKEN:-}
+      BRIDGE_CALLBACK_SECRET: ${VOICE_BRIDGE_CALLBACK_SECRET:-}
+    # Deliberately no host ports: only the api container reaches /calls.
+
+  api:
+    environment:
+      HERALD_WEBHOOK_PRIVATE_ALLOWLIST: ${HERALD_WEBHOOK_PRIVATE_ALLOWLIST:-voice-bridge}
+    depends_on:
+      voice-bridge:
+        condition: service_started

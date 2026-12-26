@@ -4,7 +4,8 @@ import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useClearSandbox, useEmail, useEmails, useEvents, useSimulateSandboxEmail } from "@/api/queries";
+import { useClearSandbox, useEmail, useEmails, useSimulateSandboxEmail } from "@/api/queries/emails";
+import { useEvents } from "@/api/queries/events";
 import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";

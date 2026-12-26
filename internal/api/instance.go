@@ -42,4 +42,5 @@ func (h *handlers) getInstanceHealth(c *gin.Context) {
 
 func (h *handlers) registerInstanceRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/instance/health", need(apikey.InstanceRead), h.getInstanceHealth)
+	v1.GET("/instance/posture", need(apikey.InstanceRead), h.getInstancePosture)
 }

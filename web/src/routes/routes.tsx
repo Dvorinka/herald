@@ -3,7 +3,8 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useCreateInboundRoute, useDeleteInboundRoute, useInboundRoutes, useTestInboundRoute, useUpdateInboundRoute, useWebhookEndpoints } from "@/api/queries";
+import { useCreateInboundRoute, useDeleteInboundRoute, useInboundRoutes, useTestInboundRoute, useUpdateInboundRoute } from "@/api/queries/providers";
+import { useWebhookEndpoints } from "@/api/queries/webhooks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, errorText } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";

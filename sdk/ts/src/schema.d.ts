@@ -575,6 +575,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/instance/posture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Self-hosted sovereignty posture and external service dependencies
+         * @description Inspects the instance configuration and the caller project's configured
+         *     transports without exposing secrets or credential-bearing URLs. Each
+         *     subsystem is classified as `self_hosted`, `external`, `hybrid`, or
+         *     `disabled`, alongside sanitized external service labels and the
+         *     built-in self-hosted option.
+         */
+        get: operations["getInstancePosture"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/stats": {
         parameters: {
             query?: never;
@@ -2981,6 +3005,346 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/verifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List OTP verification challenges
+         * @description Requires the `verifications:read` scope. Scoped to the caller key's mode (live or test).
+         */
+        get: operations["listVerifications"];
+        put?: never;
+        /**
+         * Create and send a cross-channel OTP verification
+         * @description Requires the `verifications:write` scope. Generates a uniform numeric code (4-8 digits, default 6), stores only its random salt and HMAC-SHA256 digest, checks channel suppressions and a per-destination burst limit (5 pending challenges in 10 minutes), and dispatches the code via Email or SMS (or Voice when configured). Test-mode keys (`hk_test_*`) include `test_code` in the response and never send real SMS or voice calls. Live responses never expose the plaintext code.
+         */
+        post: operations["createVerification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/verifications/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fetch one OTP verification challenge
+         * @description Requires the `verifications:read` scope. Never returns the plaintext code or hash.
+         */
+        get: operations["getVerification"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/verifications/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify a submitted OTP code
+         * @description Requires the `verifications:write` scope. Compares the submitted code against the stored HMAC digest in constant time, enforces expiry and max_attempts lockout, and emits verification.verified / failed / expired events.
+         */
+        post: operations["checkVerification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/verifications/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a pending OTP verification challenge
+         * @description Requires the `verifications:write` scope. Answers 409 when already resolved.
+         */
+        post: operations["cancelVerification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/voice/senders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List voice senders
+         * @description Requires the `voice:read` scope. Secrets are never returned; `credentials_set` reports whether encrypted credentials exist.
+         */
+        get: operations["listVoiceSenders"];
+        put?: never;
+        /**
+         * Create a voice sender
+         * @description Requires the `voice:admin` scope. Supports `twilio`, `telnyx`, `plivo`, and generic self-hosted `http` SIP bridges. Provider credentials and any non-default `config` URLs are validated; `http` senders require `config.endpoint` and a `callback_secret`, and Telnyx requires `public_key` or `callback_secret` so callbacks fail closed.
+         */
+        post: operations["createVoiceSender"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/voice/senders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one voice sender
+         * @description Requires the `voice:read` scope.
+         */
+        get: operations["getVoiceSender"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a voice sender
+         * @description Requires the `voice:admin` scope.
+         */
+        delete: operations["deleteVoiceSender"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a voice sender
+         * @description Requires the `voice:admin` scope. Sending `credentials` replaces the encrypted credential blob.
+         */
+        patch: operations["updateVoiceSender"];
+        trace?: never;
+    };
+    "/v1/voice/calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List outbound voice calls
+         * @description Requires the `voice:read` scope. Scoped to the calling key's mode (live or test).
+         */
+        get: operations["listVoiceCalls"];
+        put?: never;
+        /**
+         * Queue a programmable outbound voice call
+         * @description Requires the `voice:send` scope. Accepts TTS text or a `netguard`-validated audio URL, enforces `voice` DNC suppressions at accept and before every dial, and honors `Idempotency-Key` over the full effective payload (sender, numbers, TTS/audio fields, record, schedule and metadata). Test-mode keys persist a sandbox call with status `test` and never dial a provider; test calls do not require an enabled voice sender.
+         */
+        post: operations["createVoiceCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/voice/calls/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one outbound voice call
+         * @description Requires the `voice:read` scope.
+         */
+        get: operations["getVoiceCall"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/voice/calls/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a queued or scheduled voice call
+         * @description Requires the `voice:send` scope. Returns 409 once dialing has started.
+         */
+        post: operations["cancelVoiceCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/voice/calls/{id}/recording": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Proxy a recorded voice call audio file
+         * @description Requires the `voice:read` scope. Fetches the recording through `netguard` with a 25 MiB cap and sender credentials when required. Only allowlisted audio content types are reflected (default `application/octet-stream`) with `X-Content-Type-Options: nosniff` and a safe inline `Content-Disposition` filename.
+         */
+        get: operations["getVoiceCallRecording"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/voice/inbound": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List inbound voice calls
+         * @description Requires the `voice:read` scope.
+         */
+        get: operations["listVoiceInbound"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/voice/inbound/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one inbound voice call
+         * @description Requires the `voice:read` scope.
+         */
+        get: operations["getVoiceInbound"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feedback/voice/twilio/{sender_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive signed Twilio voice status or inbound webhooks
+         * @description Public callback verified with `X-Twilio-Signature` HMAC-SHA1 using the sender's auth token.
+         */
+        post: operations["twilioVoiceFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feedback/voice/telnyx/{sender_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive signed Telnyx voice status or inbound webhooks
+         * @description Public callback verified with Ed25519 signature (or configured callback secret).
+         */
+        post: operations["telnyxVoiceFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feedback/voice/plivo/{sender_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive signed Plivo voice status or inbound webhooks
+         * @description Public callback verified with Plivo V3 HMAC-SHA256 signature.
+         */
+        post: operations["plivoVoiceFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feedback/voice/http/{sender_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive signed generic HTTP voice bridge webhooks
+         * @description Public callback verified fail-closed with `X-Herald-Signature` HMAC-SHA256 using the sender's configured `callback_secret` (returns 401 `webhook_unconfigured` when absent).
+         */
+        post: operations["httpVoiceFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/direct-warmup-schedules": {
         parameters: {
             query?: never;
@@ -5002,6 +5366,46 @@ export interface components {
             queue_depth: number;
             oldest_job_seconds: number;
         };
+        /** @enum {string} */
+        PostureStatus: "self_hosted" | "external" | "hybrid" | "disabled";
+        PostureSubsystem: {
+            /** @enum {string} */
+            id: "database" | "storage" | "auth" | "outbound_mail" | "inbound_mail" | "sms" | "push" | "voice" | "observability" | "network_helpers";
+            name: string;
+            status: components["schemas"]["PostureStatus"];
+            active: string[];
+            external_services: string[];
+            self_hosted_option: string;
+            manage_path: string;
+        };
+        PostureSummary: {
+            self_hosted: number;
+            external: number;
+            hybrid: number;
+            disabled: number;
+            total_active: number;
+            sovereignty_pct: number;
+        };
+        InstancePosture: {
+            summary: components["schemas"]["PostureSummary"];
+            subsystems: components["schemas"]["PostureSubsystem"][];
+            /** @description True when HERALD_AIRGAP=true forced DNSBL lookups off and made `herald doctor direct` offline by default. */
+            airgap?: boolean;
+            /** @description Bounded (up to 64 per scope) external hostnames contacted through netguard for this project plus shared instance-level helpers only. Never contains other tenants' hosts, URLs, queries or IP literals. */
+            observed_external_hosts?: components["schemas"]["EgressHost"][];
+        };
+        EgressHost: {
+            /** @description Lowercase external hostname (never an IP literal or URL). */
+            host: string;
+            /**
+             * @description project = this tenant's traffic; instance = shared instance-level helpers.
+             * @enum {string}
+             */
+            scope?: "project" | "instance";
+            /** Format: date-time */
+            last_seen: string;
+            requests: number;
+        };
         /**
          * @default 24h
          * @enum {string}
@@ -5835,7 +6239,7 @@ export interface components {
             enabled?: boolean;
         };
         /** @enum {string} */
-        SuppressionType: "bounce" | "complaint" | "manual" | "sms";
+        SuppressionType: "bounce" | "complaint" | "manual" | "sms" | "voice";
         /** @enum {string} */
         InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses" | "mailgun" | "postmark" | "sendgrid" | "jmap" | "graph" | "gmail" | "webhook";
         /** @description Write-only secrets for the source's transport (mailbox password, OAuth2 client credentials, provider API key, webhook signing secret, SES S3 access key). Sealed at rest and never returned. */
@@ -6028,7 +6432,7 @@ export interface components {
             prefix: string;
             mode: components["schemas"]["Mode"];
             /** @description Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained `<resource>:<action>` scopes (v1.0). Legacy bundles keep their original rights exactly: `admin` passes every scope check, `read` passes every `:read` check, `send` passes `emails:send`, `templates:send` and `events:send`, and `inbound` passes `inbound:write` (inbound reads stay gated by `read`, as before v1.0). A key holding only granular scopes gets exactly those actions. There are no wildcards; unknown scope strings are rejected with `400 invalid_request`. */
-            scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin" | "push:read" | "push:send" | "push:write")[];
+            scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin" | "push:read" | "push:send" | "push:write" | "verifications:read" | "verifications:write" | "voice:read" | "voice:send" | "voice:admin")[];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -6049,7 +6453,7 @@ export interface components {
         CreateApiKeyRequest: {
             name: string;
             /** @description Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained `<resource>:<action>` scopes (v1.0). Legacy bundles keep their original rights exactly: `admin` passes every scope check, `read` passes every `:read` check, `send` passes `emails:send`, `templates:send` and `events:send`, and `inbound` passes `inbound:write` (inbound reads stay gated by `read`, as before v1.0). A key holding only granular scopes gets exactly those actions. There are no wildcards; unknown scope strings are rejected with `400 invalid_request`. */
-            scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin" | "push:read" | "push:send" | "push:write")[];
+            scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin" | "push:read" | "push:send" | "push:write" | "verifications:read" | "verifications:write" | "voice:read" | "voice:send" | "voice:admin")[];
             /**
              * @description `test` mints a test-mode key (`hk_test_...`); omitted or `live` mints a live key.
              * @default live
@@ -6087,7 +6491,7 @@ export interface components {
             slug: string;
             name: string;
             /** @description Scopes for the first key. Defaults to `[admin]`. */
-            scopes?: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin" | "push:read" | "push:send" | "push:write")[];
+            scopes?: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin" | "push:read" | "push:send" | "push:write" | "verifications:read" | "verifications:write" | "voice:read" | "voice:send" | "voice:admin")[];
         };
         CreateProjectResponse: {
             project: components["schemas"]["ProjectRecord"];
@@ -6103,12 +6507,12 @@ export interface components {
             brand_name?: string | null;
         };
         /** @enum {string} */
-        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled" | "sms.queued" | "sms.sent" | "sms.delivered" | "sms.failed" | "sms.suppressed" | "sms.canceled" | "sms.opted_out" | "sms.opted_in" | "sms.received" | "sms_sender.created" | "sms_sender.updated" | "sms_sender.deleted" | "sms_sender.token_rotated" | "push.queued" | "push.sent" | "push.failed" | "push.canceled" | "push.subscription_gone" | "push_subscription.created" | "push_subscription.updated" | "push_subscription.deleted" | "push_sender.created" | "push_sender.updated" | "push_sender.deleted";
+        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled" | "sms.queued" | "sms.sent" | "sms.delivered" | "sms.failed" | "sms.suppressed" | "sms.canceled" | "sms.opted_out" | "sms.opted_in" | "sms.received" | "sms_sender.created" | "sms_sender.updated" | "sms_sender.deleted" | "sms_sender.token_rotated" | "push.queued" | "push.sent" | "push.failed" | "push.canceled" | "push.subscription_gone" | "push_subscription.created" | "push_subscription.updated" | "push_subscription.deleted" | "push_sender.created" | "push_sender.updated" | "push_sender.deleted" | "voice.queued" | "voice.scheduled" | "voice.dialing" | "voice.ringing" | "voice.in_progress" | "voice.completed" | "voice.busy" | "voice.no_answer" | "voice.failed" | "voice.suppressed" | "voice.canceled" | "voice.inbound" | "voice.test" | "voice_sender.created" | "voice_sender.updated" | "voice_sender.deleted" | "verification.created" | "verification.verified" | "verification.failed" | "verification.expired" | "verification.canceled";
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
             /** @enum {string} */
-            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint" | "contact" | "broadcast" | "project_invite" | "user" | "api_key" | "project" | "inbound_source" | "provider" | "sms_message" | "sms_sender" | "sms_inbound" | "push_message" | "push_subscription" | "push_sender";
+            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint" | "contact" | "broadcast" | "project_invite" | "user" | "api_key" | "project" | "inbound_source" | "provider" | "sms_message" | "sms_sender" | "sms_inbound" | "push_message" | "push_subscription" | "push_sender" | "verification" | "voice_call" | "voice_sender" | "voice_inbound";
             subject_id: string;
             /** Format: date-time */
             created_at: string;
@@ -7021,6 +7425,69 @@ export interface components {
         };
         PushSenderList: {
             data: components["schemas"]["PushSender"][];
+        };
+        /** @enum {string} */
+        VerificationChannel: "email" | "sms" | "voice";
+        /** @enum {string} */
+        VerificationStatus: "pending" | "verified" | "failed" | "expired" | "canceled";
+        Verification: {
+            id: string;
+            mode: components["schemas"]["Mode"];
+            channel: components["schemas"]["VerificationChannel"];
+            to: string;
+            status: components["schemas"]["VerificationStatus"];
+            attempts: number;
+            max_attempts: number;
+            message_id?: string | null;
+            metadata?: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            verified_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** @description Only populated when created with a test-mode key (hk_test_*). */
+            test_code?: string;
+        };
+        VerificationList: {
+            data: components["schemas"]["Verification"][];
+            next_cursor: string | null;
+        };
+        CreateVerificationRequest: {
+            channel: components["schemas"]["VerificationChannel"];
+            to: string;
+            /** @description Sender email address (email channel). */
+            from?: string;
+            /** @description Optional SMS or Voice sender id. */
+            sender_id?: string;
+            /** @description Optional email template id (receives code, expires_minutes, brand_name). */
+            template_id?: string;
+            /** @default 6 */
+            code_length: number;
+            /** @default 600 */
+            ttl_seconds: number;
+            /** @default 5 */
+            max_attempts: number;
+            subject?: string;
+            brand_name?: string;
+            metadata?: {
+                [key: string]: unknown;
+            };
+        };
+        CheckVerificationRequest: {
+            code: string;
+        };
+        CheckVerificationResult: {
+            id: string;
+            status: components["schemas"]["VerificationStatus"];
+            valid: boolean;
+            attempts: number;
+            max_attempts: number;
+            remaining_attempts: number;
+            /** Format: date-time */
+            verified_at?: string | null;
         };
         PushSenderCredentials: {
             /** @description FCM: service-account client email (alias client_email accepted on write) */
@@ -8311,6 +8778,138 @@ export interface components {
         ProjectRateLimitsUpdate: {
             key_per_minute?: number | null;
             project_per_minute?: number | null;
+        };
+        /** @enum {string} */
+        VoiceSenderKind: "twilio" | "telnyx" | "plivo" | "http";
+        /** @enum {string} */
+        VoiceCallStatus: "queued" | "scheduled" | "dialing" | "ringing" | "in_progress" | "completed" | "busy" | "no_answer" | "failed" | "suppressed" | "canceled" | "test";
+        /** @description Write-only provider credentials encrypted at rest and never returned. */
+        VoiceSenderCredentials: {
+            account_sid?: string;
+            auth_token?: string;
+            api_key?: string;
+            auth_id?: string;
+            connection_id?: string;
+            public_key?: string;
+            username?: string;
+            password?: string;
+            callback_secret?: string;
+        };
+        VoiceSenderConfig: {
+            base_url?: string;
+            endpoint?: string;
+            /** @enum {string} */
+            auth_style?: "bearer" | "basic" | "none";
+            answer_url?: string;
+        };
+        VoiceSender: {
+            id: string;
+            kind: components["schemas"]["VoiceSenderKind"];
+            name: string;
+            enabled: boolean;
+            from_number: string;
+            credentials_set: boolean;
+            config: components["schemas"]["VoiceSenderConfig"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        VoiceSenderList: {
+            data: components["schemas"]["VoiceSender"][];
+        };
+        CreateVoiceSenderRequest: {
+            kind: components["schemas"]["VoiceSenderKind"];
+            name: string;
+            enabled?: boolean;
+            from_number: string;
+            credentials?: components["schemas"]["VoiceSenderCredentials"];
+            config?: components["schemas"]["VoiceSenderConfig"];
+        };
+        UpdateVoiceSenderRequest: {
+            name?: string;
+            enabled?: boolean;
+            from_number?: string;
+            credentials?: components["schemas"]["VoiceSenderCredentials"];
+            config?: components["schemas"]["VoiceSenderConfig"];
+        };
+        VoiceCall: {
+            id: string;
+            /**
+             * @description API key mode that created the call; test-mode calls are terminal sandbox records, never handed to a provider, and list/get/cancel are scoped to the caller key's mode.
+             * @enum {string}
+             */
+            mode?: "live" | "test";
+            sender_id: string | null;
+            to: string;
+            from: string;
+            tts_text?: string | null;
+            tts_voice?: string | null;
+            tts_language?: string | null;
+            audio_url?: string | null;
+            record: boolean;
+            status: components["schemas"]["VoiceCallStatus"];
+            attempts: number;
+            /** Format: date-time */
+            scheduled_at?: string | null;
+            provider_call_id?: string | null;
+            duration_seconds?: number | null;
+            recording_url?: string | null;
+            has_recording?: boolean;
+            last_error?: string | null;
+            /** Format: date-time */
+            started_at?: string | null;
+            /** Format: date-time */
+            answered_at?: string | null;
+            /** Format: date-time */
+            ended_at?: string | null;
+            metadata: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        VoiceCallList: {
+            data: components["schemas"]["VoiceCall"][];
+            next_cursor: string | null;
+        };
+        CreateVoiceCallRequest: {
+            to: string;
+            from?: string;
+            sender_id?: string;
+            tts_text?: string;
+            tts_voice?: string;
+            tts_language?: string;
+            audio_url?: string;
+            record?: boolean;
+            /** Format: date-time */
+            scheduled_at?: string;
+            metadata?: {
+                [key: string]: unknown;
+            };
+            idempotency_key?: string;
+        };
+        VoiceInboundCall: {
+            id: string;
+            sender_id: string | null;
+            from_number: string;
+            to_number: string;
+            provider_call_id?: string | null;
+            status: string;
+            duration_seconds?: number | null;
+            recording_url?: string | null;
+            digits?: string | null;
+            raw_payload: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            created_at: string;
+        };
+        VoiceInboundCallList: {
+            data: components["schemas"]["VoiceInboundCall"][];
+            next_cursor: string | null;
         };
     };
     responses: {
@@ -9648,6 +10247,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstanceHealth"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getInstancePosture: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstancePosture"];
                 };
             };
             default: components["responses"]["Error"];
@@ -14316,6 +14939,569 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PushSenderTestResult"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listVerifications: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["VerificationStatus"];
+                channel?: components["schemas"]["VerificationChannel"];
+                to?: string;
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerificationList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createVerification: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+                /** @description Dedupe key forwarded to the underlying email/SMS send. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateVerificationRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Verification"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getVerification: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Verification"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    checkVerification: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckVerificationRequest"];
+            };
+        };
+        responses: {
+            /** @description Checked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckVerificationResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelVerification: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Canceled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Verification"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listVoiceSenders: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Voice senders */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceSenderList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createVoiceSender: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateVoiceSenderRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceSender"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getVoiceSender: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Voice sender */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceSender"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteVoiceSender: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateVoiceSender: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateVoiceSenderRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceSender"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listVoiceCalls: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["VoiceCallStatus"];
+                sender_id?: string;
+                to?: string;
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Voice calls */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceCallList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createVoiceCall: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+                /** @description Dedupe key for repeated call requests. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateVoiceCallRequest"];
+            };
+        };
+        responses: {
+            /** @description Idempotent replay */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceCall"];
+                };
+            };
+            /** @description Accepted */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceCall"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getVoiceCall: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Voice call */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceCall"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelVoiceCall: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Canceled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceCall"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getVoiceCallRecording: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Audio recording bytes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/mpeg": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listVoiceInbound: {
+        parameters: {
+            query?: {
+                sender_id?: string;
+                from_number?: string;
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Inbound voice calls */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceInboundCallList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getVoiceInbound: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Inbound voice call */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceInboundCall"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    twilioVoiceFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sender_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    telnyxVoiceFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sender_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    plivoVoiceFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sender_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    httpVoiceFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sender_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

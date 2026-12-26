@@ -4,7 +4,7 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-r
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useBulkReplayDeliveries, useCreateWebhook, useDeleteWebhook, useDeliveries, useReplayDelivery, useRotateWebhookSecret, useTestWebhook, useUpdateWebhook, useWebhookDelivery, useWebhookEndpoints } from "@/api/queries";
+import { useBulkReplayDeliveries, useCreateWebhook, useDeleteWebhook, useDeliveries, useReplayDelivery, useRotateWebhookSecret, useTestWebhook, useUpdateWebhook, useWebhookDelivery, useWebhookEndpoints } from "@/api/queries/webhooks";
 import { Swatch, TickStrip } from "@/components/brand/devices";
 import { Kbd, Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";

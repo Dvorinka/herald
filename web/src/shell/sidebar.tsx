@@ -1,9 +1,15 @@
 import { ChevronsUpDown, KeyRound, LogOut, Search } from "lucide-react";
 import { useState } from "react";
-import { LayoutGroup, motion } from "motion/react";
+import { LayoutGroup, m } from "motion/react";
 import { NavLink, useNavigate } from "react-router";
 
-import { useApiKeys, useDomains, useHealth, useInboundList, useLogout, useMe, useOrganizationDetails, useOrganizations, useWebhookEndpoints } from "@/api/queries";
+import { useApiKeys } from "@/api/queries/api-keys";
+import { useLogout, useMe } from "@/api/queries/auth";
+import { useDomains } from "@/api/queries/domains";
+import { useInboundList } from "@/api/queries/inbound";
+import { useOrganizationDetails, useOrganizations } from "@/api/queries/organizations";
+import { useHealth } from "@/api/queries/stats";
+import { useWebhookEndpoints } from "@/api/queries/webhooks";
 
 import { Blazon, Glyph, Kbd, Mark } from "@/components/brand/marks";
 import { SecurityDialog } from "@/components/security-dialog";
@@ -18,15 +24,16 @@ import { setupSteps } from "@/lib/setup-checklist";
 import { useProject } from "@/lib/project";
 
 import { navGroups } from "./nav";
+import { prefetchRoute } from "@/router";
 import { useShell } from "./shell-context";
 
 function ProjectSwitcher() {
   useLocale();
   const slug = useProject();
   const me = useMe();
-  const orgDetails = useOrganizationDetails();
-  const navigate = useNavigate();
   const projects = me.data?.projects ?? [];
+  const orgDetails = useOrganizationDetails(projects.length >= 2);
+  const navigate = useNavigate();
   // Orgs sit above projects: group the switcher by organization when the
   // details name any grouping; ungrouped projects keep their own group.
   const details = orgDetails.data ?? [];
@@ -94,30 +101,39 @@ function ProjectSwitcher() {
   );
 }
 
-function Counts({ k }: { k: string }) {
+function InboundCount() {
   useLocale();
   const failedInbound = useInboundList({ status: "failed" });
+  const n = failedInbound.data?.pages[0]?.data.length ?? 0;
+  return n > 0 ? <span className="count"><Mark status="failed" label={tn(n, "{count} failed message")} />{n}</span> : null;
+}
+
+function WebhooksCount() {
+  useLocale();
   const hooks = useWebhookEndpoints();
+  const n = hooks.data?.data.filter((e) => e.status === "failing").length ?? 0;
+  return n > 0 ? <span className="count"><Mark status="failing" label={tn(n, "{count} failing")} />{n}</span> : null;
+}
+
+function DomainsCount() {
+  useLocale();
   const domains = useDomains();
-  if (k === "inbound") {
-    const n = failedInbound.data?.pages[0]?.data.length ?? 0;
-    return n > 0 ? <span className="count"><Mark status="failed" label={tn(n, "{count} failed message")} />{n}</span> : null;
-  }
-  if (k === "webhooks") {
-    const n = hooks.data?.data.filter((e) => e.status === "failing").length ?? 0;
-    return n > 0 ? <span className="count"><Mark status="failing" label={tn(n, "{count} failing")} />{n}</span> : null;
-  }
-  if (k === "domains") {
-    // ui.md 1.1: domains not verified (pending or failing), as the Overview
-    // attention list and the Domains screen's first-unverified pick them.
-    const n = domains.data?.data.filter((d) => d.status !== "verified").length ?? 0;
-    return n > 0 ? (
-      <span className="count" data-testid="domains-counter">
-        <Mark status="pending" label={tn(n, "{count} not verified")} />
-        {n}
-      </span>
-    ) : null;
-  }
+  // ui.md 1.1: domains not verified (pending or failing), as the Overview
+  // attention list and the Domains screen's first-unverified pick them.
+  const n = domains.data?.data.filter((d) => d.status !== "verified").length ?? 0;
+  return n > 0 ? (
+    <span className="count" data-testid="domains-counter">
+      <Mark status="pending" label={tn(n, "{count} not verified")} />
+      {n}
+    </span>
+  ) : null;
+}
+
+function NavCounter({ k }: { k: string }) {
+  if (k === "overview") return <SetupCounter />;
+  if (k === "inbound") return <InboundCount />;
+  if (k === "webhooks") return <WebhooksCount />;
+  if (k === "domains") return <DomainsCount />;
   return null;
 }
 
@@ -148,15 +164,29 @@ function SetupCounter() {
   );
 }
 
-function Health() {
+function Health({ onNavigate }: { onNavigate?: () => void }) {
   useLocale();
   const h = useHealth();
+  const project = useProject();
+  const navigate = useNavigate();
   if (!h.data) return <div className="health"><span className="subtle">{t("Checking workers")}</span></div>;
   const { status, version, workers, queue_depth, oldest_job_seconds } = h.data;
   const word = status === "healthy" ? t("Workers healthy") : status === "degraded" ? t("Workers degraded") : t("Workers down");
   return (
     <Tooltip>
-      <TooltipTrigger render={<button type="button" className="health" data-testid="health" />}>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            className="health"
+            data-testid="health"
+            onClick={() => {
+              onNavigate?.();
+              void navigate(`/p/${project}/settings?tab=sovereignty`);
+            }}
+          />
+        }
+      >
         <Mark status={status} label="" />
         <span>{word}</span>
         <span className="v"><Glyph className="mr-1 size-4" />v{version.split("-")[0]}</span>
@@ -196,13 +226,22 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           <div className="nav-group" key={g.label ?? gi}>
             {g.label && <div className="nav-label">{tText(g.label)}</div>}
             {g.items.filter((it) => it.key !== "sandbox" || mode === "test").map((it) => (
-              <NavLink key={it.key} to={`/p/${project}/${it.path}${modeSuffix(mode)}`} className="nav-item" onClick={onNavigate} data-testid={`nav-${it.key}`}>
+              <NavLink
+                key={it.key}
+                to={`/p/${project}/${it.path}${modeSuffix(mode)}`}
+                className="nav-item"
+                onClick={onNavigate}
+                onMouseEnter={() => prefetchRoute(it.path)}
+                onFocus={() => prefetchRoute(it.path)}
+                data-testid={`nav-${it.key}`}
+              >
                 {({ isActive }) => (
                   <>
-                    {isActive && <motion.span layoutId="nav-pennant" className="pennant" transition={springLayout} />}
+                    {isActive && <m.span layoutId="nav-pennant" className="pennant" transition={springLayout} />}
                     <it.icon size={17} strokeWidth={1.5} />
                     <span>{tText(it.label)}</span>
-                    {it.key === "overview" ? <SetupCounter /> : <Counts k={it.key} />}
+                    <NavCounter k={it.key} />
+                    {it.hotkey && <span className="hint"><Kbd>G {it.hotkey.toUpperCase()}</Kbd></span>}
                   </>
                 )}
               </NavLink>
@@ -211,7 +250,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         ))}
       </div>
       <div className="side-foot">
-        <Health />
+        <Health onNavigate={onNavigate} />
         {user && (
           <div className="me">
             <span className="avatar">{user.name.split(" ").map((s) => s[0]).join("").slice(0, 2)}</span>

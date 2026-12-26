@@ -261,6 +261,40 @@ func TestTestModeKeyCannotManageKeysOrPushInbound(t *testing.T) {
 	}
 }
 
+func TestTestModeKeyCannotDispatchSMSPushOrBroadcasts(t *testing.T) {
+	d := deps(testdb.New(t))
+	adminToken := projectAndKey(t, d)
+	r := New(d)
+
+	testDispatch := createKeyThroughAPI(t, r, adminToken, map[string]any{
+		"name": "test dispatch", "scopes": []string{"sms:send", "sms:admin", "sms:read", "push:send", "push:write"}, "mode": "test",
+	})
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   any
+	}{
+		{"send sms", "POST", "/v1/sms/messages", map[string]any{"to": "+14155550132", "body": "hi"}},
+		{"resend sms", "POST", "/v1/sms/messages/sms_x/resend", nil},
+		{"batch sms", "POST", "/v1/sms/batch", map[string]any{"messages": []any{}}},
+		{"probe sms sender", "POST", "/v1/sms/senders/snd_x/test", nil},
+		{"lookup sms", "POST", "/v1/sms/lookup", map[string]any{"number": "+14155550132"}},
+		{"create sms broadcast", "POST", "/v1/sms/broadcasts", map[string]any{"name": "b", "body": "hi"}},
+		{"send sms broadcast", "POST", "/v1/sms/broadcasts/smsb_x/send", nil},
+		{"probe push sender", "POST", "/v1/push/senders/pvs_x/test", nil},
+		{"send push", "POST", "/v1/push/messages", map[string]any{"subscription_id": "ps_x", "title": "t", "body": "b"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := jsonRequest(t, r, tc.method, tc.path, testDispatch.Key, tc.body, nil)
+			if rec.Code != http.StatusForbidden || apiKeyErrorCode(t, rec) != "test_mode_forbidden" {
+				t.Fatalf("%s: %d %s, want 403 test_mode_forbidden", tc.name, rec.Code, bodyForLog(rec))
+			}
+		})
+	}
+}
+
 func TestTestModeSuppressedSendStaysInSandbox(t *testing.T) {
 	d := deps(testdb.New(t))
 	adminToken := projectAndKey(t, d)

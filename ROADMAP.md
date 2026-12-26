@@ -638,13 +638,48 @@ direction from the maintainer:
 - [x] Six new MCP SMS tools (`cmd/herald-mcp` expanded from 39 to 45 tools)
 - [x] Studio-framed heraldic showcase graphics (`assets/hero-showcase-*.webp`, `docs/web/showcase/*`), `README.md` showcase overhaul, `CHANGELOG.md`, stale docs cleanup, and zero-finding `docsync check`
 
-### v1.7 - Scale, SMS phase 2, voice, verification, and clean-room ownership *(queued)*
+### v1.7 - Scale, SMS phase 2, voice, verification, and clean-room ownership *(complete)*
 
 - [x] Close §7.4 10M-row `GET /v1/emails?q=` search miss (sampled trigram-window prefilter on the existing pg_trgm indexes; no schema or durability change; 10M list `q` search p95 140.6 ms)
 - [x] SMS phase 2: SMS templates/variables, scheduled SMS (`scheduled_at`), bulk/batch SMS (`POST /v1/sms/batch`), SMS broadcasts, quiet hours and per-sender throughput pacing, carrier number lookup
-- [ ] Voice / programmable phone calls (`/v1/voice/*`): outbound TTS/audio playback, call state webhooks (Twilio/Telnyx/Plivo/HTTP), inbound call logs, recording retrieval, DNC suppression check before every dial, dashboard Calls UI, MCP tools, and SDKs
-- [ ] Cross-channel verification / OTP (`/v1/verifications`): unified send + verify over Email, SMS, or Voice with rate limiting, attempt tracking, expiry, and dashboard inspector
+- [x] Voice / programmable phone calls (`/v1/voice/*`): outbound TTS/audio playback, call state webhooks (Twilio/Telnyx/Plivo/HTTP), inbound call logs, recording retrieval, DNC suppression check before every dial, dashboard Calls UI, MCP tools, and SDKs *(completed across `feat/v1-7-continuation` and `feat/v1-8-deep-overhaul`: CLI, 71 MCP tools, Go/TS/Python SDKs, Voice dashboard, E.164 DNC, test-mode isolation and webhook/state hardening)*
+- [x] Cross-channel verification / OTP (`/v1/verifications`): unified send + verify over Email, SMS, or Voice with rate limiting, attempt tracking, expiry, and dashboard inspector
 - [x] Clean-room module ownership: replace MPL-2.0 Terraform framework deps with a zero-MPL tfplugin6 gRPC server and replace `github.com/emersion/{go-sasl,go-msgauth,go-smtp}` with `internal/mailproto`
+
+### v1.8 - Sovereignty, second-wave speed, modular refactor, and heraldic UX overhaul *(complete)*
+
+Design and execution brief: [docs/design/v1.8-deep-overhaul.md](docs/design/v1.8-deep-overhaul.md).
+
+- [x] Track A (Backend, speed wave 2 & sovereignty): finish Voice CLI/MCP (71 tools)/Go+Python SDKs, Voice test-mode isolation (mode column/`voice.test`, never dial test keys, no-sender test calls), fail-closed voice webhooks + direction-gated inbound + explicit status map + forward-only status transitions + recording content-type allowlist + worker netguard allowlist wiring + full idempotency hash + voice queue metrics, verification burst/ordering/idempotency fixes, pre-compress embedded `web/dist/` assets with per-encoding ETags/Vary + immutable cache headers, replace regex HTML rewriter (`internal/outbox/tracking.go`) with `x/net/html`, bounded parallel attachment blob puts (`internal/store/emails.go`), `HERALD_AIRGAP=true` & `doctor direct --offline`, tenant-safe bounded `observed_external_hosts` egress telemetry in `/v1/instance/posture` + bounded Prometheus counters, dashboard reserved `/feedback`/`/metrics`, `deploy/voice-bridge/` self-hosted SIP bridge reference, modularize oversized Go files, verify/harden MTA-STS TTL + negative cache + single-flight
+- [x] Track B (Frontend speed wave 2 & refactor): migrate to `<LazyMotion features={domAnimation}>` + `m.*`, lazy-load `CommandPalette`, >60% Vitest speedup (`vmThreads` / node env), `tsc -b` incremental caching + split `web/src/api/queries.ts` into domain modules, split `web/mock/plugin.ts` into domain routers, virtualize raw MIME viewer in `web/src/routes/inbound-message.tsx`
+- [x] Track C (Voice UI & heraldic UX elevation): fix baseline typecheck (voice event summaries, suppression type/counts, mock `type_counts`), complete Voice dashboard screens (`voice.tsx`, `voice-call.tsx`, `voice-senders.tsx`, `voice-inbound.tsx`), Voice DNC in `suppressions.tsx` + CSV import, scopes/status/TS SDK/mock/EN+CS i18n/docs, plus Overview Live Ops Pulse, Self-Hosting Migration Advisor in Settings -> Sovereignty, Interactive Test-Mode Multi-Channel Playground, `?` Hotkey Cheat-Sheet overlay, and responsive 390px card layouts
+- [x] Track D (Adversarial re-audit & full QA): independent critique/redo of all `1b7149e2`..HEAD changes + deep-audit findings (test-mode isolation, webhook fail-closed/forward-only state, idempotency, cross-tenant egress scoping, ETag/Vary correctness, clean-room/SSRF/DNC/i18n/backup/zero-warning verification), full sequential gates (`just check`, SDKs, `just web-check`, `just docs-build`), live local embedded binary smoke + before/after benchmark table + Playwright visual QA at 1440x900 and 390x844 (light and dark)
+
+### v1.9 - Deep review follow-through *(in progress)*
+
+Exit criteria: every checked line is proven by a test or a command recorded in the PR, the PR is green apart from the known Mira service failure, and the external-dependency page matches what the binary actually sends. Static-review findings that were already enforced were verified and kept, not reimplemented.
+
+- [x] P0 land: merge `origin/main` without rewriting history, push, open PR #412.
+- [x] P0 CI root causes: concurrent organization owner-removal loser now re-checks membership and answers 404 (`organizations.go`); `cmd/herald` e2e HTTP client timeout raised from 2 s to 15 s under race/Postgres contention; both fixes cherry-picked to #411's branch.
+- [x] P0 test runtime: `internal/testdb` reuses scratch databases through FK-ordered deletes, embedded dashboard assets are gzipped once per process, and `migrations.Pending` reads goose state directly; `internal/api -race` measured 997 s in #411 CI / 604 s timeout locally before -> 283 s locally after (-72% vs the 997 s CI reading).
+- [x] P0 CI stability: wall-clock concurrency assertions in alerts/pushworker/smsworker/store-retention/domainhealth tests replaced by their existing structural max-in-flight checks; IMAP lease-loss test waits up to 20 s for lease acquisition/IDLE and explicitly waits for IDLE entry; e2e template assertions scoped to the create dialog or editor and sandbox preview console-block line ignored as the expected sandbox guard.
+- [x] P1 OTP abuse: burst check moved inside the create transaction under a per-destination advisory lock, plus a 24 h per-recipient cap; concurrent burst and daily-cap tests.
+- [x] P1 toll fraud: `HERALD_ALLOWED_DESTINATION_PREFIXES` allowlist for live SMS/voice/OTP; `HERALD_SMS_DAILY_CAP` (default 5000/project/UTC day) and `HERALD_VOICE_DAILY_CAP` (default 500) enforced at accept and before worker handoff (over-cap SMS deferred, over-cap voice calls requeued to the next UTC day); config/API/worker tests.
+- [x] P1 recording access: provider/bridge credentials are attached only when the recording URL matches the configured base origin or an official HTTPS provider domain; other hosts get an unauthenticated GET; test.
+- [x] P1 SMS worker rides the operator-configured netguard HTTP client (allowlist and egress observer wired from main) instead of a private default client.
+- [x] P1 mail loops: inbound forwarding skips auto-submitted, bulk/list, auto-responder, DSN, empty Return-Path and already-forwarded copies; route failure recorded; test.
+- [x] P1 header injection defense in depth: `BuildMIME` rejects newlines in Reply-To as well as From/Subject/To; test.
+- [x] P1 verified existing controls (kept, not reimplemented): `needLiveKey` blocks test keys from SMS/probes; voice test mode rows are `mode=test` and never claimed/dialed; voice webhooks fail closed; SMS/voice status updates are forward-only; MTA-STS negative/TTL/single-flight; DKIM signer cache keyed by encrypted blob hash and bounded; IMAP/JMAP message-size, per-poll and concurrency caps; delivery rejection suppression.
+- [x] P1 upgrade path: populated v1.6.0 schema (last migration `20261224170000`) migrates forward, keeps existing rows and API key, and accepts plus idempotently replays a send.
+- [x] P1 voice inbound callbacks are forward-only too: late/out-of-order callbacks no longer regress a terminal inbound call's status; store test added.
+- [x] P1 send path speed measured at 1/10/50 clients (`just` loadtest send phase): under the shared heavy wrapper p50 ~27-29 ms, sustained 28/s at 1 client, 237/s at 10, 976/s at 50 (0 errors); single durable transaction + commit fsync dominates, and the prior v1.5/v1.8 SendPreflight/fast-transaction work already removed avoidable round trips, so no safe 50% cut without weakening the persist-before-ack durability rule.
+- [x] P1 large-list speed: measured `scripts/loadtest -only list -list-seed 1000000 -list-reps 8`: first page p50 6.7 ms / p95 8.9 ms, deep cursor 6.6 / 8.4 ms, status filter 7.0 / 8.1 ms, `q` search 22.7 / 32.1 ms (all PASS under 300 ms); plans show `emails_pkey` index scans, `emails_project_mode_status` index-only counts and `emails_subject_trgm` bitmap search with no seq scan on `emails`.
+- [x] P1 dashboard chunks: removed the `@/api/queries` barrel imports so route chunks load only their own hooks; `button` chunk 92.9 KB -> 46.6 KB raw (25.4 -> 16.9 KB gzip), initial preload raw net -32 KB; Czech catalogue stays a lazy chunk (192 KB raw / 62 KB gzip) loaded only when switching locale.
+- [x] P2 deliverability page: Domains already shows what is wrong, every exact DNS record with copy buttons, a zone-file copy, and live Check now plus auto re-check; verified in `domains.tsx`/`dns-records.tsx`.
+- [x] P2 message detail: provider/SMTP conversation panel, plain-language failure reason from SMTP codes, and localized strings; unit test `email-reason.test.ts` and fresh screenshots.
+- [x] P2 first-send walkthrough: run from an empty scratch database through migrate/init/serve/domain/verify/send with a local SMTP sink (DKIM-signed delivery, full event chain), recorded in `docs/first-send.md`.
+- [x] P2 external dependencies page (`docs/dependencies.md`) covering required Postgres, optional transports, build-time images, third-party endpoints, what leaves, failure mode and off switch; README refreshed (current screenshot, MCP tool count, quick start); air-gap zero optional outbound calls covered by `TestAirgapEnvMakesZeroOptionalOutboundCalls` and existing config/doctor/DNSBL/posture tests.
+- [x] Full gates: local `just check` (format, vet, build, full `-race` test suite), Go/TypeScript/Python SDK tests, `just web-check` (generated client, oxlint, types, Vitest 280, production build, Playwright 368), `just docs-build` and `git diff --check` all pass; PR checks green except the known Mira service failure.
 
 ### Beyond 1.x (v2.0 - do not start until explicitly opened)
 
@@ -814,7 +849,7 @@ targets in every rep** (send-accept p99 21.8-45.2 ms, inbound 1 MiB p99
 
 ## 8. Data model
 
-The full shipped core schema (48 tables matching `coreTables` in
+The full shipped core schema (58 tables matching `coreTables` in
 `cmd/herald/backup.go`). Migrations are append-only once merged.
 
 | Table | Purpose | From |
@@ -859,6 +894,8 @@ The full shipped core schema (48 tables matching `coreTables` in
 | `alert_states` | Alert episode dedupe state (one notice per breach episode) | v0.5 |
 | `sms_senders`, `sms_messages`, `sms_inbound_messages` | SMS senders (sealed creds), outbox, inbound & keyword actions | v1.0 -> v1.3 |
 | `push_senders`, `push_subscriptions`, `push_messages` | Push senders (sealed creds), subscriptions, outbox | v1.0 -> v1.3 |
+| `verifications` | Cross-channel OTP challenges (salted HMAC-SHA256 digests, never plaintext) | v1.7 |
+| `voice_senders`, `voice_calls`, `voice_inbound_calls` | Voice senders (sealed creds), outbound call outbox, inbound call logs | v1.7 |
 
 ---
 
@@ -919,6 +956,9 @@ Every event is stored, shown in the UI timeline, and deliverable by webhook.
 | `push.subscription_gone` | Push provider reported the subscription endpoint gone (410-class) | v1.0 |
 | `push_subscription.created` / `.updated` / `.deleted` | Push subscription lifecycle | v1.0 |
 | `push_sender.created` / `.updated` / `.deleted` | Push sender lifecycle | v1.0 |
+| `verification.created` / `.verified` / `.failed` / `.expired` / `.canceled` | Cross-channel OTP verification lifecycle | v1.7 |
+| `voice.queued` / `.scheduled` / `.dialing` / `.ringing` / `.in_progress` / `.completed` / `.busy` / `.no_answer` / `.failed` / `.suppressed` / `.canceled` / `.inbound` | Outbound and inbound programmable voice call lifecycle | v1.7 |
+| `voice_sender.created` / `.updated` / `.deleted` | Voice sender lifecycle | v1.7 |
 
 Transports add no event types. `data.source` on `inbound.*` and
 `data.provider` on `email.*` say which transport carried the message.

@@ -16,7 +16,7 @@ type QueueMetric struct {
 
 // queueChannels is the bounded label set QueueMetrics always reports,
 // even when a channel is empty, so scrapes see a stable series set.
-var queueChannels = []string{"email", "webhook", "sms", "push"}
+var queueChannels = []string{"email", "webhook", "sms", "push", "voice"}
 
 // QueueMetrics returns depth and oldest-age per channel. A nil pool
 // (tests that build a Store around no database) reports zeroes rather
@@ -43,6 +43,9 @@ func (s *Store) QueueMetrics(ctx context.Context) ([]QueueMetric, error) {
 			UNION ALL
 			SELECT 'push', EXTRACT(EPOCH FROM (now() - created_at))
 				FROM push_messages WHERE status IN ('queued', 'sending')
+			UNION ALL
+			SELECT 'voice', EXTRACT(EPOCH FROM (now() - created_at))
+				FROM voice_calls WHERE mode = 'live' AND status IN ('scheduled', 'queued', 'dialing')
 		) pending
 		GROUP BY channel`)
 	if err != nil {

@@ -4,7 +4,8 @@ import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useBulkReprocessInbound, useInboundList, useLiveArrivals } from "@/api/queries";
+import { useLiveArrivals } from "@/api/queries/events";
+import { useBulkReprocessInbound, useInboundList } from "@/api/queries/inbound";
 import { Kbd, Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, LiveIndicator, Loading, PageHead } from "@/components/common";
 import { QueryInput } from "@/components/query-input";

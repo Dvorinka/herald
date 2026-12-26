@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useApiKeys, useCreateApiKey, useRevokeApiKey } from "@/api/queries";
+import { useApiKeys, useCreateApiKey, useRevokeApiKey } from "@/api/queries/api-keys";
 import { Status } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";

@@ -3,7 +3,8 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
-import { useTemplates, useTopics, useTrigger, useTriggerFirings, useUpdateTrigger } from "@/api/queries";
+import { useTopics, useTrigger, useTriggerFirings, useUpdateTrigger } from "@/api/queries/audience";
+import { useTemplates } from "@/api/queries/templates";
 import { Mark, Status } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, errorText } from "@/components/common";
 import { templateName, topicName } from "@/components/pickers";

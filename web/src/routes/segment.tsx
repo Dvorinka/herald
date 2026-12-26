@@ -2,7 +2,7 @@ import { ArrowLeft } from "lucide-react";
 import { useMemo } from "react";
 import { Link, useParams } from "react-router";
 
-import { useSegment, useSegmentContacts, useTopics } from "@/api/queries";
+import { useSegment, useSegmentContacts, useTopics } from "@/api/queries/audience";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { summarizeDefinition } from "@/lib/audience";
 import { formatNumber, formatRelative } from "@/lib/format";

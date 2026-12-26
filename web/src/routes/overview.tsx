@@ -1,16 +1,22 @@
 import { ArrowRight, Send } from "lucide-react";
-import { motion } from "motion/react";
+import { m } from "motion/react";
 import { useRef, useState } from "react";
 import { Link } from "react-router";
 
 import type { Schemas } from "@/api/client";
-import { useApiKeys, useDomains, useInboundList, useMe, useStats, useWebhookEndpoints } from "@/api/queries";
+import { useApiKeys } from "@/api/queries/api-keys";
+import { useMe } from "@/api/queries/auth";
+import { useDomains } from "@/api/queries/domains";
+import { useInboundList } from "@/api/queries/inbound";
+import { useStats } from "@/api/queries/stats";
+import { useWebhookEndpoints } from "@/api/queries/webhooks";
 import { Call } from "@/components/brand/call";
 import { CountUp } from "@/components/brand/count-up";
 import { Gauge, Meter, Swatch } from "@/components/brand/devices";
 import { Glyph, Mark } from "@/components/brand/marks";
 import { VolumeChart } from "@/components/brand/volume-chart";
 import { ErrorState, PageHead, Seg } from "@/components/common";
+import { LiveOpsPulse } from "@/components/live-ops-pulse";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCountdown, formatHour, formatNumber, formatPercent } from "@/lib/format";
@@ -50,7 +56,7 @@ function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
         </div>
         <div className="hero-facts">
           {facts.map((f, i) => (
-            <motion.div
+            <m.div
               key={f.l}
               className="hero-fact"
               initial={play ? { opacity: 0, y: 6 } : false}
@@ -62,7 +68,7 @@ function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
                 {f.v}
               </div>
               <div className="l">{tText(f.l)}</div>
-            </motion.div>
+            </m.div>
           ))}
         </div>
       </div>
@@ -255,6 +261,8 @@ export function Health({ stats }: { stats: Schemas["Stats"] }) {
   );
 }
 
+const formatGroupCell = (g: Schemas["StatsGroup"], field: keyof Schemas["StatsCounts"]) => formatNumber(g.totals[field]);
+
 function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; groupBy: Exclude<GroupBy, "">; onPick: (key: string) => void }) {
   useLocale();
   const groups = stats.groups ?? [];
@@ -266,7 +274,7 @@ function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; grou
     { label: "Failed", field: "failed" },
     { label: "Suppressed", field: "suppressed" },
   ];
-  const cell = (g: Schemas["StatsGroup"], field: keyof Schemas["StatsCounts"]) => formatNumber(g.totals[field]);
+  const cell = formatGroupCell;
   return (
     <section className="card" aria-label={t("Grouped stats")}>
       <div className="card-head">
@@ -410,6 +418,9 @@ export default function Overview() {
       ) : (
         <Hero stats={stats.data} range={range} />
       )}
+      <div className="mt-8">
+        <LiveOpsPulse />
+      </div>
       <Attention />
       {stats.data && stats.data.totals.sent > 0 && (
         <>

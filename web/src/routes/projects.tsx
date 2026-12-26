@@ -4,7 +4,8 @@ import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useCreateProject, useDeleteProject, useOrganizationDetails, useProjects, useRenameProject } from "@/api/queries";
+import { useOrganizationDetails } from "@/api/queries/organizations";
+import { useCreateProject, useDeleteProject, useProjects, useRenameProject } from "@/api/queries/projects";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";

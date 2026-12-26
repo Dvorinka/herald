@@ -18,7 +18,7 @@ import (
 var suppressionDomain = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
 
 func validSuppressionType(typ string) bool {
-	return typ == "manual" || typ == "bounce" || typ == "complaint" || typ == "sms"
+	return typ == "manual" || typ == "bounce" || typ == "complaint" || typ == "sms" || typ == "voice"
 }
 
 type createSuppressionRequest struct {
@@ -42,7 +42,7 @@ func (h *handlers) listSuppressions(c *gin.Context) {
 	}
 	typ := c.Query("type")
 	if typ != "" && !validSuppressionType(typ) {
-		fail(c, http.StatusBadRequest, "invalid_request", "type must be bounce, complaint, manual or sms.")
+		fail(c, http.StatusBadRequest, "invalid_request", "type must be bounce, complaint, manual, sms or voice.")
 		return
 	}
 	q := strings.TrimSpace(c.Query("q"))
@@ -118,7 +118,7 @@ func normalizeSuppressionRequest(req *createSuppressionRequest) string {
 		req.Type = "manual"
 	}
 	if !validSuppressionType(req.Type) {
-		return "type must be bounce, complaint, manual or sms."
+		return "type must be bounce, complaint, manual, sms or voice."
 	}
 	reason := strings.TrimSpace(req.Reason)
 	if (req.Address == nil) == (req.Domain == nil) || reason == "" {
@@ -130,12 +130,12 @@ func normalizeSuppressionRequest(req *createSuppressionRequest) string {
 		if len(v) > 320 {
 			return "address must be at most 320 characters."
 		}
-		if req.Type == "sms" {
-			// SMS suppressions key on canonical E.164 numbers so formatted
-			// numbers still match the exact lookup at SMS send time.
+		if req.Type == "sms" || req.Type == "voice" {
+			// SMS and voice suppressions key on canonical E.164 numbers so
+			// formatted numbers still match exact lookups before dispatch.
 			norm, ok := normalizeE164(v)
 			if !ok {
-				return "address must be a valid E.164 phone number for sms suppressions."
+				return "address must be a valid E.164 phone number for sms or voice suppressions."
 			}
 			req.Address = &norm
 		} else {
@@ -149,8 +149,8 @@ func normalizeSuppressionRequest(req *createSuppressionRequest) string {
 		}
 	}
 	if req.Domain != nil {
-		if req.Type == "sms" {
-			return "sms suppressions require a phone address, not a domain."
+		if req.Type == "sms" || req.Type == "voice" {
+			return "sms and voice suppressions require a phone address, not a domain."
 		}
 		v := strings.ToLower(strings.TrimSpace(*req.Domain))
 		if len(v) > 253 || !suppressionDomain.MatchString(v) {

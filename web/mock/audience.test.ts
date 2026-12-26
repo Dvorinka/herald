@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { routeForId } from "../src/shell/nav";
@@ -82,7 +83,7 @@ describe("broadcasts", () => {
     const pro = acme.segments.find((s) => s.name === "Pro plan");
     const topic = acme.topics.find((t) => t.name === "Product news");
     if (!pro || !topic) throw new Error("fixtures missing");
-    const emails = broadcastAudience(acme, pro.id, topic.id).map((c) => c.email_address).sort();
+    const emails = broadcastAudience(acme, pro.id, topic.id).map((c) => c.email_address).toSorted();
     expect(emails).toEqual(["jamie.patel@example.com", "jordan.lee@example.com", "quinn.harper@example.net", "sky.martin@example.com"]);
   });
 

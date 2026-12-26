@@ -234,3 +234,33 @@ func (c *Client) InstanceHealth(ctx context.Context) (InstanceHealth, error) {
 	err := c.do(ctx, http.MethodGet, "/v1/instance/health", nil, nil, &out)
 	return out, err
 }
+
+type PostureSummary struct {
+	SelfHosted     int `json:"self_hosted"`
+	External       int `json:"external"`
+	Hybrid         int `json:"hybrid"`
+	Disabled       int `json:"disabled"`
+	TotalActive    int `json:"total_active"`
+	SovereigntyPct int `json:"sovereignty_pct"`
+}
+
+type PostureSubsystem struct {
+	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	Status           string   `json:"status"`
+	Active           []string `json:"active"`
+	ExternalServices []string `json:"external_services"`
+	SelfHostedOption string   `json:"self_hosted_option"`
+	ManagePath       string   `json:"manage_path"`
+}
+
+type InstancePosture struct {
+	Summary    PostureSummary     `json:"summary"`
+	Subsystems []PostureSubsystem `json:"subsystems"`
+}
+
+func (c *Client) InstancePosture(ctx context.Context) (InstancePosture, error) {
+	var out InstancePosture
+	err := c.do(ctx, http.MethodGet, "/v1/instance/posture", nil, nil, &out)
+	return out, err
+}

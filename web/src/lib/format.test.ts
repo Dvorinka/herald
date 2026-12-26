@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { formatBytes, formatCountdown, formatDateTime, formatFacetCount, formatPercent, formatRelative, formatRetention, formatTime, setDisplayTimeZone } from "./format";

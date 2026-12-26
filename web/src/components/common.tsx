@@ -1,9 +1,9 @@
 import { Terminal } from "lucide-react";
-import { motion } from "motion/react";
+import { m } from "motion/react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 
-import type { EventStreamState } from "@/api/queries";
+import type { EventStreamState } from "@/api/queries/events";
 import { ApiError } from "@/api/client";
 import { QuietTrumpet } from "@/components/brand/marks";
 import { Button } from "@/components/ui/button";
@@ -34,7 +34,7 @@ export function Seg<T extends string>({ value, options, onChange, label, wrap = 
     <div className={`seg${wrap ? " seg-wrap" : ""}`} role="group" aria-label={label}>
       {options.map((o) => (
         <button key={o.value} type="button" aria-pressed={o.value === value} onClick={() => onChange(o.value)} className="relative">
-          {o.value === value && <motion.span layoutId={`seg-${id}`} className="seg-thumb" transition={springLayout} />}
+          {o.value === value && <m.span layoutId={`seg-${id}`} className="seg-thumb" transition={springLayout} />}
           <span className="relative">{o.label}</span>
         </button>
       ))}
@@ -79,7 +79,7 @@ export function Tabs<T extends string>({ value, tabs, onChange, label, idPrefix 
         >
           {tab.label}
           {tab.count !== undefined && <span className="n">{tab.count}</span>}
-          {tab.value === value && <motion.span layoutId={`tab-${id}`} className="tab-line" transition={springLayout} />}
+          {tab.value === value && <m.span layoutId={`tab-${id}`} className="tab-line" transition={springLayout} />}
         </button>
       ))}
     </div>

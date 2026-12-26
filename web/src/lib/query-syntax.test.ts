@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { EMAIL_QUERY_KEYS, paramsToTokens, parseQuery, queryTokenLabel, tokensToParams } from "./query-syntax";

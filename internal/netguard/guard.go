@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"github.com/Dvorinka/herald/internal/egress"
 	"net"
 	"net/http"
 	"net/netip"
@@ -309,6 +310,7 @@ func (g *Guard) dialContext(ctx context.Context, network, addr string) (net.Conn
 	for _, ip := range ips {
 		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 		if err == nil {
+			egress.Record(ctx, host)
 			return conn, nil
 		}
 		last = err

@@ -101,15 +101,15 @@ func TestCheckOnceBlocklistDetectsDomainAndIPListings(t *testing.T) {
 	}
 
 	// Listed by domain name on one domain zone.
-	resolver.a["mail.acme.test.bl.spamhaus.org"] = []net.IP{net.ParseIP("127.0.0.2")}
+	resolver.a["mail.acme.test.dbl.spamhaus.org"] = []net.IP{net.ParseIP("127.0.0.2")}
 	at2 := at.Add(time.Hour)
 	if err := c.CheckOnce(ctx, at2); err != nil {
 		t.Fatal(err)
 	}
-	wantZones("domain-zone listing", []string{"bl.spamhaus.org"}, at2)
+	wantZones("domain-zone listing", []string{"dbl.spamhaus.org"}, at2)
 
 	// Domain listing clears; the MX host's IP is listed on the IP zone.
-	delete(resolver.a, "mail.acme.test.bl.spamhaus.org")
+	delete(resolver.a, "mail.acme.test.dbl.spamhaus.org")
 	resolver.a["7.100.51.198.zen.spamhaus.org"] = []net.IP{net.ParseIP("127.0.0.11")}
 	at3 := at.Add(2 * time.Hour)
 	if err := c.CheckOnce(ctx, at3); err != nil {
@@ -132,13 +132,62 @@ func TestCheckOnceBlocklistDetectsDomainAndIPListings(t *testing.T) {
 	}
 	wantZones("resolver outage keeps previous", []string{"zen.spamhaus.org"}, at4)
 
-	// Delisted everywhere: clean again.
+	// Spamhaus policy/open-resolver diagnostic code (127.255.255.254): treated
+	// as a lookup failure, never a false positive listing.
 	resolver.failBlocklist = false
 	delete(resolver.a, "7.100.51.198.zen.spamhaus.org")
 	delete(resolver.a, "10.2.0.192.zen.spamhaus.org")
+	resolver.a["mail.acme.test.dbl.spamhaus.org"] = []net.IP{net.ParseIP("127.255.255.254")}
+	if err := c.CheckOnce(ctx, at.Add(36*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	wantZones("diagnostic code keeps previous", []string{"zen.spamhaus.org"}, at4)
+
+	// Delisted everywhere: clean again.
+	delete(resolver.a, "mail.acme.test.dbl.spamhaus.org")
 	at5 := at.Add(48 * time.Hour)
 	if err := c.CheckOnce(ctx, at5); err != nil {
 		t.Fatal(err)
 	}
 	wantZones("delisted", []string{}, at5)
+}
+
+func TestBlocklistDisabledMakesNoQueries(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	st := store.New(pool)
+	p, _, _, err := st.CreateProject(ctx, "sovereign", "Sovereign", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey := "test-public-key"
+	d, err := st.CreateDomain(ctx, p.ID, "mail.sov.test", nil, nil, nil, []byte("sealed"), &publicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkDomainChecked(ctx, d.ID, "verified"); err != nil {
+		t.Fatal(err)
+	}
+	queried := false
+	br := BlocklistResolver{
+		LookupIP: func(context.Context, string) ([]net.IP, error) { queried = true; return nil, nil },
+		LookupMX: func(context.Context, string) ([]*net.MX, error) { queried = true; return nil, nil },
+		LookupA:  func(context.Context, string) ([]net.IP, error) { queried = true; return nil, nil },
+	}
+	txt := func(_ context.Context, host string) ([]string, error) {
+		switch host {
+		case "mail.sov.test":
+			return []string{"v=spf1 mx ~all"}, nil
+		case "herald._domainkey.mail.sov.test":
+			return []string{"v=DKIM1; k=rsa; p=test-public-key"}, nil
+		}
+		return nil, &net.DNSError{IsNotFound: true, Name: host}
+	}
+	c := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), "", txt, br, WithBlocklistZones([]string{}, []string{}))
+	if err := c.CheckOnce(ctx, time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if queried {
+		t.Fatal("disabled DNSBL still issued external lookups")
+	}
 }

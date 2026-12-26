@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { ALL_SCOPES, LEGACY_SCOPES, SCOPE_GROUPS, isKnownScope, scopeLabel, toggleScope } from "./scopes";
@@ -9,7 +10,7 @@ describe("scope vocabulary", () => {
   });
 
   it("has exactly the documented granular scopes, no wildcards or duplicates", () => {
-    expect(ALL_SCOPES.length).toBe(45);
+    expect(ALL_SCOPES.length).toBe(50);
     expect(new Set(ALL_SCOPES).size).toBe(ALL_SCOPES.length);
     for (const group of SCOPE_GROUPS) {
       for (const scope of group.scopes) {

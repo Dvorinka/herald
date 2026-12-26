@@ -24,6 +24,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -60,6 +61,7 @@ import (
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/submission"
 	"github.com/Dvorinka/herald/internal/telemetry"
+	"github.com/Dvorinka/herald/internal/voiceworker"
 	"github.com/Dvorinka/herald/internal/webhook"
 	"github.com/Dvorinka/herald/migrations"
 )
@@ -93,9 +95,13 @@ const usage = `usage:
   herald suppressions list|add --reason R (--address A|--domain D)|remove <id>   manage suppressions
   herald sms list|send --body B (--to N|--in-reply-to ID)   manage SMS messages
   herald push list|send --subscription-id ID --title T --body B   manage push messages
+  herald verifications list|send --channel email|sms|voice --to DEST|check <id> --code C|cancel <id>   manage OTP verifications
+  herald voice calls list|get <id>|create --to N --tts-text T|--audio-url U [--sender-id ID] [--from A] [--idempotency-key K]|cancel <id>   manage outbound voice calls
+  herald voice senders list|get <id>|create --kind twilio|telnyx|plivo|http --name N --from-number +E164 [--config JSON] [--credentials JSON]|update <id>|delete <id>   manage voice senders
+  herald voice inbound list|get <id>   inspect inbound voice calls
   herald backup verify [--json] [--sample N]   read-only backup/restore checks (docs/backup.md)
   herald secrets rotate [--dry-run]           re-encrypt sealed values under the active HERALD_SECRET_KEYS key
-  herald doctor direct [--json] [--domain D] [--helo H] [--ip IP]   preflight checks for direct delivery (docs/transports.md)
+  herald doctor direct [--json] [--offline] [--domain D] [--helo H] [--ip IP]   preflight checks for direct delivery (docs/transports.md)
   herald version                  print the binary version`
 
 func main() {
@@ -147,6 +153,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return smsCLI(ctx, args[1:], getenv, stdout, nil)
 	case "push":
 		return pushCLI(ctx, args[1:], getenv, stdout, nil)
+	case "verifications":
+		return verificationsCLI(ctx, args[1:], getenv, stdout, nil)
+	case "voice":
+		return voiceCLI(ctx, args[1:], getenv, stdout, nil)
 	case "doctor":
 		return doctorCLI(ctx, args[1:], getenv, stdout)
 	}
@@ -417,6 +427,21 @@ func serveFlags(args []string) (noWorker bool, err error) {
 	return noWorker, nil
 }
 
+func hostOnly(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if !strings.Contains(s, "://") {
+		s = "https://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
+}
+
 func warnPending(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) {
 	if pending, err := migrations.Pending(ctx, pool); err == nil && pending {
 		log.Warn("database needs migrating; run `herald migrate up`")
@@ -428,20 +453,27 @@ func warnPending(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) {
 // `serve` and `worker` build it the same way, so a split deployment behaves
 // exactly like the all-in-one one.
 type background struct {
-	store           *store.Store
-	secret          secret.Key
-	provider        mailprovider.Provider
-	guard           *netguard.Guard
-	bounceDomain    string
-	publicURL       string
-	directHELO      string
-	directProxy     string
-	directBind      string
-	directBinds     []string
-	inboundMaxBytes int64
-	vapid           pushprovider.Config
+	store            *store.Store
+	secret           secret.Key
+	provider         mailprovider.Provider
+	guard            *netguard.Guard
+	bounceDomain     string
+	publicURL        string
+	directHELO       string
+	directProxy      string
+	directBind       string
+	directBinds      []string
+	dnsblDomainZones []string
+	dnsblIPZones     []string
+	inboundMaxBytes  int64
+	smsDailyCap      int
+	voiceDailyCap    int
+	vapid            pushprovider.Config
 	// pushClient rides the SSRF guard for subscription endpoints.
 	pushClient *http.Client
+	// voiceClient rides the operator-configured guard (including the
+	// private allowlist) for voice provider/audio requests.
+	voiceClient *http.Client
 	// tracerProvider is nil unless tracing is configured (see
 	// setupTracing); the workers treat nil as their no-op tracer.
 	tracerProvider trace.TracerProvider
@@ -469,16 +501,17 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 		return background{}, err
 	}
 	pushClient := guard.HTTPClient(15 * time.Second)
-	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, inboundMaxBytes: cfg.inboundMaxBytes, vapid: vapidConfigFrom(cfg), pushClient: pushClient}, nil
+	voiceClient := guard.HTTPClient(30 * time.Second)
+	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, dnsblDomainZones: cfg.dnsblDomainZones, dnsblIPZones: cfg.dnsblIPZones, inboundMaxBytes: cfg.inboundMaxBytes, smsDailyCap: cfg.smsDailyCap, voiceDailyCap: cfg.voiceDailyCap, vapid: vapidConfigFrom(cfg), pushClient: pushClient, voiceClient: voiceClient}, nil
 }
 
 // backgroundLoops is how many background goroutines start runs:
 // outbox drain, webhook dispatcher, retention sweeper, broadcast
 // fan-out, the threshold alert evaluator, the daily domain health
 // checker, the IMAP mailbox poller, the JMAP, Graph and Gmail pull
-// pollers, the SMS worker and the push worker. The instance health
+// pollers, the SMS worker, the push worker and the voice worker. The instance health
 // endpoint reports it.
-const backgroundLoops = 12
+const backgroundLoops = 13
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
 	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithDirectHELO(b.directHELO), outbox.WithDirectProxy(b.directProxy), outbox.WithDirectBind(b.directBind), outbox.WithDirectLocalAddrs(b.directBinds), outbox.WithTracerProvider(b.tracerProvider), outbox.WithMetricsObserver(b.providerObserver)).Run(ctx)
@@ -490,7 +523,7 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 	if b.provider != nil {
 		instanceProvider = b.provider.Name()
 	}
-	go domainhealth.New(b.store, log, instanceProvider, nil, domainhealth.BlocklistResolver{}).Run(ctx)
+	go domainhealth.New(b.store, log, instanceProvider, nil, domainhealth.BlocklistResolver{}, domainhealth.WithBlocklistZones(b.dnsblDomainZones, b.dnsblIPZones)).Run(ctx)
 	poller := imapSource.New(b.store, b.secret, log)
 	poller.MaxMessageBytes = b.inboundMaxBytes
 	if b.guard != nil {
@@ -519,8 +552,9 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 		gmailPoller.HTTPClient = b.guard.HTTPClient(30 * time.Second)
 	}
 	go gmailPoller.Run(ctx)
-	go smsworker.New(b.store, b.secret, log).Run(ctx)
+	go smsworker.New(b.store, b.secret, log, smsworker.WithHTTPClient(b.guard.HTTPClient(30*time.Second)), smsworker.WithDailyCap(b.smsDailyCap)).Run(ctx)
 	go pushworker.New(b.store, b.secret, b.vapid, log, pushworker.WithHTTPClient(b.pushClient)).Run(ctx)
+	go voiceworker.New(b.store, b.secret, log, voiceworker.WithPublicURL(b.publicURL), voiceworker.WithHTTPClient(b.voiceClient), voiceworker.WithGuard(b.guard), voiceworker.WithDailyCap(b.voiceDailyCap)).Run(ctx)
 }
 
 // worker runs only the background loops — outbox drain, webhook
@@ -597,9 +631,22 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	} else {
 		log.Warn("no instance outbound provider configured (HERALD_OUTBOUND_PROVIDER); domains must select a provider row")
 	}
+	posture := api.PostureConfig{
+		StorageBackend:   cfg.storage,
+		S3EndpointHost:   hostOnly(cfg.s3Endpoint),
+		OIDCIssuerHost:   hostOnly(cfg.oidcIssuer),
+		OTLPEndpointHost: hostOnly(cfg.otel.Endpoint),
+		MXEnabled:        cfg.mxAddr != "",
+		MXACME:           cfg.mxACME,
+		MXRspamdHost:     hostOnly(cfg.mxRspamdURL),
+		DNSBLDomainZones: cfg.dnsblDomainZones,
+		DNSBLIPZones:     cfg.dnsblIPZones,
+		VAPIDEnabled:     cfg.vapidPublicKey != "",
+		Airgap:           cfg.airgap,
+	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: backgroundLoops, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, AllowedDestinationPrefixes: cfg.allowedDestPrefixes, SMSDailyCap: cfg.smsDailyCap, VoiceDailyCap: cfg.voiceDailyCap, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: backgroundLoops, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg, Posture: posture}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

@@ -4,18 +4,9 @@ import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import {
-  useCreateTemplate,
-  useDeleteTemplate,
-  useDomains,
-  useMe,
-  usePreviewTemplate,
-  useTemplate,
-  useTemplateVersions,
-  useTemplates,
-  useTestSendTemplate,
-  useUpdateTemplate,
-} from "@/api/queries";
+import { useMe } from "@/api/queries/auth";
+import { useDomains } from "@/api/queries/domains";
+import { useCreateTemplate, useDeleteTemplate, usePreviewTemplate, useTemplate, useTemplateVersions, useTemplates, useTestSendTemplate, useUpdateTemplate } from "@/api/queries/templates";
 import { BlockEditor } from "@/components/block-editor";
 import { CopyButton } from "@/components/brand/copy-button";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";

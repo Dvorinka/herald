@@ -463,9 +463,12 @@ email. The Sandbox screen's *Clear sandbox* action is this call, behind a
 confirmation. It requires the `admin` scope of a live key.
 
 Test-mode keys keep their scopes for sending and reading, but they cannot
-manage API keys, push inbound mail or clear the sandbox: all answer
-`403 test_mode_forbidden`, so a sandbox credential cannot mint a live key or
-inject mail into the live inbound log.
+manage API keys, push inbound mail, clear the sandbox, or dispatch live
+SMS/push traffic (SMS send, resend, batch, sender probe, carrier lookup and
+broadcast create/send; push send and sender probe): all answer `403 test_mode_forbidden`, so a
+sandbox credential cannot mint a live key, inject mail into the live inbound
+log, or trigger real SMS/push handoffs. Test-mode OTP challenges over email,
+SMS and voice still work and return `test_code` without sending.
 
 ### Sandbox simulation (`POST /v1/sandbox/simulate`, v1.5)
 
@@ -1816,3 +1819,24 @@ bodies for a plain send, template re-render for a template send - with
 `GET`/`PATCH /v1/settings/retention` (`admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. With object storage on, expired inbound raw additionally deletes the stored object and clears its pointer, so retention bounds storage as well as bytes in Postgres. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. The detail reads report the windows and what is still stored: `GET /v1/emails/:id` carries `body_retention_days`/`body_present` and `GET /v1/inbound/:id` carries `raw_retention_days`/`raw_present`, so clients can tell a swept body from one that was never there. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.
 
 `GET`/`PATCH /v1/settings/alert-thresholds` (`admin` scope) read and change a project's dashboard alert levels as fractions (0.02 = 2%): `bounce_rate` (default 0.02) and `complaint_rate` (default 0.001), each greater than 0 and at most 1, at least one field per PATCH. `GET /v1/stats` reports the configured levels as `thresholds` and the overview gauges compare against them. The same object carries the v0.5 alert delivery targets — `alert_emails` (at most 20 plain addresses; stored lowercased, deduplicated; `[]` clears) and `alert_webhook_url` (an http(s) URL that must resolve only to public addresses, like a webhook endpoint URL; `""` clears). A background evaluator (every 5 minutes, in `serve` and `worker`) compares the trailing-24h `bounced / sent` and `complained / sent` rates — the same definitions as the overview gauges — against the levels; on a breach it mails every `alert_emails` address (from `alerts@` on the project's first sending domain, or the instance bounce domain) and POSTs a JSON notice (`kind`, `project_id`, `rate`, `threshold`, `fired_at`, plus a Slack-compatible `text`) to `alert_webhook_url`. One notice fires per breach episode (`alert_states` dedup): it does not repeat while the rate stays over its level, delivery failures are logged and not retried, and clearing sends no recovery notice.
+
+## Cross-channel verifications (OTP, v1.7)
+
+`POST /v1/verifications`, `GET /v1/verifications`, `GET /v1/verifications/{id}`, `POST /v1/verifications/{id}/check`, and `POST /v1/verifications/{id}/cancel` manage numeric OTP verification challenges over Email, SMS, or Voice (`verifications:read` / `verifications:write` scopes, excluded from legacy `send`/`read` bundles).
+
+- Plaintext codes are never stored: only a 16-byte random salt and `HMAC-SHA256(secretKey, salt || ":" || code)` are persisted.
+- Test-mode API keys (`hk_test_*`) include `test_code` in the `201 Created` response and never send real Email, SMS, or voice calls. Live responses never expose the code. Live email, SMS, and voice challenges queue the corresponding message/call and link its id as `message_id`; test-mode email challenges record an `email.test` sandbox message.
+- Enforces a burst limit of 5 challenges per destination per 10 minutes across all statuses (`429 verification_rate_limited`), so canceling does not reset the bucket; channel suppressions (`422 recipient_suppressed`), row-locked constant-time checks, expiry via the Postgres clock, and lockout after `max_attempts` (default 5, range 1-10).
+- The challenge row is persisted before the message is dispatched; if dispatch fails the challenge is canceled/failed rather than leaving an untracked live code.
+- Emits `verification.created`, `verification.verified`, `verification.failed`, `verification.expired`, and `verification.canceled` events.
+
+## Programmable voice (v1.7)
+
+`POST/GET /v1/voice/senders`, `GET/PATCH/DELETE /v1/voice/senders/{id}` manage project-scoped voice transports: `twilio`, `telnyx`, `plivo`, and a generic self-hosted `http` SIP bridge. Credentials are encrypted at rest and write-only (`credentials_set` reports whether they exist); `from_number` is normalized to E.164. Managing senders needs `voice:admin`; reading needs `voice:read`.
+
+- **Calls:** `POST /v1/voice/calls` queues a programmable call with `tts_text` (optional `tts_voice`, `tts_language`) or a `netguard`-validated `audio_url`, optional `sender_id` (first enabled sender when omitted), `record`, `scheduled_at`, `metadata` object, and `Idempotency-Key` (header or body `idempotency_key`) over the full effective payload. `GET /v1/voice/calls` filters by `status`, `sender_id` or `to`; `GET /v1/voice/calls/{id}` reads one; `POST /v1/voice/calls/{id}/cancel` cancels only `queued`/`scheduled` calls (`409 voice_call_not_cancelable` once dialing starts).
+- **DNC:** voice suppressions (`type: "voice"`, E.164 `address`) are checked at accept (`status: "suppressed"`) and again by the worker immediately before every dial. Call state transitions are evented (`voice.queued`, `voice.scheduled`, `voice.dialing`, `voice.ringing`, `voice.in_progress`, `voice.completed`, `voice.busy`, `voice.no_answer`, `voice.failed`, `voice.suppressed`, `voice.canceled`, `voice.inbound`, `voice.test`).
+- **Test mode:** a test-mode key (`hk_test_*`) records calls with `mode: "test"` and `status: "test"`, emits `voice.test`, and never hands them to a provider or dials them, even when the project has no voice sender. Live and test calls are listed by the key's mode, and the worker only claims live calls.
+- **Status webhooks:** point the provider at `POST /feedback/voice/{twilio|telnyx|plivo|http}/{sender_id}` (Twilio `X-Twilio-Signature` HMAC-SHA1, Telnyx Ed25519 or callback secret, Plivo V3 HMAC, HTTP bridge `X-Herald-Signature` HMAC-SHA256). All four fail closed when the verification material is missing; HTTP bridges require `callback_secret` at sender creation. Unknown outbound statuses are ignored; terminal states never regress. Inbound webhook calls are stored as `voice_inbound_calls` with digits, duration and recording URL.
+- **Recordings and inbound logs:** `GET /v1/voice/calls/{id}/recording` proxies the recording through `netguard` with a 25 MiB cap, allowlisted audio content types, `X-Content-Type-Options: nosniff` and a safe `Content-Disposition` (never reflected as HTML). `GET /v1/voice/inbound` and `GET /v1/voice/inbound/{id}` list/read inbound calls (`voice:read`).
+- **Posture:** `GET /v1/instance/posture` includes the `voice` subsystem plus additive `airgap` and `observed_external_hosts` (bounded, project-scoped hostnames herald contacted). See [transports.md](transports.md#voice-programmable-calls-v17).

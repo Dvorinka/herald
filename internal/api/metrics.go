@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Dvorinka/herald/internal/egress"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -189,6 +190,7 @@ func zeroQueueMetrics() []store.QueueMetric {
 		{Channel: "webhook"},
 		{Channel: "sms"},
 		{Channel: "push"},
+		{Channel: "voice"},
 	}
 }
 
@@ -321,6 +323,16 @@ func (m *Metrics) render(ctx context.Context) string {
 	fmt.Fprintf(&b, "herald_db_pool_max_conns %d\n", pool.MaxConns)
 	b.WriteString("# HELP herald_db_pool_empty_acquire_total pgxpool acquires that found no idle connection.\n# TYPE herald_db_pool_empty_acquire_total counter\n")
 	fmt.Fprintf(&b, "herald_db_pool_empty_acquire_total %d\n", pool.EmptyAcquireCount)
+
+	// Egress telemetry is aggregate-only: no host or project labels, so
+	// cardinality stays bounded regardless of tenant activity.
+	eg := egress.SnapshotStats()
+	b.WriteString("# HELP herald_egress_host_requests_total Total guarded outbound requests observed (aggregate, no host labels).\n# TYPE herald_egress_host_requests_total counter\n")
+	fmt.Fprintf(&b, "herald_egress_host_requests_total %d\n", eg.Requests)
+	b.WriteString("# HELP herald_egress_observed_hosts Bounded distinct external hostnames tracked across scopes.\n# TYPE herald_egress_observed_hosts gauge\n")
+	fmt.Fprintf(&b, "herald_egress_observed_hosts %d\n", eg.Hosts)
+	b.WriteString("# HELP herald_egress_scopes Number of tenant/instance egress scopes tracked.\n# TYPE herald_egress_scopes gauge\n")
+	fmt.Fprintf(&b, "herald_egress_scopes %d\n", eg.Scopes)
 
 	fmt.Fprintf(&b, "# HELP go_goroutines Current goroutines.\n# TYPE go_goroutines gauge\ngo_goroutines %d\n", goroutines)
 	fmt.Fprintf(&b, "# HELP go_memstats_alloc_bytes Allocated heap bytes.\n# TYPE go_memstats_alloc_bytes gauge\ngo_memstats_alloc_bytes %d\n", mem.Alloc)

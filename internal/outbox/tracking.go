@@ -2,10 +2,13 @@ package outbox
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
+
+	"golang.org/x/net/html"
 
 	"github.com/Dvorinka/herald/internal/optintoken"
 	"github.com/Dvorinka/herald/internal/store"
@@ -15,13 +18,94 @@ import (
 // provider handoff: the stored row keeps the sender's original HTML, and
 // retries re-derive the same links from the same tokens' claims (new
 // signatures per attempt are harmless — both verify).
-//
-// ponytail: link rewriting is regex-based over href attributes, not a full
-// HTML parse. It handles the overwhelmingly common quoted-attribute forms;
-// exotic markup (unquoted attrs, href in script strings) is left alone.
 
-var hrefDouble = regexp.MustCompile(`(?i)(href\s*=\s*")([^"]*)(")`)
-var hrefSingle = regexp.MustCompile(`(?i)(href\s*=\s*')([^']*)(')`)
+func isHTMLSpace(b byte) bool {
+	switch b {
+	case ' ', '\t', '\n', '\r', '\f':
+		return true
+	}
+	return false
+}
+
+// rewriteStartTagHref rewrites href attribute values on one start tag while
+// preserving every other byte (attribute order, quoting, case and entities
+// on untouched attributes). It handles double-, single-quoted and unquoted
+// values; rewrite receives the raw attribute value and returns either the
+// exact original bytes or a replacement.
+func rewriteStartTagHref(raw string, rewrite func(string) string) string {
+	if len(raw) < 2 || raw[0] != '<' {
+		return raw
+	}
+	i := 1
+	for i < len(raw) && !isHTMLSpace(raw[i]) && raw[i] != '>' && raw[i] != '/' {
+		i++
+	}
+	var b strings.Builder
+	last := 0
+	for i < len(raw) {
+		for i < len(raw) && isHTMLSpace(raw[i]) {
+			i++
+		}
+		if i >= len(raw) || raw[i] == '>' || raw[i] == '/' {
+			break
+		}
+		nameStart := i
+		for i < len(raw) && !isHTMLSpace(raw[i]) && raw[i] != '=' && raw[i] != '>' && raw[i] != '/' {
+			i++
+		}
+		nameEnd := i
+		if nameEnd == nameStart {
+			i++
+			continue
+		}
+		for i < len(raw) && isHTMLSpace(raw[i]) {
+			i++
+		}
+		if i >= len(raw) || raw[i] != '=' {
+			continue
+		}
+		i++ // '='
+		for i < len(raw) && isHTMLSpace(raw[i]) {
+			i++
+		}
+		if i >= len(raw) {
+			break
+		}
+		valStart, valEnd := i, i
+		if raw[i] == '"' || raw[i] == '\'' {
+			quote := raw[i]
+			valStart = i + 1
+			i++
+			for i < len(raw) && raw[i] != quote {
+				i++
+			}
+			valEnd = i
+			if i < len(raw) {
+				i++
+			}
+		} else {
+			for i < len(raw) && !isHTMLSpace(raw[i]) && raw[i] != '>' {
+				i++
+			}
+			valEnd = i
+		}
+		if !strings.EqualFold(raw[nameStart:nameEnd], "href") {
+			continue
+		}
+		oldVal := raw[valStart:valEnd]
+		newVal := rewrite(oldVal)
+		if newVal != oldVal {
+			b.WriteString(raw[last:valStart])
+			b.WriteString(newVal)
+			last = valEnd
+		}
+	}
+	if b.Len() == 0 {
+		return raw
+	}
+	b.WriteString(raw[last:])
+	return b.String()
+}
 
 // applyTracking strips the internal opt-out header and, when the project
 // opted in, rewrites links through the click redirect and appends the
@@ -63,40 +147,68 @@ func (w *Worker) applyTracking(ctx context.Context, e store.Email) store.Email {
 	}
 	key := w.secretKey
 	keyBytes := key[:]
-	htmlStr := *e.HTML
-	rewrite := func(mHref string) string {
+	publicBase := strings.TrimRight(w.publicURL, "/")
+	rewrite := func(rawHref string) string {
+		mHref := html.UnescapeString(rawHref)
 		u, err := url.Parse(mHref)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return mHref
+			return rawHref
 		}
-		if strings.TrimRight(w.publicURL, "/") != "" && strings.HasPrefix(mHref, strings.TrimRight(w.publicURL, "/")+"/t/") {
-			return mHref
+		if publicBase != "" && strings.HasPrefix(mHref, publicBase+"/t/") {
+			return rawHref
 		}
 		if customBase != "" && strings.HasPrefix(mHref, customBase+"/t/") {
-			return mHref
+			return rawHref
 		}
 		tok := optintoken.Mint(keyBytes, 180*24*time.Hour, optintoken.Claims{
 			Purpose: optintoken.PurposeClick, ProjectID: e.ProjectID, EmailID: e.ID, URL: mHref,
 		})
-		return base + "/t/c/" + tok
+		return html.EscapeString(base + "/t/c/" + tok)
 	}
-	htmlStr = hrefDouble.ReplaceAllStringFunc(htmlStr, func(m string) string {
-		parts := hrefDouble.FindStringSubmatch(m)
-		return parts[1] + rewrite(parts[2]) + parts[3]
-	})
-	htmlStr = hrefSingle.ReplaceAllStringFunc(htmlStr, func(m string) string {
-		parts := hrefSingle.FindStringSubmatch(m)
-		return parts[1] + rewrite(parts[2]) + parts[3]
-	})
 	openTok := optintoken.Mint(keyBytes, 180*24*time.Hour, optintoken.Claims{
 		Purpose: optintoken.PurposeOpen, ProjectID: e.ProjectID, EmailID: e.ID,
 	})
 	pixel := `<img src="` + base + "/t/o/" + openTok + `.gif" width="1" height="1" alt="" style="display:none">`
-	if i := strings.Index(strings.ToLower(htmlStr), "</body>"); i >= 0 {
-		htmlStr = htmlStr[:i] + pixel + htmlStr[i:]
-	} else {
-		htmlStr += pixel
+
+	htmlStr := *e.HTML
+	z := html.NewTokenizer(strings.NewReader(htmlStr))
+	var b strings.Builder
+	b.Grow(len(htmlStr) + len(pixel))
+	inserted := false
+	for {
+		tt := z.Next()
+		if tt == html.ErrorToken {
+			if !errors.Is(z.Err(), io.EOF) {
+				b.Write(z.Raw())
+			}
+			break
+		}
+		raw := string(z.Raw())
+		switch tt {
+		case html.StartTagToken, html.SelfClosingTagToken:
+			tag, _ := z.TagName()
+			switch strings.ToLower(string(tag)) {
+			case "a", "area":
+				b.WriteString(rewriteStartTagHref(raw, rewrite))
+			default:
+				b.WriteString(raw)
+			}
+		case html.EndTagToken:
+			tag, _ := z.TagName()
+			if !inserted && strings.EqualFold(string(tag), "body") {
+				b.WriteString(pixel)
+				inserted = true
+			}
+			b.WriteString(raw)
+		default:
+			b.WriteString(raw)
+		}
 	}
-	e.HTML = &htmlStr
+	if !inserted {
+		b.WriteString(pixel)
+	}
+	e.HTML = ptrString(b.String())
 	return e
 }
+
+func ptrString(s string) *string { return &s }

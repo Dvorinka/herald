@@ -3,7 +3,8 @@ import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useAcceptInvite, useMe } from "@/api/queries";
+import { useMe } from "@/api/queries/auth";
+import { useAcceptInvite } from "@/api/queries/members";
 import { Call } from "@/components/brand/call";
 import { Glyph } from "@/components/brand/marks";
 import { ErrorState, Loading } from "@/components/common";

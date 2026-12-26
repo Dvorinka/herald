@@ -177,3 +177,61 @@ test("emails.batch serializes per-item idempotency_key", async () => {
   assert.equal(body.emails[0].idempotency_key, "batch-k1");
   assert.equal(body.emails[1].idempotency_key, undefined);
 });
+
+test("voice resource group maps senders, calls, recording and inbound paths", async () => {
+  const { Herald } = await import("../dist/index.js");
+  const seen = [];
+  const audio = new Uint8Array([0x49, 0x44, 0x33, 0x00, 0xff]);
+  const fake = async (url, init = {}) => {
+    seen.push({ url, init });
+    if (url.endsWith("/recording")) {
+      return { ok: true, status: 200, arrayBuffer: async () => audio.buffer, json: async () => ({}) };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        id: "vc_1", status: "queued", data: [], next_cursor: null, credentials_set: true,
+      }),
+    };
+  };
+  const h = new Herald({ baseURL: "http://herald.test", apiKey: "hk_test_v", project: "acme", fetch: fake });
+  await h.voice.senders.list();
+  await h.voice.senders.create({ kind: "http", name: "Bridge", from_number: "+14155550100" });
+  await h.voice.senders.get("vcs_1");
+  await h.voice.senders.update("vcs_1", { enabled: false });
+  await h.voice.senders.remove("vcs_1");
+  await h.voice.calls.create(
+    { to: "+14155550132", tts_text: "Hello" },
+    { idempotencyKey: "vc-k1" },
+  );
+  assert.equal(seen.at(-1).init.headers["idempotency-key"], "vc-k1");
+  await h.voice.calls.list({ status: "queued", sender_id: "vcs_1" });
+  await h.voice.calls.get("vc_1");
+  await h.voice.calls.cancel("vc_1");
+  const bytes = await h.voice.calls.recording("vc_1");
+  assert.deepEqual([...bytes], [0x49, 0x44, 0x33, 0x00, 0xff]);
+  await h.voice.inbound.list({ from_number: "+14155550177" });
+  await h.voice.inbound.get("vcin_1");
+  const expected = [
+    ["GET", "/v1/voice/senders"],
+    ["POST", "/v1/voice/senders"],
+    ["GET", "/v1/voice/senders/vcs_1"],
+    ["PATCH", "/v1/voice/senders/vcs_1"],
+    ["DELETE", "/v1/voice/senders/vcs_1"],
+    ["POST", "/v1/voice/calls"],
+    ["GET", "/v1/voice/calls"],
+    ["GET", "/v1/voice/calls/vc_1"],
+    ["POST", "/v1/voice/calls/vc_1/cancel"],
+    ["GET", "/v1/voice/calls/vc_1/recording"],
+    ["GET", "/v1/voice/inbound"],
+    ["GET", "/v1/voice/inbound/vcin_1"],
+  ];
+  for (const [i, [method, path]] of expected.entries()) {
+    const u = new URL(seen[i].url);
+    assert.equal(seen[i].init.method ?? "GET", method, path);
+    assert.equal(u.pathname, path);
+    assert.equal(seen[i].init.headers["herald-project"], "acme", path);
+  }
+  assert.equal(new URL(seen[6].url).search, "?status=queued&sender_id=vcs_1");
+});

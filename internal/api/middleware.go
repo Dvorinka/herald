@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/egress"
 	"github.com/Dvorinka/herald/internal/id"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -164,6 +165,7 @@ func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, fa
 				return
 			}
 			c.Set(ctxKey, key)
+			c.Request = c.Request.WithContext(egress.WithScope(c.Request.Context(), key.ProjectID))
 			// The project's stored overrides ride along on Authenticate's
 			// projects join, so resolving the effective limit costs no
 			// extra query per key request (a stored override wins per
@@ -465,6 +467,7 @@ func resolveSessionProject(c *gin.Context, st *store.Store, sess store.Session, 
 		Name: "dashboard session", Scopes: roleScopes(m.Role),
 		RateLimitKeyPerMinute: m.RateLimitKeyPerMinute, RateLimitProjectPerMinute: m.RateLimitProjectPerMinute,
 	})
+	c.Request = c.Request.WithContext(egress.WithScope(c.Request.Context(), m.ProjectID))
 	c.Set(ctxSession, sess)
 	c.Set(ctxUser, u)
 	return true

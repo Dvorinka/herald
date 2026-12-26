@@ -3,7 +3,9 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { ApiError } from "@/api/client";
-import { useCreateDomain, useDomainRecords, useDomains, useEmail, useMe, useSendEmail } from "@/api/queries";
+import { useMe } from "@/api/queries/auth";
+import { useCreateDomain, useDomainRecords, useDomains } from "@/api/queries/domains";
+import { useEmail, useSendEmail } from "@/api/queries/emails";
 import { Call } from "@/components/brand/call";
 import { Journey, Seal, type JourneyStep } from "@/components/brand/devices";
 import { Glyph, Mark } from "@/components/brand/marks";

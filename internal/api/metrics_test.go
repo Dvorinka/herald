@@ -159,6 +159,7 @@ func TestMetricsQueueDepthAndAgeSeeded(t *testing.T) {
 		`herald_queue_depth{channel="webhook"} 0`,
 		`herald_queue_depth{channel="sms"} 1`,
 		`herald_queue_depth{channel="push"} 1`,
+		`herald_queue_depth{channel="voice"} 0`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("metrics missing %q:\n%s", want, body)

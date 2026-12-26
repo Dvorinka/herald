@@ -1,7 +1,7 @@
 import "./index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MotionConfig } from "motion/react";
+import { LazyMotion, MotionConfig, domAnimation } from "motion/react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
@@ -10,7 +10,7 @@ import { ApiError } from "@/api/client";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
-import { useLocale } from "./lib/i18n";
+import { ensureLocaleLoaded, getLocale, useLocale } from "./lib/i18n";
 import { router } from "./router";
 
 const queryClient = new QueryClient({
@@ -23,8 +23,9 @@ const queryClient = new QueryClient({
   },
 });
 
-const root = document.getElementById("root");
-if (!root) throw new Error("#root is missing from index.html");
+const rootEl = document.getElementById("root");
+if (!rootEl) throw new Error("#root is missing from index.html");
+const root = rootEl;
 
 // Subscribing at the root re-renders the router tree on a locale switch,
 // so screens whose strings come through lib helpers update too.
@@ -33,15 +34,24 @@ function Root() {
   return (
     <StrictMode>
       <QueryClientProvider client={queryClient}>
-        <MotionConfig reducedMotion="user">
-          <TooltipProvider>
-            <RouterProvider router={router} />
-            <Toaster />
-          </TooltipProvider>
-        </MotionConfig>
+        <LazyMotion features={domAnimation} strict>
+          <MotionConfig reducedMotion="user">
+            <TooltipProvider>
+              <RouterProvider router={router} />
+              <Toaster />
+            </TooltipProvider>
+          </MotionConfig>
+        </LazyMotion>
       </QueryClientProvider>
     </StrictMode>
   );
 }
 
-createRoot(root).render(<Root />);
+async function mount() {
+  if (getLocale() === "cs") {
+    await ensureLocaleLoaded("cs").catch(() => undefined);
+  }
+  createRoot(root).render(<Root />);
+}
+
+void mount();

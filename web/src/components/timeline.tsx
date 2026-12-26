@@ -7,7 +7,7 @@ import { statusOf } from "@/lib/status";
 type Ev = Schemas["Event"];
 
 // One line in plain words per event type, and the mark it wears on the rail.
-const SUMMARY: Record<Ev["type"], [summary: string, status: string]> = {
+const SUMMARY: Record<Ev["type"] | "voice.test", [summary: string, status: string]> = {
   "email.scheduled": ["Scheduled", "scheduled"],
   "email.queued": ["Accepted from the API", "queued"],
   "email.attempted": ["Provider handoff attempt", "sending"],
@@ -57,6 +57,27 @@ const SUMMARY: Record<Ev["type"], [summary: string, status: string]> = {
   "push_sender.created": ["Push sender created", "neutral"],
   "push_sender.updated": ["Push sender updated", "neutral"],
   "push_sender.deleted": ["Push sender deleted", "neutral"],
+  "voice.queued": ["Voice call accepted from the API", "queued"],
+  "voice.scheduled": ["Voice call scheduled", "scheduled"],
+  "voice.dialing": ["Dialing the destination", "sending"],
+  "voice.ringing": ["Ringing", "sending"],
+  "voice.in_progress": ["Call answered", "sent"],
+  "voice.completed": ["Voice call completed", "delivered"],
+  "voice.busy": ["Line busy", "delayed"],
+  "voice.no_answer": ["No answer", "delayed"],
+  "voice.failed": ["Voice call failed", "failed"],
+  "voice.suppressed": ["Not dialed: the number is on the voice DNC list", "suppressed"],
+  "voice.canceled": ["Voice call canceled before dial", "canceled"],
+  "voice.test": ["Accepted in test mode, never dialed", "test"],
+  "voice.inbound": ["Inbound voice call received", "received"],
+  "voice_sender.created": ["Voice sender created", "neutral"],
+  "voice_sender.updated": ["Voice sender updated", "neutral"],
+  "voice_sender.deleted": ["Voice sender deleted", "neutral"],
+  "verification.created": ["Verification code created", "pending"],
+  "verification.verified": ["Verification code matched", "verified"],
+  "verification.failed": ["Verification code rejected", "failed"],
+  "verification.expired": ["Verification code expired", "expired"],
+  "verification.canceled": ["Verification canceled", "canceled"],
 };
 
 // Routine bookkeeping reads quieter than the steps that matter.

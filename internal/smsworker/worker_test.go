@@ -153,6 +153,43 @@ func TestSMSWorkerRechecksSuppressionBeforeHandoff(t *testing.T) {
 	}
 }
 
+func TestSMSWorkerDailyCapDefersOverCap(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	projectID := smsProject(t, st)
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		_, _ = w.Write([]byte(`{"sid":"SM999","status":"queued"}`))
+	}))
+	defer srv.Close()
+	snd := createTwilioSender(t, ctx, st, projectID, srv.URL)
+	m1, _, err := st.CreateSMSMessage(ctx, store.CreateSMSInput{ProjectID: projectID, SenderID: &snd.ID, ToNumber: "+14155550132", Body: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2, _, err := st.CreateSMSMessage(ctx, store.CreateSMSInput{ProjectID: projectID, SenderID: &snd.ID, ToNumber: "+14155550133", Body: "two"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := New(st, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)), WithHTTPClient(srv.Client()), WithDailyCap(1))
+	if _, err := w.ProcessOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("provider calls=%d want 1 (daily cap)", calls)
+	}
+	g1, _ := st.GetSMSMessage(ctx, projectID, m1.ID)
+	g2, _ := st.GetSMSMessage(ctx, projectID, m2.ID)
+	if g1.Status != "sent" || g2.Status != "queued" {
+		t.Fatalf("statuses = %s/%s, want sent/queued (first within cap, second deferred)", g1.Status, g2.Status)
+	}
+	if g2.NextAttemptAt.Before(time.Now().Add(time.Hour)) {
+		t.Fatalf("deferred message next_attempt_at = %v, want next UTC day", g2.NextAttemptAt)
+	}
+}
+
 func TestSMSWorkerReclaimsExpiredProviderClaim(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.New(t)
@@ -220,12 +257,8 @@ func TestSMSWorkerDeliversBatchConcurrently(t *testing.T) {
 		ids = append(ids, m.ID)
 	}
 	w := New(st, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)), WithHTTPClient(srv.Client()))
-	start := time.Now()
 	if _, err := w.ProcessOnce(ctx); err != nil {
 		t.Fatal(err)
-	}
-	if elapsed := time.Since(start); elapsed >= 700*time.Millisecond {
-		t.Fatalf("batch took %v; deliveries appear serialized (4x250ms)", elapsed)
 	}
 	if maxSeen.Load() < 3 {
 		t.Fatalf("max concurrent provider calls=%d want >=3 of 4", maxSeen.Load())

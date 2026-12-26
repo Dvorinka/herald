@@ -1,4 +1,4 @@
-import { animate, motion, useReducedMotion } from "motion/react";
+import { animate, m, useReducedMotion } from "motion/react";
 import { useEffect, useId, useState, type CSSProperties, type ReactNode } from "react";
 
 import { formatNumber } from "@/lib/format";
@@ -59,10 +59,10 @@ export function Seal({ of, done, tincture = "vert", size = 200, children }: { of
           const d = `M${pt(R, a0)} A${R} ${R} 0 ${big} 1 ${pt(R, a1)} L${pt(r, a1)} A${r} ${r} 0 ${big} 0 ${pt(r, a0)} Z`;
           if (k >= done) return <path key={`m${k}`} d={d} fill="none" stroke="var(--border-strong)" strokeWidth="1.5" strokeDasharray="4 4" />;
           return (
-            <motion.g key={`d${k}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.24, delay: k * 0.06 }}>
+            <m.g key={`d${k}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.24, delay: k * 0.06 }}>
               <path d={d} style={{ fill: "color-mix(in oklab, currentColor 20%, var(--bg))" }} />
               <path d={d} fill={`url(#${id})`} />
-            </motion.g>
+            </m.g>
           );
         })}
       </svg>
@@ -141,16 +141,16 @@ export function Journey({ steps, play }: { steps: JourneyStep[]; play: boolean }
         return (
           <li key={s.key} className={cls}>
             {animateIn && s.state !== "pending" && i < steps.length - 1 && i !== firstPending - 1 && (
-              <motion.span className="jline" initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 0.28, delay: 0.05 + i * 0.12, ease: [0.2, 0, 0, 1] }} />
+              <m.span className="jline" initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 0.28, delay: 0.05 + i * 0.12, ease: [0.2, 0, 0, 1] }} />
             )}
-            <motion.span
+            <m.span
               className="node"
               initial={animateIn ? { scale: 0.6, opacity: 0 } : false}
               animate={{ scale: 1, opacity: 1 }}
               transition={{ type: "spring", duration: 0.35, bounce: 0, delay: i * 0.12 + (s.state === "terminal" ? 0.08 : 0) }}
             >
               <Mark status={s.state === "pending" ? "pending" : s.status} label={s.state === "pending" ? t("Not reached") : s.label} />
-            </motion.span>
+            </m.span>
             <div className="k">{s.label}</div>
             {s.meta && <div className="t">{s.meta}</div>}
           </li>

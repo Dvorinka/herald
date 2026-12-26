@@ -88,6 +88,13 @@ const (
 	PushRead  Scope = "push:read"
 	PushSend  Scope = "push:send"
 	PushWrite Scope = "push:write"
+	// Verification/OTP scopes (v1.7) are never implied by legacy bundles.
+	VerificationsRead  Scope = "verifications:read"
+	VerificationsWrite Scope = "verifications:write"
+	// Voice scopes (v1.7) are never implied by legacy bundles.
+	VoiceRead  Scope = "voice:read"
+	VoiceSend  Scope = "voice:send"
+	VoiceAdmin Scope = "voice:admin"
 )
 
 // allScopes is the complete valid vocabulary: legacy bundles first, then the
@@ -109,6 +116,8 @@ var allScopes = []Scope{
 	AuditAdmin, SettingsAdmin, ProjectsAdmin, MembersAdmin, ApiKeysAdmin,
 	SMSRead, SMSSend, SMSAdmin,
 	PushRead, PushSend, PushWrite,
+	VerificationsRead, VerificationsWrite,
+	VoiceRead, VoiceSend, VoiceAdmin,
 }
 
 // AllScopes returns every scope a key may carry, legacy and granular.
@@ -227,7 +236,7 @@ func Allows(scopes []string, s Scope) bool {
 		return true
 	}
 	switch {
-	case s == SMSRead || s == SMSSend || s == SMSAdmin || s == PushRead || s == PushSend || s == PushWrite:
+	case s == SMSRead || s == SMSSend || s == SMSAdmin || s == PushRead || s == PushSend || s == PushWrite || s == VerificationsRead || s == VerificationsWrite:
 		return false
 	case strings.HasSuffix(string(s), ":read"):
 		return slices.Contains(scopes, string(Read))

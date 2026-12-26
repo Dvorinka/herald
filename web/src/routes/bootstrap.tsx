@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 
 import { ApiError } from "@/api/client";
-import { useBootstrap, useMe } from "@/api/queries";
+import { useBootstrap, useMe } from "@/api/queries/auth";
 import { AuthShell } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

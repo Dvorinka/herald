@@ -4,12 +4,7 @@ import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, scoped, type Schemas } from "@/api/client";
-import {
-  useCreateSuppression,
-  useDeleteSuppression,
-  useImportSuppressions,
-  useSuppressions,
-} from "@/api/queries";
+import { useCreateSuppression, useDeleteSuppression, useImportSuppressions, useSuppressions } from "@/api/queries/suppressions";
 import { Kbd, Mark, Status } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
@@ -20,6 +15,7 @@ import { formatNumber, formatRelative } from "@/lib/format";
 import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { useListKeys } from "@/lib/keyboard";
 import { useProject } from "@/lib/project";
+import { normalizeE164 } from "@/lib/voice";
 import {
   parseSuppressionCsv,
   previewSuppressionImport,
@@ -34,8 +30,9 @@ const TYPE_META: Record<SuppressionType, { status: string; label: string; help: 
   complaint: { status: "complained", label: "Complaint", help: "The recipient reported the mail as spam." },
   manual: { status: "suppressed", label: "Manual", help: "An operator added this entry." },
   sms: { status: "suppressed", label: "SMS", help: "An SMS provider permanently rejected this number." },
+  voice: { status: "suppressed", label: "Voice DNC", help: "A voice call must never dial this number." },
 };
-const TYPES: SuppressionType[] = ["bounce", "complaint", "manual"];
+const TYPES: SuppressionType[] = ["bounce", "complaint", "manual", "sms", "voice"];
 const isType = (v: string | null): v is SuppressionType => TYPES.some((x) => x === v);
 const targetOf = (s: Suppression) => s.address ?? s.domain ?? "";
 const errorText = (err: unknown) => (err instanceof ApiError ? `${err.message} (${err.code})` : t("The request failed."));
@@ -62,14 +59,22 @@ function AddSuppressionDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     onOpenChange(next);
     if (!next) reset();
   };
+  const phoneType = type === "sms" || type === "voice";
+  const effectiveKind: TargetKind = phoneType ? "address" : kind;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (phoneType && normalizeE164(target) === null) {
+      setError(t("Enter a valid E.164 phone number like +14155550132."));
+      return;
+    }
     const body: Schemas["CreateSuppressionRequest"] = {
       type,
       reason: reason.trim(),
       ...(notes.trim() ? { notes: notes.trim() } : {}),
-      ...(kind === "address" ? { address: target.trim() } : { domain: target.trim() }),
+      ...(effectiveKind === "address"
+        ? { address: phoneType ? normalizeE164(target) ?? target.trim() : target.trim() }
+        : { domain: target.trim() }),
     };
     try {
       const created = await create.mutateAsync(body);
@@ -89,30 +94,16 @@ function AddSuppressionDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         </DialogHeader>
         <form id="add-suppression-form" className="grid gap-4" onSubmit={(e) => void submit(e)}>
           <div className="field">
-            <span className="field-label">{t("Suppress")}</span>
-            <Seg
-              label={t("Suppress kind")}
-              value={kind}
-              onChange={setKind}
-              options={[
-                { value: "address", label: t("Address") },
-                { value: "domain", label: t("Domain") },
-              ]}
-            />
-            <p className="field-help">
-              {kind === "address"
-                ? t("One mailbox, normalized to its lowercase address.")
-                : t("The exact recipient domain. Subdomains stay separate.")}
-            </p>
-          </div>
-          <div className="field">
-            <Label htmlFor="suppression-target">{kind === "address" ? t("Email address") : t("Domain")}</Label>
+            <Label htmlFor="suppression-target">
+              {phoneType ? t("Phone number (E.164)") : effectiveKind === "address" ? t("Email address") : t("Domain")}
+            </Label>
             <Input
               id="suppression-target"
               required
               value={target}
               onChange={(e) => setTarget(e.target.value)}
-              placeholder={kind === "address" ? "customer@example.com" : "example.com"}
+              placeholder={phoneType ? "+14155550132" : effectiveKind === "address" ? "customer@example.com" : "example.com"}
+              inputMode={phoneType ? "tel" : "text"}
               data-testid="suppression-target"
             />
           </div>
@@ -120,12 +111,40 @@ function AddSuppressionDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             <span className="field-label">{t("Type")}</span>
             <Seg
               label={t("Suppression type")}
+              wrap
               value={type}
-              onChange={setType}
+              onChange={(next) => {
+                setType(next);
+                if (next === "sms" || next === "voice") setKind("address");
+              }}
               options={TYPES.map((x) => ({ value: x, label: tText(TYPE_META[x].label) }))}
             />
             <p className="field-help">{tText(TYPE_META[type].help)}</p>
           </div>
+          {!phoneType && (
+            <div className="field">
+              <span className="field-label">{t("Suppress")}</span>
+              <Seg
+                label={t("Suppress kind")}
+                value={kind}
+                onChange={setKind}
+                options={[
+                  { value: "address", label: t("Address") },
+                  { value: "domain", label: t("Domain") },
+                ]}
+              />
+              <p className="field-help">
+                {kind === "address"
+                  ? t("One mailbox, normalized to its lowercase address.")
+                  : t("The exact recipient domain. Subdomains stay separate.")}
+              </p>
+            </div>
+          )}
+          {phoneType && (
+            <p className="field-help">
+              {t("A phone suppression is normalized to E.164 and blocks that exact number before accept and again before handoff.")}
+            </p>
+          )}
           <div className="field">
             <Label htmlFor="suppression-reason">{t("Reason")}</Label>
             <Input id="suppression-reason" required value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Imported hard bounce" data-testid="suppression-reason" />
@@ -251,7 +270,7 @@ function ImportSuppressionDialog({
         <DialogHeader>
           <DialogTitle className="text-lg font-semibold">{t("Import CSV")}</DialogTitle>
           <DialogDescription>
-            {t("One row per suppression, up to 1000 at a time. A header row may name address, domain, type, reason and notes in any order; without one, rows are target, type, reason, notes, and a target containing @ is an address, otherwise a domain. Rows without a reason take the default below.")}
+            {t("One row per suppression, up to 1000 at a time. A header row may name address, domain, type, reason and notes in any order; without one, rows are target, type, reason, notes, and a target containing @ is an address, otherwise a domain. Rows without a reason take the default below. sms and voice rows take an E.164 phone number in address and reject a domain.")}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4">
@@ -265,7 +284,7 @@ function ImportSuppressionDialog({
               id="import-csv"
               value={text}
               onChange={(e) => edit(e.target.value)}
-              placeholder={"address,type,reason\ncustomer@example.com,bounce,550 mailbox gone"}
+              placeholder={"address,type,reason\ncustomer@example.com,bounce,550 mailbox gone\n+14155550132,voice,DNC request"}
               rows={7}
               className="w-full min-w-0 rounded-md border border-border-strong bg-bg px-3 py-2 font-mono text-sm text-fg transition-[border-color] duration-[120ms] outline-none placeholder:text-fg-subtle focus-visible:border-fg disabled:cursor-not-allowed disabled:opacity-50"
               data-testid="import-csv"
@@ -361,8 +380,8 @@ export default function Suppressions() {
   // complete beyond loaded pages); the import-skip set still covers loaded pages.
   const allList = useMemo(() => all.data?.pages.flatMap((pg) => pg.data) ?? [], [all.data]);
   const rows = useMemo(() => filtered.data?.pages.flatMap((pg) => pg.data) ?? [], [filtered.data]);
-  const counts: Record<SuppressionType, number> = { bounce: 0, complaint: 0, manual: 0, sms: 0, ...all.data?.pages[0]?.type_counts };
-  const total = counts.bounce + counts.complaint + counts.manual + counts.sms;
+  const counts: Record<SuppressionType, number> = { bounce: 0, complaint: 0, manual: 0, sms: 0, voice: 0, ...all.data?.pages[0]?.type_counts };
+  const total = counts.bounce + counts.complaint + counts.manual + counts.sms + counts.voice;
 
   // J/K selection mirrors the other lists (#119 hook); Enter opens the
   // remove dialog, the only per-row action. Reset when the filters change,

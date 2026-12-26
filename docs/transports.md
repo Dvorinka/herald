@@ -876,7 +876,21 @@ provider in between.
   `HERALD_DIRECT_PUBLIC_IP`, or a best-effort discovery lookup. Each
   check prints `PASS`/`WARN`/`FAIL` with operator guidance; any
   `FAIL` exits nonzero. `--json` prints a machine-readable report.
-  The command is read-only and needs no database.
+  `--offline` (or `HERALD_AIRGAP=true`) skips the `api.ipify.org`
+  public-IP discovery and DNSBL queries; supply `--ip` or
+  `HERALD_DIRECT_PUBLIC_IP`/`HERALD_PUBLIC_IP` to still check reverse
+  DNS and SPF offline. The command is read-only and needs no database.
+- **Air-gap mode (`HERALD_AIRGAP=true`):** forces DNSBL domain/IP zones
+  empty even when zone vars are set, makes `herald doctor direct` behave
+  as `--offline`, and surfaces `airgap: true` in
+  `GET /v1/instance/posture` (with `network_helpers` explaining the
+  restricted lookups). Herald itself never phones home; operator-configured
+  providers, webhooks, attachments, OIDC and OTLP remain opt-in and follow
+  their own settings. Egress observed through netguard is summarized per
+  project (plus shared instance helpers) as bounded
+  `observed_external_hosts` in `/v1/instance/posture` and aggregate-only
+  Prometheus egress counters/gauges (hostnames, counts and last-seen only;
+  never URLs, queries, credentials or IP literals).
 - **Proxy/source binding:** instance env `HERALD_DIRECT_PROXY_URL` (a `socks5://` or `http(s)://` proxy for MX connections, stdlib tunnel) and `HERALD_DIRECT_LOCAL_ADDR` (source address to bind dials to) apply to both the instance provider and DB-configured `direct` rows. `HERALD_DIRECT_LOCAL_ADDRS` instead takes a comma-separated source-IP pool that connections round-robin across (overrides the single bind).
 - **Automated warm-up schedules:** opt-in per-source-IP or per-recipient-domain daily caps live at `/v1/direct-warmup-schedules` (and under Deliverability → Providers). Each schedule ramps from `initial_cap` by `daily_increment` per UTC day from `start_date` up to `max_cap`. Every direct handoff atomically reserves one slot against matching domain schedules and picks a source IP with an available IP schedule slot (passing that address to the direct adapter); messages over a cap stay `queued` until the next UTC midnight without failing or consuming an attempt.
 - **Selecting it:** create a `direct` provider row (no credentials —
@@ -1179,6 +1193,64 @@ and `push.subscription_gone`, plus `push_sender.*` and
 credentials/endpoints are write-only at rest, sealed like provider
 credentials.
 
+## Voice: programmable calls (v1.7)
+
+Outbound programmable voice calls share the same project, suppression and
+event model as email and SMS. `POST /v1/voice/calls` accepts `tts_text`
+(with optional `tts_voice` / `tts_language`) or a `netguard`-validated
+`audio_url`; `POST /v1/voice/senders` configures one of:
+
+| Sender kind | Uses | Webhook URL | Verification |
+|---|---|---|---|
+| `twilio` | Twilio Programmable Voice | `/feedback/voice/twilio/{sender_id}` | `X-Twilio-Signature` HMAC-SHA1 with Auth token |
+| `telnyx` | Telnyx Call Control API | `/feedback/voice/telnyx/{sender_id}` | Ed25519 public key or callback secret |
+| `plivo` | Plivo Voice API | `/feedback/voice/plivo/{sender_id}` | Plivo V3 HMAC with Auth token + nonce |
+| `http` | Self-hosted SIP/Asterisk/FreeSWITCH bridge | `/feedback/voice/http/{sender_id}` | `X-Herald-Signature` HMAC-SHA256 with `callback_secret` |
+
+All callback routes fail closed when their verification material is absent.
+HTTP bridges require `callback_secret` when created. Voice DNC entries
+(`type: "voice"`, E.164 address) are checked at accept and immediately
+before every dial; the worker claims live calls only. Test-mode keys record
+`mode: "test"` / `status: "test"` calls, emit `voice.test`, and never dial
+them, even when no sender is configured. Recordings are proxied through
+`netguard` and served with allowlisted audio content types only.
+
+A working reference bridge lives in [`deploy/voice-bridge/`](../deploy/voice-bridge/)
+with [`docker-compose.voice.yml`](../docker-compose.voice.yml). When the
+bridge stays on a private LAN, allowlist it with
+`HERALD_WEBHOOK_PRIVATE_ALLOWLIST=10.0.0.10/32` so both the worker dial and
+the API sender validation accept it.
+
+## Air-gap and restricted egress (v1.8)
+
+Set `HERALD_AIRGAP=true` to disable optional external helpers: DNSBL/domain
+health queries, automatic public-IP discovery in `herald doctor direct`
+(use `--ip`, `HERALD_DIRECT_PUBLIC_IP` or `HERALD_PUBLIC_IP`, or pass
+`--offline`), and any optional helper that would otherwise call out. It does
+not disable transports you configured: webhooks, providers, inbound sources
+and OTLP still send only to the hosts you pointed them at. Every outbound
+fetch to an operator- or tenant-supplied URL passes through
+`internal/netguard`. `GET /v1/instance/posture` reports `airgap` plus a
+bounded, project-scoped `observed_external_hosts` list of hostnames herald
+actually contacted; Prometheus `/metrics` exposes bounded egress counters
+without unbounded host labels. See [dependencies.md](dependencies.md) for
+every outside service and its off switch.
+
+### Outbound destination limits
+
+Paid channels carry operator-configurable abuse limits:
+
+- `HERALD_ALLOWED_DESTINATION_PREFIXES` (for example `+1,+44`) restricts live
+  SMS, voice and SMS/voice verification recipients to those E.164 prefixes;
+  empty allows every valid number. Test-mode calls/challenges skip the live
+  check. Blocked numbers answer `422 destination_not_allowed`.
+- `HERALD_SMS_DAILY_CAP` (default 5000, `0` disables) caps live SMS rows
+  created per project per UTC day; `HERALD_VOICE_DAILY_CAP` (default 500)
+  caps live voice calls. Over-cap API requests answer `429 daily_cap_reached`.
+  The SMS and voice workers enforce the same budgets before provider handoff:
+  over-cap SMS messages are deferred and over-cap calls are requeued for the
+  next UTC day.
+
 ## Submission: apps that only speak SMTP (v0.2)
 
 Many tools can only send over SMTP, for example WordPress, Ghost, Gitea,
@@ -1338,6 +1410,8 @@ These are MIT or BSD. Name any new dependency in the PR, per
 | SMS senders (Twilio, SNS, Vonage, Plivo, Telnyx, HTTP, Android), inbound SMS, replies/MMS | out/in | v1.0-v1.3 (shipped) |
 | Push senders (WebPush, FCM, APNs, ntfy, Gotify) | out | v1.0-v1.2 (shipped) |
 | ARF complaint parsing | feedback | v1.2 (shipped) |
+| Voice calls (Twilio, Telnyx, Plivo, self-hosted HTTP SIP bridge) | out | v1.7 (shipped) |
+| Air-gap mode and observed egress telemetry | ops | v1.8 (shipped) |
 
 Something you need that is not on this list? Open a
 [Discussion](https://github.com/Dvorinka/herald/discussions) with the

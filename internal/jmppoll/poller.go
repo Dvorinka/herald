@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Dvorinka/herald/internal/egress"
 	"github.com/Dvorinka/herald/internal/imap"
 	"github.com/Dvorinka/herald/internal/inbound"
 	"github.com/Dvorinka/herald/internal/jmap"
@@ -204,6 +205,7 @@ func (p *Poller) PollOnce(ctx context.Context) Stats {
 // cursor only advances after StoreMessage succeeds for every
 // message in the page, and StoreMessage commits before returning.
 func (p *Poller) syncSource(ctx context.Context, src store.InboundSource) (int, error) {
+	ctx = egress.WithScope(ctx, src.ProjectID)
 	if !p.claimLocal(src.ID) {
 		return 0, nil
 	}

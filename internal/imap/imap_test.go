@@ -22,12 +22,17 @@ import (
 	"time"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/egress"
 	"github.com/Dvorinka/herald/internal/inbound"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/testdb"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func rawMessage(subject, messageID string, extraHeaders ...string) []byte {
 	var b strings.Builder
@@ -616,6 +621,7 @@ func TestPollOAuth2XOAUTH2IngestsAndPersistsRotatedRefresh(t *testing.T) {
 	srv.msgs[71] = rawMessage("oauth", "oauth@example.com", "To: rcpt@example.com")
 
 	var tokenForm url.Values
+	tokenScope := ""
 	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseForm(); err != nil {
 			t.Errorf("token form: %v", err)
@@ -636,7 +642,10 @@ func TestPollOAuth2XOAUTH2IngestsAndPersistsRotatedRefresh(t *testing.T) {
 	})
 	p := New(st, key, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	p.AllowLoopbackPlaintext = true
-	p.HTTPClient = tokenSrv.Client()
+	p.HTTPClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		tokenScope = egress.ScopeFromContext(req.Context())
+		return tokenSrv.Client().Transport.RoundTrip(req)
+	})}
 	p.OAuthTokenURL = tokenSrv.URL
 
 	stats, err := p.PollOnce(context.Background())
@@ -645,6 +654,9 @@ func TestPollOAuth2XOAUTH2IngestsAndPersistsRotatedRefresh(t *testing.T) {
 	}
 	if stats.Ingested != 1 || stats.Skipped != 0 {
 		t.Fatalf("stats = %+v, want 1 ingested via XOAUTH2", stats)
+	}
+	if tokenScope != projectID {
+		t.Fatalf("token request egress scope = %q, want project %q", tokenScope, projectID)
 	}
 	if tokenForm["grant_type"] == nil || tokenForm.Get("grant_type") != "refresh_token" ||
 		tokenForm.Get("refresh_token") != "old-refresh" || tokenForm.Get("client_id") != "cid" || tokenForm.Get("client_secret") != "csecret" {
@@ -842,10 +854,15 @@ type blockingIdleSession struct {
 	fakeSession
 	closedCh  chan struct{}
 	closeOnce sync.Once
+	idleCh    chan struct{}
+	idleOnce  sync.Once
 }
 
 func (s *blockingIdleSession) SupportsIDLE() bool { return true }
 func (s *blockingIdleSession) Idle(ctx context.Context, _ time.Duration) (bool, error) {
+	if s.idleCh != nil {
+		s.idleOnce.Do(func() { close(s.idleCh) })
+	}
 	<-ctx.Done()
 	return false, ctx.Err()
 }
@@ -918,7 +935,7 @@ func TestLeaseLossClosesWatcherSession(t *testing.T) {
 	pool := testdb.New(t)
 	st := store.New(pool)
 	key := testKey()
-	sess := &blockingIdleSession{fakeSession: fakeSession{uidValidity: 9}, closedCh: make(chan struct{})}
+	sess := &blockingIdleSession{fakeSession: fakeSession{uidValidity: 9}, closedCh: make(chan struct{}), idleCh: make(chan struct{})}
 	_, src := setupSource(t, st, key, "imap.example.com", 993, "support@example.com", "pw")
 
 	p := New(st, key, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -934,7 +951,7 @@ func TestLeaseLossClosesWatcherSession(t *testing.T) {
 		p.watchSource(ctx, src)
 	}()
 	// Wait until the watcher holds the lease and is idling.
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for {
 		var owner *string
 		err := pool.QueryRow(context.Background(), `SELECT lease_owner FROM inbound_sources WHERE id = $1`, src.ID).Scan(&owner)
@@ -946,6 +963,16 @@ func TestLeaseLossClosesWatcherSession(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	// Wait until the watcher is actually idling on the dialed session: a
+	// lease lost before that point never opens a session to close, so the
+	// assertion below would race the watcher's startup under load.
+	select {
+	case <-sess.idleCh:
+	case <-done:
+		t.Fatal("watcher exited before idling")
+	case <-time.After(20 * time.Second):
+		t.Fatal("watcher never entered IDLE")
+	}
 	// Expire replica-1's lease and take it over as replica-2.
 	if _, err := pool.Exec(context.Background(), `UPDATE inbound_sources SET lease_until = now() - interval '1 second' WHERE id = $1`, src.ID); err != nil {
 		t.Fatal(err)
@@ -955,7 +982,7 @@ func TestLeaseLossClosesWatcherSession(t *testing.T) {
 	}
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(20 * time.Second):
 		t.Fatal("watcher did not step down after lease loss")
 	}
 	select {

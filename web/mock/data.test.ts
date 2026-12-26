@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { addDomain, bulkReprocess, checkDns, dmarcReports, dmarcSummary, reprocess, stats, stores, tlsrptReports } from "./data";

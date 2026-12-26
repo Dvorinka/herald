@@ -10,6 +10,11 @@ import type { SmsBroadcast, SmsInboundMessage, SmsMessage, SmsSender, SmsTemplat
 
 type S = components["schemas"];
 
+export type MockVoiceCall = Omit<S["VoiceCall"], "status"> & {
+  mode?: "live" | "test";
+  status: S["VoiceCall"]["status"] | "test";
+};
+
 const T0 = Date.now();
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -58,6 +63,11 @@ export interface ProjectStore {
   pushSubscriptions: PushSubscription[];
   pushMessages: PushMessage[];
   pushSenders: PushSender[];
+  voiceSenders: S["VoiceSender"][];
+  voiceCalls: MockVoiceCall[];
+  voiceInbound: S["VoiceInboundCall"][];
+  voiceIdempotency: Map<string, { hash: string; callId: string }>;
+  verifications: (S["Verification"] & { secretCode: string })[];
   /** Mock-only device tokens: the API returns a token only on create/rotate. */
   smsDeviceTokens: Map<string, string>;
   /** Mock-only credential store: the API never returns these, only credentials_set. */
@@ -543,7 +553,7 @@ export function stats(store: ProjectStore, range: S["StatsRange"], domain?: stri
     received,
     thresholds: { bounce_rate: store.thresholds.bounce_rate, complaint_rate: store.thresholds.complaint_rate },
     buckets,
-    ...(groupBy === undefined ? {} : { groups: [...groupsByKey.values()].sort((a, b) => a.key.localeCompare(b.key)) }),
+    ...(groupBy === undefined ? {} : { groups: [...groupsByKey.values()].toSorted((a, b) => a.key.localeCompare(b.key)) }),
   };
 }
 
@@ -681,8 +691,8 @@ function routeConditionMatches(
   headers: { name: string; value: string }[],
 ): boolean {
   const c = r.conditions;
-  const recipient = c.recipient?.toLowerCase();
-  if (recipient && !who.some((x) => x.toLowerCase() === recipient)) return false;
+  const condRecipient = c.recipient?.toLowerCase();
+  if (condRecipient && !who.some((x) => x.toLowerCase() === condRecipient)) return false;
   if (c.sender && sender !== c.sender.toLowerCase()) return false;
   if (c.sender_domain && sender.slice(sender.lastIndexOf("@") + 1) !== c.sender_domain.toLowerCase()) return false;
   if (c.subject_contains && !subject.toLowerCase().includes(c.subject_contains.toLowerCase())) return false;
@@ -705,7 +715,7 @@ export function evaluateInboundRoutes(
   const sender = routeMailbox(sample.from);
   const enabled = [...store.inboundRoutes]
     .filter((r) => r.enabled)
-    .sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    .toSorted((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
   const evaluated = enabled.map((r) => ({
     rule_id: r.id,
     name: r.name,
@@ -1421,6 +1431,11 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     pushSubscriptions: [],
     pushMessages: [],
     pushSenders: [],
+    voiceSenders: [],
+    voiceCalls: [],
+    voiceInbound: [],
+    voiceIdempotency: new Map(),
+    verifications: [],
     smsDeviceTokens: new Map(),
     providerCreds: new Map(),
     inboundSources: [],
@@ -1504,8 +1519,8 @@ function deepEq(a: unknown, b: unknown): boolean {
   if (Array.isArray(a) || Array.isArray(b)) {
     return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => deepEq(v, b[i]));
   }
-  const ak = Object.keys(a).sort();
-  const bk = Object.keys(b).sort();
+  const ak = Object.keys(a).toSorted();
+  const bk = Object.keys(b).toSorted();
   return ak.length === bk.length && ak.every((k, i) => k === bk[i] && deepEq(Reflect.get(a, k), Reflect.get(b, k)));
 }
 
@@ -1548,7 +1563,7 @@ export function matchesSegment(store: ProjectStore, contact: S["Contact"], def: 
 }
 
 export function segmentMatches(store: ProjectStore, def: S["SegmentDefinition"]): S["Contact"][] {
-  return store.contacts.filter((c) => matchesSegment(store, c, def)).sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+  return store.contacts.filter((c) => matchesSegment(store, c, def)).toSorted((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
 }
 
 export function segmentOut(store: ProjectStore, seg: S["Segment"]): S["Segment"] {
@@ -1657,17 +1672,18 @@ export function fanOut(store: ProjectStore, b: S["Broadcast"]) {
 }
 
 /** The audience fixtures' templates, as versioned records alongside the seeded dashboard templates. */
+const makeAudienceTemplate = (id: string, name: string, version: number, subject: string, variables: string[], created: number, updated: number): TemplateRecord => ({
+  id,
+  name,
+  created_at: iso(created),
+  versions: [{ version, subject, format: "html", html: `<p>${subject}</p>`, text: subject, blocks: null, variables, created_at: iso(updated) }],
+});
+
 function seedAudienceTemplates(store: ProjectStore) {
-  const rec = (id: string, name: string, version: number, subject: string, variables: string[], created: number, updated: number): TemplateRecord => ({
-    id,
-    name,
-    created_at: iso(created),
-    versions: [{ version, subject, format: "html", html: `<p>${subject}</p>`, text: subject, blocks: null, variables, created_at: iso(updated) }],
-  });
   store.templates.push(
-    rec("tp_2xK9fQ7mRw4k", "Welcome email", 2, "Welcome to Acme", ["first_name"], T0 - 200 * DAY, T0 - 30 * DAY),
-    rec("tp_2xK9fQ7mRw4l", "Invoice reminder", 1, "Your invoice is overdue", ["first_name", "invoice"], T0 - 90 * DAY, T0 - 90 * DAY),
-    rec("tp_2xK9fQ7mRw4m", "Product news", 3, "What is new this month", ["first_name"], T0 - 60 * DAY, T0 - 6 * DAY),
+    makeAudienceTemplate("tp_2xK9fQ7mRw4k", "Welcome email", 2, "Welcome to Acme", ["first_name"], T0 - 200 * DAY, T0 - 30 * DAY),
+    makeAudienceTemplate("tp_2xK9fQ7mRw4l", "Invoice reminder", 1, "Your invoice is overdue", ["first_name", "invoice"], T0 - 90 * DAY, T0 - 90 * DAY),
+    makeAudienceTemplate("tp_2xK9fQ7mRw4m", "Product news", 3, "What is new this month", ["first_name"], T0 - 60 * DAY, T0 - 6 * DAY),
   );
 }
 
@@ -2015,6 +2031,118 @@ function seedPush(store: ProjectStore) {
   );
 }
 
+export const VOICE_TWILIO_ID = "vcs_7TwilioVoice1";
+export const VOICE_HTTP_ID = "vcs_9HttpBridge1";
+
+/** Voice fixtures: programmable voice senders, mixed-status calls, and inbound calls. */
+function seedVoice(store: ProjectStore) {
+  store.voiceSenders.push(
+    {
+      id: VOICE_TWILIO_ID, kind: "twilio", name: "Twilio Voice (US)", enabled: true,
+      from_number: "+14155550100", credentials_set: true, config: {},
+      created_at: iso(T0 - 9 * DAY), updated_at: iso(T0 - 9 * DAY),
+    },
+    {
+      id: "vcs_8TelnyxVoice1", kind: "telnyx", name: "Telnyx SIP (EU)", enabled: true,
+      from_number: "+420777555010", credentials_set: true, config: {},
+      created_at: iso(T0 - 6 * DAY), updated_at: iso(T0 - 6 * DAY),
+    },
+    {
+      id: VOICE_HTTP_ID, kind: "http", name: "Office SIP bridge", enabled: true,
+      from_number: "+14155550101", credentials_set: true,
+      config: { endpoint: "https://bridge.acme.test/dial", auth_style: "bearer" },
+      created_at: iso(T0 - 3 * DAY), updated_at: iso(T0 - 3 * DAY),
+    },
+  );
+  const base = (over: Partial<MockVoiceCall>): MockVoiceCall => ({
+    id: newId("vc_"), mode: "live", sender_id: VOICE_TWILIO_ID, to: "+14155550122",
+    from: "+14155550100", tts_text: "Your invoice INV-2026-0142 is ready.", tts_voice: null,
+    tts_language: "en-US", audio_url: null, record: false, status: "queued", attempts: 0,
+    scheduled_at: null, provider_call_id: null, duration_seconds: null, recording_url: null,
+    last_error: null, started_at: null, answered_at: null, ended_at: null,
+    metadata: {}, created_at: iso(T0 - 2 * HOUR), updated_at: iso(T0 - 2 * HOUR),
+    ...over,
+  });
+  store.voiceCalls.push(
+    base({
+      id: "vc_2DoneMock1234", to: "+14155550122", record: true, status: "completed", attempts: 1,
+      provider_call_id: "CA_mock_done_1", duration_seconds: 42,
+      recording_url: "https://recordings.acme.test/vc_2DoneMock1234.mp3",
+      started_at: iso(T0 - 2 * HOUR + 2_000), answered_at: iso(T0 - 2 * HOUR + 8_000), ended_at: iso(T0 - 2 * HOUR + 50_000),
+      created_at: iso(T0 - 2 * HOUR), updated_at: iso(T0 - 2 * HOUR + 50_000),
+      metadata: { kind: "invoice", invoice_id: "INV-2026-0142" },
+    }),
+    base({
+      id: "vc_3QueuedMock12", to: "+14155550133", tts_text: "Your verification code is 482 913. Repeated: 482 913.",
+      created_at: iso(T0 - 4 * MIN), updated_at: iso(T0 - 4 * MIN),
+    }),
+    base({
+      id: "vc_4SchedMock123", to: "+14155550144", tts_text: "Reminder: your appointment is tomorrow at 9:00.",
+      status: "scheduled", scheduled_at: iso(T0 + HOUR), created_at: iso(T0 - 30 * MIN), updated_at: iso(T0 - 30 * MIN),
+    }),
+    base({
+      id: "vc_5FailedMock1", to: "+14155550155", tts_text: "Your order has shipped.", status: "failed", attempts: 3,
+      sender_id: VOICE_HTTP_ID, from: "+14155550101", last_error: "Twilio 13224: the destination number is invalid",
+      started_at: iso(T0 - 5 * HOUR + 2_000), ended_at: iso(T0 - 5 * HOUR + 4_000),
+      created_at: iso(T0 - 5 * HOUR), updated_at: iso(T0 - 5 * HOUR + 4_000),
+    }),
+    base({
+      id: "vc_6BusyMock1234", to: "+14155550166", tts_text: "Your delivery is at the front desk.", status: "busy",
+      attempts: 1, sender_id: VOICE_HTTP_ID, from: "+14155550101", provider_call_id: "sip-busy-1",
+      started_at: iso(T0 - HOUR + 2_000), ended_at: iso(T0 - HOUR + 5_000),
+      created_at: iso(T0 - HOUR), updated_at: iso(T0 - HOUR + 5_000),
+    }),
+    base({
+      id: "vc_7TtsAudio1", to: "+14155550177", tts_text: null,
+      audio_url: "https://static.acme.test/audio/notice.mp3", record: true,
+      status: "completed", attempts: 1, sender_id: "vcs_8TelnyxVoice1", from: "+420777555010",
+      provider_call_id: "v3:mock-audio-1", duration_seconds: 18,
+      started_at: iso(T0 - 3 * HOUR + 2_000), answered_at: iso(T0 - 3 * HOUR + 7_000), ended_at: iso(T0 - 3 * HOUR + 25_000),
+      created_at: iso(T0 - 3 * HOUR), updated_at: iso(T0 - 3 * HOUR + 25_000),
+    }),
+  );
+  store.voiceInbound.push(
+    {
+      id: "vcin_2DoneMock1234", sender_id: VOICE_TWILIO_ID, from_number: "+14155550177", to_number: "+14155550100",
+      provider_call_id: "CA_inbound_1", status: "completed", duration_seconds: 65,
+      recording_url: null, digits: "123", raw_payload: { Direction: "inbound", CallStatus: "completed", Digits: "123" },
+      created_at: iso(T0 - 45 * MIN),
+    },
+    {
+      id: "vcin_3MissedMock1", sender_id: VOICE_HTTP_ID, from_number: "+14155550188", to_number: "+14155550101",
+      provider_call_id: "sip-in-missed-1", status: "no_answer", duration_seconds: 0,
+      recording_url: null, digits: null, raw_payload: { direction: "inbound", status: "no-answer" },
+      created_at: iso(T0 - 4 * HOUR),
+    },
+  );
+}
+
+function seedVerifications(store: ProjectStore) {
+  const base = {
+    mode: "live" as const, attempts: 0, max_attempts: 5, message_id: null,
+    metadata: {}, expires_at: iso(T0 + 10 * MIN), verified_at: null,
+  };
+  store.verifications.push(
+    {
+      ...base, id: "ver_2VerifiedMail1", channel: "email", to: "morgan.diaz@example.net",
+      status: "verified", attempts: 1, verified_at: iso(T0 - 18 * MIN), created_at: iso(T0 - 22 * MIN),
+      message_id: "em_2xK9fQ7mRw4k", secretCode: "482913",
+    },
+    {
+      ...base, id: "ver_3PendingSms12", channel: "sms", to: "+14155550132",
+      status: "pending", created_at: iso(T0 - 2 * MIN), expires_at: iso(T0 + 8 * MIN), secretCode: "771204",
+    },
+    {
+      ...base, id: "ver_4VoiceDone123", channel: "voice", to: "+14155550144",
+      status: "verified", attempts: 1, verified_at: iso(T0 - 40 * MIN), created_at: iso(T0 - 44 * MIN), secretCode: "559310",
+    },
+    {
+      ...base, id: "ver_5FailedMail12", channel: "email", to: "jordan.lee@example.com",
+      status: "failed", attempts: 5, created_at: iso(T0 - 2 * HOUR), expires_at: iso(T0 - HOUR), secretCode: "118273",
+    },
+  );
+}
+
 function seedAcme(): ProjectStore {
   const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4, created_at: iso(T0 - 200 * DAY), joined_at: iso(T0 - 200 * DAY) }, iso(T0 - 200 * DAY));
   seedEmails(s);
@@ -2025,6 +2153,8 @@ function seedAcme(): ProjectStore {
   seedProviders(s);
   seedSms(s);
   seedPush(s);
+  seedVoice(s);
+  seedVerifications(s);
   seedInboundSources(s);
   s.members = [
     { ...member("Sam Ortiz", "sam.ortiz@example.com", "owner", 200), id: me.user.id },

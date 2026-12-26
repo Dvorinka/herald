@@ -11,6 +11,15 @@
 > `sent` via Cloudflare to a verified destination. The destination inbox was
 > not read, and a free Cloudflare account rejects unverified recipients
 > (HTTP 403 code 10208); see [What this proves, and what it does not](#what-this-proves-and-what-it-does-not).
+> On 2026-12-25 the full CLI/API path was re-run from an empty scratch
+> Postgres database with a local SMTP sink: `migrate up` applied all
+> migrations, `init` printed the admin key, `serve` answered `/readyz`,
+> `POST /v1/domains` returned the generated DKIM key and required records,
+> `POST /v1/domains/{id}/verify` checked live DNS, `POST /v1/emails` with
+> `Idempotency-Key` returned 202, and the outbox delivered a DKIM-signed
+> message to the sink with the event timeline `email.queued`,
+> `email.attempted`, `email.suppression_checked`, `email.sent`. No documented
+> step needed a change.
 
 From an empty machine to a sent email, using only this guide, the dashboard,
 and the public API. You need: Docker (for Postgres), `curl`, and a domain you

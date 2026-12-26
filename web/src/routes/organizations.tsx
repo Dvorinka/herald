@@ -4,17 +4,8 @@ import { Link, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import {
-  useAddOrganizationMember,
-  useAssignOrganizationProject,
-  useCreateOrganization,
-  useMe,
-  useOrganization,
-  useOrganizations,
-  useRemoveOrganizationMember,
-  useUnassignOrganizationProject,
-  useUpdateOrganizationQuota,
-} from "@/api/queries";
+import { useMe } from "@/api/queries/auth";
+import { useAddOrganizationMember, useAssignOrganizationProject, useCreateOrganization, useOrganization, useOrganizations, useRemoveOrganizationMember, useUnassignOrganizationProject, useUpdateOrganizationQuota } from "@/api/queries/organizations";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

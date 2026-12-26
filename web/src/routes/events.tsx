@@ -3,7 +3,8 @@ import { useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import type { Schemas } from "@/api/client";
-import { useEvent, useEventDeliveries, useEventLog, useWebhookEndpoints } from "@/api/queries";
+import { useEvent, useEventDeliveries, useEventLog } from "@/api/queries/events";
+import { useWebhookEndpoints } from "@/api/queries/webhooks";
 import { Kbd, Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { actorLabel } from "@/components/timeline";

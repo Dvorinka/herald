@@ -43,8 +43,18 @@ event.
   and live GSM-7/UCS-2 segment counting.
 - **API-first and agent-ready.** OpenAPI 3.1 drives backend route tests, the
   dashboard client, zero-dependency Go/TypeScript/Python SDKs, the CLI, a
-  45-tool stdio MCP server (`cmd/herald-mcp`), a standalone Terraform provider,
+  71-tool stdio MCP server (`cmd/herald-mcp`), a standalone Terraform provider,
   and an n8n community node.
+- **Programmable voice and cross-channel OTP.** Outbound text-to-speech or
+  audio calls (`/v1/voice/*`) with Twilio, Telnyx, Plivo or a self-hosted HTTP
+  SIP bridge, DNC checks before every dial, forward-only call state, recording
+  proxying, and `/v1/verifications` over email, SMS or voice with expiries,
+  attempt limits and destination caps.
+- **Sovereignty by construction.** `GET /v1/instance/posture` reports which
+  subsystems run self-hosted versus external; `HERALD_AIRGAP=true` disables
+  optional external helpers such as DNSBL lookups and public-IP discovery.
+  See [docs/dependencies.md](docs/dependencies.md) for every outside service
+  and how to turn it off or replace it.
 - **Workspace-first UX, accessible by default.** New dashboard accounts land
   directly in an auto-provisioned workspace with root-level URLs (`/overview`,
   `/emails`, `/domains`, `/sms/conversations`, `/costs`). English and Czech,
@@ -102,11 +112,20 @@ verification paired with an editable cost estimator powered by real
 that names the exact API call behind every action.
 
 <picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/web/showcase/voice-verifications-dark.webp">
+  <img src="docs/web/showcase/voice-verifications-light.webp" alt="Voice, Verifications and Sovereignty showcase: voice call table, verification challenges and self-hosted posture score">
+</picture>
+
+**06 - Voice, Verifications and Sovereignty.** Programmable calls with DNC
+guards and recording proxying, email/SMS/voice OTP verification challenges,
+and the live self-hosting posture inspector.
+
+<picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/web/showcase/mobile-dark.webp">
   <img src="docs/web/showcase/mobile-light.webp" alt="Mobile showcase: Overview, Email journey, and SMS Conversations composed for 390 px screens">
 </picture>
 
-**06 - Mobile (390 px).** Overview, Email detail, and SMS Conversations
+**07 - Mobile (390 px).** Overview, Email detail, and SMS Conversations
 composed for touch screens rather than squeezed down from desktop.
 
 ## Quickstart
@@ -139,6 +158,13 @@ credential-free local verification against Mailpit, run `just first-send`. For
 API-first bootstrap, run `herald init` and follow
 [First send](docs/first-send.md).
 
+The `main` branch also carries the next, unreleased wave (programmable voice,
+cross-channel OTP verifications, sovereignty posture, and the v1.8 speed and
+UX overhaul). Build from source or run the Docker image from `main` to try
+those before the next tagged release. Every external service the binary can
+contact is listed in [docs/dependencies.md](docs/dependencies.md); PostgreSQL
+is the only required one.
+
 ## Capabilities
 
 | Area | Included on `main` |
@@ -147,10 +173,11 @@ API-first bootstrap, run `herald init` and follow
 | **Email inbound** | Persist-before-2xx `POST /v1/inbound`, byte-identical `GET /:id/raw`, port 25 MX (STARTTLS/ACME/rspamd/live SPF-DKIM-DMARC), IMAP, JMAP, Gmail, Graph, provider webhooks, ordered routing rules, reply threading, `?wait=` long-poll, expiring agent inboxes |
 | **Two-way SMS & MMS** | `twilio`, `plivo`, `telnyx`, `vonage`, `sns`, `http`, `android` gateway; `sms.received`; `?wait=` long-poll; `/v1/sms/conversations`; verified inbound/DLR webhooks; MMS on `twilio`/`plivo`/`telnyx`/`http`; STOP/START suppression; GSM-7/UCS-2 counter |
 | **Push notifications** | `webpush` (VAPID), `fcm`, `apns`, `ntfy`, `gotify`; subscription management and gone-device retirement |
+| **Voice & OTP** | Programmable calls across `twilio`, `telnyx`, `plivo` and self-hosted HTTP SIP bridges; DNC checks, forward-only state, recording proxy; cross-channel verification challenges (`/v1/verifications`) over email, SMS and voice |
 | **Audiences & broadcasts** | Contacts, dynamic segments, subscription topics, double opt-in, preference center, RFC 8058 one-click unsubscribe, throttled broadcasts, event-triggered sends, opt-in open/click tracking with bot filtering |
 | **Deliverability & insight** | Live DNS verification, DMARC `rua` and TLS-RPT ingestion, MTA-STS hosting and outbound enforcement, blocklist checks, provider failover chains, warm-up schedules, `/costs` estimator, Prometheus `/metrics`, OTLP traces |
-| **Security & ops** | OIDC SSO, TOTP 2FA, 45 granular API key scopes with expiry/CIDR limits, optional organizations and monthly quotas, `internal/netguard` SSRF guard, hash-chained audit export, GDPR export/erasure, S3/R2/MinIO storage, `herald backup verify`, Helm chart |
-| **Ecosystem** | `/resend/*` compatibility layer, `herald` CLI, `herald-mcp` (45 tools), Go/TS/Python SDKs, `integrations/terraform-provider-herald`, `integrations/n8n-nodes-herald`, `android/sms-agent` |
+| **Security & ops** | OIDC SSO, TOTP 2FA, 50 granular API key scopes with expiry/CIDR limits, optional organizations and monthly quotas, destination allowlists and daily SMS/voice caps, `internal/netguard` SSRF guard, hash-chained audit export, GDPR export/erasure, S3/R2/MinIO storage, `herald backup verify`, Helm chart, [external dependency map](docs/dependencies.md) |
+| **Ecosystem** | `/resend/*` compatibility layer, `herald` CLI, `herald-mcp` (71 tools), Go/TS/Python SDKs, `integrations/terraform-provider-herald`, `integrations/n8n-nodes-herald`, `android/sms-agent` |
 
 ## API at a glance
 
@@ -209,6 +236,8 @@ Every transport lands in the same core, event log, and suppression engine:
 | **Email in** | HTTPS push (`POST /v1/inbound`), Port 25 MX, SES (S3+SNS), Mailgun, Postmark, SendGrid, generic JSON webhook mapper, IMAP (folders/move/delete/OAuth2), JMAP, Gmail history pull, Microsoft Graph delta pull |
 | **Email out** | Amazon SES, SES v2, SMTP relay (STARTTLS/implicit TLS), Postmark, Mailgun, SendGrid, Brevo, Scaleway TEM, Cloudflare Email Service, Resend, Mailjet, SparkPost, Azure Communication Services, MailerSend, Gmail, Graph, Direct port 25 (warm-up, IP pool, proxy, MTA-STS) |
 | **SMS in / out** | Twilio, Plivo (V2/V3 HMAC + MMS), Telnyx (Ed25519 + MMS), Vonage, Amazon SNS (outbound), generic HTTP gateway (MMS), Android SMS gateway app |
+| **Voice out** | Twilio, Telnyx, Plivo, self-hosted HTTP SIP bridge (`deploy/voice-bridge/`) |
+| **Verification** | Cross-channel OTP over email, SMS or voice (`/v1/verifications`) |
 | **Push out** | WebPush (VAPID), FCM, APNs, ntfy, Gotify |
 
 Full guide and checklists for adding transports: [docs/transports.md](docs/transports.md).
@@ -223,7 +252,8 @@ Full guide and checklists for adding transports: [docs/transports.md](docs/trans
 - [First send](docs/first-send.md) - empty machine to verified domain and sent email
 - [Deploy](docs/deploy.md) - Docker Compose, systemd, Fly, Railway, HA replicas, Helm
 - [Backup and restore](docs/backup.md) - database, env/secrets, object store, `herald backup verify`
-- [MCP server](docs/mcp.md) - 45 scoped tools for AI agents
+- [MCP server](docs/mcp.md) - 71 scoped tools for AI agents
+- [External dependencies](docs/dependencies.md) - required Postgres, optional providers and every third-party endpoint
 - [Migrating from Resend](docs/migrating-from-resend.md) - drop-in `/resend/*` guide
 - [Development setup](docs/development.md) - Go, Postgres, dashboard, testing
 - [Design system](docs/design/system.md) and [UI spec](docs/design/ui.md)

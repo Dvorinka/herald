@@ -64,6 +64,13 @@ func TestListUnsubscribePassthrough(t *testing.T) {
 	if _, err := BuildMIME(e, []string{"customer@example.com"}, nil); err == nil {
 		t.Error("BuildMIME accepted malformed List-Unsubscribe")
 	}
+	// Reply-To is also a header field: a newline must never reach the wire.
+	badReply := "reply@example.com\r\nBcc: victim@example.com"
+	e.Headers = map[string]string{}
+	e.ReplyTo = &badReply
+	if _, err := BuildMIME(e, []string{"customer@example.com"}, nil); err == nil {
+		t.Error("BuildMIME accepted a Reply-To header containing a newline")
+	}
 }
 
 // legacyB64Lines is the pre-streaming wrapping, kept in the test to prove

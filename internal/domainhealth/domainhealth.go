@@ -34,19 +34,28 @@ const defaultLookupTimeout = 10 * time.Second
 
 // Blocklist zones queried daily. The domain zones take the domain name
 // itself; the IP zones take each IPv4 the domain resolves to and the
-// IPv4s of its MX hosts, reversed.
+// IPv4s of its MX hosts, reversed. dnsbl.sorbs.net was retired in June 2024
+// and Spamhaus's domain blocklist zone is dbl.spamhaus.org.
 var (
-	domainBlocklistZones = []string{"bl.spamhaus.org", "dnsbl.sorbs.net"}
+	domainBlocklistZones = []string{"dbl.spamhaus.org"}
 	ipBlocklistZones     = []string{"zen.spamhaus.org"}
 )
 
-// DomainBlocklistZones and IPBlocklistZones expose the zones above so
-// other preflight paths (herald doctor direct) query the same lists
-// instead of maintaining a second copy.
+// DomainBlocklistZones and IPBlocklistZones expose the default zones above so
+// other preflight paths (herald doctor direct) query the same lists instead of
+// maintaining a second copy.
 var (
 	DomainBlocklistZones = domainBlocklistZones
 	IPBlocklistZones     = ipBlocklistZones
 )
+
+// IsDiagnosticBlocklistIP reports whether ip is a DNSBL error/policy return
+// code (127.255.255.0/24, used by Spamhaus for open-resolver blocks, query
+// limits, and invalid queries) rather than an actual blocklist listing.
+func IsDiagnosticBlocklistIP(ip net.IP) bool {
+	v4 := ip.To4()
+	return v4 != nil && v4[0] == 127 && v4[1] == 255 && v4[2] == 255
+}
 
 // maxBlocklistIPs caps the IPs expanded per domain so a domain with many
 // A/MX addresses cannot fan out unbounded DNSBL queries.
@@ -77,12 +86,28 @@ func WithConcurrency(n int) Option {
 	}
 }
 
+// WithBlocklistZones overrides the default DNSBL domain and IP zones. Passing
+// a non-nil empty slice disables lookups for that category completely (for
+// sovereign or air-gapped deployments).
+func WithBlocklistZones(domainZones, ipZones []string) Option {
+	return func(c *Checker) {
+		if domainZones != nil {
+			c.domainZones = slices.Clone(domainZones)
+		}
+		if ipZones != nil {
+			c.ipZones = slices.Clone(ipZones)
+		}
+	}
+}
+
 type Checker struct {
 	store            *store.Store
 	log              *slog.Logger
 	concurrency      int
 	interval         time.Duration
 	instanceProvider string
+	domainZones      []string
+	ipZones          []string
 	lookupTXT        func(context.Context, string) ([]string, error)
 	lookupIP         func(context.Context, string) ([]net.IP, error)
 	lookupMX         func(context.Context, string) ([]*net.MX, error)
@@ -113,6 +138,8 @@ func New(st *store.Store, log *slog.Logger, instanceProvider string, lookupTXT f
 		concurrency:      8,
 		interval:         defaultInterval,
 		instanceProvider: instanceProvider,
+		domainZones:      slices.Clone(domainBlocklistZones),
+		ipZones:          slices.Clone(ipBlocklistZones),
 		lookupTXT:        lookupTXT,
 		lookupIP:         br.LookupIP,
 		lookupMX:         br.LookupMX,
@@ -267,7 +294,10 @@ func (c *Checker) listedZones(ctx context.Context, name string) ([]string, bool)
 			zones = append(zones, zone)
 		}
 	}
-	for _, zone := range domainBlocklistZones {
+	if len(c.domainZones) == 0 && len(c.ipZones) == 0 {
+		return zones, false
+	}
+	for _, zone := range c.domainZones {
 		listed, failed := c.queryListed(ctx, name+"."+zone)
 		if failed {
 			return nil, true
@@ -276,12 +306,15 @@ func (c *Checker) listedZones(ctx context.Context, name string) ([]string, bool)
 			list(zone)
 		}
 	}
+	if len(c.ipZones) == 0 {
+		return zones, false
+	}
 	ips, failed := c.resolveIPs(ctx, name)
 	if failed {
 		return nil, true
 	}
 	for _, ip := range ips {
-		for _, zone := range ipBlocklistZones {
+		for _, zone := range c.ipZones {
 			listed, failed := c.queryListed(ctx, reverseIPv4(ip)+"."+zone)
 			if failed {
 				return nil, true
@@ -294,17 +327,36 @@ func (c *Checker) listedZones(ctx context.Context, name string) ([]string, bool)
 	return zones, false
 }
 
-// queryListed reports whether a DNSBL query host is listed: any A answer
-// back is a listing (the 127.x return codes), a not-found answer is
-// clean, and any other error fails the query.
+// queryListed reports whether a DNSBL query host is listed: a non-diagnostic
+// 127.x A answer is a listing, 127.255.255.x diagnostic/policy error codes
+// fail the lookup so open resolvers never trigger false positives, a
+// not-found answer is clean, and any other error fails the query.
 func (c *Checker) queryListed(ctx context.Context, host string) (listed, failed bool) {
-	if _, err := c.lookupA(ctx, host); err != nil {
+	addrs, err := c.lookupA(ctx, host)
+	if err != nil {
 		if isNotFound(err) {
 			return false, false
 		}
 		return false, true
 	}
-	return true, false
+	if len(addrs) == 0 {
+		return false, false
+	}
+	sawDiagnostic := false
+	for _, a := range addrs {
+		if IsDiagnosticBlocklistIP(a) {
+			sawDiagnostic = true
+			continue
+		}
+		v4 := a.To4()
+		if v4 != nil && v4[0] == 127 {
+			return true, false
+		}
+	}
+	if sawDiagnostic {
+		return false, true
+	}
+	return false, false
 }
 
 // resolveIPs expands a domain to the IPv4 addresses the IP zones are

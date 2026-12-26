@@ -1,5 +1,5 @@
 import { Check, Copy } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, m } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 
 const swap = { type: "spring", duration: 0.3, bounce: 0 } as const;
@@ -24,7 +24,7 @@ export function CopyButton({ value, label = "Copy", className = "" }: { value: s
       }}
     >
       <AnimatePresence initial={false} mode="popLayout">
-        <motion.span
+        <m.span
           key={done ? "ok" : "cp"}
           initial={{ opacity: 0, scale: 0.25, filter: "blur(4px)" }}
           animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
@@ -33,7 +33,7 @@ export function CopyButton({ value, label = "Copy", className = "" }: { value: s
           className="grid place-items-center"
         >
           {done ? <Check size={15} className="text-vert" /> : <Copy size={15} />}
-        </motion.span>
+        </m.span>
       </AnimatePresence>
       <span className="sr-only" aria-live="polite">
         {done ? "Copied" : ""}
