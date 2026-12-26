@@ -142,7 +142,7 @@ export default function Connect() {
           <Button variant="secondary" onClick={() => setCreating(true)} data-testid="connect-create-token">
             <Plus />{t("Create agent token")}
           </Button>
-          <Link to={`/p/${project}/api-keys`} className="link inline-flex items-center gap-1 text-sm">
+          <Link to={`/p/${project}/api-keys`} className="link inline-flex min-h-6 items-center gap-1 py-0.5 text-sm">
             {t("Manage all API keys")} <ArrowUpRight size={14} />
           </Link>
         </div>

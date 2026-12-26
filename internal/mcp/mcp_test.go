@@ -222,9 +222,8 @@ func TestRegistryConsolidatedAndComplete(t *testing.T) {
 				Examples   []any                     `json:"examples"`
 			} `json:"inputSchema"`
 			Annotations struct {
-				Title           string `json:"title"`
-				ReadOnlyHint    bool   `json:"readOnlyHint"`
-				DestructiveHint bool   `json:"destructiveHint"`
+				ReadOnlyHint    bool `json:"readOnlyHint"`
+				DestructiveHint bool `json:"destructiveHint"`
 			} `json:"annotations"`
 		} `json:"tools"`
 	}
@@ -240,7 +239,7 @@ func TestRegistryConsolidatedAndComplete(t *testing.T) {
 		if seen[tl.Name] && tl.Name == "list_emails" {
 			t.Fatalf("legacy tool %q leaked into advertised tools/list", tl.Name)
 		}
-		if tl.Description == "" || tl.Title == "" || tl.Annotations.Title == "" {
+		if tl.Description == "" || tl.Title == "" {
 			t.Errorf("%s missing description/title", tl.Name)
 		}
 		action, ok := tl.InputSchema.Properties["action"]
@@ -293,6 +292,30 @@ func TestRegistryConsolidatedAndComplete(t *testing.T) {
 				t.Errorf("%s readOnlyHint = true, want false (has write actions)", tl.Name)
 			}
 		}
+	}
+}
+
+func TestToolListPayloadBudgetAndConsolidation(t *testing.T) {
+	s := &Server{Client: &fakeClient{body: `{}`}, Version: "test"}
+	resp := doLine(t, s, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`)
+	raw, err := json.Marshal(resp.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed struct {
+		Tools []json.RawMessage `json:"tools"`
+	}
+	if err := json.Unmarshal(raw, &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Tools) != 32 {
+		t.Fatalf("advertised tools = %d, want 32 task-shaped tools", len(listed.Tools))
+	}
+	// Keep the consolidated list smaller than the old 71-tool endpoint list
+	// (34,197 JSON bytes) so agents are not given a larger prompt surface.
+	const budget = 34000
+	if len(raw) > budget {
+		t.Fatalf("tools/list payload = %d bytes, over %d-byte budget (old 71-tool list was 34,197)", len(raw), budget)
 	}
 }
 

@@ -129,6 +129,15 @@ and the live self-hosting posture inspector.
 **07 - Mobile (390 px).** Overview, Email detail, and SMS Conversations
 composed for touch screens rather than squeezed down from desktop.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/connect-dark.webp">
+  <img src="docs/web/screens/connect-light.webp" alt="Connect showcase: scoped agent token, client config snippets and last agent connection">
+</picture>
+
+**08 - Connect.** One page creates a read-only-default scoped token, copies the
+client config for Claude Code, Codex, Cursor, OpenCode or VS Code, and shows
+when an agent last connected (with MCP writes audited as `agent.write`).
+
 ## Quickstart
 
 Install the single binary (dashboard embedded; PostgreSQL 16+ required):

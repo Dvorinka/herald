@@ -131,7 +131,6 @@ func buildRegistry() *toolRegistryState {
 		actNames := make([]string, 0, len(acts))
 		readOnly := true
 		destructive := false
-		var actionNotes []string
 		for action := range acts {
 			actNames = append(actNames, action)
 			op := opByAction[name][action]
@@ -141,16 +140,16 @@ func buildRegistry() *toolRegistryState {
 			if surface.IsRisky(op) {
 				destructive = true
 			}
-			actionNotes = append(actionNotes, fmt.Sprintf("%s=%s", action, strings.ToLower(op.Summary)))
 		}
 		sort.Strings(actNames)
-		sort.Strings(actionNotes)
 		t.ReadOnly = readOnly
 		t.Destructive = destructive
-		t.Description = strings.TrimSpace(t.Description + " Actions: " + strings.Join(actionNotes, "; ") + ".")
 		props := map[string]any{}
-		for k, v := range meta.Props {
-			props[k] = v
+		allowed := propAllowlist[name]
+		for _, k := range allowed {
+			if v, ok := meta.Props[k]; ok {
+				props[k] = compactProp(v)
+			}
 		}
 		enumVals := make([]any, len(actNames))
 		for i, a := range actNames {
@@ -159,16 +158,15 @@ func buildRegistry() *toolRegistryState {
 		props["action"] = map[string]any{
 			"type":        "string",
 			"enum":        enumVals,
-			"description": "The task action to perform.",
+			"description": "Action.",
 		}
 		props["confirm"] = map[string]any{
 			"type":        "boolean",
-			"description": "Required true to execute a risky or destructive action after reviewing its preview. Without it those actions return a preview and make no change.",
+			"description": "Confirm a risky action after preview.",
 		}
 		props["params"] = map[string]any{
-			"type":                 "object",
-			"additionalProperties": true,
-			"description":          "Additional API fields or query parameters for the selected action. Passed through and validated by herald.",
+			"type":        "object",
+			"description": "Other API fields/query params.",
 		}
 		t.Schema = map[string]any{
 			"type":       "object",
@@ -217,7 +215,6 @@ func (s *Server) toolList() []any {
 			"description": t.Description,
 			"inputSchema": t.Schema,
 			"annotations": map[string]any{
-				"title":           t.Title,
 				"readOnlyHint":    t.ReadOnly,
 				"destructiveHint": t.Destructive,
 			},
@@ -295,6 +292,74 @@ func mergeProps(base map[string]any, extra map[string]any) map[string]any {
 		out[k] = v
 	}
 	return out
+}
+
+func compactProp(v any) any {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return v
+	}
+	out := make(map[string]any, len(m))
+	for k, val := range m {
+		if k == "description" {
+			if s, ok := val.(string); ok {
+				if len(s) > 52 {
+					cut := 52
+					for cut > 20 && s[cut] != ' ' && s[cut] != ')' && s[cut] != ',' && s[cut] != '.' {
+						cut--
+					}
+					if cut <= 20 {
+						cut = 49
+					}
+					s = strings.TrimRight(s[:cut], " ,;:") + "..."
+				}
+				out[k] = s
+				continue
+			}
+		}
+		out[k] = val
+	}
+	return out
+}
+
+// propAllowlist keeps each advertised tool schema compact: the fields an
+// agent needs for the common path are typed and described, while any other
+// OpenAPI field is passed through the generic params object and validated by
+// the API. This is what keeps the 32-tool list smaller than the old 71-tool
+// endpoint list.
+var propAllowlist = map[string][]string{
+	"search":            {"q"},
+	"emails":            {"id", "from", "to", "subject", "text", "html", "template_id", "status", "q"},
+	"inbound":           {"id", "status", "q", "limit"},
+	"inbound_addresses": {"id", "address", "domain", "expires_in"},
+	"inbound_routes":    {"id", "recipients", "subject", "headers"},
+	"inbound_sources":   {"id", "name", "type"},
+	"events":            {"id", "type", "subject_id", "limit"},
+	"audit":             {"type", "limit"},
+	"instance":          {"operator_token"},
+	"domains":           {"id", "name", "provider"},
+	"providers":         {"id", "name", "kind"},
+	"warmup":            {"id", "scope", "target"},
+	"suppressions":      {"id", "type", "address", "domain", "reason"},
+	"webhooks":          {"id", "url", "status", "dry_run"},
+	"templates":         {"id", "name", "subject", "variables"},
+	"contacts":          {"id", "email", "name", "q"},
+	"segments":          {"id", "name", "definition"},
+	"topics":            {"id", "name"},
+	"broadcasts":        {"id", "name", "subject", "template_id"},
+	"triggers":          {"id", "name", "event_type", "enabled"},
+	"sms":               {"id", "to", "body", "sender_id", "in_reply_to", "template_id", "status"},
+	"sms_senders":       {"id", "kind", "name", "from_number"},
+	"sms_templates":     {"id", "name", "body"},
+	"sms_broadcasts":    {"id", "name", "body", "template_id", "recipients"},
+	"push":              {"id", "subscription_id", "sender_id", "title", "body", "url"},
+	"verifications":     {"id", "channel", "to", "from", "code"},
+	"voice":             {"id", "to", "sender_id", "tts_text", "audio_url", "record", "kind", "name"},
+	"api_keys":          {"id"},
+	"projects":          {"id", "slug", "name"},
+	"settings":          {"thresholds", "retention_days", "tracking_enabled", "tracking_domain"},
+	"analytics":         {"range", "domain", "tag", "group_by"},
+	"deliverability":    {"domain", "from", "to"},
 }
 
 func toolMetaDefs() map[string]toolMeta {

@@ -419,6 +419,12 @@ func doctorServerCLI(ctx context.Context, args []string, getenv func(string) str
 	base, token, project, profileName, rerr := resolveConnection(getenv)
 	checks := []check{{Name: "profile", OK: rerr == nil, Message: "profile " + profileName}}
 	ok := rerr == nil
+	failCode := exitGeneral
+	if rerr != nil {
+		if c := exitCodeOf(rerr); c != 0 {
+			failCode = c
+		}
+	}
 	client := hc
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
@@ -455,6 +461,7 @@ func doctorServerCLI(ctx context.Context, args []string, getenv func(string) str
 			case resp.StatusCode == http.StatusUnauthorized:
 				checks = append(checks, check{Name: "auth", OK: false, Status: resp.StatusCode, Message: "the API key is invalid or revoked"})
 				ok = false
+				failCode = exitAuth
 			case resp.StatusCode == http.StatusForbidden:
 				checks = append(checks, check{Name: "auth", OK: true, Status: resp.StatusCode, Message: "token accepted, but this key lacks instance:read so the health detail was not returned (use a read or admin scoped key for full doctor checks)"})
 			case resp.StatusCode >= 200 && resp.StatusCode < 300:
@@ -480,7 +487,7 @@ func doctorServerCLI(ctx context.Context, args []string, getenv func(string) str
 		}
 	}
 	if !ok {
-		return exitErr(exitGeneral, errors.New("doctor found failing checks"))
+		return exitErr(failCode, errors.New("doctor found failing checks"))
 	}
 	return nil
 }

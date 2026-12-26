@@ -359,7 +359,10 @@ test("create an API key, store it once, then revoke it", async ({ page }) => {
   await page.goto(`${P}/api-keys`);
   await page.getByTestId("open-create-key").click();
   await page.getByTestId("key-name").fill(name);
-  await page.getByTestId("scope-read").check();
+  // New tokens default read-only; writes are opt-in.
+  await expect(page.getByTestId("scope-read")).toBeChecked();
+  await expect(page.getByTestId("scope-send")).not.toBeChecked();
+  await page.getByTestId("scope-send").check();
   await page.getByTestId("create-key-submit").click();
   await expect(page.getByTestId("created-key-value")).toContainText("hk_live_");
   await expect(page.getByTestId("done-create-key")).toBeDisabled();

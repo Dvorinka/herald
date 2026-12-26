@@ -76,10 +76,10 @@ const usage = `usage:
   herald worker                   run only the background workers
   herald migrate up|down|status   manage the database schema
   herald init [slug] [name]       create a workspace/project (default: "default") and print its API key once
-  herald storage-migrate [dry-run]          move bytea bodies (inbound raw, attachments) to the S3 store
-  herald storage-migrate reverse [dry-run]  move object-backed bodies back to bytea (then delete the objects)
-  herald storage-migrate forward [dry-run]  same as the plain form
-  herald storage-gc [dry-run] [--grace 24h] delete stored objects no row references
+  herald storage-migrate [dry-run] [--yes]          move bytea bodies (inbound raw, attachments) to the S3 store
+  herald storage-migrate reverse [dry-run] [--yes]  move object-backed bodies back to bytea (then delete the objects)
+  herald storage-migrate forward [dry-run] [--yes]  same as the plain form
+  herald storage-gc [dry-run] [--yes] [--grace 24h] delete stored objects no row references
   herald import resend <slug> [--dry-run]
                                   import domains from a Resend account (RESEND_API_KEY)
   herald config check             validate env config (no database needed)
@@ -343,8 +343,11 @@ func storageMigrate(ctx context.Context, cfg config, args []string, pool *pgxpoo
 	reverse := false
 	seenDirection := false
 	dryRun := false
+	yes := false
 	for _, a := range args {
 		switch a {
+		case "--yes", "yes":
+			yes = true
 		case "reverse":
 			if seenDirection {
 				return fmt.Errorf("unknown storage-migrate argument %q\n%s", a, usage)
@@ -361,6 +364,9 @@ func storageMigrate(ctx context.Context, cfg config, args []string, pool *pgxpoo
 		default:
 			return fmt.Errorf("unknown storage-migrate argument %q\n%s", a, usage)
 		}
+	}
+	if !dryRun && !yes {
+		return errors.New("storage-migrate moves and removes stored bodies; preview with `herald storage-migrate dry-run`, then re-run with --yes")
 	}
 	blobs, err := blobStore(cfg)
 	if err != nil {
@@ -395,12 +401,15 @@ func storageMigrate(ctx context.Context, cfg config, args []string, pool *pgxpoo
 
 func storageGC(ctx context.Context, cfg config, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
 	dryRun := false
+	yes := false
 	grace := 24 * time.Hour
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case a == "dry-run":
 			dryRun = true
+		case a == "--yes", a == "yes":
+			yes = true
 		case a == "--grace":
 			i++
 			if i >= len(args) {
@@ -420,6 +429,9 @@ func storageGC(ctx context.Context, cfg config, args []string, pool *pgxpool.Poo
 		default:
 			return fmt.Errorf("unknown storage-gc argument %q\n%s", a, usage)
 		}
+	}
+	if !dryRun && !yes {
+		return errors.New("storage-gc deletes unreferenced objects; preview with `herald storage-gc dry-run`, then re-run with --yes")
 	}
 	blobs, err := blobStore(cfg)
 	if err != nil {

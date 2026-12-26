@@ -431,6 +431,9 @@ func TestDoctorServerCheck(t *testing.T) {
 	if err == nil || !strings.Contains(out, `"ok":false`) {
 		t.Fatalf("doctor 401 err=%v out=%s", err, out)
 	}
+	if exitCodeOf(err) != exitAuth {
+		t.Errorf("doctor 401 exit = %d, want %d", exitCodeOf(err), exitAuth)
+	}
 }
 
 func TestCompletionShells(t *testing.T) {

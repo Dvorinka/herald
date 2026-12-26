@@ -81,7 +81,7 @@ safe: referenced objects are never rewritten under a different key.
 Take the bucket copy close to the `pg_dump`; exact simultaneity does not
 matter because an object is written before its row commits — a bucket
 snapshot taken after the dump may hold a few unreferenced objects (harmless;
-`herald storage-gc` sweeps them), never a pointer to a missing object.
+`herald storage-gc --yes` sweeps them), never a pointer to a missing object.
 
 ```sh
 # AWS S3 example; use rclone or your provider's sync for R2/MinIO.

@@ -93,6 +93,11 @@ web-check:
 
 # --- docs site ----------------------------------------------------------------
 
+# Regenerate docs/api-coverage.md, docs/cli.md, docs/mcp.md and llms.txt from
+# the OpenAPI contract, coverage decisions and MCP registry (`--check` in CI).
+coverage:
+    go run ./scripts/surface_docs
+
 # Build the static docs site into docs-site/dist (separate artifact, not embedded
 # in the binary). Needs only Go: no network, no node_modules. Serve the output
 # directory with any static host; see docs/site/README.md.

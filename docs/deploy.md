@@ -97,7 +97,7 @@ degraded mode):
   point at the same bucket/prefix with working credentials — there is
   no local-disk mode, so a replica that cannot read the bucket cannot
   read those bodies. Never mix modes across replicas mid-flight;
-  move bodies with `herald storage-migrate` first.
+  move bodies with `herald storage-migrate dry-run` then `herald storage-migrate --yes` first.
 
 What that buys, verified by tests with two concurrent instances on one
 database (`internal/outbox/ha_replica_test.go`,

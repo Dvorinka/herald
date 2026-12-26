@@ -239,7 +239,7 @@ func sendCLI(ctx context.Context, args []string, getenv func(string) string, std
 		return err
 	}
 	if status != http.StatusAccepted && status != http.StatusOK {
-		return failBody(body)
+		return exitErr(statusExitCode(status), failBody(body))
 	}
 	if jsonOut {
 		fmt.Fprintln(stdout, strings.TrimSpace(string(body)))
