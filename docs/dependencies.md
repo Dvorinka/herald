@@ -56,6 +56,12 @@ provider receives the message and envelope recipients.
 | OpenTelemetry OTLP/HTTP (`HERALD_OTLP_ENDPOINT`) | Optional | Traces/spans to the collector URL you set | Exporter errors are local/bounded; serving continues | Leave endpoint empty: no tracing middleware or spans are created |
 | `internal/netguard`-guarded customer URLs (webhooks, attachment URLs, provider base URLs, alerts) | Optional (feature-driven) | Herald fetches the exact tenant/operator-supplied URL (SSRF guarded, private ranges denied unless `HERALD_WEBHOOK_PRIVATE_ALLOWLIST` allows them) | The feature's delivery/fetch fails and is recorded/retried according to its own rules | Do not configure that endpoint/URL. |
 
+## Agent surfaces (optional, local)
+
+| Item | Required? | What leaves herald | If it is down | Turn off / replace |
+|---|---|---|---|---|
+| `herald` CLI and MCP clients (`herald-mcp`, `herald mcp serve`, Claude Code, Codex, Cursor, OpenCode, VS Code) | Optional | Requests to the herald API you configure (`HERALD_API_URL` / `HERALD_BASE_URL`) with the API key you give the client; streamable HTTP clients call `POST /mcp` on your herald server. No third-party relay or telemetry is involved. | Your agent cannot call herald; the server and dashboard are unaffected. | Do not configure a client/token; revoke the key to disconnect immediately. MCP clients are external tools you install and can replace with any HTTP client (`curl` or the CLI). |
+
 ## Small runtime helpers and outside-control factors
 
 | Item | When it is used | What leaves herald | How to disable / note |

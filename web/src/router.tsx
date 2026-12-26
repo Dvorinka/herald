@@ -22,6 +22,7 @@ const routeLoaders = {
   projects: () => import("@/routes/projects"),
   organizations: () => import("@/routes/organizations"),
   "api-keys": () => import("@/routes/api-keys"),
+  connect: () => import("@/routes/connect"),
   segments: () => import("@/routes/segments"),
   broadcasts: () => import("@/routes/broadcasts"),
   triggers: () => import("@/routes/triggers"),
@@ -77,6 +78,7 @@ const Providers = lazy(routeLoaders.providers);
 const Projects = lazy(routeLoaders.projects);
 const Organizations = lazy(routeLoaders.organizations);
 const ApiKeys = lazy(routeLoaders["api-keys"]);
+const Connect = lazy(routeLoaders.connect);
 const Segments = lazy(routeLoaders.segments);
 const SegmentContacts = lazy(() => import("@/routes/segment"));
 const Broadcasts = lazy(routeLoaders.broadcasts);
@@ -183,6 +185,7 @@ export const router = createBrowserRouter([
     "/providers",
     "/providers/*",
     "/api-keys",
+    "/connect",
     "/segments",
     "/segments/*",
     "/broadcasts",
@@ -239,6 +242,7 @@ export const router = createBrowserRouter([
           { path: "providers", element: <Providers /> },
           { path: "providers/:id", element: <Providers /> },
           { path: "api-keys", element: <ApiKeys /> },
+          { path: "connect", element: <Connect /> },
           { path: "segments", element: <Segments /> },
           { path: "segments/:id", element: <SegmentContacts /> },
           { path: "broadcasts", element: <Broadcasts /> },

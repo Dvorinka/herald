@@ -15,6 +15,7 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["providers", `${P}/providers`, "providers-table"],
   ["providers inbound", `${P}/providers?tab=inbound`, "inbound-sources-table"],
   ["api keys", `${P}/api-keys`, "api-keys-table"],
+  ["connect", `${P}/connect`, "connect-page"],
   ["suppressions", `${P}/suppressions`, "suppressions-table"],
   ["contacts", `${P}/contacts`, "contacts-table"],
   ["segments", `${P}/segments`, "segments-table"],

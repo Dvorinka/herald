@@ -22,6 +22,7 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["domains", `${P}/domains`, "verify"],
   ["providers", `${P}/providers`, "providers-table"],
   ["api keys", `${P}/api-keys`, "api-keys-table"],
+  ["connect", `${P}/connect`, "connect-page"],
   ["suppressions", `${P}/suppressions`, "suppressions-table"],
   ["contacts", `${P}/contacts`, "contacts-table"],
   ["webhooks", `${P}/webhooks`, "inspector"],

@@ -190,10 +190,11 @@ func New(d Deps) *gin.Engine {
 
 	// The public API. Every route here is in api/openapi.yaml and backed by
 	// the store; TestRoutesAreInTheSpec keeps the contract honest.
-	v1 := r.Group("/v1", authenticate(d.Log, d.Store, store.RateLimit{
+	authMW := authenticate(d.Log, d.Store, store.RateLimit{
 		KeyPerMinute:     d.RateLimitKeyPerMinute,
 		ProjectPerMinute: d.RateLimitProjectPerMinute,
-	}))
+	})
+	v1 := r.Group("/v1", authMW, agentAuditWrites(d.Log, d.Store))
 	inboundMaxBytes := d.InboundMaxBytes
 	if inboundMaxBytes <= 0 {
 		inboundMaxBytes = defaultInboundMaxBytes
@@ -266,6 +267,7 @@ func New(d Deps) *gin.Engine {
 	h.registerAuthRoutes(r)
 	h.registerOIDCRoutes(r)
 	h.registerMemberRoutes(r, v1)
+	h.registerMCPRoutes(r, authMW)
 
 	// Provider feedback arrives signed, not keyed: the SNS signature and the
 	// configured topic ARN are the credentials.

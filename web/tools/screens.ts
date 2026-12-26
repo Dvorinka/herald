@@ -46,6 +46,7 @@ const SCREENS: Shot[] = [
     },
   },
   { name: "domains", path: `${P}/domains`, ready: "verify" },
+  { name: "connect", path: `${P}/connect`, ready: "connect-page" },
   { name: "webhooks", path: `${P}/webhooks`, ready: "inspector" },
   { name: "setup", path: `${P}/setup`, ready: "setup" },
   {

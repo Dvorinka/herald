@@ -78,6 +78,7 @@ const SUMMARY: Record<Ev["type"] | "voice.test", [summary: string, status: strin
   "verification.failed": ["Verification code rejected", "failed"],
   "verification.expired": ["Verification code expired", "expired"],
   "verification.canceled": ["Verification canceled", "canceled"],
+  "agent.write": ["Agent API write", "neutral"],
 };
 
 // Routine bookkeeping reads quieter than the steps that matter.

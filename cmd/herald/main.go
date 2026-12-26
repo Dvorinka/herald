@@ -101,7 +101,14 @@ const usage = `usage:
   herald voice inbound list|get <id>   inspect inbound voice calls
   herald backup verify [--json] [--sample N]   read-only backup/restore checks (docs/backup.md)
   herald secrets rotate [--dry-run]           re-encrypt sealed values under the active HERALD_SECRET_KEYS key
+  herald doctor [--json]          check server reachability and API-key auth
   herald doctor direct [--json] [--offline] [--domain D] [--helo H] [--ip IP]   preflight checks for direct delivery (docs/transports.md)
+  herald login [--url URL] [--profile NAME]   save a server profile (token from HERALD_API_KEY or stdin)
+  herald profiles list|use NAME|remove NAME [--yes]   manage saved server profiles
+  herald emails|domains|inbound|events|webhooks|templates|contacts|segments|topics|broadcasts|triggers|sms|push|verifications|voice|providers|warmup|suppressions|audit|instance|settings|analytics|deliverability|projects|keys|search <verb> ...   API commands (see herald <noun> <verb> --help)
+  herald completion bash|zsh|fish  print shell completion
+  herald mcp install <claude|codex|cursor|opencode|vscode>   write the MCP client config (preview first)
+  herald mcp serve                run the stdio MCP server from this binary
   herald version                  print the binary version`
 
 func main() {
@@ -109,13 +116,45 @@ func main() {
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Getenv, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "herald:", err)
-		os.Exit(1)
+		os.Exit(exitCodeOf(err))
 	}
+}
+
+func extractProfileFlag(args []string) ([]string, string, error) {
+	out := make([]string, 0, len(args))
+	profile := ""
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--profile":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return nil, "", exitErr(exitUsage, errors.New("--profile needs a value"))
+			}
+			i++
+			profile = args[i]
+		case strings.HasPrefix(a, "--profile="):
+			profile = strings.TrimPrefix(a, "--profile=")
+		default:
+			out = append(out, a)
+		}
+	}
+	return out, profile, nil
 }
 
 func run(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New(usage)
+		return exitErr(exitUsage, errors.New(usage))
+	}
+	if args[0] != "login" && args[0] != "profiles" {
+		cleaned, profile, err := extractProfileFlag(args)
+		if err != nil {
+			return err
+		}
+		args = cleaned
+		if profile != "" {
+			cliProfileOverride = profile
+		}
+		defer func() { cliProfileOverride = "" }()
 	}
 	if args[0] == "version" {
 		_, err := fmt.Fprintf(stdout, "herald %s\n", version)
@@ -128,9 +167,30 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		if len(args) == 2 && args[1] == "check" {
 			return configCheck(getenv, stdout)
 		}
-		return fmt.Errorf("unknown config command %q\n%s", strings.Join(args[1:], " "), usage)
+		return exitErr(exitUsage, fmt.Errorf("unknown config command %q\n%s", strings.Join(args[1:], " "), usage))
+	case "login":
+		return loginCLI(ctx, args[1:], getenv, stdout, nil)
+	case "profiles":
+		return profilesCLI(ctx, args[1:], getenv, stdout)
+	case "completion":
+		return completionCLI(args[1:], stdout)
+	case "mcp":
+		return mcpCLI(ctx, args[1:], getenv, stdout)
+	case "doctor":
+		return doctorCLI(ctx, args[1:], getenv, stdout)
 	case "send":
 		return sendCLI(ctx, args[1:], getenv, stdout, nil)
+	}
+	// `events tail` streams SSE; all other coverage commands use the
+	// OpenAPI-driven generic CLI (which returns false for unmatched
+	// commands and non-agent operator commands).
+	if len(args) >= 2 && args[0] == "events" && args[1] == "tail" {
+		return eventsTail(ctx, args[1:], getenv, stdout, nil)
+	}
+	if handled, err := runGenericCLI(ctx, args, getenv, stdout, nil); handled {
+		return err
+	}
+	switch args[0] {
 	case "events":
 		return eventsTail(ctx, args[1:], getenv, stdout, nil)
 	case "keys":
@@ -157,8 +217,6 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return verificationsCLI(ctx, args[1:], getenv, stdout, nil)
 	case "voice":
 		return voiceCLI(ctx, args[1:], getenv, stdout, nil)
-	case "doctor":
-		return doctorCLI(ctx, args[1:], getenv, stdout)
 	}
 	cfg, err := loadConfig(getenv)
 	if err != nil {

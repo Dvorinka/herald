@@ -16,7 +16,7 @@ import { LEGACY_SCOPES, SCOPE_GROUPS, toggleScope } from "@/lib/scopes";
 
 type ApiKey = Schemas["ApiKey"];
 type CreateResponse = Schemas["CreateApiKeyResponse"];
-type Scope = Schemas["CreateApiKeyRequest"]["scopes"][number];
+type Scope = NonNullable<Schemas["CreateApiKeyRequest"]["scopes"]>[number];
 
 // SAFETY: LEGACY_SCOPES values are the four legacy scope literals, all
 // members of the spec's scope enum (mirrored in lib/scopes.ts).
@@ -40,13 +40,13 @@ function scopeTags(scopes: string[]) {
   );
 }
 
-function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function CreateKeyDialog({ open, onOpenChange, defaultScopes = ["read"], onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; defaultScopes?: Scope[]; onCreated?: (created: CreateResponse) => void }) {
   useLocale();
   const create = useCreateApiKey();
   const [name, setName] = useState("");
   const [expiryPreset, setExpiryPreset] = useState<"never" | "30d" | "90d" | "1y">("never");
   const [cidrsText, setCidrsText] = useState("");
-  const [scopes, setScopes] = useState<Scope[]>(["send"]);
+  const [scopes, setScopes] = useState<Scope[]>(defaultScopes);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreateResponse | null>(null);
   const [stored, setStored] = useState(false);
@@ -55,7 +55,7 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
     onOpenChange(next);
     if (!next) {
       setName("");
-      setScopes(["send"]);
+      setScopes(defaultScopes);
       setError(null);
       setCreated(null);
       setStored(false);
@@ -76,6 +76,7 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
         ...(allowedCidrs.length > 0 ? { allowed_cidrs: allowedCidrs } : {}),
       });
       setCreated(key);
+      onCreated?.(key);
     } catch (err) {
       setError(err instanceof ApiError ? `${err.message} (${err.code})` : t("The request failed."));
     }
@@ -119,7 +120,7 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
           <>
             <DialogHeader>
               <DialogTitle className="text-lg font-semibold">{t("Create API key")}</DialogTitle>
-              <DialogDescription>{t("Keys authenticate the public API. Use the narrowest scopes that work.")}</DialogDescription>
+              <DialogDescription>{t("Keys authenticate the public API. New keys start read-only; add write scopes only when needed.")}</DialogDescription>
             </DialogHeader>
             <form id="create-key-form" className="grid gap-4" onSubmit={(e) => void submit(e)}>
               <div className="field">

@@ -373,6 +373,37 @@ test("create an API key, store it once, then revoke it", async ({ page }) => {
   await expect(row).toContainText("Revoked");
 });
 
+test("Connect page creates a read-only agent token, shows client configs and last agent connection", async ({ page }) => {
+  await page.goto(`${P}/connect`);
+  await expect(page.getByTestId("connect-page")).toBeVisible();
+  await expect(page.getByTestId("agent-activity")).toContainText("Production sender");
+  const seeded = page.getByTestId("connect-key-row").filter({ hasText: "Production sender" });
+  await expect(seeded.getByTestId("agent-last-connected")).not.toHaveText("Never");
+  await page.getByTestId("open-connect-token").click();
+  const name = `Agent ${Date.now().toString(36)}`;
+  await page.getByTestId("key-name").fill(name);
+  await expect(page.getByTestId("scope-read")).toBeChecked();
+  await expect(page.getByTestId("scope-send")).not.toBeChecked();
+  await page.getByTestId("create-key-submit").click();
+  const secret = await page.getByTestId("created-key-value").innerText();
+  expect(secret).toContain("hk_live_");
+  await page.getByTestId("stored-key").check();
+  await page.getByTestId("done-create-key").click();
+  await expect(page.getByTestId("connect-created-token")).toBeVisible();
+  await expect(page.getByTestId("client-snippet")).toContainText(secret);
+  await expect(page.getByTestId("client-snippet")).toContainText("HERALD_API_KEY");
+  await expect(page.getByTestId("client-snippet")).toContainText("HERALD_BASE_URL");
+  await page.getByTestId("tab-codex").click();
+  await expect(page.getByTestId("client-snippet")).toContainText("[mcp_servers.herald]");
+  await page.getByTestId("tab-vscode").click();
+  await expect(page.getByTestId("client-snippet")).toContainText('"servers"');
+  await page.getByTestId("tab-opencode").click();
+  await expect(page.getByTestId("client-snippet")).toContainText('"environment"');
+  const created = page.getByTestId("connect-key-row").filter({ hasText: name });
+  await expect(created).toContainText("read");
+  await expect(created.getByTestId("agent-last-connected")).toHaveText("Never");
+});
+
 test("an empty project shows the setup checklist and sidebar counter, a set-up one does not", async ({ page }) => {
   await page.goto("/p/northwind/overview");
   const checklist = page.getByTestId("setup-checklist");

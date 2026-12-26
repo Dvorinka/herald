@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
@@ -166,6 +167,11 @@ func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, fa
 			}
 			c.Set(ctxKey, key)
 			c.Request = c.Request.WithContext(egress.WithScope(c.Request.Context(), key.ProjectID))
+			if client := strings.TrimSpace(c.GetHeader("X-Herald-Client")); strings.HasPrefix(client, "herald-mcp/") || strings.HasPrefix(client, "herald-cli/") {
+				if err := st.TouchAPIKeyMCP(c.Request.Context(), key.ID); err != nil {
+					log.WarnContext(c.Request.Context(), "touch agent key", "error", err, "request_id", c.GetString(ctxRequestID))
+				}
+			}
 			// The project's stored overrides ride along on Authenticate's
 			// projects join, so resolving the effective limit costs no
 			// extra query per key request (a stored override wins per
@@ -279,6 +285,34 @@ func enforceSessionRateLimit(c *gin.Context, log *slog.Logger, st *store.Store, 
 		return false
 	}
 	return true
+}
+
+// agentAuditWrites records one agent.write audit event for every mutating
+// CLI or MCP request that reaches an API handler. The event carries the
+// token identity, peer IP and the client that made the call; it runs after
+// the handler so the recorded status is the real response status. Fan-out is
+// suppressed so audit events do not become webhook payloads.
+func agentAuditWrites(log *slog.Logger, st *store.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		client := strings.TrimSpace(c.GetHeader("X-Herald-Client"))
+		agent := strings.HasPrefix(client, "herald-mcp/") || strings.HasPrefix(client, "herald-cli/")
+		switch c.Request.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			agent = false
+		}
+		if !agent {
+			c.Next()
+			return
+		}
+		c.Next()
+		k := keyOf(c)
+		if k.ProjectID == "" {
+			return
+		}
+		if err := st.RecordAgentWrite(context.WithoutCancel(c.Request.Context()), k.ProjectID, actorOf(c), client, c.Request.Method, c.Request.URL.Path, c.Writer.Status()); err != nil {
+			log.WarnContext(c.Request.Context(), "record agent write", "error", err, "request_id", c.GetString(ctxRequestID))
+		}
+	}
 }
 
 // callbackRateLimit caps unauthenticated machine-to-machine callback

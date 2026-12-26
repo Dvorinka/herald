@@ -1,25 +1,19 @@
-// Command herald-mcp is a Model Context Protocol (MCP) server for herald.
+// Command herald-mcp is the stdio Model Context Protocol (MCP) server for
+// herald. It exposes the task-shaped tools implemented by internal/mcp and
+// calls the public REST API over HTTP under the API key's scopes. The same
+// tool registry is served over streamable HTTP at POST /mcp by the herald
+// server itself.
 //
-// It speaks newline-delimited JSON-RPC 2.0 over stdio (the MCP stdio
-// transport) and exposes read-only herald tools plus a send tool, backed by
-// the public REST API over HTTP. It adds no HTTP routes of its own: the API
-// key's scopes are enforced by the herald server on every call, exactly as
-// they would be for any other API client.
+// Environment:
 //
-// Configuration comes from the environment:
+//	HERALD_BASE_URL       base URL of a running herald API (HERALD_API_URL fallback),
+//	                      default http://127.0.0.1:8080
+//	HERALD_API_KEY        API key sent as Authorization: Bearer (required)
+//	HERALD_PROJECT        optional project slug sent as Herald-Project
+//	HERALD_UI_URL         optional dashboard base URL for result links (default base URL)
+//	HERALD_MCP_MAX_RAW_BYTES optional raw MIME cap in bytes (default 40 MiB)
 //
-//	HERALD_BASE_URL  base URL of a running herald API, default
-//	                 http://127.0.0.1:8080 (HERALD_API_URL is accepted as a
-//	                 fallback, matching `herald send`)
-//	HERALD_API_KEY   API key sent as Authorization: Bearer; required, and a
-//	                 missing key is fatal before any stdin is read
-//	HERALD_PROJECT          optional project slug sent as Herald-Project; without
-//	                        it the key's own project is used, server-side
-//	HERALD_MCP_MAX_RAW_BYTES optional raw MIME download cap in bytes
-//	                        (default 41943040 / 40 MiB, matching Herald's
-//	                        HERALD_INBOUND_MAX_BYTES default)
-//
-// stdout carries only protocol messages; diagnostics go to stderr.
+// stdout carries only JSON-RPC; diagnostics go to stderr. The key is never logged.
 package main
 
 import (
@@ -33,16 +27,18 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/Dvorinka/herald/internal/mcp"
 )
 
-// version is stamped at release time via -ldflags "-X main.version=<tag>".
 var version = "dev"
 
 type config struct {
-	baseURL     string // HERALD_BASE_URL (fallback HERALD_API_URL), default http://127.0.0.1:8080
-	apiKey      string // HERALD_API_KEY, required; never logged
-	project     string // HERALD_PROJECT, optional Herald-Project header value
-	maxRawBytes int64  // HERALD_MCP_MAX_RAW_BYTES, default defaultMaxRawBytes (40 MiB)
+	baseURL     string
+	apiKey      string
+	project     string
+	uiBaseURL   string
+	maxRawBytes int64
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -59,35 +55,32 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}
 	key := strings.TrimSpace(getenv("HERALD_API_KEY"))
 	if key == "" {
-		return config{}, errors.New("HERALD_API_KEY is not set; herald-mcp needs an API key (Authorization: Bearer hk_...), create one with `herald init` or the API keys screen")
+		return config{}, errors.New("HERALD_API_KEY is not set; herald-mcp needs an API key (Authorization: Bearer hk_...), create one with `herald init` or the Connect page")
 	}
-	maxRawBytes := int64(defaultMaxRawBytes)
-	if rawCap := strings.TrimSpace(getenv("HERALD_MCP_MAX_RAW_BYTES")); rawCap != "" {
-		n, err := strconv.ParseInt(rawCap, 10, 64)
+	maxRaw := int64(mcp.DefaultMaxRawBytes)
+	if raw := strings.TrimSpace(getenv("HERALD_MCP_MAX_RAW_BYTES")); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || n <= 0 {
-			return config{}, fmt.Errorf("HERALD_MCP_MAX_RAW_BYTES %q must be a positive integer byte count", rawCap)
+			return config{}, fmt.Errorf("HERALD_MCP_MAX_RAW_BYTES %q must be a positive integer byte count", raw)
 		}
-		maxRawBytes = n
+		maxRaw = n
 	}
-	return config{
-		baseURL:     base,
-		apiKey:      key,
-		project:     strings.TrimSpace(getenv("HERALD_PROJECT")),
-		maxRawBytes: maxRawBytes,
-	}, nil
+	ui := strings.TrimRight(strings.TrimSpace(getenv("HERALD_UI_URL")), "/")
+	return config{baseURL: base, apiKey: key, project: strings.TrimSpace(getenv("HERALD_PROJECT")), uiBaseURL: ui, maxRawBytes: maxRaw}, nil
 }
 
-// run validates config first — a missing or invalid key fails startup before
-// a single protocol byte is read — then serves requests until stdin closes
-// or ctx is cancelled.
 func run(ctx context.Context, getenv func(string) string, stdin io.Reader, stdout io.Writer, stderr io.Writer) error {
 	cfg, err := loadConfig(getenv)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stderr, "herald-mcp: serving herald tools over stdio (api %s)\n", cfg.baseURL)
-	s := &server{client: newHeraldClient(cfg), stdin: stdin, stdout: stdout}
-	return s.serve(ctx)
+	fmt.Fprintf(stderr, "herald-mcp: serving %d herald tools over stdio (api %s)\n", mcp.CountTools(), cfg.baseURL)
+	client := mcp.NewClient(mcp.Config{
+		BaseURL: cfg.baseURL, APIKey: cfg.apiKey, Project: cfg.project,
+		MaxRawBytes: cfg.maxRawBytes, UIBaseURL: cfg.uiBaseURL, ClientName: "herald-mcp/stdio",
+	})
+	s := &mcp.Server{Client: client, Version: version}
+	return s.ServeStdio(ctx, stdin, stdout)
 }
 
 func main() {

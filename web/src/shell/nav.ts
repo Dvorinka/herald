@@ -1,4 +1,4 @@
-import { Ban, Bell, BellRing, Building2, ChartColumn, Coins, Filter, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, MessagesSquare, MessageSquareText, PhoneCall, PhoneIncoming, PhoneOutgoing, Route, ScrollText, Search, Send, Server, Settings as SettingsIcon, Share2, ShieldCheck, Smartphone, Terminal, Users, Webhook, Zap, type LucideIcon } from "lucide-react";
+import { Ban, Bell, BellRing, Building2, Cable, ChartColumn, Coins, Filter, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, MessagesSquare, MessageSquareText, PhoneCall, PhoneIncoming, PhoneOutgoing, Route, ScrollText, Search, Send, Server, Settings as SettingsIcon, Share2, ShieldCheck, Smartphone, Terminal, Users, Webhook, Zap, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -81,6 +81,7 @@ export const NAV: NavGroup[] = [
   {
     label: "Developers",
     items: [
+      { key: "connect", label: "Connect", path: "connect", icon: Cable, hotkey: "j" },
       { key: "api-keys", label: "API keys", path: "api-keys", icon: KeyRound, hotkey: "k" },
       { key: "verifications", label: "Verifications", path: "verifications", icon: ShieldCheck, hotkey: "y" },
       { key: "playground", label: "Playground", path: "playground", icon: Terminal, hotkey: "q" },

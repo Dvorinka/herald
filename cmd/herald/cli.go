@@ -29,19 +29,16 @@ type apiClient struct {
 }
 
 func newAPIClient(getenv func(string) string) (apiClient, error) {
-	base := strings.TrimRight(getenv("HERALD_API_URL"), "/")
-	if base == "" {
-		base = "http://localhost:8080"
+	base, key, project, _, err := resolveConnection(getenv)
+	if err != nil {
+		return apiClient{}, err
 	}
-	key := getenv("HERALD_API_KEY")
-	if key == "" {
-		return apiClient{}, errors.New("HERALD_API_KEY is not set; create a key with `herald init` or the API keys screen")
-	}
-	return apiClient{base: base, key: key, project: getenv("HERALD_PROJECT"), hc: &http.Client{Timeout: 30 * time.Second}}, nil
+	return apiClient{base: base, key: key, project: project, hc: &http.Client{Timeout: 30 * time.Second}}, nil
 }
 
 func (c apiClient) do(req *http.Request) ([]byte, int, error) {
 	req.Header.Set("Authorization", "Bearer "+c.key)
+	req.Header.Set("X-Herald-Client", "herald-cli/"+version)
 	if c.project != "" {
 		req.Header.Set("Herald-Project", c.project)
 	}
@@ -137,8 +134,43 @@ func parseFlags(args []string) (map[string]string, error) {
 	return out, nil
 }
 
+func stripYesFlag(args []string) ([]string, bool) {
+	out := args[:0:0]
+	yes := false
+	for _, a := range args {
+		switch {
+		case a == "--yes":
+			yes = true
+		case strings.HasPrefix(a, "--yes="):
+			yes = !strings.EqualFold(strings.TrimPrefix(a, "--yes="), "false") && strings.TrimPrefix(a, "--yes=") != "0"
+		default:
+			out = append(out, a)
+		}
+	}
+	return out, yes
+}
+
+func stripDryRunFlag(args []string) ([]string, bool) {
+	out := args[:0:0]
+	dry := false
+	for _, a := range args {
+		switch {
+		case a == "--dry-run":
+			dry = true
+		case strings.HasPrefix(a, "--dry-run="):
+			dry = !strings.EqualFold(strings.TrimPrefix(a, "--dry-run="), "false") && strings.TrimPrefix(a, "--dry-run=") != "0"
+		default:
+			out = append(out, a)
+		}
+	}
+	return out, dry
+}
+
 func sendCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
 	args, jsonOut := stripJSONFlag(args)
+	var dryRun bool
+	args, dryRun = stripDryRunFlag(args)
+	args, yes := stripYesFlag(args)
 	f, err := parseFlags(args)
 	if err != nil {
 		return err
@@ -180,6 +212,19 @@ func sendCLI(ctx context.Context, args []string, getenv func(string) string, std
 	}
 	if hc != nil {
 		c.hc = hc
+	}
+	if dryRun {
+		preview := map[string]any{"dry_run": true, "executed": false, "method": http.MethodPost, "path": "/v1/emails", "body": sanitizeCLIPreview(payload)}
+		if jsonOut {
+			b, _ := json.Marshal(preview)
+			fmt.Fprintln(stdout, string(b))
+			return nil
+		}
+		fmt.Fprintf(stdout, "dry run: would POST %s/v1/emails (not executed)\n", c.base)
+		return nil
+	}
+	if !yes {
+		return exitErr(exitUsage, errors.New("send can deliver to real recipients or spend provider credit; review with --dry-run, then re-run with --yes"))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/v1/emails", bytes.NewReader(raw))
 	if err != nil {
@@ -274,8 +319,12 @@ func keysCLI(ctx context.Context, args []string, getenv func(string) string, std
 		if err != nil {
 			return err
 		}
-		if f["name"] == "" || f["scopes"] == "" {
-			return errors.New("keys create needs --name and --scopes (usage: herald keys create --name N --scopes send,read)")
+		if f["name"] == "" {
+			return errors.New("keys create needs --name (usage: herald keys create --name N [--scopes read,...]; omitted scopes default to read-only)")
+		}
+		if f["scopes"] == "" {
+			// Tokens default to read-only; writes are opt-in.
+			f["scopes"] = "read"
 		}
 		var scopes []string
 		for _, s := range strings.Split(f["scopes"], ",") {
@@ -406,8 +455,12 @@ func webhooksCLI(ctx context.Context, args []string, getenv func(string) string,
 // replayCLI re-queues one webhook delivery via
 // POST /v1/webhook-deliveries/{id}/replay and prints the new delivery id.
 func replayCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
-	if len(args) != 1 || args[0] == "" {
-		return errors.New("usage: herald replay <delivery-id>")
+	args, jsonOut := stripJSONFlag(args)
+	var dryRun bool
+	args, dryRun = stripDryRunFlag(args)
+	args, yes := stripYesFlag(args)
+	if len(args) != 1 || args[0] == "" || strings.HasPrefix(args[0], "--") {
+		return exitErr(exitUsage, errors.New("usage: herald replay <delivery-id> [--dry-run] [--yes] [--json]"))
 	}
 	c, err := newAPIClient(getenv)
 	if err != nil {
@@ -416,16 +469,33 @@ func replayCLI(ctx context.Context, args []string, getenv func(string) string, s
 	if hc != nil {
 		c.hc = hc
 	}
+	if dryRun {
+		preview := map[string]any{"dry_run": true, "executed": false, "method": http.MethodPost, "path": "/v1/webhook-deliveries/" + url.PathEscape(args[0]) + "/replay"}
+		if jsonOut {
+			b, _ := json.Marshal(preview)
+			fmt.Fprintln(stdout, string(b))
+			return nil
+		}
+		fmt.Fprintf(stdout, "dry run: would POST %s/v1/webhook-deliveries/%s/replay (not executed)\n", c.base, args[0])
+		return nil
+	}
+	if !yes {
+		return exitErr(exitUsage, errors.New("replaying a webhook delivery triggers real outbound traffic; review with --dry-run, then re-run with --yes"))
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/v1/webhook-deliveries/"+url.PathEscape(args[0])+"/replay", nil)
 	if err != nil {
 		return err
 	}
 	body, status, err := c.do(req)
 	if err != nil {
-		return err
+		return exitErr(exitGeneral, err)
 	}
 	if status != http.StatusAccepted {
-		return failBody(body)
+		return exitErr(statusExitCode(status), failBody(body))
+	}
+	if jsonOut {
+		fmt.Fprintln(stdout, strings.TrimSpace(string(body)))
+		return nil
 	}
 	var res struct {
 		ID     string `json:"id"`
@@ -445,6 +515,15 @@ type eventRow struct {
 	CreatedAt string `json:"created_at"`
 	Detail    string `json:"detail"`
 	Response  string `json:"response"`
+}
+
+func printEventRow(stdout io.Writer, e eventRow, jsonOut bool) {
+	if jsonOut {
+		raw, _ := json.Marshal(e)
+		fmt.Fprintln(stdout, string(raw))
+		return
+	}
+	printEvent(stdout, e)
 }
 
 func printEvent(stdout io.Writer, e eventRow) {
@@ -502,7 +581,7 @@ func eventsPage(ctx context.Context, c apiClient, subject, typ string) ([]eventR
 // as a clean end so the caller reconnects with that id; a non-200 other
 // than a 5xx or an invalid cursor is fatal, because retrying the same
 // request cannot fix auth or routing mistakes.
-func streamEventsOnce(ctx context.Context, hc *http.Client, c apiClient, subject, typ, after string, stdout io.Writer) (last string, frames int, invalidCursor bool, fatal error) {
+func streamEventsOnce(ctx context.Context, hc *http.Client, c apiClient, subject, typ, after string, stdout io.Writer, jsonOut bool) (last string, frames int, invalidCursor bool, fatal error) {
 	q := url.Values{}
 	if subject != "" {
 		q.Set("subject_id", subject)
@@ -522,6 +601,7 @@ func streamEventsOnce(ctx context.Context, hc *http.Client, c apiClient, subject
 		return after, 0, false, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.key)
+	req.Header.Set("X-Herald-Client", "herald-cli/"+version)
 	req.Header.Set("Accept", "text/event-stream")
 	resp, err := hc.Do(req)
 	if err != nil {
@@ -555,7 +635,7 @@ func streamEventsOnce(ctx context.Context, hc *http.Client, c apiClient, subject
 			if hasData {
 				var e eventRow
 				if json.Unmarshal([]byte(data.String()), &e) == nil && e.ID != "" {
-					printEvent(stdout, e)
+					printEventRow(stdout, e, jsonOut)
 					last = e.ID
 					frames++
 				}
@@ -586,8 +666,9 @@ func streamEventsOnce(ctx context.Context, hc *http.Client, c apiClient, subject
 // delay, doubling up to 30s on repeated drops and resetting after a
 // stream that delivered an event. Only Ctrl-C (ctx) ends a healthy tail.
 func eventsTail(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	args, jsonOut := stripJSONFlag(args)
 	if len(args) > 0 && args[0] != "tail" && args[0] != "list" {
-		return fmt.Errorf("unknown events command %q; use `herald events tail [--subject <id>] [--type <type>] [--once] [--interval 2s]`", args[0])
+		return fmt.Errorf("unknown events command %q; use `herald events tail [--subject <id>] [--type <type>] [--once] [--interval 2s] [--json]`", args[0])
 	}
 	if len(args) > 0 {
 		args = args[1:]
@@ -640,7 +721,7 @@ func eventsTail(ctx context.Context, args []string, getenv func(string) string, 
 		return err
 	}
 	for _, e := range page {
-		printEvent(stdout, e)
+		printEventRow(stdout, e, jsonOut)
 	}
 	if once {
 		return nil
@@ -651,7 +732,7 @@ func eventsTail(ctx context.Context, args []string, getenv func(string) string, 
 	streamHC.Timeout = 0
 	after, delay := newest, interval
 	for {
-		last, frames, invalidCursor, fatal := streamEventsOnce(ctx, &streamHC, c, subject, typ, after, stdout)
+		last, frames, invalidCursor, fatal := streamEventsOnce(ctx, &streamHC, c, subject, typ, after, stdout, jsonOut)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -993,6 +1074,7 @@ func inboundCLI(ctx context.Context, args []string, getenv func(string) string, 
 			return err
 		}
 		req.Header.Set("Authorization", "Bearer "+c.key)
+		req.Header.Set("X-Herald-Client", "herald-cli/"+version)
 		if c.project != "" {
 			req.Header.Set("Herald-Project", c.project)
 		}

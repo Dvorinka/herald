@@ -1,0 +1,974 @@
+# API operation coverage decisions for the CLI and MCP surfaces.
+# Generated table lives in docs/api-coverage.md; TestAPICoverageComplete fails
+# the build when api/openapi.yaml gains an operation without a decision here.
+operations:
+  acceptInbound:
+    excluded: Inbound raw MIME ingest endpoint for external sources (source/webhook auth); not an interactive agent operation.
+  acceptInvite:
+    excluded: Invite acceptance creates a dashboard account/session.
+  addOrganizationMember:
+    excluded: Organization management is session-only (API keys cannot call it); dashboard plumbing.
+  assignOrganizationProject:
+    excluded: Organization management is session-only (API keys cannot call it); dashboard plumbing.
+  bootstrapAuth:
+    excluded: First-run dashboard account/session bootstrap.
+  bulkReprocessInbound:
+    cli: inbound bulk-reprocess
+    mcp: inbound/bulk_reprocess
+  cancelBroadcast:
+    cli: broadcasts cancel
+    mcp: broadcasts/cancel
+  cancelEmail:
+    cli: emails cancel
+    mcp: emails/cancel
+  cancelPushMessage:
+    cli: push cancel
+    mcp: push/cancel
+  cancelSMSBroadcast:
+    cli: sms broadcasts cancel
+    mcp: sms_broadcasts/cancel
+  cancelSMSMessage:
+    cli: sms cancel
+    mcp: sms/cancel
+  cancelVerification:
+    cli: verifications cancel
+    mcp: verifications/cancel
+  cancelVoiceCall:
+    cli: voice calls cancel
+    mcp: voice/calls_cancel
+  changePassword:
+    excluded: Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing.
+  checkVerification:
+    cli: verifications check
+    mcp: verifications/check
+  clearSandbox:
+    cli: emails clear-sandbox
+    mcp: emails/clear_sandbox
+  confirmTotp:
+    excluded: Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing.
+  createApiKey:
+    cli: keys create
+    mcp_excluded: Returns the one-time plaintext API key secret; create scoped keys in the Connect page or with `herald keys create`.
+  createBroadcast:
+    cli: broadcasts create
+    mcp: broadcasts/create
+  createContact:
+    cli: contacts create
+    mcp: contacts/create
+  createDirectWarmupSchedule:
+    cli: warmup create
+    mcp: warmup/create
+  createDomain:
+    cli: domains create
+    mcp: domains/create
+  createInboundAddress:
+    cli: inbound-addresses create
+    mcp: inbound_addresses/create
+  createInboundRoute:
+    cli: inbound-routes create
+    mcp: inbound_routes/create
+  createInboundSource:
+    cli: inbound-sources create
+    mcp_excluded: Returns the source push/webhook token once; create sources with `herald inbound-sources create` or the dashboard.
+  createInvite:
+    excluded: Dashboard invite management and token acceptance are session/account plumbing.
+  createOrganization:
+    excluded: Organization management is session-only (API keys cannot call it); dashboard plumbing.
+  createProject:
+    cli: projects create
+    mcp_excluded: Returns the project's plaintext first API key; create workspaces in the dashboard or with `herald projects create`.
+  createProvider:
+    cli: providers create
+    mcp: providers/create
+  createPushSender:
+    cli: push senders create
+    mcp: push/senders_create
+  createPushSubscription:
+    cli: push subscriptions create
+    mcp: push/subscriptions_create
+  createSMSBroadcast:
+    cli: sms broadcasts create
+    mcp: sms_broadcasts/create
+  createSMSSender:
+    cli: sms senders create
+    mcp: sms_senders/create
+  createSMSTemplate:
+    cli: sms templates create
+    mcp: sms_templates/create
+  createSegment:
+    cli: segments create
+    mcp: segments/create
+  createSuppression:
+    cli: suppressions add
+    mcp: suppressions/add
+  createTemplate:
+    cli: templates create
+    mcp: templates/create
+  createTopic:
+    cli: topics create
+    mcp: topics/create
+  createTrigger:
+    cli: triggers create
+    mcp: triggers/create
+  createVerification:
+    cli: verifications send
+    mcp: verifications/create
+  createVoiceCall:
+    cli: voice calls create
+    mcp: voice/calls_create
+  createVoiceSender:
+    cli: voice senders create
+    mcp: voice/senders_create
+  createWebhookEndpoint:
+    cli: webhooks create
+    mcp: webhooks/create
+  deleteApiKey:
+    cli: keys revoke
+    mcp: api_keys/delete
+  deleteContact:
+    cli: contacts delete
+    mcp: contacts/delete
+  deleteDirectWarmupSchedule:
+    cli: warmup delete
+    mcp: warmup/delete
+  deleteDomain:
+    cli: domains delete
+    mcp: domains/delete
+  deleteInboundAddress:
+    cli: inbound-addresses delete
+    mcp: inbound_addresses/delete
+  deleteInboundRoute:
+    cli: inbound-routes delete
+    mcp: inbound_routes/delete
+  deleteInboundSource:
+    cli: inbound-sources delete
+    mcp: inbound_sources/delete
+  deleteProject:
+    cli: projects delete
+    mcp: projects/delete
+  deleteProvider:
+    cli: providers delete
+    mcp: providers/delete
+  deletePushSender:
+    cli: push senders delete
+    mcp: push/senders_delete
+  deletePushSubscription:
+    cli: push subscriptions delete
+    mcp: push/subscriptions_delete
+  deleteSMSBroadcast:
+    cli: sms broadcasts delete
+    mcp: sms_broadcasts/delete
+  deleteSMSSender:
+    cli: sms senders delete
+    mcp: sms_senders/delete
+  deleteSMSTemplate:
+    cli: sms templates delete
+    mcp: sms_templates/delete
+  deleteSegment:
+    cli: segments delete
+    mcp: segments/delete
+  deleteSuppression:
+    cli: suppressions remove
+    mcp: suppressions/remove
+  deleteTemplate:
+    cli: templates delete
+    mcp: templates/delete
+  deleteTopic:
+    cli: topics delete
+    mcp: topics/delete
+  deleteTrigger:
+    cli: triggers delete
+    mcp: triggers/delete
+  deleteVoiceSender:
+    cli: voice senders delete
+    mcp: voice/senders_delete
+  deleteWebhookEndpoint:
+    cli: webhooks delete
+    mcp: webhooks/delete
+  disableTotp:
+    excluded: Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing.
+  enrollTotp:
+    excluded: Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing.
+  eraseContact:
+    cli: contacts erase
+    mcp: contacts/erase
+  exportAuditLog:
+    cli: audit export
+    mcp_excluded: NDJSON/CSV download stream; MCP returns a bounded page from audit list.
+  exportContact:
+    cli: contacts export
+    mcp: contacts/export
+  exportInstanceAuditLog:
+    cli: instance audit-export
+    mcp_excluded: NDJSON/CSV operator download stream; use the CLI or bounded audit list.
+  finishOIDCLogin:
+    excluded: Browser OIDC callback/session plumbing.
+  getAlertThresholds:
+    cli: settings alerts get
+    mcp: settings/alerts_get
+  getBroadcast:
+    cli: broadcasts get
+    mcp: broadcasts/get
+  getContact:
+    cli: contacts get
+    mcp: contacts/get
+  getContactTimeline:
+    cli: contacts timeline
+    mcp: contacts/timeline
+  getDirectWarmupSchedule:
+    cli: warmup get
+    mcp: warmup/get
+  getDmarcSummary:
+    cli: deliverability dmarc-summary
+    mcp: deliverability/dmarc_summary
+  getDomainMtaStsPolicy:
+    cli: domains mta-sts
+    mcp: domains/mta_sts
+  getEmail:
+    cli: emails get
+    mcp: emails/get
+  getEmailAttachment:
+    cli: emails attachment
+    mcp_excluded: Binary attachment download; open the email in the dashboard or fetch the attachment URL with the CLI.
+  getEvent:
+    cli: events get
+    mcp: events/get
+  getInbound:
+    cli: inbound get
+    mcp: inbound/get
+  getInboundAddress:
+    cli: inbound-addresses get
+    mcp: inbound_addresses/get
+  getInboundAttachment:
+    cli: inbound attachment
+    mcp_excluded: Binary attachment download; use the CLI or inbound raw resource.
+  getInboundRaw:
+    cli: inbound raw
+    mcp: inbound/raw
+    note: Bounded preview plus the herald://inbound/{id}/raw resource URI for the full RFC 822 message.
+  getInboundRoute:
+    cli: inbound-routes get
+    mcp: inbound_routes/get
+  getInboundSource:
+    cli: inbound-sources get
+    mcp: inbound_sources/get
+  getInstanceHealth:
+    cli: instance health
+    mcp: instance/health
+  getInstancePosture:
+    cli: instance posture
+    mcp: instance/posture
+  getMe:
+    excluded: Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing.
+  getMyPreferences:
+    excluded: Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing.
+  getOIDCConfig:
+    excluded: Dashboard login page reads whether SSO is configured.
+  getOrganization:
+    excluded: Organization management is session-only (API keys cannot call it); dashboard plumbing.
+  getProject:
+    cli: projects get
+    mcp: projects/get
+  getProjectRateLimits:
+    cli: projects rate-limits get
+    mcp: projects/rate_limits_get
+  getProvider:
+    cli: providers get
+    mcp: providers/get
+  getPushMessage:
+    cli: push get
+    mcp: push/get
+  getPushSender:
+    cli: push senders get
+    mcp: push/senders_get
+  getPushSubscription:
+    cli: push subscriptions get
+    mcp: push/subscriptions_get
+  getPushVapidPublicKey:
+    cli: push vapid
+    mcp: push/vapid
+  getRetentionSettings:
+    cli: settings retention get
+    mcp: settings/retention_get
+  getSMSBroadcast:
+    cli: sms broadcasts get
+    mcp: sms_broadcasts/get
+  getSMSConversation:
+    cli: sms conversations get
+    mcp: sms/conversations_get
+  getSMSInbound:
+    cli: sms inbound get
+    mcp: sms/inbound_get
+  getSMSMessage:
+    cli: sms get
+    mcp: sms/get
+  getSMSSender:
+    cli: sms senders get
+    mcp: sms_senders/get
+  getSMSTemplate:
+    cli: sms templates get
+    mcp: sms_templates/get
+  getSegment:
+    cli: segments get
+    mcp: segments/get
+  getStats:
+    cli: analytics stats
+    mcp: analytics/stats
+  getStatsRollups:
+    cli: analytics rollups
+    mcp: analytics/rollups
+  getSuppression:
+    cli: suppressions get
+    mcp: suppressions/get
+  getTemplate:
+    cli: templates get
+    mcp: templates/get
+  getTopic:
+    cli: topics get
+    mcp: topics/get
+  getTrackingSettings:
+    cli: settings tracking get
+    mcp: settings/tracking_get
+  getTrigger:
+    cli: triggers get
+    mcp: triggers/get
+  getVerification:
+    cli: verifications get
+    mcp: verifications/get
+  getVoiceCall:
+    cli: voice calls get
+    mcp: voice/calls_get
+  getVoiceCallRecording:
+    cli: voice calls recording
+    mcp_excluded: Binary audio proxy stream; fetch with the CLI or open the call page in the dashboard.
+  getVoiceInbound:
+    cli: voice inbound get
+    mcp: voice/inbound_get
+  getVoiceSender:
+    cli: voice senders get
+    mcp: voice/senders_get
+  getWebhookDelivery:
+    cli: webhooks delivery
+    mcp: webhooks/delivery
+  getWebhookEndpoint:
+    cli: webhooks get
+    mcp: webhooks/get
+  httpSMSInboundWebhook:
+    excluded: Provider/Android device webhook and polling protocol; not an agent API operation.
+  httpSMSStatusWebhook:
+    excluded: Provider/Android device webhook and polling protocol; not an agent API operation.
+  httpVoiceFeedback:
+    excluded: Provider feedback webhook receiver authenticated by provider signature, not an agent operation.
+  importContacts:
+    cli: contacts import
+    mcp: contacts/import
+  importSuppressions:
+    cli: suppressions import
+    mcp: suppressions/import
+  ingestEvent:
+    cli: events ingest
+    mcp: events/ingest
+  listApiKeys:
+    cli: keys list
+    mcp: api_keys/list
+  listAuditLog:
+    cli: audit list
+    mcp: audit/list
+  listBroadcasts:
+    cli: broadcasts list
+    mcp: broadcasts/list
+  listContactSubscriptions:
+    cli: contacts subscriptions
+    mcp: contacts/subscriptions
+  listContacts:
+    cli: contacts list
+    mcp: contacts/list
+  listDirectWarmupSchedules:
+    cli: warmup list
+    mcp: warmup/list
+  listDmarcReports:
+    cli: deliverability dmarc
+    mcp: deliverability/dmarc
+  listDomainHealthHistory:
+    cli: domains health-history
+    mcp: domains/health_history
+  listDomainRecords:
+    cli: domains records
+    mcp: domains/records
+  listDomains:
+    cli: domains list
+    mcp: domains/list
+  listEmailReplies:
+    cli: emails replies
+    mcp: emails/replies
+  listEmails:
+    cli: emails list
+    mcp: emails/list
+  listEventDeliveries:
+    cli: events deliveries
+    mcp: events/deliveries
+  listEvents:
+    cli: events list
+    mcp: events/list
+  listInbound:
+    cli: inbound list
+    mcp: inbound/list
+  listInboundAddresses:
+    cli: inbound-addresses list
+    mcp: inbound_addresses/list
+  listInboundRoutes:
+    cli: inbound-routes list
+    mcp: inbound_routes/list
+  listInboundSources:
+    cli: inbound-sources list
+    mcp: inbound_sources/list
+  listInvites:
+    excluded: Dashboard invite management and token acceptance are session/account plumbing.
+  listMembers:
+    excluded: Project membership management is session-only; dashboard plumbing.
+  listMySessions:
+    excluded: Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing.
+  listOrganizations:
+    excluded: Organization management is session-only (API keys cannot call it); dashboard plumbing.
+  listProjects:
+    cli: projects list
+    mcp: projects/list
+  listProviderHealth:
+    cli: providers health
+    mcp: providers/health
+  listProviders:
+    cli: providers list
+    mcp: providers/list
+  listPushMessages:
+    cli: push list
+    mcp: push/list
+  listPushSenders:
+    cli: push senders list
+    mcp: push/senders_list
+  listPushSubscriptions:
+    cli: push subscriptions list
+    mcp: push/subscriptions_list
+  listSMSBroadcasts:
+    cli: sms broadcasts list
+    mcp: sms_broadcasts/list
+  listSMSConversations:
+    cli: sms conversations list
+    mcp: sms/conversations_list
+  listSMSInbound:
+    cli: sms inbound list
+    mcp: sms/inbound_list
+  listSMSMessages:
+    cli: sms list
+    mcp: sms/list
+  listSMSSenders:
+    cli: sms senders list
+    mcp: sms_senders/list
+  listSMSTemplateVersions:
+    cli: sms templates versions
+    mcp: sms_templates/versions
+  listSMSTemplates:
+    cli: sms templates list
+    mcp: sms_templates/list
+  listSegmentContacts:
+    cli: segments contacts
+    mcp: segments/contacts
+  listSegments:
+    cli: segments list
+    mcp: segments/list
+  listSuppressions:
+    cli: suppressions list
+    mcp: suppressions/list
+  listTemplateVersions:
+    cli: templates versions
+    mcp: templates/versions
+  listTemplates:
+    cli: templates list
+    mcp: templates/list
+  listTlsrptReports:
+    cli: deliverability tlsrpt
+    mcp: deliverability/tlsrpt
+  listTopics:
+    cli: topics list
+    mcp: topics/list
+  listTriggerFirings:
+    cli: triggers firings
+    mcp: triggers/firings
+  listTriggers:
+    cli: triggers list
+    mcp: triggers/list
+  listVerifications:
+    cli: verifications list
+    mcp: verifications/list
+  listVoiceCalls:
+    cli: voice calls list
+    mcp: voice/calls_list
+  listVoiceInbound:
+    cli: voice inbound list
+    mcp: voice/inbound_list
+  listVoiceSenders:
+    cli: voice senders list
+    mcp: voice/senders_list
+  listWebhookDeliveries:
+    cli: webhooks deliveries
+    mcp: webhooks/deliveries
+  listWebhookEndpoints:
+    cli: webhooks list
+    mcp: webhooks/list
+  login:
+    excluded: Dashboard session login plumbing.
+  logout:
+    excluded: Dashboard session login plumbing.
+  lookupSMSNumber:
+    cli: sms lookup
+    mcp: sms/lookup
+  mailgunInbound:
+    excluded: Inbound provider webhook receiver authenticated by source token.
+  patchTrackingSettings:
+    cli: settings tracking update
+    mcp: settings/tracking_update
+  pauseBroadcast:
+    cli: broadcasts pause
+    mcp: broadcasts/pause
+  plivoSMSInboundWebhook:
+    excluded: Provider/Android device webhook and polling protocol; not an agent API operation.
+  plivoSMSStatusWebhook:
+    excluded: Provider/Android device webhook and polling protocol; not an agent API operation.
+  plivoVoiceFeedback:
+    excluded: Provider feedback webhook receiver authenticated by provider signature, not an agent operation.
+  pollSMSDevice:
+    excluded: Provider/Android device webhook and polling protocol; not an agent API operation.
+  postBrevoWebhook:
+    excluded: Provider delivery-event webhook receiver authenticated by provider signature.
+  postCloudflareWebhook:
+    excluded: Provider delivery-event webhook receiver authenticated by provider signature.
+  postMailgunWebhook:
+    excluded: Provider delivery-event webhook receiver authenticated by provider signature.
+  postMailjetWebhook:
+    excluded: Provider delivery-event webhook receiver authenticated by provider signature.
+  postPostmarkWebhook:
+    excluded: Provider delivery-event webhook receiver authenticated by provider signature.
+  postResendWebhook:
+    excluded: Provider delivery-event webhook receiver authenticated by provider signature.
+  postScalewayWebhook:
+    excluded: Provider delivery-event webhook receiver authenticated by provider signature.
+  postSendGridWebhook:
+    excluded: Provider delivery-event webhook receiver authenticated by provider signature.
+  postSesFeedback:
+    excluded: Provider feedback webhook receiver authenticated by provider signature, not an agent operation.
+  postSparkPostWebhook:
+    excluded: Provider delivery-event webhook receiver authenticated by provider signature.
+  postmarkInbound:
+    excluded: Inbound provider webhook receiver authenticated by source token.
+  previewSMSTemplate:
+    cli: sms templates preview
+    mcp: sms_templates/preview
+  previewSegment:
+    cli: segments preview
+    mcp: segments/preview
+  previewTemplate:
+    cli: templates preview
+    mcp: templates/preview
+  pushToInboundSource:
+    excluded: Inbound source ingest endpoint authenticated by the source token, not an API key.
+  regenerateTotpRecoveryCodes:
+    excluded: Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing.
+  removeMember:
+    excluded: Project membership management is session-only; dashboard plumbing.
+  removeOrganizationMember:
+    excluded: Organization management is session-only (API keys cannot call it); dashboard plumbing.
+  replayWebhookDelivery:
+    cli: webhooks replay-delivery
+    mcp: webhooks/replay
+  replayWebhookEndpointDeliveries:
+    cli: webhooks replay
+    mcp: webhooks/replay_bulk
+  reportSMSInbound:
+    excluded: Provider/Android device webhook and polling protocol; not an agent API operation.
+  reportSMSResult:
+    excluded: Provider/Android device webhook and polling protocol; not an agent API operation.
+  reprocessInbound:
+    cli: inbound reprocess
+    mcp: inbound/reprocess
+  requestContactOptIn:
+    cli: contacts optin-request
+    mcp: contacts/optin_request
+  resendAddAudienceContact:
+    cli: contacts subscription-set
+    mcp: contacts/subscription_set
+    note: Resend compatibility alias (post//resend/audiences/{audience_id}/contacts); CLI and MCP use the native equivalent.
+  resendCancelEmail:
+    cli: emails cancel
+    mcp: emails/cancel
+    note: Resend compatibility alias (post//resend/emails/{email_id}/cancel); CLI and MCP use the native equivalent.
+  resendCreateApiKey:
+    cli: keys create
+    mcp_excluded: Returns the one-time plaintext API key secret; create scoped keys in the Connect page or with `herald keys create`.
+    note: Resend compatibility alias (post//resend/api-keys); CLI and MCP use the native equivalent.
+  resendCreateAudience:
+    cli: topics create
+    mcp: topics/create
+    note: Resend compatibility alias (post//resend/audiences); CLI and MCP use the native equivalent.
+  resendCreateBroadcast:
+    cli: broadcasts create
+    mcp: broadcasts/create
+    note: Resend compatibility alias (post//resend/broadcasts); CLI and MCP use the native equivalent.
+  resendCreateContact:
+    cli: contacts create
+    mcp: contacts/create
+    note: Resend compatibility alias (post//resend/contacts); CLI and MCP use the native equivalent.
+  resendCreateDomain:
+    cli: domains create
+    mcp: domains/create
+    note: Resend compatibility alias (post//resend/domains); CLI and MCP use the native equivalent.
+  resendCreateTemplate:
+    cli: templates create
+    mcp: templates/create
+    note: Resend compatibility alias (post//resend/templates); CLI and MCP use the native equivalent.
+  resendCreateWebhook:
+    cli: webhooks create
+    mcp: webhooks/create
+    note: Resend compatibility alias (post//resend/webhooks); CLI and MCP use the native equivalent.
+  resendDeleteApiKey:
+    cli: keys revoke
+    mcp: api_keys/delete
+    note: Resend compatibility alias (delete//resend/api-keys/{api_key_id}); CLI and MCP use the native equivalent.
+  resendDeleteAudience:
+    cli: topics delete
+    mcp: topics/delete
+    note: Resend compatibility alias (delete//resend/audiences/{audience_id}); CLI and MCP use the native equivalent.
+  resendDeleteBroadcast:
+    cli: broadcasts cancel
+    mcp: broadcasts/cancel
+    note: Resend compatibility alias (delete//resend/broadcasts/{broadcast_id}); CLI and MCP use the native equivalent.
+  resendDeleteContact:
+    cli: contacts delete
+    mcp: contacts/delete
+    note: Resend compatibility alias (delete//resend/contacts/{contact_id}); CLI and MCP use the native equivalent.
+  resendDeleteDomain:
+    cli: domains delete
+    mcp: domains/delete
+    note: Resend compatibility alias (delete//resend/domains/{domain_id}); CLI and MCP use the native equivalent.
+  resendDeleteTemplate:
+    cli: templates delete
+    mcp: templates/delete
+    note: Resend compatibility alias (delete//resend/templates/{template_id}); CLI and MCP use the native equivalent.
+  resendDeleteWebhook:
+    cli: webhooks delete
+    mcp: webhooks/delete
+    note: Resend compatibility alias (delete//resend/webhooks/{webhook_id}); CLI and MCP use the native equivalent.
+  resendDuplicateTemplate:
+    cli: templates create
+    mcp: templates/create
+    note: Resend compatibility alias (post//resend/templates/{template_id}/duplicate); CLI and MCP use the native equivalent.
+  resendEmail:
+    cli: emails resend
+    mcp: emails/resend
+  resendGetAudience:
+    cli: topics get
+    mcp: topics/get
+    note: Resend compatibility alias (get//resend/audiences/{audience_id}); CLI and MCP use the native equivalent.
+  resendGetAudienceContact:
+    cli: contacts get
+    mcp: contacts/get
+    note: Resend compatibility alias (get//resend/audiences/{audience_id}/contacts/{contact_id}); CLI and MCP use the native equivalent.
+  resendGetBroadcast:
+    cli: broadcasts get
+    mcp: broadcasts/get
+    note: Resend compatibility alias (get//resend/broadcasts/{broadcast_id}); CLI and MCP use the native equivalent.
+  resendGetContact:
+    cli: contacts get
+    mcp: contacts/get
+    note: Resend compatibility alias (get//resend/contacts/{contact_id}); CLI and MCP use the native equivalent.
+  resendGetDomain:
+    cli: domains get
+    mcp: domains/get
+    note: Resend compatibility alias (get//resend/domains/{domain_id}); CLI and MCP use the native equivalent.
+  resendGetEmail:
+    cli: emails get
+    mcp: emails/get
+    note: Resend compatibility alias (get//resend/emails/{email_id}); CLI and MCP use the native equivalent.
+  resendGetReceivedEmail:
+    cli: inbound get
+    mcp: inbound/get
+    note: Resend compatibility alias (get//resend/emails/receiving/{email_id}); CLI and MCP use the native equivalent.
+  resendGetReceivedEmailAttachment:
+    cli: inbound attachment
+    mcp: inbound/attachment
+    note: Resend compatibility alias (get//resend/emails/receiving/{email_id}/attachments/{attachment_id}); CLI and MCP use the native equivalent.
+  resendGetTemplate:
+    cli: templates get
+    mcp: templates/get
+    note: Resend compatibility alias (get//resend/templates/{template_id}); CLI and MCP use the native equivalent.
+  resendGetWebhook:
+    cli: webhooks get
+    mcp: webhooks/get
+    note: Resend compatibility alias (get//resend/webhooks/{webhook_id}); CLI and MCP use the native equivalent.
+  resendListApiKeys:
+    cli: keys list
+    mcp: api_keys/list
+    note: Resend compatibility alias (get//resend/api-keys); CLI and MCP use the native equivalent.
+  resendListAudienceContacts:
+    cli: contacts subscriptions
+    mcp: contacts/subscriptions
+    note: Resend compatibility alias (get//resend/audiences/{audience_id}/contacts); CLI and MCP use the native equivalent.
+  resendListAudiences:
+    cli: topics list
+    mcp: topics/list
+    note: Resend compatibility alias (get//resend/audiences); CLI and MCP use the native equivalent.
+  resendListBroadcasts:
+    cli: broadcasts list
+    mcp: broadcasts/list
+    note: Resend compatibility alias (get//resend/broadcasts); CLI and MCP use the native equivalent.
+  resendListContacts:
+    cli: contacts list
+    mcp: contacts/list
+    note: Resend compatibility alias (get//resend/contacts); CLI and MCP use the native equivalent.
+  resendListDomains:
+    cli: domains list
+    mcp: domains/list
+    note: Resend compatibility alias (get//resend/domains); CLI and MCP use the native equivalent.
+  resendListEmails:
+    cli: emails list
+    mcp: emails/list
+    note: Resend compatibility alias (get//resend/emails); CLI and MCP use the native equivalent.
+  resendListReceivedEmailAttachments:
+    cli: inbound get
+    mcp: inbound/get
+    note: Resend compatibility alias (get//resend/emails/receiving/{email_id}/attachments); CLI and MCP use the native equivalent.
+  resendListReceivedEmails:
+    cli: inbound list
+    mcp: inbound/list
+    note: Resend compatibility alias (get//resend/emails/receiving); CLI and MCP use the native equivalent.
+  resendListTemplates:
+    cli: templates list
+    mcp: templates/list
+    note: Resend compatibility alias (get//resend/templates); CLI and MCP use the native equivalent.
+  resendListWebhooks:
+    cli: webhooks list
+    mcp: webhooks/list
+    note: Resend compatibility alias (get//resend/webhooks); CLI and MCP use the native equivalent.
+  resendPublishTemplate:
+    cli: templates update
+    mcp: templates/update
+    note: Resend compatibility alias (post//resend/templates/{template_id}/publish); CLI and MCP use the native equivalent.
+  resendRemoveAudienceContact:
+    cli: contacts subscription-set
+    mcp: contacts/subscription_set
+    note: Resend compatibility alias (delete//resend/audiences/{audience_id}/contacts/{contact_id}); CLI and MCP use the native equivalent.
+  resendSMSMessage:
+    cli: sms resend
+    mcp: sms/resend
+  resendSendBatch:
+    cli: emails batch
+    mcp: emails/batch
+    note: Resend compatibility alias (post//resend/emails/batch); CLI and MCP use the native equivalent.
+  resendSendBroadcast:
+    cli: broadcasts start
+    mcp: broadcasts/start
+    note: Resend compatibility alias (post//resend/broadcasts/{broadcast_id}/send); CLI and MCP use the native equivalent.
+  resendSendEmail:
+    cli: emails send
+    mcp: emails/send
+    note: Resend compatibility alias (post//resend/emails); CLI and MCP use the native equivalent.
+  resendUpdateAudience:
+    cli: topics update
+    mcp: topics/update
+    note: Resend compatibility alias (patch//resend/audiences/{audience_id}); CLI and MCP use the native equivalent.
+  resendUpdateAudienceContact:
+    cli: contacts update
+    mcp: contacts/update
+    note: Resend compatibility alias (patch//resend/audiences/{audience_id}/contacts/{contact_id}); CLI and MCP use the native equivalent.
+  resendUpdateBroadcast:
+    cli: broadcasts update
+    mcp: broadcasts/update
+    note: Resend compatibility alias (patch//resend/broadcasts/{broadcast_id}); CLI and MCP use the native equivalent.
+  resendUpdateContact:
+    cli: contacts update
+    mcp: contacts/update
+    note: Resend compatibility alias (patch//resend/contacts/{contact_id}); CLI and MCP use the native equivalent.
+  resendUpdateDomain:
+    cli: domains update
+    mcp: domains/update
+    note: Resend compatibility alias (patch//resend/domains/{domain_id}); CLI and MCP use the native equivalent.
+  resendUpdateEmail:
+    cli: emails update
+    mcp: emails/update
+    note: Resend compatibility alias (patch//resend/emails/{email_id}); CLI and MCP use the native equivalent.
+  resendUpdateTemplate:
+    cli: templates update
+    mcp: templates/update
+    note: Resend compatibility alias (patch//resend/templates/{template_id}); CLI and MCP use the native equivalent.
+  resendUpdateWebhook:
+    cli: webhooks update
+    mcp: webhooks/update
+    note: Resend compatibility alias (patch//resend/webhooks/{webhook_id}); CLI and MCP use the native equivalent.
+  resendVerifyDomain:
+    cli: domains verify
+    mcp: domains/verify
+    note: Resend compatibility alias (post//resend/domains/{domain_id}/verify); CLI and MCP use the native equivalent.
+  resumeBroadcast:
+    cli: broadcasts resume
+    mcp: broadcasts/resume
+  revokeInvite:
+    excluded: Dashboard invite management and token acceptance are session/account plumbing.
+  revokeMySession:
+    excluded: Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing.
+  revokeOtherSessions:
+    excluded: Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing.
+  rotateInboundSourceToken:
+    cli: inbound-sources rotate-token
+    mcp_excluded: Returns a new one-time source token; rotate with `herald inbound-sources rotate-token`.
+  rotateSMSSenderToken:
+    cli: sms senders rotate-token
+    mcp_excluded: Returns a new one-time device token; rotate with `herald sms senders rotate-token`.
+  rotateWebhookEndpointSecret:
+    cli: webhooks rotate-secret
+    mcp_excluded: Returns a new one-time webhook signing secret; rotate with `herald webhooks rotate-secret`.
+  searchProject:
+    cli: search query
+    mcp: search/search
+  sendEmail:
+    cli: emails send
+    mcp: emails/send
+  sendEmailsBatch:
+    cli: emails batch
+    mcp: emails/batch
+  sendPushMessage:
+    cli: push send
+    mcp: push/send
+  sendSMSBatch:
+    cli: sms batch
+    mcp: sms/batch
+  sendSMSBroadcast:
+    cli: sms broadcasts send
+    mcp: sms_broadcasts/send
+  sendSMSMessage:
+    cli: sms send
+    mcp: sms/send
+  sendgridInboundParse:
+    excluded: Inbound provider webhook receiver authenticated by source token.
+  sesInboundNotification:
+    excluded: Inbound provider webhook receiver authenticated by source token.
+  setContactSubscription:
+    cli: contacts subscription-set
+    mcp: contacts/subscription_set
+  setProjectRateLimits:
+    cli: projects rate-limits set
+    mcp: projects/rate_limits_set
+  simulateSandboxEmail:
+    cli: emails simulate-sandbox
+    mcp: emails/simulate_sandbox
+  smsDeviceHeartbeat:
+    excluded: Provider/Android device webhook and polling protocol; not an agent API operation.
+  startBroadcast:
+    cli: broadcasts start
+    mcp: broadcasts/start
+  startOIDCLogin:
+    excluded: Browser OIDC redirect plumbing.
+  streamEvents:
+    cli: events tail
+    mcp_excluded: Long-lived Server-Sent Events stream; MCP uses bounded events/trace polling and the CLI tails the SSE stream.
+  telnyxSMSInboundWebhook:
+    excluded: Provider/Android device webhook and polling protocol; not an agent API operation.
+  telnyxSMSStatusWebhook:
+    excluded: Provider/Android device webhook and polling protocol; not an agent API operation.
+  telnyxVoiceFeedback:
+    excluded: Provider feedback webhook receiver authenticated by provider signature, not an agent operation.
+  testInboundRoute:
+    cli: inbound-routes test
+    mcp: inbound_routes/test
+  testProviderConnection:
+    cli: providers test
+    mcp: providers/test_connection
+  testPushSender:
+    cli: push senders test
+    mcp: push/senders_test
+  testSMSSender:
+    cli: sms senders test
+    mcp: sms_senders/test
+  testSendTemplate:
+    cli: templates test-send
+    mcp: templates/test_send
+  testWebhookEndpoint:
+    cli: webhooks test
+    mcp: webhooks/test
+  twilioSMSInboundWebhook:
+    excluded: Provider/Android device webhook and polling protocol; not an agent API operation.
+  twilioSMSStatusWebhook:
+    excluded: Provider/Android device webhook and polling protocol; not an agent API operation.
+  twilioVoiceFeedback:
+    excluded: Provider feedback webhook receiver authenticated by provider signature, not an agent operation.
+  unassignOrganizationProject:
+    excluded: Organization management is session-only (API keys cannot call it); dashboard plumbing.
+  updateAlertThresholds:
+    cli: settings alerts update
+    mcp: settings/alerts_update
+  updateContact:
+    cli: contacts update
+    mcp: contacts/update
+  updateDirectWarmupSchedule:
+    cli: warmup update
+    mcp: warmup/update
+  updateDomain:
+    cli: domains update
+    mcp: domains/update
+  updateInboundRoute:
+    cli: inbound-routes update
+    mcp: inbound_routes/update
+  updateInboundSource:
+    cli: inbound-sources update
+    mcp: inbound_sources/update
+  updateMemberRole:
+    excluded: Project membership management is session-only; dashboard plumbing.
+  updateMyPreferences:
+    excluded: Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing.
+  updateOrganizationQuota:
+    excluded: Organization management is session-only (API keys cannot call it); dashboard plumbing.
+  updateProject:
+    cli: projects update
+    mcp: projects/update
+  updateProvider:
+    cli: providers update
+    mcp: providers/update
+  updatePushSender:
+    cli: push senders update
+    mcp: push/senders_update
+  updateRetentionSettings:
+    cli: settings retention update
+    mcp: settings/retention_update
+  updateSMSSender:
+    cli: sms senders update
+    mcp: sms_senders/update
+  updateSMSTemplate:
+    cli: sms templates update
+    mcp: sms_templates/update
+  updateSegment:
+    cli: segments update
+    mcp: segments/update
+  updateTemplate:
+    cli: templates update
+    mcp: templates/update
+  updateTopic:
+    cli: topics update
+    mcp: topics/update
+  updateTrigger:
+    cli: triggers update
+    mcp: triggers/update
+  updateVoiceSender:
+    cli: voice senders update
+    mcp: voice/senders_update
+  updateWebhookEndpoint:
+    cli: webhooks update
+    mcp: webhooks/update
+  verifyDomain:
+    cli: domains verify
+    mcp: domains/verify
+  verifyTrackingDomain:
+    cli: settings tracking verify
+    mcp: settings/tracking_verify
+  vonageSMSInboundWebhook:
+    excluded: Provider/Android device webhook and polling protocol; not an agent API operation.
+  vonageSMSStatusWebhook:
+    excluded: Provider/Android device webhook and polling protocol; not an agent API operation.
+  webhookInboundDelivery:
+    excluded: Inbound provider webhook receiver authenticated by source token.

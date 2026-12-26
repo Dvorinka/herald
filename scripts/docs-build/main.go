@@ -49,6 +49,8 @@ var manifest = []pageDef{
 	{"docs/development.md", "development.html", "Guides"},
 	{"docs/local-mta.md", "local-mta.html", "Guides"},
 	{"docs/mcp.md", "mcp.html", "Guides"},
+	{"docs/cli.md", "cli.html", "Guides"},
+	{"docs/api-coverage.md", "api-coverage.html", "Reference"},
 	{"docs/packaging.md", "packaging.html", "Guides"},
 	{"docs/migrating-from-resend.md", "migrating-from-resend.html", "Guides"},
 	{"docs/broadcast-load-proof.md", "broadcast-load-proof.html", "Guides"},
@@ -160,6 +162,9 @@ func run() error {
 	if raw, err := os.ReadFile(filepath.Join(root, "web", "site", "public", "favicon.svg")); err == nil {
 		_ = os.WriteFile(filepath.Join(outDir, "favicon.svg"), raw, 0o644)
 	}
+	if raw, err := os.ReadFile(filepath.Join(root, "llms.txt")); err == nil {
+		_ = os.WriteFile(filepath.Join(outDir, "llms.txt"), raw, 0o644)
+	}
 
 	indexJSON, err := searchIndexJSON(pages)
 	if err != nil {
@@ -174,7 +179,7 @@ func run() error {
 	for _, p := range pages {
 		known[p.def.Out] = p.ids
 	}
-	for _, extra := range []string{"style.css", "search.js", "search-index.json", "favicon.svg"} {
+	for _, extra := range []string{"style.css", "search.js", "search-index.json", "favicon.svg", "llms.txt"} {
 		known[extra] = map[string]bool{}
 	}
 	var problems []string

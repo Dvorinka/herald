@@ -1056,6 +1056,7 @@ function seedApiKeys(store: ProjectStore) {
       scopes: ["send"],
       created_at: iso(T0 - 90 * DAY),
       last_used_at: iso(T0 - 4 * MIN),
+      last_mcp_at: iso(T0 - 12 * MIN),
       revoked_at: null,
     },
     {
@@ -1067,6 +1068,7 @@ function seedApiKeys(store: ProjectStore) {
       scopes: ["inbound"],
       created_at: iso(T0 - 60 * DAY),
       last_used_at: iso(T0 - 2 * HOUR),
+      last_mcp_at: iso(T0 - 3 * HOUR),
       revoked_at: null,
     },
     {
@@ -1078,6 +1080,7 @@ function seedApiKeys(store: ProjectStore) {
       scopes: ["read"],
       created_at: iso(T0 - 200 * DAY),
       last_used_at: iso(T0 - 96 * DAY),
+      last_mcp_at: null,
       revoked_at: null,
     },
     {
@@ -1089,6 +1092,7 @@ function seedApiKeys(store: ProjectStore) {
       scopes: ["send", "read"],
       created_at: iso(T0 - 180 * DAY),
       last_used_at: iso(T0 - 40 * DAY),
+      last_mcp_at: null,
       revoked_at: iso(T0 - 30 * DAY),
     },
   );

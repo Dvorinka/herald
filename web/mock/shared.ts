@@ -423,11 +423,12 @@ export const apiKeySecret = (mode: S["Mode"] = "live") =>
 export function apiKeyFields(v: unknown): S["CreateApiKeyRequest"] {
   if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid API key JSON.");
   const name = field(v, "name");
-  const scopes = field(v, "scopes");
+  const rawScopes = field(v, "scopes");
   if (typeof name !== "string" || name.trim() === "" || [...name].length > 120) throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
   const valid = ["send", "read", "inbound", "admin", "emails:read", "emails:send", "emails:admin", "domains:read", "domains:write", "providers:read", "providers:admin", "webhooks:read", "webhooks:write", "inbound:read", "inbound:write", "inbound:admin", "contacts:read", "contacts:write", "suppressions:read", "suppressions:write", "templates:read", "templates:write", "templates:send", "events:read", "events:send", "triggers:read", "triggers:write", "broadcasts:read", "broadcasts:write", "stats:read", "search:read", "dmarc:read", "tlsrpt:read", "instance:read", "audit:admin", "settings:admin", "projects:admin", "members:admin", "apikeys:admin", "sms:read", "sms:send", "sms:admin", "push:read", "push:send", "push:write", "verifications:read", "verifications:write", "voice:read", "voice:send", "voice:admin"];
+  const scopes = rawScopes === undefined || (Array.isArray(rawScopes) && rawScopes.length === 0) ? ["read"] : rawScopes;
   if (!Array.isArray(scopes) || scopes.length === 0 || scopes.some((s) => typeof s !== "string" || !valid.includes(s))) {
-    throw new HttpError(400, "invalid_request", "scopes must be a non-empty list of known legacy or granular scopes.");
+    throw new HttpError(400, "invalid_request", "scopes must be a list of known legacy or granular scopes (omitted defaults to read).");
   }
   const mode = field(v, "mode");
   if (mode !== undefined && mode !== "live" && mode !== "test") throw new HttpError(400, "invalid_request", "mode must be live or test.");

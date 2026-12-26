@@ -35,7 +35,9 @@ reference generated from the machine-readable contract in
   transports, and the clean-room policy.
 - [Design](../design/system.md) — the dashboard's design system and UI notes;
   the source of truth stays in `docs/design/`.
-- [MCP server](../mcp.md) - 71 scoped stdio JSON-RPC 2.0 tools for AI agents.
+- [MCP server](../mcp.md) - task-shaped tools over stdio and streamable HTTP, resources, prompts, and 71 legacy aliases.
+- [CLI](../cli.md) - profiles, `<noun> <verb>` commands, JSON output and `mcp install`.
+- [API coverage map](../api-coverage.md) - every operation mapped to CLI, MCP or an explicit exclusion.
 - [External dependencies](../dependencies.md) - every service outside the binary, what leaves, what happens when it is down, and how to turn it off or replace it.
 - [Changelog](../../CHANGELOG.md) - release history from v0.1.0 through v1.6.0.
 - [Threat model](../threat-model.md) — assets, adversaries, and the controls
