@@ -693,7 +693,33 @@ Exit criteria: every API operation has a generated, CI-enforced CLI/MCP/exclusio
 - [x] Onboarding: `herald mcp install claude|codex|cursor|opencode|vscode` previews a masked diff, atomically merges existing JSON/TOML configs (mode `0600`), `--dry-run`/`--json`; Connect page at `/connect` creates a scoped token (default read), copies five client configs and shows last agent connection (`last_mcp_at`) and key list; verified at 1440x900 and 390x844 in light/dark with zero overflow, DOM/a11y checks on desktop and mobile (including Connect at 390px in light/dark) plus manual screenshot inspection of the Connect desktop/mobile captures; generated `docs/cli.md`, `docs/mcp.md`, `docs/api-coverage.md`, `llms.txt`, docs site pages; README/dependencies refreshed.
 - [x] Real E2E proofs (`cmd/herald/phase2_e2e_test.go`) against scratch Postgres + loopback SMTP sink using only CLI, only streamable HTTP MCP and only stdio MCP: verify domain, send test-mode email, trace event chain, check audit; sink connection count asserted zero. Metrics: MCP advertised tools 71 -> 32; serialized tools/list 34,252 B (~8,563 tokens) -> 33,827 B (~8,457 tokens); surface decisions before ~66/328 (~20.1%) -> 261/328 non-excluded (79.6%) with 261 CLI decisions / 212 unique CLI commands, 248 MCP decisions / 201 unique tool/action pairs, 13 MCP-excluded, 67 explicit exclusions, shared Resend aliases not counted as distinct operations, and a checked-in decision map + CI gate.
 
-### v1.11 - Settings sovereignty: app, CLI and MCP over ENV *(planned)*
+### v1.11 - Dashboard 2: ten pages, one-press connections *(next)*
+
+From the 2026-12-27 examination of every page. Evidence, screens, page map and
+acceptance checks are in the [Dashboard 2 plan](docs/dashboard-2-plan.md).
+
+- [ ] [H1](docs/dashboard-2-plan.md#h1-correct-the-active-menu-entry-and-the-trail) Correct the active menu entry and the trail
+- [ ] [H2](docs/dashboard-2-plan.md#h2-messages-that-can-be-found-and-read) Messages that can be found and read
+- [ ] [H3](docs/dashboard-2-plan.md#h3-conversations) Conversations
+- [ ] [H4](docs/dashboard-2-plan.md#h4-menu-and-shell) Menu and shell
+- [ ] [H5](docs/dashboard-2-plan.md#h5-overview) Overview
+- [ ] [H6](docs/dashboard-2-plan.md#h6-spacing-that-can-be-seen) Spacing that can be seen
+- [ ] [H7](docs/dashboard-2-plan.md#h7-test-mode-that-means-it) Test mode that means it
+- [ ] [H8](docs/dashboard-2-plan.md#h8-connections-from-one-field) Connections from one field
+- [ ] [H9](docs/dashboard-2-plan.md#h9-agents-sign-in-through-the-browser) Agents sign in through the browser
+- [ ] [H10](docs/dashboard-2-plan.md#h10-own-controls) Own controls
+- [ ] [H11](docs/dashboard-2-plan.md#h11-the-landing-pages-character-inside) The landing page's character inside
+- [ ] [H12](docs/dashboard-2-plan.md#h12-fewer-and-lighter-requests) Fewer and lighter requests
+- [ ] [H13](docs/dashboard-2-plan.md#h13-page-by-page-repairs) Page-by-page repairs
+- [ ] [H14](docs/dashboard-2-plan.md#h14-czech-everywhere) Czech everywhere
+- [ ] [H15](docs/dashboard-2-plan.md#h15-make-it-yours) Make it yours
+- [ ] [H16](docs/dashboard-2-plan.md#h16-first-message-in-five-minutes) First message in five minutes
+
+**Exit criteria:** every acceptance line in the plan has a test or a recorded
+run; no old address is broken; the public API stays compatible; both languages
+and both themes pass browser QA at 390 and 1440 px.
+
+### v1.12 - Settings sovereignty: app, CLI and MCP over ENV *(planned)*
 
 Contract: [settings contract](docs/settings-contract.md). Every runtime setup
 option must work from Settings, `herald` CLI, and MCP; persisted settings win
@@ -747,6 +773,9 @@ The next major version. Anything deprecated in 1.x may be removed here
 ---
 
 ## 6. Dashboard UI
+
+> The table below describes the dashboard as shipped. The next layout, with ten
+> destinations, is in the [Dashboard 2 plan](docs/dashboard-2-plan.md).
 
 Stack: React 19 + Vite + TypeScript strict + Tailwind v4 + shadcn/ui, built
 into static assets and embedded in the Go binary (`embed.FS`). It talks only to
