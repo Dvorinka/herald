@@ -693,6 +693,48 @@ Exit criteria: every API operation has a generated, CI-enforced CLI/MCP/exclusio
 - [x] Onboarding: `herald mcp install claude|codex|cursor|opencode|vscode` previews a masked diff, atomically merges existing JSON/TOML configs (mode `0600`), `--dry-run`/`--json`; Connect page at `/connect` creates a scoped token (default read), copies five client configs and shows last agent connection (`last_mcp_at`) and key list; verified at 1440x900 and 390x844 in light/dark with zero overflow, DOM/a11y checks on desktop and mobile (including Connect at 390px in light/dark) plus manual screenshot inspection of the Connect desktop/mobile captures; generated `docs/cli.md`, `docs/mcp.md`, `docs/api-coverage.md`, `llms.txt`, docs site pages; README/dependencies refreshed.
 - [x] Real E2E proofs (`cmd/herald/phase2_e2e_test.go`) against scratch Postgres + loopback SMTP sink using only CLI, only streamable HTTP MCP and only stdio MCP: verify domain, send test-mode email, trace event chain, check audit; sink connection count asserted zero. Metrics: MCP advertised tools 71 -> 32; serialized tools/list 34,252 B (~8,563 tokens) -> 33,827 B (~8,457 tokens); surface decisions before ~66/328 (~20.1%) -> 261/328 non-excluded (79.6%) with 261 CLI decisions / 212 unique CLI commands, 248 MCP decisions / 201 unique tool/action pairs, 13 MCP-excluded, 67 explicit exclusions, shared Resend aliases not counted as distinct operations, and a checked-in decision map + CI gate.
 
+### v1.11 - Settings sovereignty: app, CLI and MCP over ENV *(planned)*
+
+Contract: [settings contract](docs/settings-contract.md). Every runtime setup
+option must work from Settings, `herald` CLI, and MCP; persisted settings win
+over ENV and update the managed ENV file. Bootstrap-only values stay ENV-only.
+
+- [ ] **S11.1 Instance settings registry and schema.** Map every non-bootstrap
+  `HERALD_*` setting in `cmd/herald/config.go` to one typed registry entry
+  (type, default, ENV variable, secret flag, scope, validation, hot/restart,
+  bootstrap-only) and expose it through `GET /v1/settings/schema`. Cover SMTP,
+  S3, OIDC, VAPID, providers, direct/MTA, DNSBL, rate limits, retention,
+  tracking defaults, operator tokens, and observability. Done when registry
+  parity tests fail on any missing or unknown `HERALD_*` setting and reject
+  writes to bootstrap-only keys.
+- [ ] **S11.2 Database overrides and effective resolver.** Add the next
+  timestamped migration after `migrations/20261226000000_api_key_last_mcp.sql` for
+  instance setting overrides (sealed secrets, revision, updated_by, audit) and
+  resolve effective values as persisted override > ENV > default. Refactor
+  `cmd/herald/config.go` and runtime consumers to read effective settings.
+  Done when precedence, secret sealing, drift, unset, hot-reload, and
+  restart-required tests pass.
+- [ ] **S11.3 Instance settings API, ENV writeback, and dashboard.** Add
+  instance settings GET/PATCH/reset/sync routes and atomic `HERALD_ENV_FILE`
+  writeback (default `/etc/herald/herald.env`, mode 0600, comments/order
+  preserved, lock, backup, drift repair, explicit `env_sync` status). Extend
+  `web/src/routes/settings.tsx` with a schema-driven Instance sections area
+  exposing source badges, reset, sync, restart markers, and write-only secrets.
+  Done when browser E2E configures SMTP/S3/OIDC/provider setup without ENV
+  edits and existing project settings tabs share the same source semantics.
+- [ ] **S11.4 CLI and MCP parity.** Extend the `herald settings` noun to
+  `list|get|set|unset|sync|diff|schema` and add MCP read/write settings tools
+  (preview first, explicit confirm, same scopes/RBAC/redaction/audit). Generate
+  CLI/MCP docs and keep `instance` posture read-only where appropriate. Done
+  when CLI, MCP, and UI complete the same setup flow with identical audit and
+  managed ENV state and read-only tokens cannot write.
+- [ ] **S11.5 End-to-end proof and docs.** Remove hand-edited env steps from
+  deployment/provider docs for all non-bootstrap setup, leave only bootstrap
+  and topology env in runbooks, and add an E2E for UI + CLI + MCP setup,
+  restart persistence, ENV drift/sync, unset fallback, and secret redaction.
+  Done when the settings contract acceptance gates pass in CI and the Helm,
+  Compose, Fly/Railway, and systemd docs name the managed ENV path.
+
 ### Beyond 1.x (v2.0 - do not start until explicitly opened)
 
 The next major version. Anything deprecated in 1.x may be removed here

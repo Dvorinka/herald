@@ -19,7 +19,8 @@ on:
       - 'web/**'
       - 'sdk/ts/**'
       - 'api/openapi.yaml'
-      - 'docs/web/screens/**'
+      - 'docs/**'
+      - 'ROADMAP.md'
       - '.github/workflows/web.yml'
 
 # The dashboard and the landing page: generated client in sync with
