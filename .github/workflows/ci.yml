@@ -30,6 +30,8 @@ on:
       - 'Dockerfile'
       - 'docker-compose*.yml'
       - 'deploy/mta/**'
+      - 'docs/**'
+      - 'ROADMAP.md'
       - '.github/workflows/ci.yml'
 
 # The backend gate, same as `just check` (docs/development.md): format, vet,
