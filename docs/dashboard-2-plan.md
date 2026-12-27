@@ -52,13 +52,13 @@ Blocked addresses stay a separate list inside Contacts, because they also cover 
 
 ### H1 Correct the active menu entry and the trail
 
-- **Evidence.** `web/src/shell/sidebar.tsx:229` uses `NavLink` without `end`, so `/sms/conversations` also marks `/sms`. Push and Voice do the same. Two entries then say `aria-current="page"`. The trail prints raw path parts, including ids (`web/src/shell/app-shell.tsx:32-50`).
+- **Evidence.** `web/src/shell/sidebar.tsx` (line 229) uses `NavLink` without `end`, so `/sms/conversations` also marks `/sms`. Push and Voice do the same. Two entries then say `aria-current="page"`. The trail prints raw path parts, including ids (`web/src/shell/app-shell.tsx` (lines 32-50)).
 - **Do.** Longest matching path wins. The trail uses page titles and the name of the thing.
 - **Accept.** A test walks every route: exactly one entry is active, and no trail contains an id prefix or lower-case path part. This can ship before the new menu.
 
 ### H2 Messages that can be found and read
 
-- **Evidence.** Search is sent as an exact number (`internal/api/sms.go`, `internal/store/sms.go:632-635`), while the sample server matches parts, so tests pass and real use returns nothing. The next-page cursor is ignored, so only 50 messages are reachable. Conversations stop at 100, threads at 100. A viewer's session holds only the old `read` scope, which refuses SMS, push and verification reads (`internal/api/middleware.go:550-558`, `internal/apikey/apikey.go`).
+- **Evidence.** Search is sent as an exact number (`internal/api/sms.go`, `internal/store/sms.go` (lines 632-635)), while the sample server matches parts, so tests pass and real use returns nothing. The next-page cursor is ignored, so only 50 messages are reachable. Conversations stop at 100, threads at 100. A viewer's session holds only the old `read` scope, which refuses SMS, push and verification reads (`internal/api/middleware.go` (lines 550-558), `internal/apikey/apikey.go`).
 - **Do.** Search by part of a number, name or words. Load more while scrolling, in both directions in a thread. Give the viewer role the read scopes the page promises. Make the sample server follow the same rules as the real one, and test both with one contract suite.
 - **Accept.** With 10,000 messages: any message can be reached, "777 000" finds the number, a viewer reads all lists and cannot send.
 
@@ -66,7 +66,7 @@ Blocked addresses stay a separate list inside Contacts, because they also cover 
 
 ![Conversations](design/v2/img/conversations.png)
 
-- **Evidence.** Each open reads the project's whole SMS history (`internal/store/sms_conversations.go:72-121`) and compares with `lower(column)`, which no index covers. The thread keeps a person who is no longer in the filtered list, and changing the sender filter changes the message counts. Bubbles repeat "Outbound", provider and id.
+- **Evidence.** Each open reads the project's whole SMS history (`internal/store/sms_conversations.go` (lines 72-121)) and compares with `lower(column)`, which no index covers. The thread keeps a person who is no longer in the filtered list, and changing the sender filter changes the message counts. Bubbles repeat "Outbound", provider and id.
 - **Do.** Table `conversations` kept up to date when a message is stored: person, last message, unread, count. Two panes, unread state, day separators, delivery mark under the last bubble, reply with sender, template and time. Name from Contacts. "Stop messages" adds a block after confirmation. New messages arrive through the existing event stream.
 - **Accept.** 100,000 messages: list under 50 ms, thread under 50 ms. Back on a phone returns to the same place in the list.
 
@@ -77,13 +77,13 @@ Blocked addresses stay a separate list inside Contacts, because they also cover 
 
 ### H5 Overview
 
-- **Evidence.** The ring prints `13/13` at 44 px inside a 124 px ring (`web/src/components/live-ops-pulse.tsx:63-66`). Version is written "vv1.8.0" on the page and in the sidebar because both add a `v`. Failed counters read one page of 50 and present it as the total. The page fetches 160 full messages every 15 seconds only to work out a delay.
+- **Evidence.** The ring prints `13/13` at 44 px inside a 124 px ring (`web/src/components/live-ops-pulse.tsx` (lines 63-66)). Version is written "vv1.8.0" on the page and in the sidebar because both add a `v`. Failed counters read one page of 50 and present it as the total. The page fetches 160 full messages every 15 seconds only to work out a delay.
 - **Do.** As drawn. One endpoint returns totals per channel, needs with true counts, delay percentiles and latest items.
 - **Accept.** Values 0, 7, 1,204, 98,765,432 and "128 of 128" fit at 320, 390, 768, 1024 and 1440 px in both languages. Two requests after sign-in, not about 25.
 
 ### H6 Spacing that can be seen
 
-- **Evidence.** The button changes one value used by one rule, table row height (`web/src/styles/herald.css:220`). Cards, lists and 20 page files never react. On phones it is forced back.
+- **Evidence.** The button changes one value used by one rule, table row height (`web/src/styles/herald.css` (line 220)). Cards, lists and 20 page files never react. On phones it is forced back.
 - **Do.** Two tested settings, Comfortable and Compact, that change row height, card padding, gaps, list spacing and the menu, from shared tokens. The control moves to Settings, Look, with a live example, and its button leaves the top bar.
 - **Accept.** Screenshot tests show a clear change on every page with a list, form or card. Touch targets stay at least 40 px.
 
@@ -174,7 +174,7 @@ These were seen while going through every page. Each is fixed on the page that r
 - **Then:** H10 and H12, then H4 with redirects, H5, H3, H13.
 - **Then:** H8 and H9 (separate reviews, both handle secrets), H6, H11, H15, H16.
 
-One agent owns `web/src/components/ui` and tokens. One owns `openapi.yaml` and generated clients. Compare finished screens with the pictures at the same size and say why where you differ. Run `just check` and `just web-check`.
+One agent owns `web/src/components/ui` and tokens. One owns `api/openapi.yaml` and generated clients. Compare finished screens with the pictures at the same size and say why where you differ. Run `just check` and `just web-check`.
 
 Not checked: real sending through each provider, voice calls, push on real phones, the live install's performance under load.
 
