@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { ExternalLink, Plus, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router";
@@ -293,11 +294,11 @@ function OrgDetail({ id }: { id: string }) {
             <form onSubmit={onAssign} className="card mt-3 flex flex-wrap items-end gap-3" data-testid="assign-project-form">
               <div className="grid min-w-64 flex-1 gap-1.5">
                 <Label htmlFor="assign-project">{t("Group a project")}</Label>
-                <select id="assign-project" className={roleSelectClass} data-testid="assign-project" value={assignId} onChange={(e) => setChoice(e.target.value)}>
+                <Select id="assign-project" className={roleSelectClass} data-testid="assign-project" value={assignId} onChange={(e) => setChoice(e.target.value)}>
                   {available.map((p) => (
                     <option key={p.id} value={p.id}>{p.name} ({p.slug})</option>
                   ))}
-                </select>
+                </Select>
               </div>
               <Button type="submit" disabled={assign.isPending} data-testid="assign-project-submit">
                 <Plus size={16} /> {assign.isPending ? t("Grouping…") : t("Group project")}
@@ -334,7 +335,7 @@ function OrgDetail({ id }: { id: string }) {
             </div>
             <div className="field">
               <Label htmlFor="org-member-role">{t("Role")}</Label>
-              <select
+              <Select
                 id="org-member-role"
                 className={roleSelectClass}
                 data-testid="org-member-role"
@@ -347,7 +348,7 @@ function OrgDetail({ id }: { id: string }) {
                     {tText(r.label)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="actions">
               <Button type="submit" data-testid="add-org-member" disabled={!emailValid || addMember.isPending}>

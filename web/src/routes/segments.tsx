@@ -1,4 +1,5 @@
 import { Eye, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { Select } from "@/components/ui/select";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
@@ -126,11 +127,11 @@ function PropertyRowFields({ row, index, onChange, onRemove }: { row: PropertyRo
       </div>
       <div className="field min-w-32 flex-1">
         <Label htmlFor={`prop-op-${index}`}>{t("Condition")}</Label>
-        <select id={`prop-op-${index}`} className="select w-full" value={row.op} onChange={(e) => onChange({ ...row, op: e.target.value === "exists" || e.target.value === "not-exists" ? e.target.value : "equals" })} data-testid={`segment-property-op-${index}`}>
+        <Select id={`prop-op-${index}`} className="select w-full" value={row.op} onChange={(e) => onChange({ ...row, op: e.target.value === "exists" || e.target.value === "not-exists" ? e.target.value : "equals" })} data-testid={`segment-property-op-${index}`}>
           <option value="equals">{t("equals")}</option>
           <option value="exists">{t("exists")}</option>
           <option value="not-exists">{t("does not exist")}</option>
-        </select>
+        </Select>
       </div>
       {row.op === "equals" && (
         <div className="field min-w-28 flex-1">

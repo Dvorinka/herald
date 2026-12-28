@@ -1,3 +1,5 @@
+import { DateTimeField } from "@/components/ui/date-time-field";
+import { Select } from "@/components/ui/select";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
@@ -222,7 +224,7 @@ export function SendSmsDialog({
           </div>
                     <div className="field">
             <Label htmlFor="sms-schedule">{t("Schedule (optional)")}</Label>
-            <Input id="sms-schedule" type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} data-testid="sms-schedule" />
+            <DateTimeField id="sms-schedule" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} data-testid="sms-schedule" />
           </div>
           <div className="field">
             <Label htmlFor="sms-media-urls">{t("Media URLs (MMS, one per line, Twilio, Plivo, Telnyx or HTTP senders)")}</Label>
@@ -237,7 +239,7 @@ export function SendSmsDialog({
           </div>
           <div className="field">
             <Label htmlFor="sms-sender">{t("Sender")}</Label>
-            <select
+            <Select
               id="sms-sender"
               className="h-9 rounded-md border border-border bg-bg px-3 text-sm"
               value={senderId}
@@ -252,7 +254,7 @@ export function SendSmsDialog({
                   {s.from_number ? ` · ${s.from_number}` : ""})
                 </option>
               ))}
-            </select>
+            </Select>
             {enabled.length === 0 && (
               <p className="field-help">{t("No enabled SMS sender yet. Add one under SMS → Senders.")}</p>
             )}

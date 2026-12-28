@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { ChevronDown, ChevronUp, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -392,12 +393,12 @@ function RouteDialog({ route, endpoints, open, onClose }: { route: Route | null;
               label={t("Webhook endpoint")}
               help={endpoints.length === 0 ? t("This project has no webhook endpoints yet — create one on the Webhooks screen first.") : undefined}
             >
-              <select id="route-endpoint" className={selectClass} value={form.endpointId} onChange={(e) => set({ endpointId: e.target.value })} data-testid="route-endpoint">
+              <Select id="route-endpoint" className={selectClass} value={form.endpointId} onChange={(e) => set({ endpointId: e.target.value })} data-testid="route-endpoint">
                 <option value="">{t("Select an endpoint")}</option>
                 {endpoints.map((ep) => (
                   <option key={ep.id} value={ep.id}>{endpointLabel(ep)} ({ep.url})</option>
                 ))}
-              </select>
+              </Select>
             </Field>
           )}
           {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}

@@ -1,3 +1,5 @@
+import { DateTimeField } from "@/components/ui/date-time-field";
+import { Select } from "@/components/ui/select";
 import { PhoneCall, Plus, Search } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
@@ -101,7 +103,7 @@ function PlaceCallDialog({
           </div>
           <div className="field">
             <Label htmlFor="voice-sender">{t("Sender")}</Label>
-            <select
+            <Select
               id="voice-sender"
               className="h-10 w-full min-w-0 rounded-md border border-border-strong bg-bg px-3 text-md text-fg"
               value={senderId}
@@ -112,7 +114,7 @@ function PlaceCallDialog({
               {enabled.map((s) => (
                 <option key={s.id} value={s.id}>{s.name} ({s.kind} · {s.from_number})</option>
               ))}
-            </select>
+            </Select>
             {enabled.length === 0 && (
               <p className="field-help">
                 {t("No enabled voice sender yet.")}{" "}
@@ -176,7 +178,7 @@ function PlaceCallDialog({
           <div className="grid grid-cols-2 gap-3">
             <div className="field">
               <Label htmlFor="voice-schedule">{t("Schedule (optional)")}</Label>
-              <Input id="voice-schedule" type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} data-testid="voice-call-schedule" />
+              <DateTimeField id="voice-schedule" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} data-testid="voice-call-schedule" />
             </div>
             <label className="flex items-center gap-2 self-end pb-2 text-sm">
               <input type="checkbox" checked={record} onChange={(e) => setRecord(e.target.checked)} data-testid="voice-call-record" />
@@ -271,7 +273,7 @@ export default function VoiceCalls() {
             </button>
           ))}
         </div>
-        <select
+        <Select
           className="h-9 rounded-md border border-border bg-bg px-3 text-sm"
           value={senderId}
           onChange={(e) => setFilter("sender_id", e.target.value)}
@@ -282,7 +284,7 @@ export default function VoiceCalls() {
           {senderRows.map((s) => (
             <option key={s.id} value={s.id}>{s.name}</option>
           ))}
-        </select>
+        </Select>
         <form
           className="relative ms-auto"
           onSubmit={(e) => {

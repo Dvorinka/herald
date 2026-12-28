@@ -1,5 +1,7 @@
 import { Clock, KeyRound, Plus, RotateCw, Send, Trash2 } from "lucide-react";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { DateTimeField } from "@/components/ui/date-time-field";
+import { Select } from "@/components/ui/select";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
@@ -283,17 +285,17 @@ function BulkReplayDialog({ ep, open, onOpenChange }: { ep: Endpoint; open: bool
         <div className="grid gap-4">
           <div className="grid gap-2">
             <Label htmlFor="bulk-replay-status">{t("Status")}</Label>
-            <select id="bulk-replay-status" className={selectCls} value={status} onChange={(e) => setStatus(e.target.value)} data-testid="bulk-replay-status">
+            <Select id="bulk-replay-status" className={selectCls} value={status} onChange={(e) => setStatus(e.target.value)} data-testid="bulk-replay-status">
               <option value="failed">{t("Failed")}</option>
               <option value="retrying">{t("Retrying")}</option>
               <option value="delivered">{t("Delivered")}</option>
               <option value="pending">{t("Pending")}</option>
               <option value="">{t("Any status")}</option>
-            </select>
+            </Select>
           </div>
           <div className="grid gap-2">
             <Label htmlFor="bulk-replay-since">{t("Created since")} <span className="subtle">{t("(optional)")}</span></Label>
-            <Input id="bulk-replay-since" type="datetime-local" value={since} onChange={(e) => setSince(e.target.value)} data-testid="bulk-replay-since" />
+            <DateTimeField id="bulk-replay-since" value={since} onChange={(e) => setSince(e.target.value)} data-testid="bulk-replay-since" />
           </div>
           <p className="text-sm subtle" role="status" data-testid="bulk-replay-preview">
             {preview.isPending

@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { Eye, Plus, Send, Trash2 } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
@@ -441,14 +442,14 @@ function CompareVersions({ versions, currentVersion }: { versions: TemplateVersi
   const options = (selected: number, set: (n: number) => void, label: string, testid: string) => (
     <div className="field">
       <Label htmlFor={testid}>{label}</Label>
-      <select id={testid} className="select" value={selected} onChange={(e) => set(Number(e.target.value))} data-testid={testid}>
+      <Select id={testid} className="select" value={selected} onChange={(e) => set(Number(e.target.value))} data-testid={testid}>
         {versions.map((v) => (
           <option key={v.version} value={v.version}>
             v{v.version}
             {v.version === currentVersion ? t(" (current)") : ""}
           </option>
         ))}
-      </select>
+      </Select>
     </div>
   );
 

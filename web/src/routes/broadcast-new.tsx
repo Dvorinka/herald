@@ -1,3 +1,4 @@
+import { DateTimeField } from "@/components/ui/date-time-field";
 import { ArrowLeft } from "lucide-react";
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -148,7 +149,7 @@ function Composer({ current, templates, segments, topics }: { current?: Broadcas
             <Step n={3} title={t("Delivery")}>
               <div className="field">
                 <Label htmlFor="broadcast-scheduled">{t("Scheduled start")} <span className="text-fg-subtle">{t("optional")}</span></Label>
-                <Input id="broadcast-scheduled" type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} data-testid="broadcast-scheduled" />
+                <DateTimeField id="broadcast-scheduled" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} data-testid="broadcast-scheduled" />
                 <p className="field-help">{t("Leave empty to save as a draft and start it yourself.")}</p>
               </div>
               <div className="field">

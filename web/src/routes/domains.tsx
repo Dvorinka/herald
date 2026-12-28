@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { Fragment, useState, type FormEvent } from "react";
 import { Plus } from "lucide-react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
@@ -374,7 +375,7 @@ function DomainProvider({ d }: { d: Domain }) {
       </div>
       <div className="grid max-w-xl gap-2">
         <label className="field-label" htmlFor="domain-provider-select">{t("Deliver {name} through", { name: d.name })}</label>
-        <select
+        <Select
           id="domain-provider-select"
           className="h-10 w-full rounded-md border border-border-strong bg-bg px-3 text-md text-fg outline-none focus-visible:border-fg disabled:opacity-50"
           value={d.provider_id ?? ""}
@@ -384,7 +385,7 @@ function DomainProvider({ d }: { d: Domain }) {
         >
           <option value="">{t("Instance provider")}</option>
           {list.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.type.toUpperCase()}, {routingSummary(p)})</option>)}
-        </select>
+        </Select>
         <p className="field-help">
           {t("Manage rows on the ")}<Link className="link" to={`/p/${project}/providers`}>{t("Providers")}</Link>{t(" screen. Changing the selection resets this domain to pending until DNS is re-checked.")}
         </p>

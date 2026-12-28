@@ -1,3 +1,4 @@
+import { DateField } from "@/components/ui/date-time-field";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
@@ -106,7 +107,7 @@ function WarmupDialog({ schedule, open, onClose }: { schedule: WarmupSchedule | 
             <Input id="warmup-target" required value={form.target} onChange={(e) => set({ target: e.target.value })} placeholder={form.scope === "ip" ? "203.0.113.5" : "example.com"} data-testid="warmup-target" />
           </Field>
           <Field id="warmup-start-date" label={t("Start date (UTC)")}>
-            <Input id="warmup-start-date" type="date" required value={form.startDate} onChange={(e) => set({ startDate: e.target.value })} data-testid="warmup-start-date" />
+            <DateField id="warmup-start-date" required value={form.startDate} onChange={(e) => set({ startDate: e.target.value })} data-testid="warmup-start-date" />
           </Field>
           <div className="grid grid-cols-3 gap-3">
             <Field id="warmup-initial-cap" label={t("Initial cap")}>

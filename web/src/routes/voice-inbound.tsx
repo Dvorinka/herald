@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { Search } from "lucide-react";
 import { useState } from "react";
 
@@ -80,7 +81,7 @@ export default function VoiceInbound() {
         sub={t("Inbound calls reported by your voice providers and bridges, with digits, duration and recording references.")}
       />
       <div className="filterbar">
-        <select
+        <Select
           className="h-9 rounded-md border border-border bg-bg px-3 text-sm"
           value={senderId}
           onChange={(e) => setSenderId(e.target.value)}
@@ -91,7 +92,7 @@ export default function VoiceInbound() {
           {senderRows.map((s) => (
             <option key={s.id} value={s.id}>{s.name}</option>
           ))}
-        </select>
+        </Select>
         <form
           className="relative ms-auto"
           onSubmit={(e) => {

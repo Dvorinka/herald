@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { ChevronDown, ChevronUp, Copy, GripVertical, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 
@@ -130,7 +131,7 @@ export function BlockEditor({
   const alignSelect = (block: TemplateBlock) => (
     <div className="field">
       <Label htmlFor={`${idPrefix}-${block.id}-align`}>{t("Alignment")}</Label>
-      <select
+      <Select
         id={`${idPrefix}-${block.id}-align`}
         className="select"
         value={block.align ?? "left"}
@@ -140,7 +141,7 @@ export function BlockEditor({
         <option value="left">{t("Left")}</option>
         <option value="center">{t("Center")}</option>
         <option value="right">{t("Right")}</option>
-      </select>
+      </Select>
     </div>
   );
 
@@ -156,10 +157,10 @@ export function BlockEditor({
             </div>
             <div className="field">
               <Label htmlFor={fid("level")}>{t("Heading level")}</Label>
-              <select id={fid("level")} className="select" value={block.level ?? 1} onChange={(e) => patch({ level: e.target.value === "2" ? 2 : 1 })} data-testid={`block-${block.id}-level`}>
+              <Select id={fid("level")} className="select" value={block.level ?? 1} onChange={(e) => patch({ level: e.target.value === "2" ? 2 : 1 })} data-testid={`block-${block.id}-level`}>
                 <option value={1}>1</option>
                 <option value={2}>2</option>
-              </select>
+              </Select>
             </div>
             {alignSelect(block)}
           </>
