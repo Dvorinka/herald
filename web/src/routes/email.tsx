@@ -449,6 +449,7 @@ export default function EmailDetail() {
           <dl className="dl">
             <dt>{t("ID")}</dt>
             <dd><span className="mono trunc">{e.id}</span><CopyButton value={e.id} label={t("Copy id")} /></dd>
+            {e.message_id && (<><dt>{t("Message-ID")}</dt><dd><span className="mono trunc">{e.message_id}</span><CopyButton value={e.message_id} label={t("Copy message id")} /></dd></>)}
             <dt>{t("Created")}</dt>
             <dd className="tabular">{formatDateTime(e.created_at)}</dd>
             <dt>{t("Body retention")}</dt>

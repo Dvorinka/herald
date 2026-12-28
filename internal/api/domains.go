@@ -262,7 +262,7 @@ func checkRecords(ctx context.Context, d store.Domain, instanceProvider string, 
 		}
 		if err == nil {
 			for _, value := range values {
-				if value == r["value"].(string) {
+				if dnscheck.ValueMatches(r["value"].(string), value) {
 					state = "found"
 					if required, _ := r["required"].(bool); required {
 						foundCount++

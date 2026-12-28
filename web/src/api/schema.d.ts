@@ -731,7 +731,7 @@ export interface paths {
         put?: never;
         /**
          * Queue an email
-         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Since v0.2 a send may instead name `template_id` (with optional `template_version` and `variables`): the template provides the bodies and, unless `subject` overrides it, the subject. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). With a test-mode key (`hk_test_...`, v0.2) the email is still validated, suppression-checked, persisted and evented (`email.test`), but it is never handed to a provider: the response status is `test` and the email appears only in the sandbox (`GET /v1/emails?mode=test`). With a live key, a send whose `from` domain is registered in this project with sending disabled (`sending: false`, v0.2) is refused with `422 domain_sending_disabled` and no email is created; senders on unregistered domains are unaffected. An attachment sent by `url` is fetched once at acceptance (10 second timeout, at most 5 redirects, http/https only, SSRF-guarded like webhook URLs); the fetched bytes are stored with the email, so later sends and idempotent replays never refetch. A blocked or invalid `url` fails with `400 invalid_attachment_url`; an origin error, timeout or non-2xx response fails with `502 attachment_fetch_failed` and creates no email. `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated list of `<absolute-uri>` values) and `List-Unsubscribe-Post` (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to the provider handoff when well-formed and are rejected with `400 invalid_header` otherwise; herald never generates them.
+         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Since v0.2 a send may instead name `template_id` (with optional `template_version` and `variables`): the template provides the bodies and, unless `subject` overrides it, the subject. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). With a test-mode key (`hk_test_...`, v0.2) the email is still validated, suppression-checked, persisted and evented (`email.test`), but it is never handed to a provider: the response status is `test` and the email appears only in the sandbox (`GET /v1/emails?mode=test`). With a live key, a send whose `from` domain is registered in this project with sending disabled (`sending: false`, v0.2) is refused with `422 domain_sending_disabled` and no email is created; senders on unregistered domains are unaffected. An attachment sent by `url` is fetched once at acceptance (10 second timeout, at most 5 redirects, http/https only, SSRF-guarded like webhook URLs); the fetched bytes are stored with the email, so later sends and idempotent replays never refetch. A blocked or invalid `url` fails with `400 invalid_attachment_url`; an origin error, timeout or non-2xx response fails with `502 attachment_fetch_failed` and creates no email. `DKIM-Signature`). Set a caller-owned Message-ID with the top-level `message_id` field; a malformed value is `400 invalid_message_id`. `List-Unsubscribe` (RFC 2369: a comma-separated list of `<absolute-uri>` values) and `List-Unsubscribe-Post` (RFC 8058: `List-Unsubscribe=One-Click`; the legacy `List-Unsubscribe=One` is accepted too) pass through verbatim to the provider handoff when well-formed and are rejected with `400 invalid_header` otherwise; herald never generates them.
          */
         post: operations["sendEmail"];
         delete?: never;
@@ -5116,7 +5116,7 @@ export interface components {
         Tags: {
             [key: string]: string;
         };
-        /** @description Custom MIME headers. Names must be RFC 5322 field names and must not replace herald-controlled fields. `List-Unsubscribe` and `List-Unsubscribe-Post` pass through verbatim when well-formed (RFC 2369 / RFC 8058) and are rejected otherwise. */
+        /** @description Custom MIME headers. Names must be RFC 5322 field names and must not replace herald-controlled fields. `List-Unsubscribe` and `List-Unsubscribe-Post` pass through verbatim when well-formed (RFC 2369 / RFC 8058: `List-Unsubscribe=One-Click`, legacy `List-Unsubscribe=One` accepted) and are rejected otherwise. Message-ID is controlled by the top-level `message_id` field. */
         Headers: {
             [key: string]: string;
         };
@@ -5760,6 +5760,8 @@ export interface components {
             html?: string;
             text?: string;
             reply_to?: string;
+            /** @description Optional RFC 5322 Message-ID in angle brackets, for example `<inv-2026-0042-ab12cd@invico.org>`. Written verbatim as the `Message-ID` header; omitted derives `<em_...@sender-domain>`. Used for inbound reply threading and provider feedback correlation. */
+            message_id?: string;
             headers?: components["schemas"]["Headers"];
             tags?: components["schemas"]["Tags"];
             cc?: string[];
@@ -5777,7 +5779,7 @@ export interface components {
             variables?: components["schemas"]["TemplateVariables"];
         };
         SendAttachment: {
-            /** @description Display name only; path separators are rejected */
+            /** @description Display name only; printable UTF-8, no path separators or control characters. Non-ASCII names are encoded in MIME with RFC 2231 */
             filename: string;
             /** @description MIME type. For `url` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream */
             content_type?: string;
@@ -5801,6 +5803,8 @@ export interface components {
             id: string;
             status: components["schemas"]["EmailStatus"];
             mode: components["schemas"]["Mode"];
+            /** @description The RFC 5322 Message-ID written on this email, angle brackets included (caller-supplied or derived). */
+            message_id?: string;
         };
         ClearSandboxResponse: {
             /** @description Test-mode emails deleted from this project */
@@ -7976,7 +7980,7 @@ export interface components {
             topic_id?: string;
         };
         ResendAttachment: {
-            /** @description Display name only; path separators are rejected */
+            /** @description Display name only; printable UTF-8, no path separators or control characters. Non-ASCII names are encoded in MIME with RFC 2231 */
             filename: string;
             /** @description MIME type, defaults to application/octet-stream. For `path` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream */
             content_type?: string;

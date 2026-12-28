@@ -147,7 +147,7 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 		}
 		pending = append(pending, i)
 		inputs = append(inputs, store.CreateEmailInput{
-			ProjectID: projectID, Mode: keyOf(c).Mode, Sender: item.From, Subject: item.Subject, HTML: item.HTML, Text: item.Text,
+			ProjectID: projectID, Mode: keyOf(c).Mode, Sender: item.From, MessageID: item.MessageID, Subject: item.Subject, HTML: item.HTML, Text: item.Text,
 			ReplyTo: item.ReplyTo, Headers: item.Headers, Tags: item.Tags, To: item.To, CC: item.CC, BCC: item.BCC,
 			ScheduledAt: item.ScheduledAt, Attachments: attachments, IdempotencyKey: item.IdempotencyKey, IdempotencyTransport: "http", BodyHash: hash[:],
 			TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: item.Variables, TopicID: topicIDPtr,

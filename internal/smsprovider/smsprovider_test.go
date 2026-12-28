@@ -188,7 +188,7 @@ func TestSNSSendSenderIDAndSigV4(t *testing.T) {
 	if v, ok := snsAttr(gotForm, "AWS.SNS.SMS.SenderID"); !ok || v != "INVICO" {
 		t.Fatalf("SenderID attr = %q ok=%v form=%v", v, ok, gotForm)
 	}
-	if _, ok := snsAttr(gotForm, "AWS.SNS.SMS.OriginationNumber"); ok {
+	if _, ok := snsAttr(gotForm, "AWS.MM.SMS.OriginationNumber"); ok {
 		t.Fatalf("alphanumeric from must not set OriginationNumber: %v", gotForm)
 	}
 	if v, ok := snsAttr(gotForm, "AWS.SNS.SMS.SMSType"); !ok || v != "Transactional" {
@@ -229,7 +229,7 @@ func TestSNSSendE164OriginationNoSenderID(t *testing.T) {
 	if _, ok := snsAttr(gotForm, "AWS.SNS.SMS.SenderID"); ok {
 		t.Fatalf("E.164 from must not set SenderID attr: %v", gotForm)
 	}
-	if v, ok := snsAttr(gotForm, "AWS.SNS.SMS.OriginationNumber"); !ok || v != "+15550001111" {
+	if v, ok := snsAttr(gotForm, "AWS.MM.SMS.OriginationNumber"); !ok || v != "+15550001111" {
 		t.Fatalf("OriginationNumber attr = %q ok=%v form=%v", v, ok, gotForm)
 	}
 	if v, _ := snsAttr(gotForm, "AWS.SNS.SMS.SMSType"); v != "Promotional" {

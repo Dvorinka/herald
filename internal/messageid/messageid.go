@@ -22,6 +22,18 @@ func New(emailID, sender string) string {
 	return "<" + emailID + "@" + domain + ">"
 }
 
+// messageIDPattern matches one canonical RFC 5322 Message-ID in angle
+// brackets: printable ASCII id-left, @, and a DNS-shaped id-right. The
+// caller-provided id is written verbatim into the Message-ID header, so
+// whitespace, control bytes and malformed brackets are rejected here.
+var messageIDPattern = regexp.MustCompile("^<[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?>$")
+
+// Valid reports whether raw is a canonical Message-ID suitable for a
+// caller-supplied outbound header.
+func Valid(raw string) bool {
+	return len(raw) <= 512 && messageIDPattern.MatchString(raw)
+}
+
 var bracketedID = regexp.MustCompile(`<[^<>\s]+>`)
 
 // Extract returns deduplicated bracketed message ids in header order. Angle

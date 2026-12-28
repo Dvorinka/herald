@@ -46,8 +46,15 @@ func (s *Store) createEmailFastTx(ctx context.Context, tx pgx.Tx, in CreateEmail
 		status = "suppressed"
 	}
 	emailID := id.New("em")
+	messageID := in.MessageID
+	if messageID != "" && !messageid.Valid(messageID) {
+		return Email{}, false, fmt.Errorf("invalid message id")
+	}
+	if messageID == "" {
+		messageID = messageid.New(emailID, in.Sender)
+	}
 	e := Email{
-		ID: emailID, MessageID: messageid.New(emailID, in.Sender), ProjectID: in.ProjectID,
+		ID: emailID, MessageID: messageID, ProjectID: in.ProjectID,
 		Status: status, Mode: mode, Sender: in.Sender, Subject: in.Subject,
 		HTML: in.HTML, Text: in.Text, ReplyTo: in.ReplyTo, Headers: in.Headers, Tags: in.Tags,
 		ScheduledAt: in.ScheduledAt, RawMIME: in.RawMIME,

@@ -68,6 +68,35 @@ func TestSendWithAttachmentsRoundTripAndMIME(t *testing.T) {
 	}
 }
 
+func TestSendWithUTF8AttachmentFilename(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	content := base64.StdEncoding.EncodeToString([]byte("hello"))
+	payload := map[string]any{
+		"from": "sender@example.com", "to": []string{"customer@example.com"},
+		"subject": "Faktura", "text": "V příloze",
+		"attachments": []map[string]any{{"filename": "Faktura č. 2026-42.pdf", "content_type": "application/pdf", "content": content}},
+	}
+	created := jsonRequest(t, r, "POST", "/v1/emails", key, payload, nil)
+	if created.Code != http.StatusAccepted {
+		t.Fatalf("send with UTF-8 attachment: %d %s", created.Code, created.Body)
+	}
+	id := sendResponseID(t, created.Body.Bytes())
+	detailRec := jsonRequest(t, r, "GET", "/v1/emails/"+id, key, nil, nil)
+	var detail struct {
+		Attachments []struct {
+			Filename string `json:"filename"`
+		} `json:"attachments"`
+	}
+	if err := json.Unmarshal(detailRec.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Attachments) != 1 || detail.Attachments[0].Filename != "Faktura č. 2026-42.pdf" {
+		t.Fatalf("attachment filename: %+v", detail.Attachments)
+	}
+}
+
 func TestSendRejectsBadAttachments(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)

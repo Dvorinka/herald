@@ -101,6 +101,7 @@ type CreateEmailInput struct {
 	ProjectID            string
 	Mode                 string // "test" for a test-mode send; anything else is live
 	Sender               string
+	MessageID            string // optional caller-supplied RFC 5322 Message-ID; empty derives one from the email id
 	Subject              string
 	HTML                 *string
 	Text                 *string
@@ -388,8 +389,15 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 		status = "suppressed"
 	}
 	emailID := id.New("em")
+	messageID := in.MessageID
+	if messageID != "" && !messageid.Valid(messageID) {
+		return Email{}, false, fmt.Errorf("invalid message id")
+	}
+	if messageID == "" {
+		messageID = messageid.New(emailID, in.Sender)
+	}
 	e := Email{
-		ID: emailID, MessageID: messageid.New(emailID, in.Sender), ProjectID: in.ProjectID, Status: status, Mode: mode, Sender: in.Sender, Subject: in.Subject,
+		ID: emailID, MessageID: messageID, ProjectID: in.ProjectID, Status: status, Mode: mode, Sender: in.Sender, Subject: in.Subject,
 		HTML: in.HTML, Text: in.Text, ReplyTo: in.ReplyTo, Headers: in.Headers, Tags: in.Tags,
 		ScheduledAt: in.ScheduledAt, RawMIME: in.RawMIME,
 	}

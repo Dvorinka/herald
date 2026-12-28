@@ -40,8 +40,9 @@ type SNSEnvelope struct {
 type sesEvent struct {
 	EventType string `json:"eventType"`
 	Mail      struct {
-		MessageID     string   `json:"messageId"`
-		Destination   []string `json:"destination"`
+		MessageID     string              `json:"messageId"`
+		Destination   []string            `json:"destination"`
+		Tags          map[string][]string `json:"tags"`
 		CommonHeaders struct {
 			MessageID string   `json:"messageId"`
 			To        []string `json:"to"`
@@ -283,18 +284,24 @@ func parseSESEvent(raw string) ([]Event, bool, error) {
 	if err := json.Unmarshal([]byte(raw), &ev); err != nil {
 		return nil, false, fmt.Errorf("SES event is not JSON: %w", err)
 	}
-	rfcID := ev.Mail.CommonHeaders.MessageID
-	if rfcID == "" {
-		rfcID = ev.Mail.MessageID
+	rfcID := strings.TrimSpace(ev.Mail.CommonHeaders.MessageID)
+	if rfcID != "" && !strings.HasPrefix(rfcID, "<") {
+		rfcID = "<" + strings.Trim(rfcID, "<>") + ">"
 	}
-	emailID := emailIDFromMessageID(rfcID)
+	emailID := ""
+	if ids := ev.Mail.Tags["herald-email-id"]; len(ids) > 0 {
+		emailID = strings.TrimSpace(ids[0])
+	}
+	if emailID == "" && rfcID != "" {
+		emailID = emailIDFromMessageID(rfcID)
+	}
 	providerPID := ev.Mail.MessageID
 	newEvent := func(kind string, class Class, recipients []string, detail string, data map[string]any) []Event {
 		out := make([]Event, 0, len(recipients))
 		for _, rcpt := range recipients {
 			out = append(out, Event{
 				Kind: kind, Class: class, Recipient: strings.ToLower(strings.TrimSpace(rcpt)),
-				EmailID: emailID, ProviderMessageID: providerPID, Detail: detail, Data: data,
+				EmailID: emailID, ProviderMessageID: providerPID, MessageID: rfcID, Detail: detail, Data: data,
 			})
 		}
 		return out

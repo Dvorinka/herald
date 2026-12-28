@@ -15,10 +15,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/messageid"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/render"
@@ -26,14 +29,17 @@ import (
 )
 
 type sendEmailRequest struct {
-	From        string            `json:"from"`
-	To          []string          `json:"to"`
-	CC          []string          `json:"cc"`
-	BCC         []string          `json:"bcc"`
-	Subject     string            `json:"subject"`
-	HTML        *string           `json:"html"`
-	Text        *string           `json:"text"`
-	ReplyTo     *string           `json:"reply_to"`
+	From    string   `json:"from"`
+	To      []string `json:"to"`
+	CC      []string `json:"cc"`
+	BCC     []string `json:"bcc"`
+	Subject string   `json:"subject"`
+	HTML    *string  `json:"html"`
+	Text    *string  `json:"text"`
+	ReplyTo *string  `json:"reply_to"`
+	// MessageID lets callers preserve their own RFC 5322 Message-ID for
+	// threading and delivery correlation. Omitted means herald derives one.
+	MessageID   string            `json:"message_id,omitempty"`
 	Headers     map[string]string `json:"headers"`
 	Tags        map[string]string `json:"tags"`
 	ScheduledAt *time.Time        `json:"scheduled_at"`
@@ -85,12 +91,12 @@ func prepareAttachments(in []sendAttachment) ([]pendingAttachment, string, strin
 	total := 0
 	for _, a := range in {
 		fn := strings.TrimSpace(a.Filename)
-		if fn == "" || len(fn) > 255 || strings.ContainsAny(fn, "/\\\r\n") || strings.ContainsRune(fn, '\x00') {
-			return nil, "invalid_attachment", "Attachment filename must be a bare name of at most 255 characters."
+		if fn == "" || utf8.RuneCountInString(fn) > 255 || strings.ContainsAny(fn, "/\\\r\n") || strings.ContainsRune(fn, '\x00') || !utf8.ValidString(fn) {
+			return nil, "invalid_attachment", "Attachment filename must be a valid UTF-8 name of at most 255 characters without path separators."
 		}
 		for _, r := range fn {
-			if r < 32 || r > 126 {
-				return nil, "invalid_attachment", "Attachment filename must be printable ASCII."
+			if unicode.IsControl(r) || r == utf8.RuneError || !unicode.IsPrint(r) {
+				return nil, "invalid_attachment", "Attachment filename must contain printable characters only."
 			}
 		}
 		ct := strings.TrimSpace(a.ContentType)
@@ -390,6 +396,10 @@ func normalizeEmailRequest(req *sendEmailRequest) *requestError {
 			return badRequest("invalid_reply_to", "reply_to must be a valid RFC 5322 address list.")
 		}
 	}
+	req.MessageID = strings.TrimSpace(req.MessageID)
+	if req.MessageID != "" && !messageid.Valid(req.MessageID) {
+		return badRequest("invalid_message_id", "message_id must be a valid RFC 5322 Message-ID in angle brackets, for example <id@example.com>.")
+	}
 	for name, value := range req.Headers {
 		if !provider.ValidCustomHeader(name, value) {
 			return badRequest("invalid_header", "Custom headers must be valid RFC 5322 fields and must not replace herald-controlled headers.")
@@ -653,7 +663,7 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 		req.To, req.CC, req.BCC = keep(req.To), keep(req.CC), keep(req.BCC)
 	}
 	e, duplicate, err := h.store.CreateEmail(ctx, store.CreateEmailInput{
-		ProjectID: projectID, Mode: mode, Sender: req.From, Subject: req.Subject, HTML: req.HTML, Text: req.Text,
+		ProjectID: projectID, Mode: mode, Sender: req.From, MessageID: req.MessageID, Subject: req.Subject, HTML: req.HTML, Text: req.Text,
 		ReplyTo: req.ReplyTo, Headers: req.Headers, Tags: req.Tags, To: req.To, CC: req.CC, BCC: req.BCC,
 		ScheduledAt: req.ScheduledAt, Attachments: attachments, IdempotencyKey: idemKey, IdempotencyTransport: "http", BodyHash: hash[:], Dropped: dropped,
 		TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: req.Variables, TopicID: topicIDPtr, APIKeyID: actor.APIKeyID, ActorUserID: actor.UserID,
@@ -689,7 +699,7 @@ func (h *handlers) queueAndRespond(c *gin.Context, req sendEmailRequest, idemKey
 	if duplicate {
 		status = http.StatusOK
 	}
-	c.JSON(status, gin.H{"id": e.ID, "status": e.Status, "mode": emailMode(e)})
+	c.JSON(status, gin.H{"id": e.ID, "status": e.Status, "mode": emailMode(e), "message_id": e.MessageID})
 }
 
 func dropSuppressed(values []string, hits map[string]store.Suppression) []string {
@@ -904,6 +914,30 @@ func (h *handlers) cancelEmail(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"id": e.ID, "status": e.Status})
 }
 
+// attachmentDisposition renders a safe Content-Disposition header for a
+// download. ASCII names keep the historical quoted form; non-ASCII names use
+// RFC 2231 encoding so UTF-8 filenames survive without header injection.
+func attachmentDisposition(filename string) string {
+	name := strings.NewReplacer("\r", "", "\n", "", `"`, "").Replace(filename)
+	ascii := true
+	for i := 0; i < len(name); i++ {
+		if name[i] < 32 || name[i] > 126 {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		if name == "" {
+			name = "download"
+		}
+		return `attachment; filename="` + name + `"`
+	}
+	if v := mime.FormatMediaType("attachment", map[string]string{"filename": name}); v != "" {
+		return v
+	}
+	return `attachment; filename="download"`
+}
+
 // getEmailAttachment serves one stored outbound attachment by its
 // zero-based index from the detail read's attachments list. Mirrors the
 // inbound attachment download; unknown/foreign/out-of-range is a 404.
@@ -923,8 +957,7 @@ func (h *handlers) getEmailAttachment(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the attachment. Try again shortly.")
 		return
 	}
-	name := strings.NewReplacer("\r", "", "\n", "", `"`, "").Replace(a.Filename)
-	c.Header("Content-Disposition", `attachment; filename="`+name+`"`)
+	c.Header("Content-Disposition", attachmentDisposition(a.Filename))
 	c.Data(http.StatusOK, a.ContentType, a.Content)
 }
 

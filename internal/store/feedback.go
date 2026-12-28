@@ -126,6 +126,22 @@ func (s *Store) EmailByProviderMessageID(ctx context.Context, provider, messageI
 	return e, err
 }
 
+// EmailByMessageID finds an email by its RFC 5322 Message-ID header. Provider
+// feedback uses it when the caller supplied a custom Message-ID that does not
+// embed herald's email id. Message-IDs are expected to be unique; the newest
+// row wins if a caller reuses one across emails.
+func (s *Store) EmailByMessageID(ctx context.Context, messageID string) (Email, error) {
+	e, err := scanEmail(s.db.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE message_id = $1 ORDER BY created_at DESC LIMIT 1`, messageID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Email{}, ErrNotFound
+	}
+	if err != nil {
+		return Email{}, fmt.Errorf("read email by message id: %w", err)
+	}
+	e.Recipients, err = s.emailRecipients(ctx, e.ID)
+	return e, err
+}
+
 // DeliveryEventExists reports whether an event of this kind carrying this
 // provider message id is already stored for the email. Provider webhooks
 // retry, so feedback handlers use it to apply one provider event once.

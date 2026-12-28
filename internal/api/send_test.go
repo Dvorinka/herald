@@ -27,33 +27,50 @@ func TestSendContractFieldsRoundTrip(t *testing.T) {
 	key := projectAndKey(t, d)
 	r := New(d)
 	payload := map[string]any{
-		"from":     "Sender <sender@example.com>",
-		"to":       []string{"customer@example.com"},
-		"cc":       []string{"copy@example.com"},
-		"bcc":      []string{"blind@example.com"},
-		"subject":  "Invoice INV-1",
-		"html":     "<p>Hello</p>",
-		"text":     "Hello",
-		"reply_to": "Replies <reply@example.com>",
-		"headers":  map[string]string{"In-Reply-To": "<thread@example.com>", "X-Invoice": "INV-1"},
-		"tags":     map[string]string{"invoice": "INV-1", "kind": "invoice"},
+		"from":       "Sender <sender@example.com>",
+		"to":         []string{"customer@example.com"},
+		"cc":         []string{"copy@example.com"},
+		"bcc":        []string{"blind@example.com"},
+		"subject":    "Invoice INV-1",
+		"html":       "<p>Hello</p>",
+		"text":       "Hello",
+		"reply_to":   "Replies <reply@example.com>",
+		"message_id": "<inv-INV-1-ab12cd@example.com>",
+		"headers": map[string]string{
+			"In-Reply-To":           "<thread@example.com>",
+			"X-Invoice":             "INV-1",
+			"List-Unsubscribe":      "<https://example.com/unsubscribe?id=1>",
+			"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+		},
+		"tags": map[string]string{"invoice": "INV-1", "kind": "invoice"},
 	}
 	created := jsonRequest(t, r, "POST", "/v1/emails", key, payload, nil)
 	if created.Code != http.StatusAccepted {
 		t.Fatalf("send contract payload: %d %s", created.Code, created.Body)
 	}
-	id := sendResponseID(t, created.Body.Bytes())
+	var sendResp struct {
+		ID        string `json:"id"`
+		MessageID string `json:"message_id"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &sendResp); err != nil {
+		t.Fatalf("send response json: %v", err)
+	}
+	if sendResp.ID == "" || sendResp.MessageID != "<inv-INV-1-ab12cd@example.com>" {
+		t.Fatalf("send response: %+v", sendResp)
+	}
+	id := sendResp.ID
 
 	detailRec := jsonRequest(t, r, "GET", "/v1/emails/"+id, key, nil, nil)
 	if detailRec.Code != http.StatusOK {
 		t.Fatalf("email detail: %d %s", detailRec.Code, detailRec.Body)
 	}
 	var detail struct {
-		HTML    *string           `json:"html"`
-		Text    *string           `json:"text"`
-		ReplyTo *string           `json:"reply_to"`
-		Tags    map[string]string `json:"tags"`
-		Headers []struct {
+		HTML      *string           `json:"html"`
+		Text      *string           `json:"text"`
+		ReplyTo   *string           `json:"reply_to"`
+		MessageID string            `json:"message_id"`
+		Tags      map[string]string `json:"tags"`
+		Headers   []struct {
 			Name  string `json:"name"`
 			Value string `json:"value"`
 		} `json:"headers"`
@@ -63,6 +80,9 @@ func TestSendContractFieldsRoundTrip(t *testing.T) {
 	}
 	if detail.HTML == nil || *detail.HTML != "<p>Hello</p>" || detail.Text == nil || *detail.Text != "Hello" || detail.ReplyTo == nil || *detail.ReplyTo != "Replies <reply@example.com>" {
 		t.Fatalf("content/reply_to round trip %+v", detail)
+	}
+	if detail.MessageID != "<inv-INV-1-ab12cd@example.com>" {
+		t.Fatalf("message_id round trip %q", detail.MessageID)
 	}
 	if detail.Tags["invoice"] != "INV-1" || detail.Tags["kind"] != "invoice" || len(detail.Tags) != 2 {
 		t.Fatalf("tags round trip %+v", detail.Tags)
@@ -121,6 +141,8 @@ func TestSendValidationCatchesInvalidContractInput(t *testing.T) {
 			p["headers"] = map[string]string{"List-Unsubscribe-Post": "List-Unsubscribe=Two"}
 		}, "invalid_header"},
 		{"subject newline", func(p map[string]any) { p["subject"] = "one\ntwo" }, "invalid_subject"},
+		{"message_id without brackets", func(p map[string]any) { p["message_id"] = "inv-1@example.com" }, "invalid_message_id"},
+		{"message_id with newline", func(p map[string]any) { p["message_id"] = "<inv-1@example.com>\r\nBcc: x@y.z" }, "invalid_message_id"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

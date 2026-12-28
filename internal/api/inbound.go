@@ -418,8 +418,7 @@ func (h *handlers) getInboundAttachment(c *gin.Context) {
 		fail(c, http.StatusNotFound, "not_found", "There is no attachment at that part path in this message.")
 		return
 	}
-	name := strings.NewReplacer("\r", "", "\n", "", `"`, "").Replace(*part.Filename)
-	c.Header("Content-Disposition", `attachment; filename="`+name+`"`)
+	c.Header("Content-Disposition", attachmentDisposition(*part.Filename))
 	c.Data(http.StatusOK, part.ContentType, part.Body)
 }
 

@@ -28,20 +28,23 @@ func TestSendEmailSendsIdempotencyKeyAndAuth(t *testing.T) {
 		if req.Subject != "hi" {
 			t.Errorf("subject = %q", req.Subject)
 		}
+		if req.MessageID != "<inv-1@invico.org>" {
+			t.Errorf("message_id = %q", req.MessageID)
+		}
 		w.WriteHeader(http.StatusAccepted)
-		_, _ = w.Write([]byte(`{"id":"em_1","status":"queued"}`))
+		_, _ = w.Write([]byte(`{"id":"em_1","status":"queued","message_id":"<inv-1@invico.org>"}`))
 	}))
 	defer srv.Close()
 
 	c := New(srv.URL, "hk_test_x")
 	out, err := c.SendEmail(context.Background(), SendEmailRequest{
-		From: "a@b.co", To: []string{"c@d.co"}, Subject: "hi", Text: "x",
+		From: "a@b.co", To: []string{"c@d.co"}, Subject: "hi", Text: "x", MessageID: "<inv-1@invico.org>",
 	}, "k-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.ID != "em_1" {
-		t.Errorf("id = %q", out.ID)
+	if out.ID != "em_1" || out.MessageID != "<inv-1@invico.org>" {
+		t.Errorf("response = %#v", out)
 	}
 	if gotKey != "k-1" {
 		t.Errorf("Idempotency-Key = %q", gotKey)

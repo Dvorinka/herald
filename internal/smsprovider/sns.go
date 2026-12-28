@@ -22,8 +22,8 @@ import (
 // SNS SMS goes through the Query API: POST https://sns.{region}.amazonaws.com/
 // with Action=Publish, a PhoneNumber destination, and MessageAttributes for
 // the sender identity (AWS.SNS.SMS.SenderID for an alphanumeric Sender ID,
-// AWS.SNS.SMS.OriginationNumber for a dedicated E.164 origination number
-// purchased in Pinpoint), the message class (AWS.SNS.SMS.SMSType) and an
+// AWS.MM.SMS.OriginationNumber for a dedicated E.164 origination number
+// purchased in AWS End User Messaging SMS), the message class (AWS.SNS.SMS.SMSType) and an
 // optional price cap (AWS.SNS.SMS.MaxPrice). Requests are SigV4-signed the
 // same way as the SESv2 adapter (internal/provider/sesv2.go), with service
 // "sns" and the session token header when temporary credentials are used.
@@ -108,7 +108,7 @@ func (s *SNS) Send(ctx context.Context, msg Message) (string, error) {
 	next := 2
 	if from != "" {
 		if snsE164Pattern.MatchString(from) {
-			setAttr(next, "AWS.SNS.SMS.OriginationNumber", from)
+			setAttr(next, "AWS.MM.SMS.OriginationNumber", from)
 		} else {
 			setAttr(next, "AWS.SNS.SMS.SenderID", from)
 		}

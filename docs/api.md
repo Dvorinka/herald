@@ -265,6 +265,7 @@ The signed-in user's own password and sessions are managed the same way
   "html": "<p>...</p>",
   "text": "...",
   "reply_to": "faktury@invico.org",
+  "message_id": "<inv-2026-0042-ab12cd@invico.org>",
   "headers": { "In-Reply-To": "<...>" },
   "tags": { "invoice": "INV-2026-014" },
   "scheduled_at": null,
@@ -278,7 +279,8 @@ Attachments: at most 10 per email, each resolving to at most 5 MiB and
 10 MiB in total. Each attachment sends exactly one of `content` (base64) or
 `url`; sending both or neither is `400 invalid_attachment`. `content_type`
 defaults to `application/octet-stream` for base64 attachments. `filename`
-must be a bare printable-ASCII name (no path separators). Bytes are stored
+must be a bare printable UTF-8 name (no path separators or control characters);
+non-ASCII names are encoded in MIME with RFC 2231. Bytes are stored
 with the email row (in Postgres or the object store, see Body storage below)
 and sent as MIME parts through the configured provider.
 `GET /v1/emails/:id` returns attachment metadata (`filename`,
@@ -308,7 +310,13 @@ A `url` attachment is fetched once, at acceptance:
   stored with the email and never refetched. An idempotent replay returns
   the original email without fetching, even if the origin URL is gone.
 
-`202 Accepted` → `{ "id": "em_...", "status": "queued" }`
+`202 Accepted` → `{ "id": "em_...", "status": "queued", "mode": "live", "message_id": "<em_...@example.com>" }`
+
+`message_id` is optional in the request and must be a canonical RFC 5322
+Message-ID in angle brackets (at most 512 characters). It is written verbatim
+as the `Message-ID` header; omit it to let herald derive one from the email id
+and sender domain. Supplying the same `Idempotency-Key` with a different
+`message_id` is an `idempotency_conflict`.
 
 When every recipient is already suppressed the email is still durably recorded,
 but its initial status is `suppressed` and it never enters the outbox.
@@ -325,7 +333,8 @@ replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`,
 Per-message `List-Unsubscribe` passes through verbatim to the provider handoff:
 send it as a header, e.g. `"List-Unsubscribe": "<https://app.example/unsubscribe?u=42>"`
 (RFC 2369 — a comma-separated list of `<absolute-uri>` values). The RFC 8058
-one-click companion `"List-Unsubscribe-Post": "List-Unsubscribe=One"` passes
+one-click companion `"List-Unsubscribe-Post": "List-Unsubscribe=One-Click"`
+(RFC 8058; the legacy `List-Unsubscribe=One` is also accepted) passes
 through the same way. Malformed values for either header are rejected with
 `400 invalid_header`; herald never generates or rewrites them. Unsubscribes
 arriving at those URLs are the caller's to handle until the v0.3 audience
@@ -1400,7 +1409,8 @@ Differences an integrator should know:
   capped exactly like a `/v1` url attachment, then stored with the email.
   Exactly one of `content`/`path` per item, otherwise `400
   invalid_attachment`; herald's limits apply (10 per email, 5 MiB each,
-  10 MiB total). `GET /resend/emails/:id` returns attachment metadata
+  10 MiB total, printable UTF-8 filenames without path separators).
+  `GET /resend/emails/:id` returns attachment metadata
   (`filename`, `content_type`, `size_bytes`) only, never bytes or the
   source URL.
 - `tags` travel as Resend's `[{name, value}]` array and map onto herald's

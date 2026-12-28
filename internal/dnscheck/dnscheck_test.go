@@ -28,3 +28,29 @@ func TestDefaultRecordsKeepApexSPF(t *testing.T) {
 		t.Fatalf("records=%+v", records)
 	}
 }
+
+func TestValueMatchesAllowsCombinedSPF(t *testing.T) {
+	expected := "v=spf1 include:amazonses.com ~all"
+	for _, actual := range []string{
+		expected,
+		"v=spf1 include:amazonses.com ~all",
+		"v=spf1 include:_spf.purelymail.com include:amazonses.com ~all",
+		"v=spf1 include:amazonses.com mx -all",
+	} {
+		if !ValueMatches(expected, actual) {
+			t.Errorf("ValueMatches(%q, %q) = false, want true", expected, actual)
+		}
+	}
+	for _, actual := range []string{
+		"v=spf1 include:_spf.purelymail.com ~all",
+		"v=spf1 ~all",
+		"not an spf record",
+	} {
+		if ValueMatches(expected, actual) {
+			t.Errorf("ValueMatches(%q, %q) = true, want false", expected, actual)
+		}
+	}
+	if got := ValueMatches("v=spf1 mx ~all", "v=spf1 mx include:_spf.example.net ~all"); !got {
+		t.Error("combined SPF with mx mechanism not accepted")
+	}
+}

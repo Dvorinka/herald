@@ -274,6 +274,24 @@ func TestParseSESEventDelivery(t *testing.T) {
 	}
 }
 
+func TestParseSESEventCustomMessageIDUsesHeraldTagAndExactHeader(t *testing.T) {
+	msg := `{"eventType":"Delivery","mail":{"messageId":"0100019abc","tags":{"herald-email-id":["em_tag123"]},"commonHeaders":{"messageId":"<inv-2026-0042-ab12cd@invico.org>"}},"delivery":{"recipients":["a@x.com"],"smtpResponse":"250 ok","timestamp":"2025-01-01T00:00:00Z"}}`
+	evs, ok, err := parseSESEvent(msg)
+	if err != nil || !ok || len(evs) != 1 {
+		t.Fatalf("ok=%v err=%v evs=%+v", ok, err, evs)
+	}
+	if evs[0].EmailID != "em_tag123" || evs[0].MessageID != "<inv-2026-0042-ab12cd@invico.org>" {
+		t.Fatalf("event correlation = %+v", evs[0])
+	}
+	// Without the SES message tag, the exact RFC Message-ID still rides the
+	// event for store lookup.
+	noTag := `{"eventType":"Delivery","mail":{"messageId":"0100019abc","commonHeaders":{"messageId":"<inv-2026-0042-ab12cd@invico.org>"}},"delivery":{"recipients":["a@x.com"]}}`
+	evs, ok, err = parseSESEvent(noTag)
+	if err != nil || !ok || len(evs) != 1 || evs[0].MessageID != "<inv-2026-0042-ab12cd@invico.org>" {
+		t.Fatalf("no-tag correlation: ok=%v err=%v evs=%+v", ok, err, evs)
+	}
+}
+
 func TestParseSESEventBounceClassification(t *testing.T) {
 	msg := `{"eventType":"Bounce","mail":{"messageId":"m1","commonHeaders":{"messageId":"<em_xyz@h>"}},"bounce":{"bounceType":"Permanent","bounceSubType":"General","feedbackId":"f1","bouncedRecipients":[{"emailAddress":"bad@x.com","action":"failed","status":"5.1.1","diagnosticCode":"smtp;550"},{"emailAddress":"soft@x.com","action":"failed","status":"4.2.2"}]}}`
 	evs, ok, err := parseSESEvent(msg)

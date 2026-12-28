@@ -29,8 +29,12 @@ type Event struct {
 	EmailID           string // herald email id when the channel carried it
 	Provider          string // provider name for provider-message-id lookups
 	ProviderMessageID string
-	Detail            string
-	Data              map[string]any
+	// MessageID is the RFC 5322 Message-ID header when the channel carried
+	// it. It resolves feedback for emails with a caller-supplied Message-ID
+	// that does not embed herald's em_... id.
+	MessageID string
+	Detail    string
+	Data      map[string]any
 }
 
 type Service struct {
@@ -59,7 +63,16 @@ func (s *Service) findEmail(ctx context.Context, ev Event) (store.Email, error) 
 		}
 	}
 	if ev.Provider != "" && ev.ProviderMessageID != "" {
-		return s.store.EmailByProviderMessageID(ctx, ev.Provider, ev.ProviderMessageID)
+		e, err := s.store.EmailByProviderMessageID(ctx, ev.Provider, ev.ProviderMessageID)
+		if err == nil {
+			return e, nil
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return store.Email{}, err
+		}
+	}
+	if ev.MessageID != "" {
+		return s.store.EmailByMessageID(ctx, ev.MessageID)
 	}
 	return store.Email{}, store.ErrNotFound
 }
@@ -93,9 +106,16 @@ func recipientOnEmail(e store.Email, recipient string) bool {
 }
 
 func (s *Service) apply(ctx context.Context, e store.Email, ev Event) error {
+	data := make(map[string]any, len(ev.Data)+1)
+	for k, v := range ev.Data {
+		data[k] = v
+	}
+	if len(e.Tags) > 0 {
+		data["tags"] = e.Tags
+	}
 	_, err := s.store.RecordDelivery(ctx, e.ID, store.DeliveryInput{
 		Kind: ev.Kind, Class: string(ev.Class), Recipient: ev.Recipient,
-		Detail: ev.Detail, Data: ev.Data,
+		Detail: ev.Detail, Data: data,
 	})
 	if err != nil {
 		return fmt.Errorf("record delivery: %w", err)

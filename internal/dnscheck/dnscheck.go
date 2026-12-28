@@ -114,11 +114,43 @@ func LookupMX(ctx context.Context, host string) ([]*net.MX, error) {
 	return net.DefaultResolver.LookupMX(ctx, host)
 }
 
+// ValueMatches reports whether a resolved TXT value satisfies an expected
+// record. Values match exactly, except SPF records: a domain that also sends
+// through another provider may publish a combined SPF record, so every
+// non-"all" mechanism in the expected record must appear in the actual one.
+func ValueMatches(expected, actual string) bool {
+	if expected == actual {
+		return true
+	}
+	exp := strings.Fields(strings.ToLower(expected))
+	act := strings.Fields(strings.ToLower(actual))
+	if len(exp) < 2 || len(act) < 2 || exp[0] != "v=spf1" || act[0] != "v=spf1" {
+		return false
+	}
+	for _, mech := range exp[1:] {
+		if strings.HasSuffix(mech, "all") {
+			continue
+		}
+		found := false
+		for _, have := range act[1:] {
+			if have == mech {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
 // CheckRequired resolves every required record and reports how many match
-// their expected value exactly. A not-found answer counts as missing; any
-// other lookup failure (resolver down, timeout, SERVFAIL) reports
-// lookupFailed, because an instance problem is never evidence a record is
-// absent — the same rule the verify path applies before it marks status.
+// their expected value (exact, or an SPF superset as accepted by
+// ValueMatches). A not-found answer counts as missing; any other lookup
+// failure (resolver down, timeout, SERVFAIL) reports lookupFailed, because an
+// instance problem is never evidence a record is absent — the same rule the
+// verify path applies before it marks status.
 func CheckRequired(ctx context.Context, d store.Domain, instanceProvider string, lookupTXT func(context.Context, string) ([]string, error)) (found, required int, lookupFailed bool) {
 	for _, r := range Records(d, instanceProvider) {
 		if !r.Required {
@@ -134,7 +166,7 @@ func CheckRequired(ctx context.Context, d store.Domain, instanceProvider string,
 			continue
 		}
 		for _, value := range values {
-			if value == r.Value {
+			if ValueMatches(r.Value, value) {
 				found++
 				break
 			}

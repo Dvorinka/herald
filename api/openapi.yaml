@@ -1527,11 +1527,14 @@ paths:
         `400 invalid_attachment_url`; an origin error, timeout or non-2xx
         response fails with `502 attachment_fetch_failed` and creates no
         email.
-        `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated
-        list of `<absolute-uri>` values) and `List-Unsubscribe-Post`
-        (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to
-        the provider handoff when well-formed and are rejected with
-        `400 invalid_header` otherwise; herald never generates them.
+        `DKIM-Signature`). Set a caller-owned Message-ID with the top-level
+        `message_id` field; a malformed value is `400 invalid_message_id`.
+        `List-Unsubscribe` (RFC 2369: a comma-separated list of
+        `<absolute-uri>` values) and `List-Unsubscribe-Post` (RFC 8058:
+        `List-Unsubscribe=One-Click`; the legacy `List-Unsubscribe=One` is
+        accepted too) pass through verbatim to the provider handoff when
+        well-formed and are rejected with `400 invalid_header` otherwise;
+        herald never generates them.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -9261,7 +9264,9 @@ components:
         Custom MIME headers. Names must be RFC 5322 field names and must not
         replace herald-controlled fields. `List-Unsubscribe` and
         `List-Unsubscribe-Post` pass through verbatim when well-formed
-        (RFC 2369 / RFC 8058) and are rejected otherwise.
+        (RFC 2369 / RFC 8058: `List-Unsubscribe=One-Click`, legacy
+        `List-Unsubscribe=One` accepted) and are rejected otherwise. Message-ID
+        is controlled by the top-level `message_id` field.
       additionalProperties: { type: string }
 
     BootstrapRequest:
@@ -10093,6 +10098,14 @@ components:
         html: { type: string }
         text: { type: string }
         reply_to: { type: string }
+        message_id:
+          type: string
+          maxLength: 512
+          description: >-
+            Optional RFC 5322 Message-ID in angle brackets, for example
+            `<inv-2026-0042-ab12cd@invico.org>`. Written verbatim as the
+            `Message-ID` header; omitted derives `<em_...@sender-domain>`.
+            Used for inbound reply threading and provider feedback correlation.
         headers: { $ref: "#/components/schemas/Headers" }
         tags: { $ref: "#/components/schemas/Tags" }
         cc: { type: array, maxItems: 50, items: { type: string } }
@@ -10115,7 +10128,7 @@ components:
       type: object
       required: [filename]
       properties:
-        filename: { type: string, maxLength: 255, description: Display name only; path separators are rejected }
+        filename: { type: string, maxLength: 255, description: "Display name only; printable UTF-8, no path separators or control characters. Non-ASCII names are encoded in MIME with RFC 2231" }
         content_type: { type: string, maxLength: 255, description: "MIME type. For `url` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream" }
         content: { type: string, format: byte, description: Base64-encoded file bytes. Exactly one of `content` or `url` must be sent }
         url: { type: string, maxLength: 8192, description: "http/https URL fetched once at acceptance; the bytes are then stored with the email and never refetched. Exactly one of `content` or `url` must be sent" }
@@ -10136,6 +10149,9 @@ components:
         id: { type: string }
         status: { $ref: "#/components/schemas/EmailStatus" }
         mode: { $ref: "#/components/schemas/Mode" }
+        message_id:
+          type: string
+          description: The RFC 5322 Message-ID written on this email, angle brackets included (caller-supplied or derived).
 
     ClearSandboxResponse:
       type: object
@@ -13096,7 +13112,7 @@ components:
       type: object
       required: [filename]
       properties:
-        filename: { type: string, maxLength: 255, description: Display name only; path separators are rejected }
+        filename: { type: string, maxLength: 255, description: "Display name only; printable UTF-8, no path separators or control characters. Non-ASCII names are encoded in MIME with RFC 2231" }
         content_type:
           type: string
           maxLength: 255

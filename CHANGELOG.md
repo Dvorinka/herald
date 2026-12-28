@@ -7,6 +7,21 @@ follows the additive-only compatibility policy in
 ## [Unreleased]
 
 ### Added
+- Caller-supplied RFC 5322 `message_id` on `POST /v1/emails` (and batch
+  items), echoed in `SendEmailResponse` and exposed by CLI (`herald send
+  --message-id`), MCP and SDKs. Delivery feedback events now carry the
+  email's `tags` map so callers can correlate receipts without Herald
+  internal ids.
+- Combined SPF records (for example a sending domain that also keeps its
+  mailbox provider's `include:`) satisfy Herald's SES/SESv2 domain
+  verification and health checks as long as they contain the provider
+  include. Printable UTF-8 attachment filenames are accepted and encoded
+  with RFC 2231; downloads return safe Content-Disposition headers.
+- `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058 standard
+  spelling) is accepted alongside the legacy `List-Unsubscribe=One`.
+- Amazon SNS SMS origination numbers now use the current
+  `AWS.MM.SMS.OriginationNumber` message attribute required by AWS End User
+  Messaging SMS (retaining `AWS.SNS.SMS.SenderID` for alphanumeric sender IDs).
 - Programmable voice (`/v1/voice/*`): Twilio, Telnyx, Plivo and self-hosted
   HTTP SIP bridge senders, outbound TTS/audio calls, DNC suppression checks
   before every dial, forward-only call state, recording proxy and inbound call

@@ -117,6 +117,41 @@ func TestSESDomainUsesProviderManagedDKIMInstructions(t *testing.T) {
 	}
 }
 
+func TestSESDomainAcceptsCombinedSPFWithMailboxProvider(t *testing.T) {
+	d := deps(testdb.New(t))
+	d.OutboundProvider = "ses"
+	d.LookupTXT = func(_ context.Context, host string) ([]string, error) {
+		if host == "combined.example.com" {
+			return []string{"v=spf1 include:_spf.purelymail.com include:amazonses.com ~all"}, nil
+		}
+		return missingTXT(context.Background(), host)
+	}
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	created := jsonRequest(t, r, "POST", "/v1/domains", key, map[string]any{"name": "combined.example.com", "provider": "ses", "region": "eu-north-1"}, nil)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create ses domain: %d %s", created.Code, created.Body)
+	}
+	var out struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	rec := jsonRequest(t, r, "POST", "/v1/domains/"+out.ID+"/verify", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("verify combined SPF domain: %d %s", rec.Code, rec.Body)
+	}
+	var status string
+	if err := d.DB.QueryRow(context.Background(), `SELECT status FROM domains WHERE id = $1`, out.ID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "verified" {
+		t.Fatalf("combined SPF domain status = %q, want verified", status)
+	}
+}
+
 func TestSMTPDomainGetsHeraldGeneratedDKIM(t *testing.T) {
 	d := deps(testdb.New(t))
 	d.LookupTXT = missingTXT

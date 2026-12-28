@@ -925,7 +925,7 @@ never imply them; only legacy `admin` passes). A sender is one of:
   and an optional `AWS.SNS.SMS.MaxPrice` passthrough from
   `config.max_price`. An alphanumeric `from_number` is sent as
   `AWS.SNS.SMS.SenderID`; an E.164 `from_number` is sent as
-  `AWS.SNS.SMS.OriginationNumber` (a dedicated origination number
+  `AWS.MM.SMS.OriginationNumber` (a dedicated origination number
   purchased in Pinpoint in that region/account). The response
   `MessageId` is the provider message id. Throttling, timeouts and
   5xx are transient; `InvalidParameterValue`/`InvalidParameter` are
