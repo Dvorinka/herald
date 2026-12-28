@@ -18,7 +18,8 @@ on:
       - 'Dockerfile'
       - 'docker-compose*.yml'
       - 'deploy/mta/**'
-      - '.github/workflows/ci.yml'
+      - 'scripts/**'
+      - '.github/workflows/**'
   pull_request:
     paths:
       - '**.go'
@@ -30,9 +31,10 @@ on:
       - 'Dockerfile'
       - 'docker-compose*.yml'
       - 'deploy/mta/**'
+      - 'scripts/**'
       - 'docs/**'
       - 'ROADMAP.md'
-      - '.github/workflows/ci.yml'
+      - '.github/workflows/**'
 
 # The backend gate, same as `just check` (docs/development.md): format, vet,
 # build, tests against real Postgres (each test makes and drops its own
