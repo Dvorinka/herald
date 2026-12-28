@@ -49,6 +49,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+      # actions/checkout replaces annotated tag refs with lightweight refs at
+      # the same commit; restore the tag object before reading its subject.
+      - name: Restore annotated release tag
+        run: sh scripts/restore-release-tag.sh "$GITHUB_REF"
       - name: Check release tag and select image aliases
         id: channel
         run: sh scripts/release-latest.sh "$GITHUB_REF" >> "$GITHUB_OUTPUT"
