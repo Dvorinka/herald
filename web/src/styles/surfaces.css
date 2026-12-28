@@ -52,11 +52,11 @@
 .acts { display: inline-flex; flex-wrap: nowrap; justify-content: flex-end; gap: 2px; }
 .acts .act-danger:hover, [data-slot="button"].act-danger:hover { color: var(--gules-text); background: color-mix(in oklab, var(--gules) 10%, var(--bg)); }
 .onoff { display: inline-flex; align-items: center; gap: 10px; font-size: var(--text-sm); }
-.switch { width: 36px; height: 22px; border: 0; padding: 0; cursor: pointer; transition: background-color var(--dur-base) var(--ease-out); }
-.switch::after { width: 18px; height: 18px; }
-.switch.on::after { translate: 14px 0; }
-.switch:active:not(:disabled)::after { width: 22px; }
-.switch.on:active:not(:disabled)::after { translate: 10px 0; }
+.switch { width: 40px; height: 24px; border: 0; padding: 0; cursor: pointer; transition: background-color var(--dur-base) var(--ease-out); }
+.switch::after { width: 20px; height: 20px; }
+.switch.on::after { translate: 16px 0; }
+.switch:active:not(:disabled)::after { width: 24px; }
+.switch.on:active:not(:disabled)::after { translate: 12px 0; }
 .switch:disabled { opacity: 0.5; cursor: not-allowed; }
 .ch-dot { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; background: var(--bg-hover); color: var(--fg-muted); }
 .ch-dot svg { width: 16px; height: 16px; }
@@ -212,3 +212,26 @@ details[open].advisor > summary::after, details[open].api > summary::after { mar
 @media (max-width: 1023px) { .ob, .ob:has(.steps) { grid-template-columns: 340px minmax(0, 1fr); } .ob-main { padding-inline: 48px; } }
 @media (max-width: 760px) { .ob-main { padding-inline: 16px; } .ob, .ob:has(.steps) { grid-template-columns: minmax(0, 1fr); } .ob-lang { position: static; display: flex; justify-content: flex-end; margin-bottom: 12px; } }
 .ob-main h1 { font-weight: 700; letter-spacing: -0.04em; }
+
+/* ---------- Phones: tables become short records ---------- */
+@media (max-width: 760px) {
+  .askbar .field, .askbar .field + .field { flex: 1 0 100%; }
+  .askbar .actions, .askbar > [data-slot="button"], .askbar .actions > [data-slot="button"] { flex: 1 0 100%; width: 100%; }
+  .sm-head tr, .sm-sized tr { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; }
+  .sm-head td:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  .sm-head td[data-sm="when"] { grid-row: 1; grid-column: 2; text-align: right; }
+  .sm-head td[data-sm="row"] { grid-column: 1 / -1; text-align: left; }
+  .sm-sized td:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  .sm-sized td[data-sm="end"] { grid-row: 1; grid-column: 2; }
+  .sized { grid-template-columns: minmax(0, 1fr) auto; }
+}
+
+/* ---------- Pick a permission, pick a day ---------- */
+.picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+.pick { position: relative; display: flex; align-items: flex-start; gap: 11px; padding: 11px 14px 12px; border: 1px solid transparent; border-radius: 13px; background: var(--field); font-size: var(--text-sm); transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out); }
+.pick:hover { background: var(--field-hover); }
+.pick:has(:checked) { border-color: var(--fg); background: var(--bg); }
+.pick input { position: relative; z-index: 1; }
+.pick label { flex: 1; cursor: pointer; }
+.pick label::before { content: ""; position: absolute; inset: 0; }
+.datepop { padding: 16px; border: 1px solid var(--border); border-radius: 20px; background: var(--bg-raised, var(--bg)); color: var(--fg); box-shadow: 0 24px 60px -24px rgb(0 0 0 / 0.45); }

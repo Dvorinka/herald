@@ -133,7 +133,7 @@ export function CreateKeyDialog({ open, onOpenChange, defaultScopes = ["read"], 
                 <p className="field-help">{t("Legacy bundles keep their original rights. Or pick exact per-resource actions below; a key then gets only those.")}</p>
                 <div className="grid gap-2">
                   {SCOPES.map((scope) => (
-                    <div key={scope.value} className="flex items-start gap-3 rounded-md border border-border-strong px-3 py-2 text-sm has-checked:border-fg has-checked:bg-bg-hover">
+                    <div key={scope.value} className="pick">
                       <input id={`scope-${scope.value}`} type="checkbox" className="mt-1 size-4 accent-current" checked={scopes.includes(scope.value)} onChange={() => toggle(scope.value)} data-testid={`scope-${scope.value}`} />
                       <Label htmlFor={`scope-${scope.value}`} className="grid gap-0.5 font-normal">
                         <span className="font-medium">{tText(scope.label)}</span>
@@ -146,9 +146,9 @@ export function CreateKeyDialog({ open, onOpenChange, defaultScopes = ["read"], 
                   {SCOPE_GROUPS.map((group) => (
                     <fieldset key={group.resource} className="grid gap-2">
                       <legend className="text-sm font-medium">{tText(group.label)}</legend>
-                      <div className="flex flex-wrap gap-2">
+                      <div className="picks">
                         {group.scopes.map((scope) => (
-                          <div key={scope.value} className="flex items-start gap-2 rounded-md border border-border-strong px-2.5 py-1.5 text-sm has-checked:border-fg has-checked:bg-bg-hover">
+                          <div key={scope.value} className="pick">
                             <input id={`scope-${scope.value}`} type="checkbox" className="mt-1 size-4 accent-current" checked={scopes.includes(/* SAFETY: scope.value only comes from lib/scopes.ts vocabulary, all members of the spec scope enum. */ scope.value as Scope)} onChange={() => toggle(/* SAFETY: same invariant as checked above; scope.value is only ever a lib/scopes.ts vocabulary value. */ scope.value as Scope)} data-testid={`scope-${scope.value}`} />
                             <Label htmlFor={`scope-${scope.value}`} className="grid gap-0.5 font-normal">
                               <span className="font-medium">{tText(scope.label)} <span className="mono text-xs text-fg-muted">{scope.value}</span></span>

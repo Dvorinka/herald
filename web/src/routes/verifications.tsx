@@ -386,7 +386,7 @@ export default function Verifications() {
         </Empty>
       ) : (
         <div className="card card-flush overflow-x-auto">
-          <table className="table table-stack" aria-label={t("Verifications")} data-testid="verifications-table">
+          <table className="table table-stack sm-head" aria-label={t("Verifications")} data-testid="verifications-table">
             <colgroup>
               <col style={{ width: 120 }} />
               <col />
@@ -420,8 +420,8 @@ export default function Verifications() {
                         </span>
                       </span>
                     </td>
-                    <td className="tabular">{formatNumber(v.attempts)} / {formatNumber(v.max_attempts)}</td>
-                    <td className="mono truncate text-xs">
+                    <td className="tabular" data-sm="hide">{formatNumber(v.attempts)} / {formatNumber(v.max_attempts)}</td>
+                    <td className="mono truncate text-xs" data-sm="hide">
                       {v.message_id ? (
                         msgPath ? (
                           <Link className="link" to={`/p/${project}/${msgPath}`}>{v.message_id}</Link>
@@ -432,10 +432,10 @@ export default function Verifications() {
                         <span className="text-fg-subtle">-</span>
                       )}
                     </td>
-                    <td className="subtle">
+                    <td className="subtle" data-sm="when">
                       {v.verified_at ? formatRelative(v.verified_at) : formatRelative(v.expires_at)}
                     </td>
-                    <td className="num" data-sm="end">
+                    <td className="num" data-sm={v.status === "pending" ? "row" : "hide"}>
                       {v.status === "pending" ? (
                         <div className="inline-flex items-center gap-2">
                           <Button variant="secondary" size="sm" onClick={() => setChecking(v)} data-testid={`ver-check-btn-${v.id}`}>

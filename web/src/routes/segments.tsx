@@ -420,7 +420,7 @@ export default function Segments() {
               <h2 id="segments-heading">{t("Segments")}</h2>
               <span className="meta">{tn(shownSegments.length, "{count} shown")}</span>
             </div>
-            <table className="table table-stack" aria-label={t("Segments")} data-testid="segments-table">
+            <table className="table table-stack sm-sized" aria-label={t("Segments")} data-testid="segments-table">
               <colgroup>
                 <col />
                 <col style={{ width: 260 }} />

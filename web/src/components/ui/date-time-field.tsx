@@ -165,7 +165,7 @@ function CalendarPopup({
       id={menuId}
       role="dialog"
       aria-label="Choose date"
-      className="fixed z-[120] rounded-md border border-border-strong bg-bg p-3 text-fg shadow-lg"
+      className="fixed z-[120] datepop"
       style={style}
     >
       <div className="mb-2 flex items-center justify-between gap-2">
@@ -541,7 +541,7 @@ export function TimeField({
             id={menuId}
             role="dialog"
             aria-label="Choose time"
-            className="fixed z-[120] grid gap-2 rounded-md border border-border-strong bg-bg p-3 text-fg shadow-lg"
+            className="fixed z-[120] grid gap-2 datepop"
             style={style}
           >
             <div className="flex items-center justify-between gap-3">

@@ -160,11 +160,13 @@ details[open] > summary::after { rotate: 225deg; }
 .recent-top ul { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 0; list-style: none; }
 .recent-top li { display: inline-flex; align-items: center; gap: 7px; }
 .recent-top li b { font-weight: 600; color: var(--fg); font-variant-numeric: tabular-nums; }
-.recent-cells { display: grid; grid-template-columns: repeat(60, minmax(0, 1fr)); gap: 3px; height: 34px; }
-.recent-cells > * { border-radius: 4px; background: var(--hue, var(--bg-hover)); transition: scale var(--dur-fast) var(--ease-out); }
+.recent-cells { display: grid; grid-template-columns: repeat(60, minmax(0, 1fr)); gap: 3px; width: 100%; height: 34px; padding: 0; border: 0; background: none; cursor: pointer; }
+.recent-cells > i { border-radius: 4px; background: var(--hue, var(--bg-hover)); transition: scale var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
 .recent-cells > .t-argent { background: var(--border-strong); }
 .recent-cells > .t-vert { background: color-mix(in oklab, var(--vert) 72%, var(--bg)); }
-@media (hover: hover) { .recent-cells > a:hover { scale: 1.35 1.18; } }
+.recent-cells > [data-at] { scale: 1.3 1.2; }
+.recent-cells:has([data-at]) > i:not([data-at]) { opacity: 0.55; }
+.recent-top > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 640px) { .recent-cells { grid-template-columns: repeat(30, minmax(0, 1fr)); } .recent-cells > :nth-last-child(n+31) { display: none; } }
 
 .seal .on { fill: var(--hue); }
@@ -194,7 +196,7 @@ details[open] > summary::after { rotate: 225deg; }
 .recent-cells[data-slots="30"] { grid-template-columns: repeat(30, minmax(0, 1fr)); gap: 4px; }
 .mixes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin-bottom: var(--space-5); }
 .mix { display: grid; align-content: start; gap: 12px; padding: 18px 20px; border: 1px solid var(--border); border-radius: 20px; background: var(--bg); }
-.mix h3 { margin: 0; font-family: var(--font-display); font-size: 16px; font-weight: 650; letter-spacing: -0.015em; }
+.mix-t { margin: 0; font-family: var(--font-display); font-size: 16px; font-weight: 650; letter-spacing: -0.015em; }
 .mix .meter { height: 28px; }
 .mix ul { display: flex; flex-wrap: wrap; gap: 5px 18px; margin: 0; padding: 0; list-style: none; font-size: var(--text-sm); color: var(--fg-muted); }
 .mix li { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }

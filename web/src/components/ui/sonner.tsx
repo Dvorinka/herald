@@ -7,7 +7,7 @@ const Toaster = (props: ToasterProps) => {
   return (
     <Sonner
       theme={resolved}
-      position="bottom-right"
+      position="bottom-center"
       style={{
         "--normal-bg": "var(--bg-raised)",
         "--normal-text": "var(--fg)",

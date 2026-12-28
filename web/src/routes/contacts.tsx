@@ -130,7 +130,7 @@ function ContactFormDialog({
             <Label htmlFor="contact-properties">
               {t("Properties")} <span className="text-fg-subtle">{t("JSON, optional")}</span>
             </Label>
-            <textarea
+            <textarea data-slot="textarea"
               id="contact-properties"
               value={propsText}
               onChange={(e) => setPropsText(e.target.value)}
@@ -433,7 +433,7 @@ function ImportContactsDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         <div className="grid gap-4">
           <div className="field">
             <Label htmlFor="import-contacts-csv">{t("CSV")}</Label>
-            <textarea
+            <textarea data-slot="textarea"
               id="import-contacts-csv"
               value={text}
               onChange={(e) => edit(e.target.value)}

@@ -39,6 +39,14 @@ follows the additive-only compatibility policy in
 - Dashboard visual identity: an ink frame around an inset page, heraldic
   section banners with their own tincture and edge, blazons on records,
   hatched figure tiles and a three-step campaign composer.
+- Dashboard charts share one cell-based language: terrain charts with a live
+  readout, cell meters and gauges, a strip of the latest items on list screens
+  and composition bars for contacts, segments and suppressions.
+- Settings use a side rail, and retention, tracking, rate limits and alerts
+  show what the typed values do before saving.
+- No browser-drawn controls are left: custom tooltips, number steppers, audio
+  player, switches, disclosures and scrollbars. New sign-in, invite and 404
+  screens.
 - Dashboard sidebar reduced from 38 entries to 16 hub entries that fit without
   scrolling at 1440x900. Sub-pages move into hub tabs under the topbar (Mail,
   Audience, SMS, Push, Voice, Insights, Connect); every route and shortcut

@@ -284,7 +284,7 @@ function ImportSuppressionDialog({
           </div>
           <div className="field">
             <Label htmlFor="import-csv">{t("CSV")}</Label>
-            <textarea
+            <textarea data-slot="textarea"
               id="import-csv"
               value={text}
               onChange={(e) => edit(e.target.value)}

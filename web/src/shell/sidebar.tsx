@@ -1,4 +1,4 @@
-import { ChevronsUpDown, KeyRound, LogOut, Search } from "lucide-react";
+import { Check, ChevronsUpDown, KeyRound, LogOut, Search } from "lucide-react";
 import { useState } from "react";
 import { LayoutGroup, m } from "motion/react";
 import { Link, useLocation, useNavigate } from "react-router";
@@ -45,8 +45,11 @@ function ProjectSwitcher() {
   const item = (p: (typeof projects)[number]) => (
     <DropdownMenuItem key={p.slug} onClick={() => void navigate(`/p/${p.slug}/overview`)} className="gap-3 py-2">
       <Blazon name={p.name} />
-      <span className="flex-1">{p.name}</span>
-      <span className="text-xs text-fg-subtle capitalize">{tText(p.role)}</span><span className="text-xs text-fg-subtle">{p.created_at.slice(0, 10)}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium">{p.name}</span>
+        <span className="block text-xs text-fg-subtle"><span className="capitalize">{tText(p.role)}</span>, {tn(p.domains, "{count} domain")}</span>
+      </span>
+      {p.slug === slug && <Check size={16} aria-hidden="true" />}
     </DropdownMenuItem>
   );
   const current = projects.find((p) => p.slug === slug);
@@ -68,7 +71,7 @@ function ProjectSwitcher() {
         {head}
         <ChevronsUpDown size={16} className="text-fg-subtle" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-60">
+      <DropdownMenuContent align="start" className="w-72">
         {orgGroups.length === 0 ? (
           <DropdownMenuGroup>
             <DropdownMenuLabel>{t("Projects")}</DropdownMenuLabel>
