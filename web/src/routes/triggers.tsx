@@ -300,10 +300,10 @@ export default function Triggers() {
           </div>
           <table className="table table-stack" aria-label={t("Triggers")} data-testid="triggers-table">
             <colgroup>
-              <col style={{ width: 110 }} />
+              <col style={{ width: 126 }} />
               <col />
               <col style={{ width: 120 }} className="hide-sm" />
-              <col style={{ width: 110 }} className="hide-sm" />
+              <col style={{ width: 130 }} className="hide-sm" />
               <col style={{ width: 150 }} />
             </colgroup>
             <thead>

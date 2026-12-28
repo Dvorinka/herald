@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { asProperties, parsePropertiesJson, patchProperties, propertiesOf, propertyColumns, propertyValueText } from "@/lib/contacts";
+import { asProperties, parsePropertiesJson, patchProperties, propertiesOf, columnTitle, contactName, propertyColumns, propertyValueText } from "@/lib/contacts";
 import { formatDateTime, formatNumber, formatRelative } from "@/lib/format";
 import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
@@ -642,9 +642,9 @@ export default function Contacts() {
               </colgroup>
               <thead>
                 <tr>
-                  <th scope="col">{t("Email")}</th>
+                  <th scope="col">{t("Contact")}</th>
                   {columns.map((key) => (
-                    <th scope="col" key={key} data-sm="hide">{key}</th>
+                    <th scope="col" key={key} data-sm="hide" title={key}>{columnTitle(key)}</th>
                   ))}
                   <th scope="col" className="num" data-sm="hide">{t("Added")}</th>
                   <th scope="col" className="num" data-sm="end">
@@ -667,15 +667,15 @@ export default function Contacts() {
                         <div className="who">
                           <Arms name={c.email_address} />
                           <div className="two">
-                            <span className="mono">{c.email_address}</span>
-                            {c.unsubscribed ? <span className="s"><Status status="suppressed">{t("Unsubscribed")}</Status></span> : <span className="s mono">{c.id}</span>}
+                            <span>{contactName(c) || c.email_address}</span>
+                            <span className="s flex items-center gap-2" title={c.id}>{contactName(c) !== "" && <span className="truncate">{c.email_address}</span>}{c.unsubscribed ? <Status status="suppressed">{t("Unsubscribed")}</Status> : contactName(c) === "" ? <span className="mono">{c.id}</span> : null}</span>
                           </div>
                         </div>
                       </td>
                       {columns.map((key) => (
                         <td key={key} data-sm="hide">
                           {propertyValueText(props[key]) !== "" ? (
-                            <span title={propertyValueText(props[key])}>{propertyValueText(props[key])}</span>
+                            <span className="val" title={propertyValueText(props[key])}>{propertyValueText(props[key])}</span>
                           ) : (
                             <span className="subtle">-</span>
                           )}

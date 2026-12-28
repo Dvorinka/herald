@@ -9,9 +9,9 @@ const buttonVariants = cva(
     variants: {
       variant: {
         primary: "bg-bg-inverse text-fg-inverse hover:bg-[color-mix(in_oklab,var(--bg-inverse)_86%,var(--bg))]",
-        secondary: "border-border-strong bg-bg text-fg hover:bg-bg-hover",
+        secondary: "border-field-edge bg-bg text-fg shadow-[0_1px_2px_rgb(0_0_0/0.05)] hover:border-border-strong hover:bg-bg-hover",
         ghost: "bg-transparent text-fg-muted hover:bg-bg-hover hover:text-fg",
-        danger: "border-border-strong bg-bg text-gules-text hover:bg-bg-hover",
+        danger: "border-field-edge bg-bg text-gules-text hover:bg-bg-hover",
         "on-ink": "border-white/20 bg-transparent text-hero-fg hover:bg-white/8",
       },
       size: {

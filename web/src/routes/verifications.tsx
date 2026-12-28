@@ -308,7 +308,7 @@ export default function Verifications() {
       />
 
       {lastTest?.test_code && (
-        <div className="card flex flex-wrap items-center justify-between gap-3 border-l-4 border-l-[var(--or)] p-4" data-testid="ver-test-code-banner">
+        <div className="card flex flex-wrap items-center justify-between gap-3 p-4" data-testid="ver-test-code-banner">
           <div className="grid gap-0.5 text-sm">
             <div className="font-medium">{t("Test-mode verification code")}</div>
             <div className="text-fg-muted">

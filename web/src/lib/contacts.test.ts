@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Schemas } from "@/api/client";
 
-import { parsePropertiesJson, patchProperties, propertiesOf, propertyColumns, propertyValueText, type ContactProperties } from "./contacts";
+import { columnTitle, contactName, parsePropertiesJson, patchProperties, propertiesOf, propertyColumns, propertyValueText, type ContactProperties } from "./contacts";
 
 // SAFETY: the generated schema types free-form properties as Record<string, never>; these literals are that runtime object.
 const contact = (properties: ContactProperties): Schemas["Contact"] => ({
@@ -30,10 +30,21 @@ describe("propertyColumns", () => {
       [contact({ plan: "pro", name: "A" }), contact({ plan: "free", city: "Prague" }), contact({ name: "B", zip: "1" })],
       3,
     );
-    expect(cols).toEqual(["name", "plan", "city"]);
+    expect(cols).toEqual(["plan", "city", "zip"]);
   });
   it("returns nothing when no contact has properties", () => {
     expect(propertyColumns([contact({})])).toEqual([]);
+  });
+});
+
+describe("contactName", () => {
+  it("prefers the full name, then joins the parts", () => {
+    expect(contactName(contact({ name: "Ada Lovelace", first_name: "A" }))).toBe("Ada Lovelace");
+    expect(contactName(contact({ first_name: "Ada" }))).toBe("Ada");
+    expect(contactName(contact({ plan: "pro" }))).toBe("");
+  });
+  it("reads property keys as words", () => {
+    expect(columnTitle("signup_date")).toBe("Signup date");
   });
 });
 

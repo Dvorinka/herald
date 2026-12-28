@@ -43,6 +43,23 @@ export function propertyValueText(value: JsonValue | undefined): string {
   return JSON.stringify(value);
 }
 
+const word = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+
+/** A person's name from the usual properties, or an empty string. */
+export function contactName(c: Pick<Contact, "properties">): string {
+  const p = propertiesOf(c);
+  return word(p["name"]) || `${word(p["first_name"])} ${word(p["last_name"])}`.trim();
+}
+
+/** Shown as the row's title, so never repeated as columns. */
+const NAME_KEYS = new Set(["name", "first_name", "last_name"]);
+
+/** "signup_date" reads as "Signup date" in a table head. */
+export const columnTitle = (key: string): string => {
+  const words = key.replaceAll(/[_-]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
 /**
  * Property columns for the table: the union of property keys across the
  * contacts on screen, most frequent first (ties alphabetical), capped so the
@@ -51,7 +68,7 @@ export function propertyValueText(value: JsonValue | undefined): string {
 export function propertyColumns(contacts: readonly Pick<Contact, "properties">[], cap = 4): string[] {
   const counts = new Map<string, number>();
   for (const c of contacts) {
-    for (const key of Object.keys(propertiesOf(c))) counts.set(key, (counts.get(key) ?? 0) + 1);
+    for (const key of Object.keys(propertiesOf(c))) if (!NAME_KEYS.has(key)) counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   return [...counts.entries()]
     .toSorted(([a, na], [b, nb]) => nb - na || a.localeCompare(b))

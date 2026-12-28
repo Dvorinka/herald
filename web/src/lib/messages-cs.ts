@@ -608,7 +608,7 @@ export const cs = {
   "Draft": "Koncept",
   "Drag to reorder": "Přetáhněte pro změnu pořadí",
   "Drop": "Zahodit",
-  "Drop — stored, no event": "Zahodit — uloženo, bez události",
+  "Drop, no event": "Zahodit — uloženo, bez události",
   "Duplicate": "Duplicitní",
   "Duplicate copy": "Duplicitní kopie",
   "Duplicate copy stored": "Uložena duplicitní kopie",

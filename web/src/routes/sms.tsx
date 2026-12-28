@@ -128,6 +128,14 @@ export default function SmsMessages() {
       ) : (
         <div className="card card-flush overflow-x-auto">
           <table className="table table-stack sms-table" aria-label={t("SMS messages")} data-testid="sms-messages-table">
+            <colgroup>
+              <col style={{ width: 130 }} />
+              <col style={{ width: 170 }} />
+              <col />
+              <col style={{ width: 170 }} />
+              <col style={{ width: 100 }} />
+              <col style={{ width: 130 }} />
+            </colgroup>
             <thead>
               <tr>
                 <th scope="col">{t("Status")}</th>

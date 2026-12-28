@@ -167,6 +167,14 @@ export default function SmsInbound() {
       ) : (
         <div className="card card-flush overflow-hidden">
           <table className="table table-stack" aria-label={t("Inbound SMS")} data-testid="sms-inbound-table">
+            <colgroup>
+              <col style={{ width: 150 }} />
+              <col style={{ width: 170 }} />
+              <col />
+              <col style={{ width: 120 }} />
+              <col style={{ width: 160 }} />
+              <col style={{ width: 130 }} />
+            </colgroup>
             <thead>
               <tr>
                 <th>{t("Action")}</th>

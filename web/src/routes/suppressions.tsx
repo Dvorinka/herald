@@ -526,11 +526,11 @@ export default function Suppressions() {
           </div>
           <table className="table table-stack table-plain suppressions-table" aria-label={t("Suppressions")} data-testid="suppressions-table">
             <colgroup>
-              <col style={{ width: 132 }} />
+              <col style={{ width: 140 }} />
               <col />
               <col style={{ width: "34%" }} />
               <col style={{ width: 128 }} />
-              <col style={{ width: 132 }} />
+              <col style={{ width: 140 }} />
             </colgroup>
             <thead>
               <tr>

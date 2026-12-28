@@ -573,7 +573,7 @@ describe("inboundRoutes", () => {
       .toBe("to a@b.example · subject contains “invoice” · has header X-Route");
     const eps = [{ id: "we_1", url: "https://hooks.example/x", description: "Ops hook", events: [], status: "enabled" as const, waiting: 0, created_at: "2026-12-01T10:00:00Z" }];
     expect(actionSummary(route(), eps)).toBe("Webhook → Ops hook");
-    expect(actionSummary(route({ action: "drop", action_config: {} }), eps)).toBe("Drop — stored, no event");
+    expect(actionSummary(route({ action: "drop", action_config: {} }), eps)).toBe("Drop, no event");
   });
 });
 
