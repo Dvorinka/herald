@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { chooseByText, chooseByValue } from "./custom-select";
 
 const P = "/p/acme-billing";
 
@@ -282,9 +283,9 @@ test("a domain selects and clears its provider row", async ({ page }) => {
   await page.goto(`${P}/domains`);
   await page.getByTestId("domain-chip").getByText("acme.test", { exact: true }).click();
   await expect(page.getByTestId("domain-provider")).toContainText("Instance provider");
-  await page.getByTestId("domain-provider-select").selectOption("pv_3SmtpRelay9Qw");
+  await chooseByValue(page, page.getByTestId("domain-provider-select"), "pv_3SmtpRelay9Qw");
   await expect(page.getByTestId("domain-provider")).toContainText("Local relay");
-  await page.getByTestId("domain-provider-select").selectOption("");
+  await chooseByValue(page, page.getByTestId("domain-provider-select"), "");
   await expect(page.getByTestId("domain-provider")).toContainText("Instance provider");
 });
 
@@ -930,7 +931,7 @@ test("creates an expiring agent inbox address and deletes it", async ({ page }) 
   await expect(table).toContainText("invoices@in.acme.test");
   await expect(table).toContainText("Expired");
 
-  await dialog.getByTestId("inbox-ttl").selectOption("86400");
+  await chooseByValue(page, dialog.getByTestId("inbox-ttl"), "86400");
   await dialog.getByTestId("create-inbox-address").click();
   const created = dialog.getByTestId("inbound-address-created");
   await expect(created).toBeVisible();
@@ -1041,7 +1042,7 @@ test("templates: comparing versions shows the changed lines and identical versio
   await expect(page.getByTestId("compare-summary")).toContainText("Subject unchanged");
   await expect(compare).toContainText("+ Hello, your invoice");
   await expect(compare).toContainText("- Hi, your invoice");
-  await page.getByTestId("compare-from").selectOption("2");
+  await chooseByValue(page, page.getByTestId("compare-from"), "2");
   await expect(page.getByTestId("compare-summary")).toContainText("v2 and v2 are identical.");
 });
 
@@ -1422,7 +1423,7 @@ test("bulk replay previews the match count, then replays by status", async ({ pa
 
   await page.getByTestId("replay-bulk").click();
   await expect(page.getByTestId("bulk-replay-preview")).toContainText("No deliveries match.");
-  await page.getByTestId("bulk-replay-status").selectOption("delivered");
+  await chooseByValue(page, page.getByTestId("bulk-replay-status"), "delivered");
   await expect(page.getByTestId("bulk-replay-preview")).toContainText("1 delivery matches");
   // The preview is a dry run: the delivery is still delivered, not pending again.
   await expect(inspector).toContainText("Delivered on attempt 1");
@@ -1862,17 +1863,17 @@ test("settings: members can be re-roled, invited once, and revoked", async ({ pa
   await expect(table).toContainText("tom.becker@example.net");
   // The signed-in owner manages Tom's role; her own row stays locked.
   const tom = table.locator("tr", { hasText: "tom.becker@example.net" });
-  const tomRole = tom.locator("select");
+  const tomRole = tom.getByRole("combobox");
   await expect(tomRole).toBeEnabled();
-  await tomRole.selectOption("viewer");
+  await chooseByValue(page, tomRole, "viewer");
   await expect(page.getByText("Role updated")).toBeVisible();
-  await expect(tomRole).toHaveValue("viewer");
-  const selfRole = table.locator("tr", { hasText: "sam.ortiz@example.com" }).locator("select");
+  await expect(tomRole).toHaveAttribute("data-value", "viewer");
+  const selfRole = table.locator("tr", { hasText: "sam.ortiz@example.com" }).getByRole("combobox");
   await expect(selfRole).toBeDisabled();
 
   // Invite: the token is shown once and the pending invite appears.
   await page.getByTestId("invite-email").fill("new.person@example.com");
-  await page.getByTestId("invite-role").selectOption("admin");
+  await chooseByValue(page, page.getByTestId("invite-role"), "admin");
   await page.getByTestId("invite-send").click();
   const notice = page.getByTestId("invite-token-notice");
   await expect(notice).toBeVisible();
@@ -1948,17 +1949,17 @@ test("settings: project default provider saves against the API and sticks", asyn
   await page.goto(`${P}/settings`);
   const select = page.getByTestId("default-provider");
   await expect(select).toBeVisible();
-  await expect(select.locator("option:checked")).toContainText("Amazon SES");
+  await expect(select).toContainText("Amazon SES");
   const save = page.getByTestId("default-provider-save");
   await expect(save).toBeDisabled();
-  await select.selectOption({ label: "Local relay (SMTP)" });
+  await chooseByText(page, select, "Local relay (SMTP)");
   await expect(save).toBeEnabled();
   await save.click();
   await expect(page.getByText("Default provider updated")).toBeVisible();
   await page.reload();
-  await expect(page.getByTestId("default-provider").locator("option:checked")).toContainText("Local relay");
+  await expect(page.getByTestId("default-provider")).toContainText("Local relay");
   // Restore the seeded default so other tests see the same project.
-  await page.getByTestId("default-provider").selectOption({ label: "Amazon SES (eu-west-1) (SES)" });
+  await chooseByText(page, page.getByTestId("default-provider"), "Amazon SES (eu-west-1) (SES)");
   await page.getByTestId("default-provider-save").click();
   await expect(page.getByText("Default provider updated")).toBeVisible();
 });
@@ -1993,7 +1994,7 @@ test("organizations: seeded org groups both projects; create an org, a project, 
   await expect(page.getByTestId("org-project-row")).toHaveCount(0);
 
   // Group the new project into the organization; it appears on the detail.
-  await page.getByTestId("assign-project").selectOption({ label: `${projName} (${slug})` });
+  await chooseByText(page, page.getByTestId("assign-project"), `${projName} (${slug})`);
   await page.getByTestId("assign-project-submit").click();
   await expect(page.getByTestId("org-project-row")).toContainText(slug);
 
@@ -2071,9 +2072,7 @@ test("create an android SMS sender, see its token once, and send an SMS through 
   await page.getByTestId("sms-to").fill("+420 777 111 222");
   await page.getByTestId("sms-body").fill(body);
   await expect(page.getByTestId("sms-segment-meter")).toContainText("GSM-7");
-  const senderValue = await page.getByTestId("sms-sender-select").locator(`option:has-text("${device}")`).getAttribute("value");
-  // SAFETY: the option for the just-created sender exists, so its value attribute is set.
-  await page.getByTestId("sms-sender-select").selectOption(senderValue ?? "");
+  await chooseByText(page, page.getByTestId("sms-sender-select"), `${device} (android)`);
   await page.getByTestId("send-sms-submit").click();
   // An android sender queues the job until the device polls it.
   const row = page.getByTestId("sms-row").filter({ hasText: body });

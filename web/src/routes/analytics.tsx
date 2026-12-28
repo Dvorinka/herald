@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { useState } from "react";
 
 import type { Schemas } from "@/api/client";
@@ -401,7 +402,7 @@ export default function Analytics() {
         }
       />
       <div className="filterbar">
-        <select
+        <Select
           className="select"
           value={domain}
           onChange={(e) => setDomain(e.target.value)}
@@ -412,7 +413,7 @@ export default function Analytics() {
           {domainOptions.map((name) => (
             <option key={name} value={name}>{name}</option>
           ))}
-        </select>
+        </Select>
         <form
           className="input search"
           role="search"

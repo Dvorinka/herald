@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
@@ -63,7 +64,7 @@ export default function PushMessages() {
             </button>
           ))}
         </div>
-        <select
+        <Select
           className="h-9 rounded-md border border-border bg-bg px-3 text-sm"
           value={subscriptionId}
           onChange={(e) => setFilter("subscription_id", e.target.value)}
@@ -74,7 +75,7 @@ export default function PushMessages() {
           {subRows.map((s) => (
             <option key={s.id} value={s.id}>{endpointHost(s.endpoint)}</option>
           ))}
-        </select>
+        </Select>
       </div>
 
       {messages.isError ? (

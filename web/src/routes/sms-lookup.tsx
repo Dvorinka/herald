@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { useState, type FormEvent } from "react";
 
 import { CurlButton, PageHead } from "@/components/common";
@@ -48,10 +49,10 @@ export default function SmsLookup() {
         </div>
         <div className="field">
           <Label htmlFor="sms-lookup-sender">{t("Carrier lookup sender (optional)")}</Label>
-          <select id="sms-lookup-sender" className="h-10 rounded-md border border-border-strong bg-bg px-3 text-sm outline-none focus-visible:border-fg" value={senderId} onChange={(e) => setSenderId(e.target.value)} data-testid="sms-lookup-sender">
+          <Select id="sms-lookup-sender" className="h-10 rounded-md border border-border-strong bg-bg px-3 text-sm outline-none focus-visible:border-fg" value={senderId} onChange={(e) => setSenderId(e.target.value)} data-testid="sms-lookup-sender">
             <option value="">{t("Validation only (offline)")}</option>
             {senderRows.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.kind})</option>)}
-          </select>
+          </Select>
         </div>
         <Button type="submit" disabled={busy} className="w-fit" data-testid="sms-lookup-submit">{t("Look up")}</Button>
       </form>

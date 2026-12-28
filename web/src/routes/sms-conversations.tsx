@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, MessageSquareText, Plus, Search, Send } from "lucide-react";
 import { useState, type FormEvent } from "react";
@@ -165,7 +166,7 @@ export default function SmsConversations() {
       />
 
       <div className="flex flex-wrap items-center gap-2">
-        <select
+        <Select
           className="h-9 rounded-md border border-border bg-bg px-3 text-sm"
           value={senderFilter}
           onChange={(e) => setSenderFilter(e.target.value)}
@@ -176,7 +177,7 @@ export default function SmsConversations() {
           {senderRows.map((s) => (
             <option key={s.id} value={s.id}>{s.name}</option>
           ))}
-        </select>
+        </Select>
         <form
           className="relative w-full sm:ms-auto sm:w-auto"
           onSubmit={(e) => {
@@ -309,7 +310,7 @@ export default function SmsConversations() {
                   />
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-3">
-                      <select
+                      <Select
                         className="h-9 rounded-md border border-border bg-bg px-3 text-sm"
                         value={defaultReplySender}
                         onChange={(e) => setReplySenderId(e.target.value)}
@@ -320,7 +321,7 @@ export default function SmsConversations() {
                         {enabledSenders.map((s) => (
                           <option key={s.id} value={s.id}>{s.name}</option>
                         ))}
-                      </select>
+                      </Select>
                       <SegmentCounter body={replyBody} />
                     </div>
                     <Button

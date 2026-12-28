@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { Copy, Send, ShieldCheck, Terminal, Webhook } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
@@ -564,7 +565,7 @@ export default function Playground() {
               <div className="grid gap-3">
                 <div className="field">
                   <Label htmlFor="pg-webhook-endpoint">{t("Webhook endpoint")}</Label>
-                  <select
+                  <Select
                     id="pg-webhook-endpoint"
                     className="h-10 w-full min-w-0 rounded-md border border-border-strong bg-bg px-3 text-md text-fg"
                     value={endpointId}
@@ -575,7 +576,7 @@ export default function Playground() {
                     {endpointRows.map((ep) => (
                       <option key={ep.id} value={ep.id}>{ep.description || ep.url}</option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button type="button" variant="secondary" disabled={endpointId === "" || testWebhook.isPending} onClick={() => void runWebhookTest()} data-testid="playground-webhook-test">

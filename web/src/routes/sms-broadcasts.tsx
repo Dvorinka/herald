@@ -1,3 +1,5 @@
+import { DateTimeField } from "@/components/ui/date-time-field";
+import { Select } from "@/components/ui/select";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Send } from "lucide-react";
 import { useState, type FormEvent } from "react";
@@ -143,18 +145,18 @@ export default function SmsBroadcasts() {
             </div>
             <div className="field">
               <Label htmlFor="sms-broadcast-sender">{t("Sender")}</Label>
-              <select id="sms-broadcast-sender" className="h-10 rounded-md border border-border bg-bg px-3 text-sm" value={senderId} onChange={(e) => setSenderId(e.target.value)} data-testid="sms-broadcast-sender">
+              <Select id="sms-broadcast-sender" className="h-10 rounded-md border border-border bg-bg px-3 text-sm" value={senderId} onChange={(e) => setSenderId(e.target.value)} data-testid="sms-broadcast-sender">
                 <option value="">{t("Automatic")}</option>
                 {senderRows.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
+              </Select>
             </div>
           </div>
           <div className="field">
             <Label htmlFor="sms-broadcast-template">{t("Template")}</Label>
-            <select id="sms-broadcast-template" className="h-10 rounded-md border border-border bg-bg px-3 text-sm" value={templateId} onChange={(e) => setTemplateId(e.target.value)} data-testid="sms-broadcast-template">
+            <Select id="sms-broadcast-template" className="h-10 rounded-md border border-border bg-bg px-3 text-sm" value={templateId} onChange={(e) => setTemplateId(e.target.value)} data-testid="sms-broadcast-template">
               <option value="">{t("No template (write body)")}</option>
               {templateRows.map((tpl) => <option key={tpl.id} value={tpl.id}>{tpl.name}</option>)}
-            </select>
+            </Select>
           </div>
           {templateId ? (
             <div className="field">
@@ -173,7 +175,7 @@ export default function SmsBroadcasts() {
           </div>
           <div className="field">
             <Label htmlFor="sms-broadcast-schedule">{t("Schedule (optional)")}</Label>
-            <Input id="sms-broadcast-schedule" type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} data-testid="sms-broadcast-schedule" />
+            <DateTimeField id="sms-broadcast-schedule" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} data-testid="sms-broadcast-schedule" />
           </div>
           <Button type="submit" disabled={busy} className="w-fit" data-testid="create-sms-broadcast">{t("Create broadcast")}</Button>
         </form>

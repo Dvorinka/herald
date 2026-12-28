@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { Plus } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
@@ -234,7 +235,7 @@ function CreatePushSenderDialog({ open, onOpenChange }: { open: boolean; onOpenC
         <form className="grid gap-4" onSubmit={(e) => void submit(e)}>
           <div className="field">
             <Label htmlFor="push-sender-kind">{t("Kind")}</Label>
-            <select
+            <Select
               id="push-sender-kind"
               className="h-9 rounded-md border border-border bg-bg px-3 text-sm"
               value={kind}
@@ -245,7 +246,7 @@ function CreatePushSenderDialog({ open, onOpenChange }: { open: boolean; onOpenC
               <option value="apns">{t("Apple (APNs)")}</option>
               <option value="ntfy">{t("ntfy")}</option>
               <option value="gotify">{t("Gotify")}</option>
-            </select>
+            </Select>
           </div>
           <div className="field">
             <Label htmlFor="push-sender-name">{t("Name")}</Label>

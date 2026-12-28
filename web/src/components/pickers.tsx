@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import type { Schemas } from "@/api/client";
 import { t } from "@/lib/i18n";
 
@@ -18,14 +19,14 @@ export function Picker({
   testId?: string;
 }) {
   return (
-    <select id={id} className="select w-full" value={value} onChange={(e) => onChange(e.target.value)} data-testid={testId}>
+    <Select id={id} className="select w-full" value={value} onChange={(e) => onChange(e.target.value)} data-testid={testId}>
       {noneLabel !== undefined && <option value="">{noneLabel}</option>}
       {options.map((o) => (
         <option key={o.id} value={o.id}>
           {o.label}
         </option>
       ))}
-    </select>
+    </Select>
   );
 }
 

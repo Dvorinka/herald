@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { Copy, KeyRound, Plus, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
@@ -163,7 +164,7 @@ export function CreateKeyDialog({ open, onOpenChange, defaultScopes = ["read"], 
               </fieldset>
               <div className="grid gap-2">
                 <Label htmlFor="key-expiry">{t("Expires")}</Label>
-                <select
+                <Select
                   id="key-expiry"
                   className="h-10 w-full rounded-md border border-border-strong bg-bg px-3 text-md text-fg outline-none focus-visible:border-fg"
                   value={expiryPreset}
@@ -174,7 +175,7 @@ export function CreateKeyDialog({ open, onOpenChange, defaultScopes = ["read"], 
                   <option value="30d">{t("In 30 days")}</option>
                   <option value="90d">{t("In 90 days")}</option>
                   <option value="1y">{t("In 1 year")}</option>
-                </select>
+                </Select>
               </div>
               <div className="grid gap-2">
                 <Label htmlFor="key-cidrs">{t("Allowed client IPs / CIDRs (optional)")}</Label>
