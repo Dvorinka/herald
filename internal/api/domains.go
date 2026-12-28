@@ -261,18 +261,14 @@ func checkRecords(ctx context.Context, d store.Domain, instanceProvider string, 
 			}
 		}
 		if err == nil {
-			for _, value := range values {
-				if value == r["value"].(string) {
-					state = "found"
-					if required, _ := r["required"].(bool); required {
-						foundCount++
-					}
-					break
+			if matched, mismatch := dnscheck.MatchValues(r["value"].(string), values); matched {
+				state = "found"
+				if required, _ := r["required"].(bool); required {
+					foundCount++
 				}
-				if strings.HasPrefix(value, strings.SplitN(r["value"].(string), ";", 2)[0]) || strings.HasPrefix(value, "v=spf1") {
-					state = "mismatch"
-					found = value
-				}
+			} else if mismatch != "" {
+				state = "mismatch"
+				found = mismatch
 			}
 		}
 		r["state"] = state
@@ -283,6 +279,10 @@ func checkRecords(ctx context.Context, d store.Domain, instanceProvider string, 
 }
 
 func generateDKIM(key secret.Key) ([]byte, string, error) {
+	return generateDKIMWith(nil, key)
+}
+
+func generateDKIMWith(kr *secret.Keyring, key secret.Key) ([]byte, string, error) {
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		return nil, "", err
@@ -292,7 +292,7 @@ func generateDKIM(key secret.Key) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	sealed, err := secret.Seal(key, privPEM)
+	sealed, err := secret.SealWith(kr, key, privPEM)
 	if err != nil {
 		return nil, "", err
 	}
@@ -310,7 +310,7 @@ func (h *handlers) insertDomain(ctx context.Context, projectID, name, providerNa
 	var sealed []byte
 	var publicKey *string
 	if providerName != "ses" && providerName != "postmark" && providerName != "mailgun" && providerName != "brevo" && providerName != "scaleway" && providerName != "sesv2" && providerName != "cloudflare" && providerName != "resend" && providerName != "sendgrid" && providerName != "mailjet" && providerName != "sparkpost" && providerName != "gmail" && providerName != "msgraph" && providerName != "acs" && providerName != "mailersend" {
-		generated, public, err := generateDKIM(h.secretKey)
+		generated, public, err := generateDKIMWith(h.secretKeyring, h.secretKey)
 		if err != nil {
 			return store.Domain{}, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Domain keys cannot be generated with this configuration."}
 		}
@@ -592,7 +592,7 @@ func (h *handlers) updateDomain(c *gin.Context) {
 			var sealed []byte
 			var publicKey *string
 			if (providerType == nil || (*providerType != "ses" && *providerType != "postmark" && *providerType != "mailgun" && *providerType != "brevo" && *providerType != "scaleway" && *providerType != "sesv2" && *providerType != "cloudflare" && *providerType != "resend" && *providerType != "sendgrid" && *providerType != "mailjet" && *providerType != "sparkpost" && *providerType != "gmail" && *providerType != "msgraph" && *providerType != "acs" && *providerType != "mailersend")) && d.DKIMPrivateEncrypted == nil {
-				generated, public, err := generateDKIM(h.secretKey)
+				generated, public, err := generateDKIMWith(h.secretKeyring, h.secretKey)
 				if err != nil {
 					fail(c, http.StatusServiceUnavailable, "unavailable", "Domain keys cannot be generated with this configuration.")
 					return

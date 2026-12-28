@@ -34,6 +34,7 @@ type Deps struct {
 	DB              *pgxpool.Pool
 	Store           *store.Store
 	SecretKey       secret.Key
+	SecretKeyring   *secret.Keyring
 	InboundMaxBytes int64
 	WebhookGuard    *netguard.Guard
 	// AttachmentGuard guards caller-supplied attachment URLs; nil falls back
@@ -119,6 +120,7 @@ type handlers struct {
 	log                 *slog.Logger
 	store               *store.Store
 	secretKey           secret.Key
+	secretKeyring       *secret.Keyring
 	inboundMaxBytes     int64
 	webhookGuard        *netguard.Guard
 	attachmentGuard     *netguard.Guard
@@ -215,7 +217,7 @@ func New(d Deps) *gin.Engine {
 	if attachmentGuard == nil {
 		attachmentGuard = webhookGuard
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupCNAME: lookupCNAME, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC, vapid: d.VAPID, pushHTTPClient: d.PushHTTPClient, posture: d.Posture, allowedDestPrefixes: d.AllowedDestinationPrefixes, smsDailyCap: d.SMSDailyCap, voiceDailyCap: d.VoiceDailyCap}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, secretKeyring: d.SecretKeyring, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupCNAME: lookupCNAME, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC, vapid: d.VAPID, pushHTTPClient: d.PushHTTPClient, posture: d.Posture, allowedDestPrefixes: d.AllowedDestinationPrefixes, smsDailyCap: d.SMSDailyCap, voiceDailyCap: d.VoiceDailyCap}
 	if d.OIDC.Enabled() {
 		h.oidcClient = oidc.New(d.OIDC)
 	}

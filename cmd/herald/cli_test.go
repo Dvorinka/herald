@@ -45,14 +45,14 @@ func TestSendCLI(t *testing.T) {
 	defer srv.Close()
 	env := map[string]string{"HERALD_API_URL": srv.URL, "HERALD_API_KEY": "hk_live_secret"}
 	var out bytes.Buffer
-	err := sendCLI(context.Background(), []string{"--from", "a@b.co", "--to", "c@d.co,e@f.co", "--subject", "Hi", "--text", "hello", "--idempotency-key", "k1", "--yes"}, func(k string) string { return env[k] }, &out, nil)
+	err := sendCLI(context.Background(), []string{"--from", "a@b.co", "--to", "c@d.co,e@f.co", "--subject", "Hi", "--text", "hello", "--message-id", "<inv-1@example.org>", "--idempotency-key", "k1", "--yes"}, func(k string) string { return env[k] }, &out, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if gotAuth != "Bearer hk_live_secret" || gotIdem != "k1" {
 		t.Fatalf("auth=%q idem=%q", gotAuth, gotIdem)
 	}
-	if payload["subject"] != "Hi" || len(payload["to"].([]any)) != 2 {
+	if payload["subject"] != "Hi" || len(payload["to"].([]any)) != 2 || payload["message_id"] != "<inv-1@example.org>" {
 		t.Fatalf("payload=%v", payload)
 	}
 	if out.String() != "em_1 queued\n" {

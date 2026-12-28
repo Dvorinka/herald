@@ -277,7 +277,7 @@ function SetupFlow() {
     wasVerified.current = verified;
   }, [verified]);
   useEffect(() => {
-    document.title = "Set up herald";
+    document.title = t("Set up herald");
   }, []);
   const current = stage === "domain" ? 1 : stage === "dns" ? (verified ? 3 : 2) : 3;
   const page = stage === "domain" ? 2 : stage === "dns" ? 3 : 4;

@@ -33,6 +33,9 @@ func TestListUnsubscribePassthrough(t *testing.T) {
 		}
 	}
 	if !ValidCustomHeader("List-Unsubscribe-Post", "List-Unsubscribe=One") {
+		t.Error("legacy one-click value rejected")
+	}
+	if !ValidCustomHeader("List-Unsubscribe-Post", "List-Unsubscribe=One-Click") {
 		t.Error("RFC 8058 one-click value rejected")
 	}
 	if ValidCustomHeader("List-Unsubscribe-Post", "List-Unsubscribe=Two") {
@@ -85,6 +88,42 @@ func legacyB64Lines(s string) string {
 	b.WriteString(s)
 	b.WriteString("\r\n")
 	return b.String()
+}
+
+func TestBuildMIMEUTF8AttachmentFilename(t *testing.T) {
+	text := "Hello"
+	e := store.Email{
+		ID: "em_utf8", Sender: "sender@example.com", Subject: "Faktura", Text: &text,
+		Attachments: []store.Attachment{{Filename: "Faktura č. 2026-42.pdf", ContentType: "application/pdf", Content: []byte("%PDF")}},
+	}
+	raw, err := BuildMIME(e, []string{"customer@example.com"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(raw)
+	for _, want := range []string{
+		"Content-Type: application/pdf; name*=utf-8''Faktura%20%C4%8D.%202026-42.pdf",
+		"Content-Disposition: attachment; filename*=utf-8''Faktura%20%C4%8D.%202026-42.pdf",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("MIME missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Faktura č.") {
+		t.Errorf("raw non-ASCII filename leaked into MIME headers:\n%s", out)
+	}
+}
+
+func TestBuildMIMEHonorsStoredMessageID(t *testing.T) {
+	text := "Hello"
+	custom := "<inv-2026-0042-ab12cd@example.org>"
+	raw, err := BuildMIME(store.Email{ID: "em_1", MessageID: custom, Sender: "sender@example.com", Subject: "Hi", Text: &text}, []string{"customer@example.com"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "Message-ID: "+custom+"\r\n") {
+		t.Fatalf("custom Message-ID missing:\n%s", raw)
+	}
 }
 
 func TestWriteBase64ByteIdenticalWrapping(t *testing.T) {

@@ -46,8 +46,15 @@ func (s *Store) createEmailFastTx(ctx context.Context, tx pgx.Tx, in CreateEmail
 		status = "suppressed"
 	}
 	emailID := id.New("em")
+	messageID := in.MessageID
+	if messageID != "" && !messageid.Valid(messageID) {
+		return Email{}, false, fmt.Errorf("invalid message id")
+	}
+	if messageID == "" {
+		messageID = messageid.New(emailID, in.Sender)
+	}
 	e := Email{
-		ID: emailID, MessageID: messageid.New(emailID, in.Sender), ProjectID: in.ProjectID,
+		ID: emailID, MessageID: messageID, ProjectID: in.ProjectID,
 		Status: status, Mode: mode, Sender: in.Sender, Subject: in.Subject,
 		HTML: in.HTML, Text: in.Text, ReplyTo: in.ReplyTo, Headers: in.Headers, Tags: in.Tags,
 		ScheduledAt: in.ScheduledAt, RawMIME: in.RawMIME,
@@ -97,7 +104,11 @@ func (s *Store) createEmailFastTx(ctx context.Context, tx pgx.Tx, in CreateEmail
 		eventType = "email.suppressed"
 		detail = "Every recipient is on the suppression list; the provider was never called"
 	}
-	eventData, err := json.Marshal(map[string]any{"detail": detail})
+	firstData := map[string]any{"detail": detail}
+	if len(e.Tags) > 0 {
+		firstData["tags"] = e.Tags
+	}
+	eventData, err := json.Marshal(firstData)
 	if err != nil {
 		return Email{}, false, fmt.Errorf("event data: %w", err)
 	}
@@ -131,6 +142,9 @@ func (s *Store) createEmailFastTx(ctx context.Context, tx pgx.Tx, in CreateEmail
 	br := tx.SendBatch(ctx, batch)
 	if err := br.QueryRow().Scan(&e.CreatedAt, &e.UpdatedAt, &e.NextAttemptAt); err != nil {
 		_ = br.Close()
+		if isUniqueConstraint(err, "emails_project_message_id") {
+			return Email{}, false, ErrMessageIDExists
+		}
 		return Email{}, false, fmt.Errorf("insert email: %w", err)
 	}
 	if len(addresses) > 0 {

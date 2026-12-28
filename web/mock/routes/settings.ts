@@ -15,7 +15,12 @@ export const routes: Route[] = [
       if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 36500) throw new HttpError(400, "invalid_request", "Retention days must be between 0 and 36500.");
       next[key] = v;
     }
-    if (field(body, "inbound_days") === undefined && field(body, "outbound_days") === undefined) throw new HttpError(400, "invalid_request", "inbound_days and/or outbound_days (integer days, 0-36500) are required.");
+    const expire = field(body, "expire_attachments");
+    if (expire !== undefined) {
+      if (typeof expire !== "boolean") throw new HttpError(400, "invalid_request", "expire_attachments must be boolean.");
+      next.expire_attachments = expire;
+    }
+    if (expire === undefined && field(body, "inbound_days") === undefined && field(body, "outbound_days") === undefined) throw new HttpError(400, "invalid_request", "inbound_days and/or outbound_days (integer days, 0-36500) are required.");
     s.retention = next;
     return [200, s.retention];
   }],

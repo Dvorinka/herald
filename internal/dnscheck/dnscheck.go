@@ -38,7 +38,7 @@ func Provider(d store.Domain, instanceProvider string) string {
 // their service, so none gets a herald DKIM record here.
 func Records(d store.Domain, instanceProvider string) []Record {
 	spf := "v=spf1 mx ~all"
-	providerManagedDKIM := Provider(d, instanceProvider) == "ses" || Provider(d, instanceProvider) == "postmark" || Provider(d, instanceProvider) == "mailgun" || Provider(d, instanceProvider) == "brevo" || Provider(d, instanceProvider) == "scaleway" || Provider(d, instanceProvider) == "cloudflare" || Provider(d, instanceProvider) == "resend" || Provider(d, instanceProvider) == "sendgrid" || Provider(d, instanceProvider) == "mailjet" || Provider(d, instanceProvider) == "sparkpost" || Provider(d, instanceProvider) == "gmail" || Provider(d, instanceProvider) == "msgraph" || Provider(d, instanceProvider) == "acs" || Provider(d, instanceProvider) == "mailersend"
+	providerManagedDKIM := Provider(d, instanceProvider) == "ses" || Provider(d, instanceProvider) == "sesv2" || Provider(d, instanceProvider) == "postmark" || Provider(d, instanceProvider) == "mailgun" || Provider(d, instanceProvider) == "brevo" || Provider(d, instanceProvider) == "scaleway" || Provider(d, instanceProvider) == "cloudflare" || Provider(d, instanceProvider) == "resend" || Provider(d, instanceProvider) == "sendgrid" || Provider(d, instanceProvider) == "mailjet" || Provider(d, instanceProvider) == "sparkpost" || Provider(d, instanceProvider) == "gmail" || Provider(d, instanceProvider) == "msgraph" || Provider(d, instanceProvider) == "acs" || Provider(d, instanceProvider) == "mailersend"
 	switch Provider(d, instanceProvider) {
 	case "ses", "sesv2":
 		spf = "v=spf1 include:amazonses.com ~all"
@@ -114,11 +114,76 @@ func LookupMX(ctx context.Context, host string) ([]*net.MX, error) {
 	return net.DefaultResolver.LookupMX(ctx, host)
 }
 
+// ValueMatches reports whether a resolved TXT value satisfies an expected
+// record. Values match exactly, except SPF records: a domain that also sends
+// through another provider may publish a combined SPF record, so every
+// non-"all" mechanism in the expected record must appear in the actual one.
+func ValueMatches(expected, actual string) bool {
+	if expected == actual {
+		return true
+	}
+	exp := strings.Fields(strings.ToLower(expected))
+	act := strings.Fields(strings.ToLower(actual))
+	if len(exp) < 2 || len(act) < 2 || exp[0] != "v=spf1" || act[0] != "v=spf1" {
+		return false
+	}
+	for _, mech := range exp[1:] {
+		if strings.TrimLeft(mech, "+-?~") == "all" {
+			continue
+		}
+		want := strings.TrimPrefix(mech, "+")
+		found := false
+		for _, have := range act[1:] {
+			if strings.TrimLeft(have, "+-?~") == "all" {
+				break
+			}
+			if strings.TrimLeft(have, "+-?~") == want {
+				found = strings.TrimPrefix(have, "+") == want
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+// MatchValues checks the entire TXT answer. Multiple SPF policies are a
+// permanent SPF error even if one of them would match on its own.
+func MatchValues(expected string, values []string) (bool, string) {
+	if strings.HasPrefix(expected, "v=spf1 ") {
+		var policies []string
+		for _, value := range values {
+			fields := strings.Fields(value)
+			if len(fields) > 0 && strings.EqualFold(fields[0], "v=spf1") {
+				policies = append(policies, value)
+			}
+		}
+		if len(policies) == 1 && ValueMatches(expected, policies[0]) {
+			return true, ""
+		}
+		return false, strings.Join(policies, "\n")
+	}
+	prefix, _, _ := strings.Cut(expected, ";")
+	var mismatch string
+	for _, value := range values {
+		if value == expected {
+			return true, ""
+		}
+		if strings.HasPrefix(value, prefix) {
+			mismatch = value
+		}
+	}
+	return false, mismatch
+}
+
 // CheckRequired resolves every required record and reports how many match
-// their expected value exactly. A not-found answer counts as missing; any
-// other lookup failure (resolver down, timeout, SERVFAIL) reports
-// lookupFailed, because an instance problem is never evidence a record is
-// absent — the same rule the verify path applies before it marks status.
+// their expected value (exact, or an SPF superset as accepted by
+// ValueMatches). A not-found answer counts as missing; any other lookup
+// failure (resolver down, timeout, SERVFAIL) reports lookupFailed, because an
+// instance problem is never evidence a record is absent — the same rule the
+// verify path applies before it marks status.
 func CheckRequired(ctx context.Context, d store.Domain, instanceProvider string, lookupTXT func(context.Context, string) ([]string, error)) (found, required int, lookupFailed bool) {
 	for _, r := range Records(d, instanceProvider) {
 		if !r.Required {
@@ -133,11 +198,8 @@ func CheckRequired(ctx context.Context, d store.Domain, instanceProvider string,
 			}
 			continue
 		}
-		for _, value := range values {
-			if value == r.Value {
-				found++
-				break
-			}
+		if matched, _ := MatchValues(r.Value, values); matched {
+			found++
 		}
 	}
 	return found, required, lookupFailed

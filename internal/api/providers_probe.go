@@ -23,7 +23,9 @@ func postmarkBaseURL(p store.Provider) string {
 
 // providerTransport builds the outbound transport for a stored row the
 // same way the outbox worker does (internal/outbox buildProvider).
-func providerTransport(p store.Provider, creds store.ProviderCredentials) (provider.Tester, error) {
+// httpClient must be netguard-guarded so tenant-supplied base URL overrides
+// cannot reach internal or link-local endpoints.
+func providerTransport(p store.Provider, creds store.ProviderCredentials, httpClient *http.Client) (provider.Tester, error) {
 	switch p.Type {
 	case "ses":
 		region := ""
@@ -37,7 +39,7 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials) (provi
 			region = *p.Region
 		}
 		return provider.NewSESv2(provider.SESv2Config{
-			Region: region, AccessKeyID: creds.AccessKeyID, SecretAccessKey: creds.SecretAccessKey, BaseURL: postmarkBaseURL(p),
+			Region: region, AccessKeyID: creds.AccessKeyID, SecretAccessKey: creds.SecretAccessKey, BaseURL: postmarkBaseURL(p), HTTPClient: httpClient,
 		})
 	case "smtp":
 		host := ""
@@ -61,23 +63,23 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials) (provi
 		})
 	case "postmark":
 		return provider.NewPostmark(provider.PostmarkConfig{
-			ServerToken: creds.ServerToken, MessageStream: creds.MessageStream, BaseURL: postmarkBaseURL(p),
+			ServerToken: creds.ServerToken, MessageStream: creds.MessageStream, BaseURL: postmarkBaseURL(p), HTTPClient: httpClient,
 		})
 	case "mailgun":
 		return provider.NewMailgun(provider.MailgunConfig{
-			APIKey: creds.APIKey, Domain: creds.Domain, BaseURL: postmarkBaseURL(p),
+			APIKey: creds.APIKey, Domain: creds.Domain, BaseURL: postmarkBaseURL(p), HTTPClient: httpClient,
 		})
 	case "brevo":
 		return provider.NewBrevo(provider.BrevoConfig{
-			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p),
+			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p), HTTPClient: httpClient,
 		})
 	case "mailjet":
 		return provider.NewMailjet(provider.MailjetConfig{
-			APIKey: creds.APIKey, SecretKey: creds.SigningKey, BaseURL: postmarkBaseURL(p),
+			APIKey: creds.APIKey, SecretKey: creds.SigningKey, BaseURL: postmarkBaseURL(p), HTTPClient: httpClient,
 		})
 	case "scaleway":
 		return provider.NewScaleway(provider.ScalewayConfig{
-			APIKey: creds.APIKey, ProjectID: creds.ProjectID, Region: strPtrValue(p.Region), BaseURL: postmarkBaseURL(p),
+			APIKey: creds.APIKey, ProjectID: creds.ProjectID, Region: strPtrValue(p.Region), BaseURL: postmarkBaseURL(p), HTTPClient: httpClient,
 		})
 	case "direct":
 		helo := "localhost"
@@ -87,31 +89,31 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials) (provi
 		return provider.NewDirect(provider.DirectConfig{HELO: helo})
 	case "cloudflare":
 		return provider.NewCloudflare(provider.CloudflareConfig{
-			APIToken: creds.APIToken, AccountID: creds.AccountID, BaseURL: postmarkBaseURL(p),
+			APIToken: creds.APIToken, AccountID: creds.AccountID, BaseURL: postmarkBaseURL(p), HTTPClient: httpClient,
 		})
 	case "resend":
 		return provider.NewResend(provider.ResendConfig{
-			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p),
+			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p), HTTPClient: httpClient,
 		})
 	case "sendgrid":
 		return provider.NewSendGrid(provider.SendGridConfig{
-			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p),
+			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p), HTTPClient: httpClient,
 		})
 	case "sparkpost":
 		return provider.NewSparkPost(provider.SparkPostConfig{
-			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p),
+			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p), HTTPClient: httpClient,
 		})
 	case "gmail":
 		return provider.NewGmail(provider.GmailConfig{
-			AccessToken: creds.AccessToken, User: creds.UserID, BaseURL: postmarkBaseURL(p),
+			AccessToken: creds.AccessToken, User: creds.UserID, BaseURL: postmarkBaseURL(p), HTTPClient: httpClient,
 		})
 	case "msgraph":
 		return provider.NewMSGraph(provider.MSGraphConfig{
-			AccessToken: creds.AccessToken, User: creds.UserID, BaseURL: postmarkBaseURL(p),
+			AccessToken: creds.AccessToken, User: creds.UserID, BaseURL: postmarkBaseURL(p), HTTPClient: httpClient,
 		})
 	case "mailersend":
 		return provider.NewMailerSend(provider.MailerSendConfig{
-			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p),
+			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p), HTTPClient: httpClient,
 		})
 	case "acs":
 		// The ACS adapter deliberately has no Tester: the data-plane key
@@ -151,7 +153,7 @@ func (h *handlers) testProviderConnection(c *gin.Context) {
 		result(false, "Provider credentials cannot be read with this instance key.")
 		return
 	}
-	transport, err := providerTransport(p, creds)
+	transport, err := providerTransport(p, creds, h.webhookGuard.HTTPClient(30*time.Second))
 	if err != nil {
 		result(false, err.Error())
 		return

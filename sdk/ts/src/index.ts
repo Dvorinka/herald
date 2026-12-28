@@ -138,6 +138,7 @@ export class Herald {
 
   get emails() {
     return {
+      getAttachment: (id: string, index: number) => this.#reqBytes(`/v1/emails/${encodeURIComponent(id)}/attachments/${index}`),
       send: (req: SendEmailRequest, opts?: { idempotencyKey?: string }) => this.sendEmail(req, opts),
       batch: (emails: components["schemas"]["BatchEmailItem"][]) =>
         this.#req<components["schemas"]["BatchSendResponse"]>("/v1/emails/batch", {
@@ -168,6 +169,20 @@ export class Herald {
           method: "POST",
           body: JSON.stringify(req),
         }),
+      sources: {
+        list: () =>
+          this.#req<components["schemas"]["InboundSourceList"]>(`/v1/inbound-sources`),
+        get: (id: string) =>
+          this.#req<components["schemas"]["InboundSource"]>(`/v1/inbound-sources/${encodeURIComponent(id)}`),
+        create: (req: components["schemas"]["CreateInboundSourceRequest"]) =>
+          this.#req<components["schemas"]["CreateInboundSourceResponse"]>(`/v1/inbound-sources`, { method: "POST", body: JSON.stringify(req) }),
+        update: (id: string, req: components["schemas"]["UpdateInboundSourceRequest"]) =>
+          this.#req<components["schemas"]["InboundSource"]>(`/v1/inbound-sources/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(req) }),
+        delete: (id: string) =>
+          this.#req<Record<string, never>>(`/v1/inbound-sources/${encodeURIComponent(id)}`, { method: "DELETE" }),
+        rotateToken: (id: string) =>
+          this.#req<components["schemas"]["InboundSourceTokenResponse"]>(`/v1/inbound-sources/${encodeURIComponent(id)}/rotate-token`, { method: "POST" }),
+      },
       listAddresses: () => this.#req<components["schemas"]["InboundAddressList"]>("/v1/inbound-addresses"),
       getAddress: (id: string) =>
         this.#req<components["schemas"]["InboundAddress"]>(`/v1/inbound-addresses/${encodeURIComponent(id)}`),
@@ -267,6 +282,19 @@ export class Herald {
     return {
       list: () => this.#req<components["schemas"]["BroadcastList"]>("/v1/broadcasts"),
       get: (id: string) => this.#req<components["schemas"]["Broadcast"]>(`/v1/broadcasts/${encodeURIComponent(id)}`),
+    };
+  }
+
+  get settings() {
+    return {
+      getRetention: () =>
+        this.#req<components["schemas"]["RetentionSettings"]>("/v1/settings/retention"),
+      updateRetention: (req: components["schemas"]["RetentionSettingsUpdate"]) =>
+        this.#req<components["schemas"]["RetentionSettings"]>("/v1/settings/retention", { method: "PATCH", body: JSON.stringify(req) }),
+      getAlertThresholds: () =>
+        this.#req<components["schemas"]["AlertThresholds"]>("/v1/settings/alert-thresholds"),
+      updateAlertThresholds: (req: components["schemas"]["AlertThresholdsUpdate"]) =>
+        this.#req<components["schemas"]["AlertThresholds"]>("/v1/settings/alert-thresholds", { method: "PATCH", body: JSON.stringify(req) }),
     };
   }
 

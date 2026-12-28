@@ -412,7 +412,7 @@ export default function InboundMessage() {
         actions={
           <>
             <CurlButton path={`/v1/inbound/${m.id}`} />
-            <Button variant="secondary" onClick={() => void download()} disabled={downloading} data-testid="download-eml">
+            <Button variant="secondary" onClick={() => void download()} disabled={downloading || !m.raw_present} title={!m.raw_present ? t("Raw message removed by retention policy.") : undefined} data-testid="download-eml">
               <Download />
               {t("Download .eml")}
             </Button>

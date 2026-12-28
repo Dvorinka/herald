@@ -26,18 +26,19 @@ const (
 )
 
 type Worker struct {
-	store       *store.Store
-	secretKey   secret.Key
-	log         *slog.Logger
-	interval    time.Duration
-	batch       int
-	concurrency int
-	lease       time.Duration
-	publicURL   string
-	httpClient  *http.Client
-	guard       *netguard.Guard
-	dailyCap    int
-	newSender   func(store.VoiceSender, voiceprovider.Credentials, voiceprovider.Config) (voiceprovider.Sender, error)
+	store         *store.Store
+	secretKey     secret.Key
+	secretKeyring *secret.Keyring
+	log           *slog.Logger
+	interval      time.Duration
+	batch         int
+	concurrency   int
+	lease         time.Duration
+	publicURL     string
+	httpClient    *http.Client
+	guard         *netguard.Guard
+	dailyCap      int
+	newSender     func(store.VoiceSender, voiceprovider.Credentials, voiceprovider.Config) (voiceprovider.Sender, error)
 }
 
 type Option func(*Worker)
@@ -56,6 +57,11 @@ func WithHTTPClient(c *http.Client) Option {
 			w.httpClient = c
 		}
 	}
+}
+
+// WithKeyring enables versioned keyring decryption for rotated voice credentials.
+func WithKeyring(kr *secret.Keyring) Option {
+	return func(w *Worker) { w.secretKeyring = kr }
 }
 
 // WithGuard sets the netguard policy re-checked for attachment/audio URLs
@@ -214,7 +220,7 @@ func (w *Worker) dial(ctx context.Context, call store.VoiceCall) error {
 	}
 	var creds voiceprovider.Credentials
 	if len(snd.CredentialsEncrypted) > 0 {
-		plain, err := secret.Open(w.secretKey, snd.CredentialsEncrypted)
+		plain, err := secret.OpenWith(w.secretKeyring, w.secretKey, snd.CredentialsEncrypted)
 		if err != nil {
 			return w.store.MarkVoiceCallFailed(ctx, call.ID, "voice sender credentials cannot be read")
 		}

@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime, formatRelative } from "@/lib/format";
-import { t, useLocale } from "@/lib/i18n";
+import { t, tn, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 import { createSmsMessage, getSmsConversation, listSmsConversations, measureSmsBody, type SmsConversationItem, type SmsConversationSummary } from "@/lib/sms";
 import { SendSmsDialog, SmsInboundActionWord, SmsStatusWord, canSendSms, errorText, senderName, useProjectRole, useSmsSenders } from "./sms-shared";
@@ -239,7 +239,7 @@ export default function SmsConversations() {
                         {conv.last_body}
                       </p>
                       <div className="flex items-center justify-between gap-2 text-xs text-fg-subtle">
-                        <span className="tabular-nums">{t("{count} message(s)", { count: conv.message_count })}</span>
+                        <span className="tabular-nums">{tn(conv.message_count, "{count} message")}</span>
                         {conv.suppressed ? (
                           <Status status="suppressed">{t("Opted out")}</Status>
                         ) : (

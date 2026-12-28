@@ -30,6 +30,7 @@ import (
 	"github.com/Dvorinka/herald/internal/mailproto/smtp"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/messageid"
 	"github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -517,16 +518,26 @@ func (s *session) Data(r io.Reader) error {
 			return smtpError(550, [3]int{5, 7, 0}, "Organization monthly message quota exceeded.")
 		}
 	}
+	var callerMID string
+	if p.messageID != "" && s.mode != string(apikey.Test) {
+		cand := strings.TrimSpace(p.messageID)
+		if !strings.HasPrefix(cand, "<") {
+			cand = "<" + strings.Trim(cand, "<>") + ">"
+		}
+		if messageid.Valid(cand) {
+			callerMID = cand
+		}
+	}
 	e, _, err := s.b.st.CreateSubmissionEmail(ctx, s.keyHash, s.apiKeyID, store.CreateEmailInput{
-		ProjectID: s.projectID, Mode: s.mode, APIKeyID: s.apiKeyID, Sender: s.from, Subject: p.subject, Text: textPtr, HTML: htmlPtr,
+		ProjectID: s.projectID, Mode: s.mode, APIKeyID: s.apiKeyID, Sender: s.from, MessageID: callerMID, Subject: p.subject, Text: textPtr, HTML: htmlPtr,
 		ReplyTo: p.replyTo, Headers: p.headers, Tags: map[string]string{},
 		To: to, CC: cc, Attachments: p.attachments, IdempotencyKey: idemKey, IdempotencyTransport: "smtp", BodyHash: bodyHash, Dropped: hits,
 	})
 	if errors.Is(err, store.ErrKeyRevoked) {
 		return smtpError(535, [3]int{5, 7, 8}, "Authentication credentials were revoked or changed.")
 	}
-	if errors.Is(err, store.ErrIdempotencyConflict) {
-		return smtpError(550, [3]int{5, 6, 0}, "This Message-ID was already used with different content.")
+	if errors.Is(err, store.ErrIdempotencyConflict) || errors.Is(err, store.ErrMessageIDExists) {
+		return smtpError(550, [3]int{5, 6, 0}, "This Message-ID was already used.")
 	}
 	if err != nil {
 		s.b.log.Error("submission create email", "error", err)

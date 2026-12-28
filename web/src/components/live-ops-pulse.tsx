@@ -6,7 +6,7 @@ import { useEmailPulse } from "@/api/queries/emails";
 import { useHealth, usePosture } from "@/api/queries/stats";
 import { Gauge, Seal } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
-import { formatNumber } from "@/lib/format";
+import { formatNumber, formatVersion } from "@/lib/format";
 import { t, tn, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 
@@ -56,12 +56,12 @@ export function LiveOpsPulse() {
           <h2 className="ops-title">{t("What the instance is doing right now")}</h2>
         </div>
         <span className="meta inline-flex items-center gap-1.5 text-xs text-fg-subtle">
-          <Activity size={14} aria-hidden="true" /> {h ? `v${h.version}` : t("Loading")}
+          <Activity size={14} aria-hidden="true" /> {h ? formatVersion(h.version) : t("Loading")}
         </span>
       </div>
       <div className="ops-grid">
         <div className="ops-cell" data-testid="ops-heartbeat">
-          <Seal of={total} done={running} tincture={tincture} size={124}>
+          <Seal of={total} done={running} tincture={tincture} size={124} label={t("{running} of {total} workers running", { running: formatNumber(running), total: formatNumber(total) })}>
             <div className="figure num">{running}/{total}</div>
             <div className="of">{t("workers")}</div>
           </Seal>

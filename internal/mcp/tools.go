@@ -175,11 +175,11 @@ func buildRegistry() *toolRegistryState {
 		}
 		props["confirm"] = map[string]any{
 			"type":        "boolean",
-			"description": "Confirm a risky action after preview.",
+			"description": "Confirm preview.",
 		}
 		props["params"] = map[string]any{
 			"type":        "object",
-			"description": "Other API fields/query params.",
+			"description": "Extra API fields.",
 		}
 		t.Schema = map[string]any{
 			"type":       "object",
@@ -293,7 +293,7 @@ func pID() map[string]any {
 var (
 	emailStatusEnum   = []string{"scheduled", "queued", "sending", "sent", "delayed", "delivered", "bounced", "complained", "failed", "suppressed", "canceled", "test", "in_flight"}
 	inboundStatusEnum = []string{"received", "parsed", "duplicate", "routed", "failed", "dropped"}
-	suppressionTypes  = []string{"bounce", "complaint", "manual", "sms"}
+	suppressionTypes  = []string{"bounce", "complaint", "manual", "sms", "voice"}
 )
 
 func mergeProps(base map[string]any, extra map[string]any) map[string]any {
@@ -342,16 +342,16 @@ func compactProp(v any) any {
 // endpoint list.
 var propAllowlist = map[string][]string{
 	"search":            {"q"},
-	"emails":            {"id", "from", "to", "subject", "text", "html", "template_id", "status", "q"},
+	"emails":            {"id", "from", "to", "subject", "text", "html", "message_id", "tags", "headers", "template_id", "status", "q"},
 	"inbound":           {"id", "status", "q", "limit", "part", "wait"},
 	"inbound_addresses": {"id", "address", "domain", "expires_in"},
 	"inbound_routes":    {"id", "recipients", "subject", "headers"},
-	"inbound_sources":   {"id", "name", "type"},
+	"inbound_sources":   {"id", "name", "type", "enabled", "credentials"},
 	"events":            {"id", "type", "subject_id", "limit"},
 	"audit":             {"type", "limit"},
 	"instance":          {"operator_token"},
 	"domains":           {"id", "name", "provider"},
-	"providers":         {"id", "name", "kind"},
+	"providers":         {"id", "name", "type"},
 	"warmup":            {"id", "scope", "target"},
 	"suppressions":      {"id", "type", "address", "domain", "reason"},
 	"webhooks":          {"id", "url", "status", "dry_run"},
@@ -370,7 +370,7 @@ var propAllowlist = map[string][]string{
 	"voice":             {"id", "to", "sender_id", "tts_text", "audio_url", "record", "kind", "name"},
 	"api_keys":          {"id"},
 	"projects":          {"id", "slug", "name"},
-	"settings":          {"thresholds", "retention_days", "tracking_enabled", "tracking_domain"},
+	"settings":          {"bounce_rate", "complaint_rate", "inbound_days", "outbound_days", "expire_attachments", "tracking_enabled", "tracking_domain"},
 	"analytics":         {"range", "domain", "tag", "group_by"},
 	"deliverability":    {"domain", "from", "to"},
 }
@@ -402,6 +402,7 @@ func toolMetaDefs() map[string]toolMeta {
 			"cc":               sStrings("Cc recipients."),
 			"bcc":              sStrings("Bcc recipients."),
 			"reply_to":         sString("Reply-To address."),
+			"message_id":       sString("RFC 5322 Message-ID."),
 			"template_id":      sString("Template id (send from template; omit html/text)."),
 			"template_version": sInt("Template version to render.", 1, 100000),
 			"variables":        sObject("Template variables object."),
@@ -471,12 +472,13 @@ func toolMetaDefs() map[string]toolMeta {
 		Description: "List, create, update, rotate or delete inbound source transports. Source secrets/tokens are write-only and never returned over MCP.",
 		Example:     map[string]any{"action": "list"},
 		Props: map[string]any{
-			"id":      pID(),
-			"name":    sString("Source name."),
-			"type":    sEnum("Source transport type.", "push", "smtp", "provider", "imap", "ses", "mailgun", "postmark", "sendgrid", "jmap", "graph", "gmail", "webhook"),
-			"enabled": sBool("Enable or disable the source."),
-			"limit":   pLimit(),
-			"cursor":  pCursor(),
+			"id":          pID(),
+			"name":        sString("Source name."),
+			"credentials": sObject("Write-only transport credentials. For SES use access_key_id, secret_access_key, region, topic_arn and bucket_name."),
+			"type":        sEnum("Source transport type.", "push", "smtp", "provider", "imap", "ses", "mailgun", "postmark", "sendgrid", "jmap", "graph", "gmail", "webhook"),
+			"enabled":     sBool("Enable or disable the source."),
+			"limit":       pLimit(),
+			"cursor":      pCursor(),
 		},
 	})
 	add("events", toolMeta{
@@ -540,6 +542,7 @@ func toolMetaDefs() map[string]toolMeta {
 		Props: map[string]any{
 			"id":       pID(),
 			"name":     sString("Provider display name."),
+			"type":     sString("Provider type (ses, smtp, postmark, ...)."),
 			"provider": sString("Provider kind (ses, smtp, postmark, ...)."),
 			"kind":     sString("Provider kind alias accepted by create/update."),
 			"enabled":  sBool("Enable or disable the provider."),
@@ -852,10 +855,13 @@ func toolMetaDefs() map[string]toolMeta {
 		Description: "Read or update alert thresholds, retention windows and tracking settings, or re-check a custom tracking domain CNAME.",
 		Example:     map[string]any{"action": "alerts_get"},
 		Props: map[string]any{
-			"thresholds":       sObject("Alert threshold fields for alerts_update."),
-			"retention_days":   sInt("Retention window days for retention_update.", 0, 100000),
-			"tracking_enabled": sBool("Enable or disable open/click tracking."),
-			"tracking_domain":  sString("Custom tracking domain."),
+			"bounce_rate":        map[string]any{"type": "number", "description": "Bounce fraction, 0 < rate <= 1."},
+			"complaint_rate":     map[string]any{"type": "number", "description": "Complaint fraction, 0 < rate <= 1."},
+			"inbound_days":       sInt("Raw MIME retention in days.", 0, 36500),
+			"outbound_days":      sInt("Email body retention in days.", 0, 36500),
+			"expire_attachments": sBool("Delete files with expired bodies."),
+			"tracking_enabled":   sBool("Enable or disable open/click tracking."),
+			"tracking_domain":    sString("Custom tracking domain."),
 		},
 	})
 	add("analytics", toolMeta{

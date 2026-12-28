@@ -72,6 +72,28 @@ export function useSetProjectRateLimits(slug: string) {
   });
 }
 
+export function useAlertThresholds() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "alert-thresholds"],
+    queryFn: () => unwrap(api.GET("/v1/settings/alert-thresholds", { params: { header: scoped(p) } })),
+    retry: false,
+  });
+}
+
+export function useUpdateAlertThresholds() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["AlertThresholdsUpdate"]) =>
+      unwrap(api.PATCH("/v1/settings/alert-thresholds", { params: { header: scoped(p) }, body })),
+    onSuccess: (data) => {
+      qc.setQueryData([p, "alert-thresholds"], data);
+      void qc.invalidateQueries({ queryKey: [p, "stats"] });
+    },
+  });
+}
+
 /** The project audit log (Settings), newest first; `type` is an exact type or a `prefix.*` filter and `actorType` narrows by who acted. Admin-only on the API. */
 export function useAuditEvents(type: string, actorType: string) {
   const p = useProject();

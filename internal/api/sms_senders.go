@@ -89,7 +89,7 @@ func (h *handlers) smsCredsSet(snd store.SMSSender) bool {
 	if len(snd.CredentialsEncrypted) == 0 {
 		return false
 	}
-	plain, err := secret.Open(h.secretKey, snd.CredentialsEncrypted)
+	plain, err := secret.OpenWith(h.secretKeyring, h.secretKey, snd.CredentialsEncrypted)
 	if err != nil {
 		return false
 	}
@@ -106,14 +106,14 @@ func (h *handlers) sealSMSCreds(c store.SMSCredentials) ([]byte, error) {
 	if c == (store.SMSCredentials{}) {
 		return nil, nil
 	}
-	return secret.Seal(h.secretKey, plain)
+	return secret.SealWith(h.secretKeyring, h.secretKey, plain)
 }
 
 func (h *handlers) openSMSCreds(snd store.SMSSender) (store.SMSCredentials, error) {
 	if len(snd.CredentialsEncrypted) == 0 {
 		return store.SMSCredentials{}, nil
 	}
-	plain, err := secret.Open(h.secretKey, snd.CredentialsEncrypted)
+	plain, err := secret.OpenWith(h.secretKeyring, h.secretKey, snd.CredentialsEncrypted)
 	if err != nil {
 		return store.SMSCredentials{}, err
 	}
@@ -199,9 +199,12 @@ func smsConfigRaw(m map[string]any) (json.RawMessage, bool) {
 // validSNSConfig reports whether the sns config reads sanely: a region
 // that looks like an AWS region name, an sms_type the adapter knows,
 // and a max_price that parses as a non-negative number when set.
+func validAWSRegion(region string) bool {
+	return snsRegionPattern.MatchString(region) && !strings.HasSuffix(region, "-")
+}
+
 func validSNSConfig(cfg store.SMSConfig) bool {
-	region := strings.TrimSpace(cfg.Region)
-	if region == "" || strings.HasSuffix(region, "-") || !snsRegionPattern.MatchString(region) {
+	if !validAWSRegion(strings.TrimSpace(cfg.Region)) {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.SMSType)) {

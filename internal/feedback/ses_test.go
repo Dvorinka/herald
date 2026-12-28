@@ -266,11 +266,29 @@ func TestParseSESEventDelivery(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
-	if len(evs) != 2 || evs[0].Kind != "delivered" || evs[0].EmailID != "em_abc" {
+	if len(evs) != 2 || evs[0].Kind != "delivered" || evs[0].EmailID != "" || evs[0].MessageID != "<em_abc@h>" {
 		t.Fatalf("unexpected events: %+v", evs)
 	}
 	if evs[1].Recipient != "b@x.com" {
 		t.Errorf("recipient = %q", evs[1].Recipient)
+	}
+}
+
+func TestParseSESEventCustomMessageIDUsesHeraldTagAndExactHeader(t *testing.T) {
+	msg := `{"eventType":"Delivery","mail":{"messageId":"0100019abc","tags":{"herald-email-id":["em_tag123"]},"commonHeaders":{"messageId":"<inv-2026-0042-ab12cd@example.org>"}},"delivery":{"recipients":["a@x.com"],"smtpResponse":"250 ok","timestamp":"2025-01-01T00:00:00Z"}}`
+	evs, ok, err := parseSESEvent(msg)
+	if err != nil || !ok || len(evs) != 1 {
+		t.Fatalf("ok=%v err=%v evs=%+v", ok, err, evs)
+	}
+	if evs[0].EmailID != "em_tag123" || evs[0].MessageID != "<inv-2026-0042-ab12cd@example.org>" {
+		t.Fatalf("event correlation = %+v", evs[0])
+	}
+	// Without the SES message tag, the exact RFC Message-ID still rides the
+	// event for store lookup.
+	noTag := `{"eventType":"Delivery","mail":{"messageId":"0100019abc","commonHeaders":{"messageId":"<inv-2026-0042-ab12cd@example.org>"}},"delivery":{"recipients":["a@x.com"]}}`
+	evs, ok, err = parseSESEvent(noTag)
+	if err != nil || !ok || len(evs) != 1 || evs[0].MessageID != "<inv-2026-0042-ab12cd@example.org>" {
+		t.Fatalf("no-tag correlation: ok=%v err=%v evs=%+v", ok, err, evs)
 	}
 }
 

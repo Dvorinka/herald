@@ -26,3 +26,21 @@ export function diffTail(found: string, expected: string): [same: string, missin
 
 /** Records still standing between the domain and verification. */
 export const outstanding = (records: Rec[]) => records.filter((r) => r.required && r.state !== "found");
+
+const isAll = (term: string) => /^[+?~-]?all$/i.test(term);
+
+const mechanism = (term: string) => term.toLowerCase().replace(/^[+?~-]/, "");
+
+/** Propose one insertion without changing an existing SPF fallback policy. */
+export function mergedSpfValue(found: string, expected: string): string | null {
+  if (/[\r\n]/.test(found)) return null;
+  const terms = found.trim().split(/\s+/);
+  const required = expected.trim().split(/\s+/);
+  if (terms[0]?.toLowerCase() !== "v=spf1" || required[0]?.toLowerCase() !== "v=spf1") return null;
+  const additions = required.slice(1).filter((term) => !isAll(term));
+  // An existing negative qualifier or an unreachable include needs manual review.
+  if (!additions.length || additions.some((term) => terms.some((other) => mechanism(other) === mechanism(term)))) return null;
+  const at = terms.findIndex((term) => isAll(term) || /^redirect=/i.test(term));
+  terms.splice(at < 0 ? terms.length : at, 0, ...additions);
+  return terms.join(" ");
+}

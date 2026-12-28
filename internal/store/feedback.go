@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -58,6 +59,18 @@ func (s *Store) RecordDelivery(ctx context.Context, emailID string, in DeliveryI
 			return false, ErrNotFound
 		}
 		return false, fmt.Errorf("read email for delivery event: %w", err)
+	}
+	// Serialize duplicate SNS notifications with the status transition and
+	// webhook fan-out. A separate preflight check races concurrent retries.
+	if snsID, _ := in.Data["sns_message_id"].(string); snsID != "" {
+		var seen bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM events
+			WHERE subject_type = 'email' AND subject_id = $1 AND type = $2
+			AND data->>'sns_message_id' = $3 AND coalesce(data->>'recipient', '') = $4)`,
+			emailID, "email."+in.Kind, snsID, in.Recipient).Scan(&seen)
+		if err != nil || seen {
+			return false, err
+		}
 	}
 	data := map[string]any{}
 	for k, v := range in.Data {
@@ -121,6 +134,29 @@ func (s *Store) EmailByProviderMessageID(ctx context.Context, provider, messageI
 	}
 	if err != nil {
 		return Email{}, fmt.Errorf("read email by provider id: %w", err)
+	}
+	e.Recipients, err = s.emailRecipients(ctx, e.ID)
+	return e, err
+}
+
+// EmailByMessageIDForRecipient resolves only an unambiguous exact match.
+// A caller-owned Message-ID is unique within a project, not across projects.
+func (s *Store) EmailByMessageIDForRecipient(ctx context.Context, projectID, messageID, recipient string) (Email, error) {
+	rows, err := s.db.Query(ctx, `SELECT `+emailListColumns+` FROM emails e
+		WHERE e.message_id = $1 AND e.mode = 'live' AND ($3 = '' OR e.project_id = $3) AND ($2 = '' OR EXISTS (
+			SELECT 1 FROM email_recipients r WHERE r.email_id = e.id AND lower(r.address) = lower($2)
+		)) LIMIT 2`, messageID, strings.TrimSpace(recipient), projectID)
+	if err != nil {
+		return Email{}, fmt.Errorf("read email by message id: %w", err)
+	}
+	e, err := pgx.CollectExactlyOneRow(rows, func(row pgx.CollectableRow) (Email, error) {
+		return scanEmail(row)
+	})
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, pgx.ErrTooManyRows) {
+		return Email{}, ErrNotFound
+	}
+	if err != nil {
+		return Email{}, fmt.Errorf("read email by message id: %w", err)
 	}
 	e.Recipients, err = s.emailRecipients(ctx, e.ID)
 	return e, err

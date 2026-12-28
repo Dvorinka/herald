@@ -329,7 +329,11 @@ func (s *Store) CancelScheduledEmail(ctx context.Context, projectID, emailID str
 	if _, err := tx.Exec(ctx, `UPDATE emails SET status = 'canceled', updated_at = now() WHERE id = $1`, e.ID); err != nil {
 		return Email{}, err
 	}
-	ev, err := insertEventActorTx(ctx, tx, projectID, "email.canceled", "email", e.ID, map[string]any{"detail": "Canceled by the API before its scheduled time"}, actor)
+	evData := map[string]any{"detail": "Canceled by the API before its scheduled time"}
+	if len(e.Tags) > 0 {
+		evData["tags"] = e.Tags
+	}
+	ev, err := insertEventActorTx(ctx, tx, projectID, "email.canceled", "email", e.ID, evData, actor)
 	if err != nil {
 		return Email{}, err
 	}
@@ -452,6 +456,11 @@ func emailListWhere(projectID string, filter EmailFilter, includeStatus bool, pl
 	}
 	if filter.Q != "" {
 		pattern := likeContains(filter.Q)
+		trimmedQ := strings.TrimSpace(filter.Q)
+		bracketQ := trimmedQ
+		if strings.Contains(trimmedQ, "@") && !strings.HasPrefix(trimmedQ, "<") {
+			bracketQ = "<" + strings.Trim(trimmedQ, "<>") + ">"
+		}
 		if plan.window != "" {
 			// The sampled window is a substring of q, so every row the
 			// exact q predicate matches contains the window in the same
@@ -468,6 +477,11 @@ func emailListWhere(projectID string, filter EmailFilter, includeStatus bool, pl
 				fmt.Sprintf("SELECT id FROM emails WHERE project_id = $1 AND mode = $2 AND subject ILIKE $%d AND subject ILIKE $%d", w, n),
 				fmt.Sprintf("SELECT id FROM emails WHERE project_id = $1 AND mode = $2 AND provider_message_id ILIKE $%d AND provider_message_id ILIKE $%d", w, n),
 			}
+			if strings.Contains(trimmedQ, "@") {
+				args = append(args, trimmedQ, bracketQ)
+				mq1, mq2 := len(args)-1, len(args)
+				branches = append(branches, fmt.Sprintf("SELECT id FROM emails WHERE project_id = $1 AND mode = $2 AND (message_id = $%d OR message_id = $%d)", mq1, mq2))
+			}
 			if utf8.RuneCountInString(pattern) > 6 {
 				branches = append(branches, fmt.Sprintf("SELECT id FROM emails WHERE project_id = $1 AND mode = $2 AND id ILIKE $%d AND id ILIKE $%d", w, n))
 			}
@@ -481,11 +495,17 @@ func emailListWhere(projectID string, filter EmailFilter, includeStatus bool, pl
 		} else {
 			args = append(args, pattern)
 			n := len(args)
-			where += fmt.Sprintf(` AND (sender ILIKE $%d OR subject ILIKE $%d OR provider_message_id ILIKE $%d OR (length($%d) > 6 AND id ILIKE $%d) OR EXISTS (
+			midMatch := ""
+			if strings.Contains(trimmedQ, "@") {
+				args = append(args, trimmedQ, bracketQ)
+				mq1, mq2 := len(args)-1, len(args)
+				midMatch = fmt.Sprintf(" OR message_id = $%d OR message_id = $%d", mq1, mq2)
+			}
+			where += fmt.Sprintf(` AND (sender ILIKE $%d OR subject ILIKE $%d OR provider_message_id ILIKE $%d%s OR (length($%d) > 6 AND id ILIKE $%d) OR EXISTS (
 				SELECT 1 FROM jsonb_each_text(emails.tags) kv WHERE kv.value ILIKE $%d
 			) OR EXISTS (
 				SELECT 1 FROM email_recipients r WHERE r.email_id = emails.id AND r.address ILIKE $%d
-			))`, n, n, n, n, n, n, n)
+			))`, n, n, n, midMatch, n, n, n, n)
 		}
 	}
 	return where, args

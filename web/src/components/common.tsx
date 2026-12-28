@@ -50,6 +50,16 @@ export function Tabs<T extends string>({ value, tabs, onChange, label, idPrefix 
   const autoId = useId().replace(/:/g, "");
   const id = idPrefix ?? autoId;
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const selected = tabs.findIndex((tab) => tab.value === value);
+  useEffect(() => {
+    const active = refs.current[selected];
+    const list = active?.parentElement;
+    if (!active || !list || list.scrollWidth <= list.clientWidth) return;
+    const rect = active.getBoundingClientRect();
+    const bounds = list.getBoundingClientRect();
+    if (rect.left < bounds.left) list.scrollLeft += rect.left - bounds.left;
+    if (rect.right > bounds.right) list.scrollLeft += rect.right - bounds.right;
+  }, [selected]);
   const onKey = (e: KeyboardEvent, i: number) => {
     const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
     if (!d) return;

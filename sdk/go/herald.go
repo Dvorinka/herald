@@ -55,6 +55,13 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("herald: %s (%s) status=%d request_id=%s", e.Message, e.Code, e.Status, e.RequestID)
 }
 
+type Attachment struct {
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type,omitempty"`
+	Content     string `json:"content,omitempty"`
+	URL         string `json:"url,omitempty"`
+}
+
 type SendEmailRequest struct {
 	From            string            `json:"from"`
 	To              []string          `json:"to"`
@@ -62,11 +69,13 @@ type SendEmailRequest struct {
 	HTML            string            `json:"html,omitempty"`
 	Text            string            `json:"text,omitempty"`
 	ReplyTo         string            `json:"reply_to,omitempty"`
+	MessageID       string            `json:"message_id,omitempty"`
 	Headers         map[string]string `json:"headers,omitempty"`
 	Tags            map[string]string `json:"tags,omitempty"`
 	CC              []string          `json:"cc,omitempty"`
 	BCC             []string          `json:"bcc,omitempty"`
 	ScheduledAt     *time.Time        `json:"scheduled_at,omitempty"`
+	Attachments     []Attachment      `json:"attachments,omitempty"`
 	TopicID         string            `json:"topic_id,omitempty"`
 	TemplateID      string            `json:"template_id,omitempty"`
 	TemplateVersion *int              `json:"template_version,omitempty"`
@@ -74,17 +83,26 @@ type SendEmailRequest struct {
 }
 
 type SendEmailResponse struct {
-	ID     string `json:"id"`
-	Status string `json:"status"`
-	Mode   string `json:"mode,omitempty"`
+	ID        string `json:"id"`
+	Status    string `json:"status"`
+	Mode      string `json:"mode,omitempty"`
+	MessageID string `json:"message_id,omitempty"`
+}
+
+type EmailHeader struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
 }
 
 type Email struct {
-	ID      string   `json:"id"`
-	Status  string   `json:"status"`
-	From    string   `json:"from"`
-	To      []string `json:"to"`
-	Subject string   `json:"subject"`
+	ID        string            `json:"id"`
+	MessageID string            `json:"message_id,omitempty"`
+	Status    string            `json:"status"`
+	From      string            `json:"from"`
+	To        []string          `json:"to"`
+	Subject   string            `json:"subject"`
+	Headers   []EmailHeader     `json:"headers,omitempty"`
+	Tags      map[string]string `json:"tags,omitempty"`
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body any, extra map[string]string, out any) error {
@@ -119,7 +137,10 @@ func (c *Client) do(ctx context.Context, method, path string, body any, extra ma
 		return err
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var wrap struct {
 			Error Error `json:"error"`
@@ -207,10 +228,11 @@ func (c *Client) ResendEmail(ctx context.Context, id string) (SendEmailResponse,
 }
 
 type Event struct {
-	ID        string    `json:"id"`
-	Type      string    `json:"type"`
-	SubjectID string    `json:"subject_id"`
-	CreatedAt time.Time `json:"created_at"`
+	ID        string         `json:"id"`
+	Type      string         `json:"type"`
+	SubjectID string         `json:"subject_id"`
+	Data      map[string]any `json:"data,omitempty"`
+	CreatedAt time.Time      `json:"created_at"`
 }
 
 type ListEventsResponse struct {

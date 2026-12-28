@@ -46,7 +46,8 @@ func ValidCustomHeader(name, value string) bool {
 	case "list-unsubscribe":
 		return validListUnsubscribe(value)
 	case "list-unsubscribe-post":
-		return value == "List-Unsubscribe=One"
+		trimmed := strings.TrimSpace(value)
+		return trimmed == "List-Unsubscribe=One" || trimmed == "List-Unsubscribe=One-Click"
 	}
 	return true
 }
@@ -81,6 +82,37 @@ func encodeHeader(v string) string {
 		return mime.QEncoding.Encode("utf-8", v)
 	}
 	return v
+}
+
+// attachmentMediaHeaders renders the Content-Type and Content-Disposition
+// header values for one attachment. ASCII names keep the historical quoted
+// form byte-for-byte; UTF-8 names use RFC 2231 encoding so MIME parsers and
+// mail clients recover the original name.
+func attachmentMediaHeaders(ct, filename string) (string, string, error) {
+	if !cleanHeader(ct) || !cleanHeader(filename) {
+		return "", "", fmt.Errorf("attachment header contains a newline")
+	}
+	ascii := true
+	for i := 0; i < len(filename); i++ {
+		if filename[i] < 32 || filename[i] > 126 {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		return fmt.Sprintf("%s; name=%q", ct, filename), fmt.Sprintf("attachment; filename=%q", filename), nil
+	}
+	mediaType, params, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return "", "", fmt.Errorf("attachment content type is invalid: %w", err)
+	}
+	params["name"] = filename
+	ctHeader := mime.FormatMediaType(mediaType, params)
+	dispHeader := mime.FormatMediaType("attachment", map[string]string{"filename": filename})
+	if ctHeader == "" || dispHeader == "" {
+		return "", "", fmt.Errorf("attachment filename cannot be encoded")
+	}
+	return ctHeader, dispHeader, nil
 }
 
 // base64LineWriter wraps base64 output at 76 chars with CRLF (RFC 2045)
@@ -228,17 +260,18 @@ func BuildMIME(e store.Email, to, cc []string) ([]byte, error) {
 		fmt.Fprintf(&buf, "--%s\r\n", mixed)
 		writeBody()
 		for _, a := range e.Attachments {
-			if !cleanHeader(a.Filename) || !cleanHeader(a.ContentType) {
-				return nil, fmt.Errorf("attachment header contains a newline")
-			}
 			ct := a.ContentType
 			if ct == "" {
 				ct = "application/octet-stream"
 			}
+			ctHeader, dispHeader, err := attachmentMediaHeaders(ct, a.Filename)
+			if err != nil {
+				return nil, err
+			}
 			fmt.Fprintf(&buf, "--%s\r\n", mixed)
-			fmt.Fprintf(&buf, "Content-Type: %s; name=%q\r\n", ct, a.Filename)
+			fmt.Fprintf(&buf, "Content-Type: %s\r\n", ctHeader)
 			buf.WriteString("Content-Transfer-Encoding: base64\r\n")
-			fmt.Fprintf(&buf, "Content-Disposition: attachment; filename=%q\r\n\r\n", a.Filename)
+			fmt.Fprintf(&buf, "Content-Disposition: %s\r\n\r\n", dispHeader)
 			writeBase64(&buf, a.Content)
 		}
 		fmt.Fprintf(&buf, "--%s--\r\n", mixed)

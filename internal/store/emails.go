@@ -101,6 +101,7 @@ type CreateEmailInput struct {
 	ProjectID            string
 	Mode                 string // "test" for a test-mode send; anything else is live
 	Sender               string
+	MessageID            string // optional caller-supplied RFC 5322 Message-ID; empty derives one from the email id
 	Subject              string
 	HTML                 *string
 	Text                 *string
@@ -388,8 +389,15 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 		status = "suppressed"
 	}
 	emailID := id.New("em")
+	messageID := in.MessageID
+	if messageID != "" && !messageid.Valid(messageID) {
+		return Email{}, false, fmt.Errorf("invalid message id")
+	}
+	if messageID == "" {
+		messageID = messageid.New(emailID, in.Sender)
+	}
 	e := Email{
-		ID: emailID, MessageID: messageid.New(emailID, in.Sender), ProjectID: in.ProjectID, Status: status, Mode: mode, Sender: in.Sender, Subject: in.Subject,
+		ID: emailID, MessageID: messageID, ProjectID: in.ProjectID, Status: status, Mode: mode, Sender: in.Sender, Subject: in.Subject,
 		HTML: in.HTML, Text: in.Text, ReplyTo: in.ReplyTo, Headers: in.Headers, Tags: in.Tags,
 		ScheduledAt: in.ScheduledAt, RawMIME: in.RawMIME,
 	}
@@ -438,6 +446,9 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 		e.ID, e.MessageID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, headersRaw, tagsRaw, e.ScheduledAt, e.TemplateID, e.TemplateVersion, varsRaw, e.APIKeyID, e.Mode, e.TopicID, e.RawMIME,
 	).Scan(&e.CreatedAt, &e.UpdatedAt, &e.NextAttemptAt)
 	if err != nil {
+		if isUniqueConstraint(err, "emails_project_message_id") {
+			return Email{}, false, ErrMessageIDExists
+		}
 		return Email{}, false, fmt.Errorf("insert email: %w", err)
 	}
 	kinds, addresses := recipientGroups(in.To, in.CC, in.BCC)
@@ -524,6 +535,9 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 	}
 	actor := EventActor{APIKeyID: in.APIKeyID, UserID: in.ActorUserID}
 	firstData := map[string]any{"detail": detail}
+	if len(e.Tags) > 0 {
+		firstData["tags"] = e.Tags
+	}
 	if in.SimulatedOutcome != "" {
 		firstData["simulated"] = true
 		firstData["outcome"] = in.SimulatedOutcome
@@ -549,11 +563,15 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 		}
 	}
 	for address, sup := range in.Dropped {
-		ev, err := insertEventActorTx(ctx, tx, in.ProjectID, "email.suppressed", "email", e.ID, map[string]any{
+		dropData := map[string]any{
 			"detail":    address + " is on the suppression list and was dropped before provider handoff",
 			"recipient": address,
 			"reason":    sup.Reason,
-		}, actor)
+		}
+		if len(e.Tags) > 0 {
+			dropData["tags"] = e.Tags
+		}
+		ev, err := insertEventActorTx(ctx, tx, in.ProjectID, "email.suppressed", "email", e.ID, dropData, actor)
 		if err != nil {
 			return Email{}, false, err
 		}
@@ -600,7 +618,7 @@ func (s *Store) CreateEmail(ctx context.Context, in CreateEmailInput) (Email, bo
 		} else {
 			e, duplicate, err = s.createEmailTx(ctx, tx, in)
 		}
-		if errors.Is(err, errIdempotencyRace) {
+		if errors.Is(err, errIdempotencyRace) || (errors.Is(err, ErrMessageIDExists) && in.IdempotencyKey != "") {
 			_ = tx.Rollback(ctx)
 			transport, mode := idempotencyNamespace(in.IdempotencyTransport, in.Mode)
 			var priorID string
@@ -610,6 +628,9 @@ func (s *Store) CreateEmail(ctx context.Context, in CreateEmailInput) (Email, bo
 				WHERE project_id = $1 AND transport = $2 AND mode = $3 AND key = $4`,
 				in.ProjectID, transport, mode, in.IdempotencyKey,
 			).Scan(&priorID, &priorHash)
+			if errors.Is(qerr, pgx.ErrNoRows) && errors.Is(err, ErrMessageIDExists) {
+				return Email{}, false, ErrMessageIDExists
+			}
 			if qerr != nil {
 				return Email{}, false, fmt.Errorf("read racing idempotency key: %w", qerr)
 			}
@@ -644,11 +665,13 @@ type CreatedEmail struct {
 	Err       error
 }
 
+var ErrOrgQuotaExceeded = errors.New("organization monthly quota exceeded")
+
 // CreateEmailsBatch creates every input in one transaction, each under its
 // own savepoint: a rejected item (idempotency conflict, or a lost race
 // against a concurrent send) rolls back alone and never blocks its
 // neighbours. Any other error aborts the whole batch transaction.
-func (s *Store) CreateEmailsBatch(ctx context.Context, inputs []CreateEmailInput) ([]CreatedEmail, error) {
+func (s *Store) CreateEmailsBatch(ctx context.Context, inputs []CreateEmailInput, usage OrgMonthlyUsage) ([]CreatedEmail, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -669,12 +692,12 @@ func (s *Store) CreateEmailsBatch(ctx context.Context, inputs []CreateEmailInput
 		}
 		e, duplicate, err := s.createEmailTx(ctx, tx, in)
 		switch {
-		case errors.Is(err, ErrIdempotencyConflict):
+		case errors.Is(err, ErrIdempotencyConflict), errors.Is(err, ErrMessageIDExists) && in.IdempotencyKey == "":
 			if rerr := rollbackItem(); rerr != nil {
 				return nil, rerr
 			}
 			results[i] = CreatedEmail{Err: err}
-		case errors.Is(err, errIdempotencyRace):
+		case errors.Is(err, errIdempotencyRace), errors.Is(err, ErrMessageIDExists):
 			if rerr := rollbackItem(); rerr != nil {
 				return nil, rerr
 			}
@@ -687,6 +710,10 @@ func (s *Store) CreateEmailsBatch(ctx context.Context, inputs []CreateEmailInput
 			if rerr != nil {
 				return nil, rerr
 			}
+			if !found && errors.Is(err, ErrMessageIDExists) {
+				results[i] = CreatedEmail{Err: err}
+				continue
+			}
 			if !found {
 				return nil, fmt.Errorf("idempotency race for key %q: winner not visible", in.IdempotencyKey)
 			}
@@ -696,6 +723,13 @@ func (s *Store) CreateEmailsBatch(ctx context.Context, inputs []CreateEmailInput
 		default:
 			if _, err := tx.Exec(ctx, `RELEASE SAVEPOINT batch_item`); err != nil {
 				return nil, err
+			}
+			// Count only new rows. Replays and rejected slots consume no quota.
+			if !duplicate && usage.Limit != nil {
+				usage.Used++
+				if usage.Used > *usage.Limit {
+					return nil, ErrOrgQuotaExceeded
+				}
 			}
 			results[i] = CreatedEmail{Email: e, Duplicate: duplicate}
 		}
@@ -1421,21 +1455,22 @@ func transitionEmail(ctx context.Context, s *Store, emailID, status, detail, res
 	}
 	defer tx.Rollback(ctx)
 	var projectID string
+	var tagsRaw []byte
 	if nextAttempt != nil {
 		err = tx.QueryRow(ctx, `
 			UPDATE emails SET status = $2, last_error = $3, next_attempt_at = $4, updated_at = now()
-			WHERE id = $1 RETURNING project_id`, emailID, status, response, *nextAttempt,
-		).Scan(&projectID)
+			WHERE id = $1 RETURNING project_id, tags`, emailID, status, response, *nextAttempt,
+		).Scan(&projectID, &tagsRaw)
 	} else if status == "sent" {
 		err = tx.QueryRow(ctx, `
 			UPDATE emails SET status = $2, provider = $3, provider_message_id = $4, sent_at = now(), updated_at = now(), last_error = NULL
-			WHERE id = $1 RETURNING project_id`, emailID, status, provider, providerMessageID,
-		).Scan(&projectID)
+			WHERE id = $1 RETURNING project_id, tags`, emailID, status, provider, providerMessageID,
+		).Scan(&projectID, &tagsRaw)
 	} else {
 		err = tx.QueryRow(ctx, `
 			UPDATE emails SET status = $2, last_error = $3, updated_at = now()
-			WHERE id = $1 RETURNING project_id`, emailID, status, response,
-		).Scan(&projectID)
+			WHERE id = $1 RETURNING project_id, tags`, emailID, status, response,
+		).Scan(&projectID, &tagsRaw)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
@@ -1444,9 +1479,17 @@ func transitionEmail(ctx context.Context, s *Store, emailID, status, detail, res
 		return fmt.Errorf("transition email: %w", err)
 	}
 	typ := "email." + status
-	ev, err := insertEventTx(ctx, tx, projectID, typ, "email", emailID, map[string]any{
+	evData := map[string]any{
 		"detail": detail, "response": response, "provider": provider,
-	})
+	}
+	var tags map[string]string
+	if len(tagsRaw) > 0 {
+		_ = json.Unmarshal(tagsRaw, &tags)
+	}
+	if len(tags) > 0 {
+		evData["tags"] = tags
+	}
+	ev, err := insertEventTx(ctx, tx, projectID, typ, "email", emailID, evData)
 	if err != nil {
 		return err
 	}
@@ -1496,11 +1539,16 @@ func (s *Store) SuppressRecipients(ctx context.Context, emailID string, hits map
 	}
 	defer tx.Rollback(ctx)
 	var projectID string
-	if err := tx.QueryRow(ctx, `SELECT project_id FROM emails WHERE id = $1 FOR UPDATE`, emailID).Scan(&projectID); err != nil {
+	var tagsRaw []byte
+	if err := tx.QueryRow(ctx, `SELECT project_id, tags FROM emails WHERE id = $1 FOR UPDATE`, emailID).Scan(&projectID, &tagsRaw); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		return err
+	}
+	var tags map[string]string
+	if len(tagsRaw) > 0 {
+		_ = json.Unmarshal(tagsRaw, &tags)
 	}
 	var last time.Time
 	for address, sup := range hits {
@@ -1513,11 +1561,15 @@ func (s *Store) SuppressRecipients(ctx context.Context, emailID string, hits map
 		if tag.RowsAffected() == 0 {
 			continue
 		}
-		ev, err := insertEventTx(ctx, tx, projectID, "email.suppressed", "email", emailID, map[string]any{
+		dropData := map[string]any{
 			"detail":    address + " is on the suppression list and was dropped before provider handoff",
 			"recipient": address,
 			"reason":    sup.Reason,
-		})
+		}
+		if len(tags) > 0 {
+			dropData["tags"] = tags
+		}
+		ev, err := insertEventTx(ctx, tx, projectID, "email.suppressed", "email", emailID, dropData)
 		if err != nil {
 			return err
 		}

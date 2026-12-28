@@ -27,11 +27,12 @@ export interface RouteForm {
   headerValue: string;
   action: Action;
   endpointId: string;
+  forwardTo: string;
 }
 
 export const emptyRouteForm: RouteForm = {
   name: "", enabled: true, recipient: "", sender: "", senderDomain: "",
-  subjectContains: "", headerName: "", headerValue: "", action: "store", endpointId: "",
+  subjectContains: "", headerName: "", headerValue: "", action: "store", endpointId: "", forwardTo: "",
 };
 
 /** The form's conditions: trimmed, blank fields omitted (blank means unset, and an empty object matches every message). */
@@ -56,23 +57,26 @@ function sameConditions(a: Schemas["InboundRouteConditions"], b: Schemas["Inboun
     && (a.header?.value_contains ?? "") === (b.header?.value_contains ?? "");
 }
 
-/** Create payload: every condition travels (an empty object is the catch-all); only a webhook rule carries an endpoint. */
+/** Create payload: every condition travels (an empty object is the catch-all); webhook carries endpoint_id, forward carries forward_to. */
 export function createRouteBody(f: RouteForm): Schemas["CreateInboundRouteRequest"] {
   return {
     name: f.name.trim(),
     enabled: f.enabled,
     conditions: conditionsFromForm(f),
     action: f.action,
-    ...(f.action === "webhook" ? { action_config: { endpoint_id: f.endpointId } } : {}),
+    ...(f.action === "webhook"
+      ? { action_config: { endpoint_id: f.endpointId } }
+      : f.action === "forward"
+        ? { action_config: { forward_to: f.forwardTo.trim() } }
+        : {}),
   };
 }
 
 /**
  * Partial update payload: only changed fields. Conditions travel as a whole
  * replacement when they differ, so clearing a field clears it on the server.
- * When the action or its endpoint changes, both `action` and `action_config`
- * travel together — switching away from webhook sends an empty config so the
- * stored endpoint_id is cleared and the merged rule re-validates.
+ * When the action or its target changes, both `action` and `action_config`
+ * travel together so switching away clears the old config.
  */
 export function updateRouteBody(r: Route, f: RouteForm): Schemas["UpdateInboundRouteRequest"] {
   const out: Schemas["UpdateInboundRouteRequest"] = {};
@@ -81,14 +85,22 @@ export function updateRouteBody(r: Route, f: RouteForm): Schemas["UpdateInboundR
   const cond = conditionsFromForm(f);
   if (!sameConditions(cond, r.conditions)) out.conditions = cond;
   const endpointId = f.action === "webhook" ? f.endpointId : "";
-  if (f.action !== r.action || endpointId !== (r.action_config.endpoint_id ?? "")) {
+  const forwardTo = f.action === "forward" ? f.forwardTo.trim() : "";
+  const cfg = r.action_config;
+  if (f.action !== r.action || endpointId !== (cfg.endpoint_id ?? "") || forwardTo !== (cfg.forward_to ?? "")) {
     out.action = f.action;
-    out.action_config = f.action === "webhook" ? { endpoint_id: f.endpointId } : {};
+    out.action_config =
+      f.action === "webhook"
+        ? { endpoint_id: f.endpointId }
+        : f.action === "forward"
+          ? { forward_to: f.forwardTo.trim() }
+          : {};
   }
   return out;
 }
 
 export function formFromRoute(r: Route): RouteForm {
+  const cfg = r.action_config;
   return {
     ...emptyRouteForm,
     name: r.name,
@@ -100,7 +112,8 @@ export function formFromRoute(r: Route): RouteForm {
     headerName: r.conditions.header?.name ?? "",
     headerValue: r.conditions.header?.value_contains ?? "",
     action: r.action,
-    endpointId: r.action_config.endpoint_id ?? "",
+    endpointId: cfg.endpoint_id ?? "",
+    forwardTo: cfg.forward_to ?? "",
   };
 }
 
@@ -244,6 +257,10 @@ const endpointLabel = (e: Endpoint): string => (e.description !== "" ? e.descrip
 export function actionSummary(r: Route, endpoints: Endpoint[]): string {
   if (r.action === "store") return t("Store only — no webhook");
   if (r.action === "drop") return t("Drop — stored, no event");
+  if (r.action === "forward") {
+    const to = r.action_config.forward_to ?? "";
+    return t("Forward -> {to}", { to });
+  }
   const id = r.action_config.endpoint_id ?? "";
   const ep = endpoints.find((e) => e.id === id);
   return ep ? t("Webhook → {label}", { label: endpointLabel(ep) }) : t("Webhook → {label}", { label: id });
@@ -294,11 +311,11 @@ function RouteDialog({ route, endpoints, open, onClose }: { route: Route | null;
     }
   };
 
-  const canSubmit = !pending && form.name.trim() !== "" && (form.action !== "webhook" || form.endpointId !== "");
+  const canSubmit = !pending && form.name.trim() !== "" && (form.action !== "webhook" || form.endpointId !== "") && (form.action !== "forward" || form.forwardTo.trim() !== "");
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="route-dialog">
+      <DialogContent className="max-h-[85vh] overflow-y-auto gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="route-dialog">
         <DialogHeader>
           <DialogTitle className="text-lg font-semibold">{editing ? t("Edit {name}", { name: route?.name ?? "" }) : t("Add a route")}</DialogTitle>
           <DialogDescription>
@@ -343,11 +360,13 @@ function RouteDialog({ route, endpoints, open, onClose }: { route: Route | null;
           <div className="field">
             <span className="field-label">{t("Action")}</span>
             <Seg
+              wrap
               label={t("Route action")}
               value={form.action}
               onChange={(action) => set({ action })}
               options={[
                 { value: "webhook", label: t("Webhook") },
+                { value: "forward", label: t("Forward") },
                 { value: "store", label: t("Store") },
                 { value: "drop", label: t("Drop") },
               ]}
@@ -355,11 +374,18 @@ function RouteDialog({ route, endpoints, open, onClose }: { route: Route | null;
             <span className="field-help">
               {form.action === "webhook"
                 ? t("Posts the inbound message to one webhook endpoint only.")
-                : form.action === "store"
-                  ? t("Stores the message with no webhook delivery.")
-                  : t("Stores the raw message as dropped, with no event or webhook.")}
+                : form.action === "forward"
+                  ? t("Forwards the original RFC 822 message to an email address (skips auto-replies and loops).")
+                  : form.action === "store"
+                    ? t("Stores the message with no webhook delivery.")
+                    : t("Stores the raw message as dropped, with no event or webhook.")}
             </span>
           </div>
+          {form.action === "forward" && (
+            <Field id="route-forward-to" label={t("Forward to")}>
+              <Input id="route-forward-to" type="email" required maxLength={320} value={form.forwardTo} onChange={(e) => set({ forwardTo: e.target.value })} placeholder="ops@example.com" data-testid="route-forward-to" />
+            </Field>
+          )}
           {form.action === "webhook" && (
             <Field
               id="route-endpoint"
@@ -491,7 +517,7 @@ export default function Routes() {
           </div>
           <table className="table table-stack" aria-label={t("Inbound routing rules")} data-testid="routes-table">
             <colgroup>
-              <col style={{ width: 96 }} />
+              <col style={{ width: 124 }} />
               <col />
               <col style={{ width: 300 }} />
               <col style={{ width: 210 }} />

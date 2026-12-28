@@ -34,14 +34,15 @@ import (
 const overdueSweepInterval = 30 * time.Second
 
 type Dispatcher struct {
-	store       *store.Store
-	log         *slog.Logger
-	secretKey   secret.Key
-	client      *http.Client
-	guard       *netguard.Guard
-	interval    time.Duration
-	tracer      trace.Tracer
-	concurrency int
+	store         *store.Store
+	log           *slog.Logger
+	secretKey     secret.Key
+	secretKeyring *secret.Keyring
+	client        *http.Client
+	guard         *netguard.Guard
+	interval      time.Duration
+	tracer        trace.Tracer
+	concurrency   int
 	// overdueInterval overrides overdueSweepInterval when > 0; tests set
 	// it (or move lastOverdueSweep) to drive the cadence without waiting.
 	overdueInterval  time.Duration
@@ -73,6 +74,11 @@ func WithConcurrency(n int) DispatcherOption {
 		}
 		d.concurrency = n
 	}
+}
+
+// WithKeyring enables versioned keyring decryption for rotated webhook secrets.
+func WithKeyring(kr *secret.Keyring) DispatcherOption {
+	return func(d *Dispatcher) { d.secretKeyring = kr }
 }
 
 func WithTracerProvider(tp trace.TracerProvider) DispatcherOption {
@@ -237,14 +243,14 @@ func (d *Dispatcher) deliverOne(ctx context.Context, delivery store.WebhookDeliv
 		)
 	}
 	start := time.Now()
-	sec, err := secret.Open(d.secretKey, endpoint.SecretEncrypted)
+	sec, err := secret.OpenWith(d.secretKeyring, d.secretKey, endpoint.SecretEncrypted)
 	secrets := []string{string(sec)}
 	if err == nil {
 		for _, rotated := range endpoint.PreviousSecrets {
 			if !start.Before(rotated.ExpiresAt) || bytes.Equal(rotated.SecretEncrypted, endpoint.SecretEncrypted) {
 				continue
 			}
-			previous, openErr := secret.Open(d.secretKey, rotated.SecretEncrypted)
+			previous, openErr := secret.OpenWith(d.secretKeyring, d.secretKey, rotated.SecretEncrypted)
 			if openErr != nil {
 				d.log.WarnContext(ctx, "skipping undecryptable rotated webhook secret", "endpoint_id", endpoint.ID, "delivery_id", delivery.ID, "error", openErr)
 				continue

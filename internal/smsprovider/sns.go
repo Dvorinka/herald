@@ -22,8 +22,8 @@ import (
 // SNS SMS goes through the Query API: POST https://sns.{region}.amazonaws.com/
 // with Action=Publish, a PhoneNumber destination, and MessageAttributes for
 // the sender identity (AWS.SNS.SMS.SenderID for an alphanumeric Sender ID,
-// AWS.SNS.SMS.OriginationNumber for a dedicated E.164 origination number
-// purchased in Pinpoint), the message class (AWS.SNS.SMS.SMSType) and an
+// AWS.MM.SMS.OriginationNumber for a dedicated E.164 origination number
+// purchased in AWS End User Messaging SMS), the message class (AWS.SNS.SMS.SMSType) and an
 // optional price cap (AWS.SNS.SMS.MaxPrice). Requests are SigV4-signed the
 // same way as the SESv2 adapter (internal/provider/sesv2.go), with service
 // "sns" and the session token header when temporary credentials are used.
@@ -97,25 +97,25 @@ func (s *SNS) Send(ctx context.Context, msg Message) (string, error) {
 	form.Set("Version", "2010-03-31")
 	form.Set("PhoneNumber", msg.To)
 	form.Set("Message", msg.Body)
-	// Message attributes are numbered in a fixed order: SMSType first,
-	// then the sender identity, then the optional price cap.
-	setAttr := func(n int, name, value string) {
-		form.Set(fmt.Sprintf("MessageAttributes.%d.Name", n), name)
-		form.Set(fmt.Sprintf("MessageAttributes.%d.Value.DataType", n), "String")
-		form.Set(fmt.Sprintf("MessageAttributes.%d.Value.StringValue", n), value)
+	// Message attributes use AWS SNS Query API entry indexing:
+	// MessageAttributes.entry.N.{Name,Value.DataType,Value.StringValue}.
+	setAttr := func(n int, name, dataType, value string) {
+		form.Set(fmt.Sprintf("MessageAttributes.entry.%d.Name", n), name)
+		form.Set(fmt.Sprintf("MessageAttributes.entry.%d.Value.DataType", n), dataType)
+		form.Set(fmt.Sprintf("MessageAttributes.entry.%d.Value.StringValue", n), value)
 	}
-	setAttr(1, "AWS.SNS.SMS.SMSType", s.cfg.SMSType)
+	setAttr(1, "AWS.SNS.SMS.SMSType", "String", s.cfg.SMSType)
 	next := 2
 	if from != "" {
 		if snsE164Pattern.MatchString(from) {
-			setAttr(next, "AWS.SNS.SMS.OriginationNumber", from)
+			setAttr(next, "AWS.MM.SMS.OriginationNumber", "String", from)
 		} else {
-			setAttr(next, "AWS.SNS.SMS.SenderID", from)
+			setAttr(next, "AWS.SNS.SMS.SenderID", "String", from)
 		}
 		next++
 	}
 	if s.cfg.MaxPrice != "" {
-		setAttr(next, "AWS.SNS.SMS.MaxPrice", s.cfg.MaxPrice)
+		setAttr(next, "AWS.SNS.SMS.MaxPrice", "Number", s.cfg.MaxPrice)
 	}
 	body, status, err := s.do(ctx, form)
 	if err != nil {
@@ -236,12 +236,26 @@ var snsTransientCodes = map[string]bool{
 	"InternalFailure":             true,
 }
 
-// snsRecipientCodes are permanent rejections about the destination
-// parameter itself; the worker auto-suppresses the number for these.
+// snsRecipientCodes are permanent rejections unambiguously about the
+// destination number itself; the worker auto-suppresses the number for these.
 var snsRecipientCodes = map[string]bool{
-	"InvalidParameterValue": true,
-	"InvalidParameter":      true,
-	"InvalidPhoneNumber":    true,
+	"InvalidPhoneNumber": true,
+}
+
+// isSNSRecipientParameterError reports whether an InvalidParameter or
+// InvalidParameterValue error explicitly names the destination phone number
+// rather than a misconfigured sender id, origination number, max price, or body.
+func isSNSRecipientParameterError(code, msg string) bool {
+	if code != "InvalidParameter" && code != "InvalidParameterValue" {
+		return false
+	}
+	lower := strings.ToLower(msg)
+	if strings.Contains(lower, "senderid") || strings.Contains(lower, "sender id") ||
+		strings.Contains(lower, "origination") || strings.Contains(lower, "maxprice") ||
+		strings.Contains(lower, "max price") || strings.Contains(lower, "message") {
+		return false
+	}
+	return strings.Contains(lower, "phonenumber") || strings.Contains(lower, "phone number") || strings.Contains(lower, "destination")
 }
 
 // snsPermanentCodes are permanent failures that name no recipient to
@@ -275,7 +289,7 @@ func (s *SNS) classifyError(status int, body []byte, to string) error {
 	if status == http.StatusTooManyRequests || status >= 500 || snsTransientCodes[code] || strings.Contains(lower, "throttl") {
 		return Transient(err)
 	}
-	if snsRecipientCodes[code] {
+	if snsRecipientCodes[code] || isSNSRecipientParameterError(code, e.Error.Message) {
 		return Permanent(err, to)
 	}
 	if snsPermanentCodes[code] {

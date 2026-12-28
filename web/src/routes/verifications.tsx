@@ -308,7 +308,7 @@ export default function Verifications() {
       />
 
       {lastTest?.test_code && (
-        <div className="card bordure flex flex-wrap items-center justify-between gap-3 p-4" data-testid="ver-test-code-banner">
+        <div className="card flex flex-wrap items-center justify-between gap-3 border-l-4 border-l-[var(--or)] p-4" data-testid="ver-test-code-banner">
           <div className="grid gap-0.5 text-sm">
             <div className="font-medium">{t("Test-mode verification code")}</div>
             <div className="text-fg-muted">
@@ -385,14 +385,14 @@ export default function Verifications() {
         <div className="card overflow-x-auto">
           <table className="w-full min-w-[700px] border-collapse text-sm" data-testid="verifications-table">
             <thead>
-              <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-fg-subtle">
-                <th className="px-4 py-2.5 font-medium">{t("Status")}</th>
-                <th className="px-4 py-2.5 font-medium">{t("Channel")}</th>
-                <th className="px-4 py-2.5 font-medium">{t("Recipient")}</th>
-                <th className="px-4 py-2.5 font-medium">{t("Attempts")}</th>
-                <th className="px-4 py-2.5 font-medium">{t("Message")}</th>
-                <th className="px-4 py-2.5 font-medium">{t("Expires")}</th>
-                <th className="px-4 py-2.5 text-right font-medium">{t("Actions")}</th>
+              <tr className="border-b border-border text-left text-xs font-medium text-fg-subtle">
+                <th scope="col" className="px-4 py-2.5 font-medium">{t("Status")}</th>
+                <th scope="col" className="px-4 py-2.5 font-medium">{t("Channel")}</th>
+                <th scope="col" className="px-4 py-2.5 font-medium">{t("Recipient")}</th>
+                <th scope="col" className="px-4 py-2.5 font-medium">{t("Attempts")}</th>
+                <th scope="col" className="px-4 py-2.5 font-medium">{t("Message")}</th>
+                <th scope="col" className="px-4 py-2.5 font-medium">{t("Expires")}</th>
+                <th scope="col" className="px-4 py-2.5 text-right font-medium">{t("Actions")}</th>
               </tr>
             </thead>
             <tbody>

@@ -9,7 +9,7 @@ import { useMe } from "@/api/queries/auth";
 import { useCreateInvite, useInvites, useMembers, useRemoveMember, useRevokeInvite, useUpdateMemberRole } from "@/api/queries/members";
 import { useProjectRecord, useSetProjectDefaultProvider } from "@/api/queries/projects";
 import { useProviders } from "@/api/queries/providers";
-import { useAuditEvents, useProjectRateLimits, useRetentionSettings, useSetProjectRateLimits, useTrackingSettings, useUpdateRetentionSettings, useUpdateTrackingSettings, useVerifyTrackingDomain } from "@/api/queries/settings";
+import { useAlertThresholds, useUpdateAlertThresholds, useAuditEvents, useProjectRateLimits, useRetentionSettings, useSetProjectRateLimits, useTrackingSettings, useUpdateRetentionSettings, useUpdateTrackingSettings, useVerifyTrackingDomain } from "@/api/queries/settings";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { PosturePanel } from "@/components/posture-panel";
 import { actorLabel } from "@/components/timeline";
@@ -21,7 +21,7 @@ import { t, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 import { routeForId } from "@/shell/nav";
 
-type Tab = "project" | "sovereignty" | "members" | "retention" | "tracking" | "rate-limits" | "audit";
+type Tab = "project" | "sovereignty" | "members" | "retention" | "tracking" | "rate-limits" | "alerts" | "audit";
 type Retention = Schemas["RetentionSettings"];
 type Member = Schemas["Member"];
 type Role = Member["role"];
@@ -51,14 +51,15 @@ const days = (s: string): number | null => {
 };
 
 /** Only the fields that changed, or null when nothing valid changed. */
-export function retentionBody(cur: Retention, inbound: string, outbound: string): Schemas["RetentionSettingsUpdate"] | null {
+export function retentionBody(cur: Retention, inbound: string, outbound: string, expire = cur.expire_attachments ?? false): Schemas["RetentionSettingsUpdate"] | null {
   const inD = days(inbound);
   const outD = days(outbound);
   if (inD === null || outD === null) return null;
   const body: Schemas["RetentionSettingsUpdate"] = {};
   if (inD !== cur.inbound_days) body.inbound_days = inD;
   if (outD !== cur.outbound_days) body.outbound_days = outD;
-  return body.inbound_days === undefined && body.outbound_days === undefined ? null : body;
+  if (expire !== (cur.expire_attachments ?? false)) body.expire_attachments = expire;
+  return Object.keys(body).length ? body : null;
 }
 
 export function retentionInvalid(inbound: string, outbound: string): boolean {
@@ -163,7 +164,7 @@ function DefaultProviderForm({ slug, cur }: { slug: string; cur: string | null }
   if (providers.isError) return <ErrorState error={providers.error} retry={() => void providers.refetch()} />;
   if (!providers.data) return <Loading rows={2} />;
   return (
-    <form onSubmit={onSubmit} data-testid="default-provider-form">
+    <form className="grid max-w-2xl gap-5" onSubmit={onSubmit} data-testid="default-provider-form">
       <div className="field">
         <Label htmlFor="default-provider">{t("Default provider")}</Label>
         <select
@@ -198,13 +199,82 @@ export function defaultProviderBody(cur: string | null | undefined, choice: stri
   return next === (cur ?? null) ? null : { default_provider_id: next };
 }
 
+function AlertsTab() {
+  const q = useAlertThresholds();
+  if (q.isError) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
+  if (!q.data) return <Loading rows={4} />;
+  return <AlertForm cur={q.data} />;
+}
+
+const percent = (rate: number) => String(Number((rate * 100).toPrecision(12)));
+
+function AlertForm({ cur }: { cur: Schemas["AlertThresholds"] }) {
+  const save = useUpdateAlertThresholds();
+  const [bounce, setBounce] = useState(percent(cur.bounce_rate));
+  const [complaint, setComplaint] = useState(percent(cur.complaint_rate));
+  const [emails, setEmails] = useState(cur.alert_emails.join(", "));
+  const [webhook, setWebhook] = useState("");
+  const [clear, setClear] = useState(false);
+  const body: Schemas["AlertThresholdsUpdate"] = {};
+  if (bounce !== percent(cur.bounce_rate)) body.bounce_rate = Number(bounce) / 100;
+  if (complaint !== percent(cur.complaint_rate)) body.complaint_rate = Number(complaint) / 100;
+  const recipients = emails.split(",").map((email) => email.trim()).filter(Boolean);
+  if (recipients.join(",") !== cur.alert_emails.join(",")) body.alert_emails = recipients;
+  if (clear || webhook.trim()) body.alert_webhook_url = clear ? "" : webhook.trim();
+  const changed = Object.keys(body).length > 0;
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!changed || save.isPending || recipients.length > 20) return;
+    save.mutate(body, {
+      onSuccess: (data) => {
+        setEmails(data.alert_emails.join(", "));
+        setBounce(percent(data.bounce_rate));
+        setComplaint(percent(data.complaint_rate));
+        setWebhook("");
+        setClear(false);
+        toast.success(t("Alerts updated"));
+      },
+      onError: (err) => toast.error(t("Not saved"), { description: err instanceof ApiError ? err.message : t("The request failed.") }),
+    });
+  };
+  return (
+    <form onSubmit={onSubmit}>
+      <fieldset disabled={save.isPending} className="grid min-w-0 max-w-2xl gap-5 justify-items-start [&>.field]:w-full">
+        <div className="field">
+          <Label htmlFor="alert-bounce">{t("Bounce rate (%)")}</Label>
+          <Input id="alert-bounce" type="number" step="any" min="0" max="100" required value={bounce} onChange={(e) => setBounce(e.target.value)} />
+        </div>
+        <div className="field">
+          <Label htmlFor="alert-complaint">{t("Complaint rate (%)")}</Label>
+          <Input id="alert-complaint" type="number" step="any" min="0" max="100" required value={complaint} onChange={(e) => setComplaint(e.target.value)} />
+        </div>
+        {(Number(bounce) <= 0 || Number(complaint) <= 0) && <p role="alert">{t("Rates must be greater than zero.")}</p>}
+        <div className="field">
+          <Label htmlFor="alert-emails">{t("Alert recipients (up to 20, comma separated)")}</Label>
+          <Input id="alert-emails" type="email" multiple value={emails} onChange={(e) => setEmails(e.target.value)} />
+          {recipients.length > 20 && <p role="alert">{t("Enter at most 20 addresses.")}</p>}
+        </div>
+        <div className="field">
+          <Label htmlFor="alert-webhook">{t("Alert webhook URL")}</Label>
+          <Input id="alert-webhook" autoComplete="new-password" type="password" maxLength={2048} value={webhook} disabled={clear}
+            placeholder={cur.alert_webhook_url ? t("Leave blank to keep existing") : "https://…"} onChange={(e) => setWebhook(e.target.value)} />
+          {cur.alert_webhook_url && <label><input type="checkbox" checked={clear} onChange={(e) => setClear(e.target.checked)} /> {t("Remove configured webhook")}</label>}
+        </div>
+        <Button type="submit" disabled={!changed || recipients.length > 20 || Number(bounce) <= 0 || Number(complaint) <= 0}>
+          {save.isPending ? t("Saving…") : t("Save alerts")}
+        </Button>
+      </fieldset>
+    </form>
+  );
+}
+
 function RetentionTab() {
   useLocale();
   const q = useRetentionSettings();
   if (q.isError) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
   if (!q.data) return <Loading rows={3} />;
   // key remounts the form when the saved values change, so drafts start from them.
-  return <RetentionForm key={`${q.data.inbound_days}/${q.data.outbound_days}`} cur={q.data} />;
+  return <RetentionForm key={`${q.data.inbound_days}/${q.data.outbound_days}/${q.data.expire_attachments}`} cur={q.data} />;
 }
 
 function RetentionForm({ cur }: { cur: Retention }) {
@@ -213,7 +283,8 @@ function RetentionForm({ cur }: { cur: Retention }) {
   const [inbound, setInbound] = useState(String(cur.inbound_days));
   const [outbound, setOutbound] = useState(String(cur.outbound_days));
 
-  const body = retentionBody(cur, inbound, outbound);
+  const [expire, setExpire] = useState(cur.expire_attachments ?? false);
+  const body = retentionBody(cur, inbound, outbound, expire);
   const invalid = retentionInvalid(inbound, outbound);
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -225,7 +296,7 @@ function RetentionForm({ cur }: { cur: Retention }) {
   };
 
   return (
-    <form onSubmit={onSubmit} data-testid="retention-form">
+    <form className="grid max-w-2xl gap-5" onSubmit={onSubmit} data-testid="retention-form">
       <p className="sub">
         {t("A nightly sweeper removes message bodies older than these windows and keeps metadata and events. Raw inbound past its window answers ")}<span className="mono">410 raw_expired</span>{t(". ")}<span className="mono">0</span>{t(" expires bodies on the next sweep.")}
       </p>
@@ -236,6 +307,10 @@ function RetentionForm({ cur }: { cur: Retention }) {
       <div className="field">
         <Label htmlFor="retention-outbound">{t("Outbound body days")}</Label>
         <Input id="retention-outbound" data-testid="retention-outbound" type="number" min={0} max={36500} step={1} inputMode="numeric" value={outbound} onChange={(e) => setOutbound(e.target.value)} />
+      </div>
+      <div className="field">
+        <Label className="items-start leading-normal"><input className="mt-1" type="checkbox" checked={expire} onChange={(e) => setExpire(e.target.checked)} />{t("Expire outbound attachments with message bodies")}</Label>
+        {expire && <p className="sub" role="status">{t("The next sweep permanently deletes existing files older than the outbound window. Attachment metadata stays available.")}</p>}
       </div>
       {invalid && (
         <p className="notice t-gules" role="alert">
@@ -291,7 +366,7 @@ function RateLimitsForm({ slug, cur }: { slug: string; cur: RateLimits }) {
   };
 
   return (
-    <form onSubmit={onSubmit} data-testid="rate-limits-form">
+    <form className="grid max-w-2xl gap-5" onSubmit={onSubmit} data-testid="rate-limits-form">
       <p className="sub">
         {t("Requests per minute, over the instance defaults. Leave a field empty to use the instance default, enter ")}<span className="mono">0</span>{t(" to disable that bucket for this project. Takes effect on the next request; tokens already spent stay spent.")}
       </p>
@@ -380,7 +455,7 @@ function TrackingForm({ cur }: { cur: Tracking }) {
   };
 
   return (
-    <form onSubmit={onSubmit} data-testid="tracking-form">
+    <form className="grid max-w-2xl gap-5" onSubmit={onSubmit} data-testid="tracking-form">
       <p className="sub">
         {t("Open and click tracking is off until enabled. When on, sends carry a 1px open pixel and rewritten click links. A verified custom domain replaces the instance host in those links; until it verifies, links keep using the instance host.")}
       </p>
@@ -700,8 +775,8 @@ function AuditTab() {
   return (
     <div>
       <div className="actions">
-        <Seg value={type} options={AUDIT_FILTERS.map((f) => ({ value: f.value, label: tText(f.label) }))} onChange={setType} label={t("Filter audit log by action")} />
-        <Seg value={actorType} options={AUDIT_ACTORS.map((a) => ({ value: a.value, label: tText(a.label) }))} onChange={setActorType} label={t("Filter audit log by actor")} />
+        <Seg wrap value={type} options={AUDIT_FILTERS.map((f) => ({ value: f.value, label: tText(f.label) }))} onChange={setType} label={t("Filter audit log by action")} />
+        <Seg wrap value={actorType} options={AUDIT_ACTORS.map((a) => ({ value: a.value, label: tText(a.label) }))} onChange={setActorType} label={t("Filter audit log by actor")} />
         <CurlButton path={curl} />
       </div>
       {q.isError ? (
@@ -759,12 +834,12 @@ export default function Settings() {
   useLocale();
   const [searchParams, setSearchParams] = useSearchParams();
   const raw = searchParams.get("tab");
-  const tab: Tab = raw === "sovereignty" || raw === "members" || raw === "retention" || raw === "tracking" || raw === "rate-limits" || raw === "audit" ? raw : "project";
+  const tab: Tab = raw === "sovereignty" || raw === "members" || raw === "retention" || raw === "tracking" || raw === "rate-limits" || raw === "alerts" || raw === "audit" ? raw : "project";
   return (
     <div>
       <PageHead
         title={t("Settings")}
-        sub={tab === "sovereignty"
+        sub={tab === "alerts" ? t("Set bounce and complaint thresholds and choose where alerts go.") : tab === "sovereignty"
           ? t("Live audit of every subsystem and external service this instance relies on.")
           : tab === "retention"
           ? t("How long herald keeps message bodies for this project.")
@@ -789,6 +864,7 @@ export default function Settings() {
           { value: "retention", label: t("Retention") },
           { value: "tracking", label: t("Tracking") },
           { value: "rate-limits", label: t("Rate limits") },
+          { value: "alerts", label: t("Alerts") },
           { value: "audit", label: t("Audit log") },
         ]}
       />
@@ -799,6 +875,7 @@ export default function Settings() {
         {tab === "retention" && <RetentionTab />}
         {tab === "tracking" && <TrackingTab />}
         {tab === "rate-limits" && <RateLimitsTab />}
+        {tab === "alerts" && <AlertsTab />}
         {tab === "audit" && <AuditTab />}
       </div>
     </div>

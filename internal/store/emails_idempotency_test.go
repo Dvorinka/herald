@@ -10,6 +10,12 @@ import (
 )
 
 func TestCreateEmailConcurrentSameIdempotencyKey(t *testing.T) {
+	for _, mid := range []string{"", "<parallel@example.com>"} {
+		t.Run("message-id-"+mid, func(t *testing.T) { checkConcurrentSend(t, mid) })
+	}
+}
+
+func checkConcurrentSend(t *testing.T, mid string) {
 	ctx := context.Background()
 	pool := testdb.New(t)
 	s := New(pool)
@@ -19,7 +25,7 @@ func TestCreateEmailConcurrentSameIdempotencyKey(t *testing.T) {
 	}
 	text := "body"
 	input := CreateEmailInput{
-		ProjectID: project.ID, Sender: "sender@example.com", Subject: "Hello", Text: &text,
+		ProjectID: project.ID, MessageID: mid, Sender: "sender@example.com", Subject: "Hello", Text: &text,
 		To: []string{"customer@example.com"}, IdempotencyKey: "race-1", BodyHash: []byte("canonical-body"),
 	}
 	const workers = 12

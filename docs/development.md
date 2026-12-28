@@ -1,11 +1,7 @@
 # Development setup
 
-> **Status note:** `v1.6.0` is the latest release, adding two-way SMS
-> conversations, `sms.received`, bounded SMS `?wait=` long-poll, verified
-> inbound/DLR webhooks for Vonage/Plivo/Telnyx/HTTP, Plivo/Telnyx MMS, task-shaped MCP server
-> (32 tools with 71 legacy aliases), studio showcase graphics, and the documentation cleanup. Open
-> external/measurement work is tracked in [PROMPT.md](../PROMPT.md) and
-> [ROADMAP.md](../ROADMAP.md).
+> See the [changelog](../CHANGELOG.md) for release history and
+> [ROADMAP.md](../ROADMAP.md) for planned work.
 
 ## Prerequisites
 
@@ -158,7 +154,7 @@ Against a running server, with `HERALD_API_URL` (default
 `http://localhost:8080`) and `HERALD_API_KEY` set:
 
 ```bash
-herald send --from a@b.co --to c@d.co --subject Hi --text "hello" [--html <p>hello</p>] [--cc x@y.z] [--reply-to r@x.z] [--idempotency-key k]
+herald send --from a@b.co --to c@d.co --subject Hi --text "hello" [--html <p>hello</p>] [--cc x@y.z] [--reply-to r@x.z] [--message-id <id@domain>] [--idempotency-key k]
 herald events tail [--subject <email-or-inbound-id>] [--type <email.*>] [--once] [--interval 2s]
 herald keys list
 herald keys create --name ci --scopes send,read   # prints the key once; store it now

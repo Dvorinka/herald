@@ -6,7 +6,7 @@
 </h1>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Release: v1.6.0](https://img.shields.io/badge/release-v1.6.0-111111.svg)](CHANGELOG.md)
+[![Latest release](https://img.shields.io/github/v/release/Dvorinka/herald)](CHANGELOG.md)
 [![Go: 1.27+](https://img.shields.io/badge/go-1.27%2B-00ADD8.svg)](go.mod)
 [![OpenAPI: 3.1](https://img.shields.io/badge/OpenAPI-3.1-6BA539.svg)](api/openapi.yaml)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
@@ -147,7 +147,7 @@ Install the single binary (dashboard embedded; PostgreSQL 16+ required):
 curl -fsSL https://raw.githubusercontent.com/Dvorinka/herald/main/scripts/install.sh | sh
 
 # Pin a specific release
-HERALD_VERSION=v1.6.0 curl -fsSL https://raw.githubusercontent.com/Dvorinka/herald/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Dvorinka/herald/main/scripts/install.sh | sh -s -- --version v1.8.1
 ```
 
 ```powershell
@@ -263,7 +263,7 @@ Full guide and checklists for adding transports: [docs/transports.md](docs/trans
 
 ## Documentation
 
-- [Changelog](CHANGELOG.md) - release notes from v0.1.0 through v1.6.0
+- [Changelog](CHANGELOG.md) - release notes and upgrade guidance
 - [Architecture](docs/architecture.md) - core design, durability rule, clean-room policy
 - [Transports](docs/transports.md) - every email, SMS, and push transport
 - [API guide](docs/api.md) and [OpenAPI 3.1 contract](api/openapi.yaml)

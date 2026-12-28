@@ -162,7 +162,7 @@ func (h *handlers) createPushSubscription(c *gin.Context) {
 			Auth:   base64.RawURLEncoding.EncodeToString(keys.Auth),
 		}
 		plain, _ := plainKeys.Marshal()
-		sealed, err = secret.Seal(h.secretKey, plain)
+		sealed, err = secret.SealWith(h.secretKeyring, h.secretKey, plain)
 		if err != nil {
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the subscription keys. Try again shortly.")
 			return
@@ -195,7 +195,7 @@ func (h *handlers) createPushSubscription(c *gin.Context) {
 		// keys_encrypted stays NOT NULL; device subscriptions carry no
 		// browser keys, so seal an empty key object as the placeholder.
 		plain, _ := store.PushKeys{}.Marshal()
-		sealed, err = secret.Seal(h.secretKey, plain)
+		sealed, err = secret.SealWith(h.secretKeyring, h.secretKey, plain)
 		if err != nil {
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the subscription keys. Try again shortly.")
 			return

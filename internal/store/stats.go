@@ -307,3 +307,99 @@ func (s *Store) statsGroups(ctx context.Context, where string, args []any, group
 	}
 	return groups, nil
 }
+
+// SMSRangeStats summarizes SMS volume in a stats window plus UTC-day usage.
+type SMSRangeStats struct {
+	Sent      int
+	Delivered int
+	Failed    int
+	Segments  int
+	TodaySent int
+}
+
+// VoiceRangeStats summarizes voice call volume in a stats window plus UTC-day usage.
+type VoiceRangeStats struct {
+	Dialed      int
+	Completed   int
+	Failed      int
+	TodayDialed int
+}
+
+// OrgMonthlyUsage reports the project's organization monthly email limit
+// (nil when unlimited or detached from an org) and current UTC-month live count.
+type OrgMonthlyUsage struct {
+	Limit *int
+	Used  int
+}
+
+// Keep the estimate in sync with web/src/lib/sms-segments.ts. Extension
+// characters take two septets, astral characters two UTF-16 code units.
+const gsmBasic = "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"
+const gsmExtended = "^{}\\[~]|€\f"
+
+// ChannelSelection limits aggregation to authorized sections.
+type ChannelSelection struct{ SMS, Voice, Limits bool }
+
+// MultiChannelStats reads SMS, voice, and org monthly quota telemetry for GET /v1/stats.
+func (s *Store) MultiChannelStats(ctx context.Context, projectID, rangeName string, now time.Time, include ChannelSelection) (SMSRangeStats, VoiceRangeStats, OrgMonthlyUsage, error) {
+	var sms SMSRangeStats
+	var voice VoiceRangeStats
+	var quota OrgMonthlyUsage
+	start, end, _, _, ok := statsWindow(rangeName, now)
+	if !ok {
+		return sms, voice, quota, fmt.Errorf("unknown stats range %q", rangeName)
+	}
+	var err error
+	utcNow := now.UTC()
+	dayStart := time.Date(utcNow.Year(), utcNow.Month(), utcNow.Day(), 0, 0, 0, 0, time.UTC)
+	if include.SMS {
+		err = s.db.QueryRow(ctx, `
+		SELECT
+			count(*) FILTER (WHERE sent_at IS NOT NULL),
+			count(*) FILTER (WHERE status = 'delivered'),
+			count(*) FILTER (WHERE status = 'failed'),
+			coalesce(sum(CASE WHEN units = 0 THEN 0
+				WHEN gsm THEN CASE WHEN units <= 160 THEN 1 ELSE (units + 152) / 153 END
+				ELSE CASE WHEN units <= 70 THEN 1 ELSE (units + 66) / 67 END
+			END) FILTER (WHERE sent_at IS NOT NULL), 0)
+		FROM (
+			SELECT status, sent_at, gsm,
+				CASE WHEN gsm THEN char_length(body) + char_length(body) - char_length(translate(body, $5, ''))
+				ELSE char_length(body) + char_length(regexp_replace(body, '[^\U00010000-\U0010FFFF]', '', 'g')) END AS units
+			FROM (
+				SELECT status, sent_at, body, translate(body, $4 || $5, '') = '' AS gsm
+				FROM sms_messages
+				WHERE project_id = $1 AND created_at >= $2 AND created_at < $3
+			) AS encoded
+		) AS measured`,
+			projectID, start, end, gsmBasic, gsmExtended,
+		).Scan(&sms.Sent, &sms.Delivered, &sms.Failed, &sms.Segments)
+		if err != nil {
+			return sms, voice, quota, fmt.Errorf("aggregate sms stats: %w", err)
+		}
+		if sms.TodaySent, err = s.CountSMSMessagesSince(ctx, projectID, dayStart); err != nil {
+			return sms, voice, quota, err
+		}
+	}
+	if include.Voice {
+		err = s.db.QueryRow(ctx, `
+		SELECT
+			count(started_at),
+			count(*) FILTER (WHERE status = 'completed'),
+			count(*) FILTER (WHERE status IN ('failed', 'busy', 'no_answer'))
+		FROM voice_calls
+		WHERE project_id = $1 AND mode = 'live' AND created_at >= $2 AND created_at < $3`,
+			projectID, start, end,
+		).Scan(&voice.Dialed, &voice.Completed, &voice.Failed)
+		if err != nil {
+			return sms, voice, quota, fmt.Errorf("aggregate voice stats: %w", err)
+		}
+		if voice.TodayDialed, err = s.CountVoiceCallsDialedSince(ctx, projectID, dayStart); err != nil {
+			return sms, voice, quota, err
+		}
+	}
+	if include.Limits {
+		quota, err = s.OrganizationUsage(ctx, projectID)
+	}
+	return sms, voice, quota, err
+}

@@ -53,6 +53,12 @@ func TestSecretsRotateDryRunLiveAndIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, err := pool.Exec(ctx, `INSERT INTO push_subscriptions (id, project_id, endpoint, keys_encrypted) VALUES ('pushsub_rotate', $1,'https://push.example.com/sub',$2)`, project.ID, legacySealed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO webhook_endpoint_previous_secrets(endpoint_id, secret_encrypted, expires_at) VALUES ('we_rotate1', $1,now()+interval '1 day')`, hookSealed); err != nil {
+		t.Fatal(err)
+	}
 	kr, err := secret.ParseKeyring(b64Of(oldKey), "k2="+b64Of(newKey)+",k1="+b64Of(oldKey))
 	if err != nil {
 		t.Fatal(err)
@@ -63,8 +69,8 @@ func TestSecretsRotateDryRunLiveAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats.Rotated != 2 {
-		t.Fatalf("dry-run stats = %+v, want 2 would-rotate", stats)
+	if stats.Rotated != 4 {
+		t.Fatalf("dry-run stats = %+v, want 4 would-rotate", stats)
 	}
 	// Dry-run must not write.
 	var stored []byte
@@ -79,8 +85,8 @@ func TestSecretsRotateDryRunLiveAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats.Rotated != 2 {
-		t.Fatalf("live stats = %+v, want 2 rotated", stats)
+	if stats.Rotated != 4 {
+		t.Fatalf("live stats = %+v, want 4 rotated", stats)
 	}
 	if err := pool.QueryRow(ctx, `SELECT credentials_encrypted FROM providers WHERE id='pv_rotate1'`).Scan(&stored); err != nil {
 		t.Fatal(err)
@@ -103,7 +109,20 @@ func TestSecretsRotateDryRunLiveAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats.Rotated != 0 || stats.Current != 2 {
-		t.Fatalf("re-run stats = %+v, want 0 rotated / 2 current", stats)
+	if stats.Rotated != 0 || stats.Current != 4 {
+		t.Fatalf("re-run stats = %+v, want 0 rotated / 4 current", stats)
+	}
+
+	// Backup verify accepts HERALD_SECRET_KEYS and probe-decrypts a rotated row.
+	rep := verifyBackupWithKeyring(ctx, pgBackupDB{pool: pool}, nil, b64Of(oldKey), "k2="+b64Of(newKey)+",k1="+b64Of(oldKey), 5)
+	if !rep.OK {
+		t.Fatalf("verifyBackupWithKeyring failed: %+v", rep)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE push_subscriptions SET keys_encrypted = $1`, legacySealed); err != nil {
+		t.Fatal(err)
+	}
+	rep = verifyBackupWithKeyring(ctx, pgBackupDB{pool: pool}, nil, "", "k2="+b64Of(newKey), 5)
+	if rep.OK || checkByName(t, rep, "secret_decrypt").Status != "fail" {
+		t.Fatal("backup accepted an unreadable push subscription")
 	}
 }

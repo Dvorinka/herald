@@ -28,19 +28,31 @@ const loadSendTest = () => import("./send-test-dialog");
 const Palette = lazy(() => loadPalette().then((m) => ({ default: m.Palette })));
 const SendTestDialog = lazy(() => loadSendTest().then((m) => ({ default: m.SendTestDialog })));
 
+function resolveNav(pathname: string) {
+  const parts = pathname.split("/");
+  const project = parts[2] ?? "";
+  const rest = parts.slice(3).filter(Boolean).join("/");
+  const matched = ALL_NAV
+    .filter((n) => rest === n.path || rest.startsWith(n.path + "/"))
+    .toSorted((a, b) => b.path.length - a.path.length)[0];
+  const section = matched?.path ?? (parts[3] ?? "");
+  const tail = matched ? rest.slice(matched.path.length + 1) : (parts[4] ?? "");
+  return { project, section, tail, nav: matched };
+}
+
 function Crumbs() {
   useLocale();
   const { pathname } = useLocation();
-  const [, , project = "", section = "", id] = pathname.split("/");
-  const nav = ALL_NAV.find((n) => n.path === section);
+  const mode = useMode();
+  const { project, section, tail, nav } = resolveNav(pathname);
   const label = nav ? tText(nav.label) : "";
   return (
     <nav className="crumbs min-w-0 hide-sm" aria-label={t("Breadcrumb")}>
-      {id ? (
+      {tail ? (
         <>
-          <Link to={`/p/${project}/${section}`} className="hide-sm">{label}</Link>
+          <Link to={`/p/${project}/${section}${modeSuffix(mode)}`} className="hide-sm">{label}</Link>
           <span className="sep" aria-hidden="true">/</span>
-          <span aria-current="page" className="mono trunc">{decodeURIComponent(id)}</span>
+          <span aria-current="page" className="mono trunc">{decodeURIComponent(tail)}</span>
         </>
       ) : (
         <span aria-current="page">{label}</span>
@@ -172,9 +184,8 @@ export function AppShell() {
   // A new page starts at the top, and the tab title names the screen (2.4.2).
   useEffect(() => {
     document.querySelector("main")?.scrollTo({ top: 0 });
-    const parts = location.pathname.split("/");
-    const section = parts[3] ?? "";
-    const navLabel = ALL_NAV.find((n) => n.path === section)?.label ? tText(ALL_NAV.find((n) => n.path === section)?.label ?? "") : "";
+    const { section, tail, nav } = resolveNav(location.pathname);
+    const navLabel = nav ? tText(nav.label) : "";
     const detailTitle = (s: string): string | undefined => {
       switch (s) {
         case "emails": return t("Email");
@@ -184,6 +195,7 @@ export function AppShell() {
         case "webhooks": return t("Webhook");
         case "domains": return t("Domain");
         case "providers": return t("Provider");
+        case "providers/inbound": return t("Inbound source");
         case "templates": return t("Template");
         case "organizations": return t("Organization");
         case "segments": return t("Segment");
@@ -192,11 +204,15 @@ export function AppShell() {
         case "voice": return t("Voice call");
         case "voice/senders": return t("Voice senders");
         case "voice/inbound": return t("Inbound voice calls");
+        case "sms/conversations": return t("SMS conversations");
+        case "sms/senders": return t("SMS senders");
+        case "sms/templates": return t("SMS templates");
+        case "sms/broadcasts": return t("SMS broadcasts");
         case "projects": return t("Project");
         default: return undefined;
       }
     };
-    const named = parts[4] ? (section === "broadcasts" && parts[4] === "new" ? t("New broadcast") : (detailTitle(section) ?? navLabel)) : navLabel;
+    const named = tail ? (section === "broadcasts" && tail === "new" ? t("New broadcast") : (detailTitle(section) ?? navLabel)) : navLabel;
     document.title = named ? `${named} · herald` : "herald";
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- locale re-runs the title effect; t/tText read module state, not the variable
   }, [location.pathname, locale]);

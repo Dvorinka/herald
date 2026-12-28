@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
@@ -37,6 +38,8 @@ type Worker struct {
 	provider      provider.Provider
 	log           *slog.Logger
 	secretKey     secret.Key
+	secretKeyring *secret.Keyring
+	httpClient    *http.Client
 	bounceDomain  string
 	publicURL     string
 	directHELO    string
@@ -104,6 +107,20 @@ func WithDeliveryConcurrency(n int) WorkerOption {
 			n = 1
 		}
 		w.concurrency = n
+	}
+}
+
+// WithKeyring enables versioned keyring decryption for rotated provider and DKIM secrets.
+func WithKeyring(kr *secret.Keyring) WorkerOption {
+	return func(w *Worker) { w.secretKeyring = kr }
+}
+
+// WithHTTPClient sets the netguard-guarded HTTP client used for DB-configured HTTP providers.
+func WithHTTPClient(c *http.Client) WorkerOption {
+	return func(w *Worker) {
+		if c != nil {
+			w.httpClient = c
+		}
 	}
 }
 

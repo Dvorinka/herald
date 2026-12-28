@@ -28,20 +28,23 @@ func TestSendEmailSendsIdempotencyKeyAndAuth(t *testing.T) {
 		if req.Subject != "hi" {
 			t.Errorf("subject = %q", req.Subject)
 		}
+		if req.MessageID != "<inv-1@example.org>" {
+			t.Errorf("message_id = %q", req.MessageID)
+		}
 		w.WriteHeader(http.StatusAccepted)
-		_, _ = w.Write([]byte(`{"id":"em_1","status":"queued"}`))
+		_, _ = w.Write([]byte(`{"id":"em_1","status":"queued","message_id":"<inv-1@example.org>"}`))
 	}))
 	defer srv.Close()
 
 	c := New(srv.URL, "hk_test_x")
 	out, err := c.SendEmail(context.Background(), SendEmailRequest{
-		From: "a@b.co", To: []string{"c@d.co"}, Subject: "hi", Text: "x",
+		From: "a@b.co", To: []string{"c@d.co"}, Subject: "hi", Text: "x", MessageID: "<inv-1@example.org>",
 	}, "k-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.ID != "em_1" {
-		t.Errorf("id = %q", out.ID)
+	if out.ID != "em_1" || out.MessageID != "<inv-1@example.org>" {
+		t.Errorf("response = %#v", out)
 	}
 	if gotKey != "k-1" {
 		t.Errorf("Idempotency-Key = %q", gotKey)
@@ -126,6 +129,13 @@ func TestResourceMethods(t *testing.T) {
 			_, e := c.BatchSend(ctx, []BatchEmailItem{{SendEmailRequest: SendEmailRequest{From: "a@b.co", To: []string{"c@d.co"}, Text: "x"}, IdempotencyKey: "batch-k1"}})
 			return e
 		}},
+		{"GET", "/v1/inbound-sources", func() error { _, e := c.ListInboundSources(ctx); return e }},
+		{"GET", "/v1/inbound-sources/src_1", func() error { _, e := c.GetInboundSource(ctx, "src_1"); return e }},
+		{"POST", "/v1/inbound-sources", func() error { _, e := c.CreateInboundSource(ctx, map[string]any{}); return e }},
+		{"PATCH", "/v1/inbound-sources/src_1", func() error { _, e := c.UpdateInboundSource(ctx, "src_1", map[string]any{}); return e }},
+		{"DELETE", "/v1/inbound-sources/src_1", func() error { return c.DeleteInboundSource(ctx, "src_1") }},
+		{"POST", "/v1/inbound-sources/src_1/rotate-token", func() error { _, e := c.RotateInboundSourceToken(ctx, "src_1"); return e }},
+		{"GET", "/v1/emails/em_1/attachments/0", func() error { _, e := c.GetEmailAttachment(ctx, "em_1", 0); return e }},
 		{"GET", "/v1/inbound", func() error { _, e := c.ListInbound(ctx, url.Values{"limit": {"5"}}); return e }},
 		{"GET", "/v1/inbound/in_1", func() error { _, e := c.GetInbound(ctx, "in_1"); return e }},
 		{"POST", "/v1/inbound/in_1/reprocess", func() error { _, e := c.ReprocessInbound(ctx, "in_1"); return e }},
@@ -167,6 +177,10 @@ func TestResourceMethods(t *testing.T) {
 		{"DELETE", "/v1/contacts/c_1", func() error { return c.DeleteContact(ctx, "c_1") }},
 		{"GET", "/v1/broadcasts", func() error { _, e := c.ListBroadcasts(ctx); return e }},
 		{"GET", "/v1/broadcasts/b_1", func() error { _, e := c.GetBroadcast(ctx, "b_1"); return e }},
+		{"GET", "/v1/settings/retention", func() error { _, e := c.GetRetentionSettings(ctx); return e }},
+		{"PATCH", "/v1/settings/retention", func() error { _, e := c.UpdateRetentionSettings(ctx, RetentionSettingsUpdate{}); return e }},
+		{"GET", "/v1/settings/alert-thresholds", func() error { _, e := c.GetAlertThresholds(ctx); return e }},
+		{"PATCH", "/v1/settings/alert-thresholds", func() error { _, e := c.UpdateAlertThresholds(ctx, AlertThresholdsUpdate{}); return e }},
 		{"GET", "/v1/stats", func() error { _, e := c.GetStats(ctx, url.Values{"range": {"24h"}}); return e }},
 		{"GET", "/v1/search", func() error { _, e := c.Search(ctx, "acme"); return e }},
 		{"GET", "/v1/audit-log", func() error { _, e := c.GetAuditLog(ctx, nil); return e }},
@@ -307,5 +321,16 @@ func TestVerifyWebhookSignature(t *testing.T) {
 	oldSig := signForTest(secret, id, old, body)
 	if err := VerifyWebhookSignature(secret, id, old, body, oldSig, 5*time.Minute); err == nil {
 		t.Error("expired timestamp accepted")
+	}
+}
+
+func TestEmailDetailHeaders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"id":"em_1","headers":[{"name":"X-Label","value":"receipt"}],"tags":{"group":"a"},"message_id":"<receipt@example.org>"}`)
+	}))
+	defer srv.Close()
+	got, err := NewWithOptions(srv.URL, "hk_test_x").GetEmail(context.Background(), "em_1")
+	if err != nil || len(got.Headers) != 1 || got.Headers[0].Value != "receipt" || got.Tags["group"] != "a" || got.MessageID != "<receipt@example.org>" {
+		t.Fatalf("email=%+v err=%v", got, err)
 	}
 }

@@ -528,6 +528,7 @@ func warnPending(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) {
 type background struct {
 	store            *store.Store
 	secret           secret.Key
+	keyring          *secret.Keyring
 	provider         mailprovider.Provider
 	guard            *netguard.Guard
 	bounceDomain     string
@@ -557,10 +558,11 @@ type background struct {
 }
 
 func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
-	key, err := secret.ParseKey(cfg.secretKey)
+	kr, err := secret.ParseKeyring(cfg.secretKey, cfg.secretKeys)
 	if err != nil {
 		return background{}, err
 	}
+	key := kr.PrimaryKey()
 	provider, err := outboundProvider(cfg)
 	if err != nil {
 		return background{}, err
@@ -575,7 +577,7 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 	}
 	pushClient := guard.HTTPClient(15 * time.Second)
 	voiceClient := guard.HTTPClient(30 * time.Second)
-	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, dnsblDomainZones: cfg.dnsblDomainZones, dnsblIPZones: cfg.dnsblIPZones, inboundMaxBytes: cfg.inboundMaxBytes, smsDailyCap: cfg.smsDailyCap, voiceDailyCap: cfg.voiceDailyCap, vapid: vapidConfigFrom(cfg), pushClient: pushClient, voiceClient: voiceClient}, nil
+	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, keyring: kr, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, dnsblDomainZones: cfg.dnsblDomainZones, dnsblIPZones: cfg.dnsblIPZones, inboundMaxBytes: cfg.inboundMaxBytes, smsDailyCap: cfg.smsDailyCap, voiceDailyCap: cfg.voiceDailyCap, vapid: vapidConfigFrom(cfg), pushClient: pushClient, voiceClient: voiceClient}, nil
 }
 
 // backgroundLoops is how many background goroutines start runs:
@@ -587,8 +589,8 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 const backgroundLoops = 13
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
-	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithDirectHELO(b.directHELO), outbox.WithDirectProxy(b.directProxy), outbox.WithDirectBind(b.directBind), outbox.WithDirectLocalAddrs(b.directBinds), outbox.WithTracerProvider(b.tracerProvider), outbox.WithMetricsObserver(b.providerObserver)).Run(ctx)
-	go webhook.NewDispatcher(b.store, log, b.secret, b.guard, webhook.WithTracerProvider(b.tracerProvider)).Run(ctx)
+	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithKeyring(b.keyring), outbox.WithHTTPClient(b.guard.HTTPClient(30*time.Second)), outbox.WithDirectHELO(b.directHELO), outbox.WithDirectProxy(b.directProxy), outbox.WithDirectBind(b.directBind), outbox.WithDirectLocalAddrs(b.directBinds), outbox.WithTracerProvider(b.tracerProvider), outbox.WithMetricsObserver(b.providerObserver)).Run(ctx)
+	go webhook.NewDispatcher(b.store, log, b.secret, b.guard, webhook.WithKeyring(b.keyring), webhook.WithTracerProvider(b.tracerProvider)).Run(ctx)
 	go retention.New(b.store, log).Run(ctx)
 	go broadcast.New(b.store, log, store.FanOutOptions{PublicURL: b.publicURL, TokenKey: func() []byte { k := b.secret; return k[:] }()}).Run(ctx)
 	go alerts.New(b.store, log, b.guard, b.bounceDomain).Run(ctx)
@@ -598,6 +600,7 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 	}
 	go domainhealth.New(b.store, log, instanceProvider, nil, domainhealth.BlocklistResolver{}, domainhealth.WithBlocklistZones(b.dnsblDomainZones, b.dnsblIPZones)).Run(ctx)
 	poller := imapSource.New(b.store, b.secret, log)
+	poller.Keyring = b.keyring
 	poller.MaxMessageBytes = b.inboundMaxBytes
 	if b.guard != nil {
 		// OAuth2 token exchanges ride the same operator-configured
@@ -606,6 +609,7 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 	}
 	go poller.Run(ctx)
 	jmapPoller := jmppoll.New(b.store, b.secret, log)
+	jmapPoller.Keyring = b.keyring
 	jmapPoller.MaxMessageBytes = b.inboundMaxBytes
 	if b.guard != nil {
 		// JMAP session/API/download calls ride the same
@@ -614,20 +618,22 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 	}
 	go jmapPoller.Run(ctx)
 	graphPoller := graphpoll.New(b.store, b.secret, log)
+	graphPoller.Keyring = b.keyring
 	graphPoller.MaxMessageBytes = b.inboundMaxBytes
 	if b.guard != nil {
 		graphPoller.HTTPClient = b.guard.HTTPClient(30 * time.Second)
 	}
 	go graphPoller.Run(ctx)
 	gmailPoller := gmailpoll.New(b.store, b.secret, log)
+	gmailPoller.Keyring = b.keyring
 	gmailPoller.MaxMessageBytes = b.inboundMaxBytes
 	if b.guard != nil {
 		gmailPoller.HTTPClient = b.guard.HTTPClient(30 * time.Second)
 	}
 	go gmailPoller.Run(ctx)
-	go smsworker.New(b.store, b.secret, log, smsworker.WithHTTPClient(b.guard.HTTPClient(30*time.Second)), smsworker.WithDailyCap(b.smsDailyCap)).Run(ctx)
-	go pushworker.New(b.store, b.secret, b.vapid, log, pushworker.WithHTTPClient(b.pushClient)).Run(ctx)
-	go voiceworker.New(b.store, b.secret, log, voiceworker.WithPublicURL(b.publicURL), voiceworker.WithHTTPClient(b.voiceClient), voiceworker.WithGuard(b.guard), voiceworker.WithDailyCap(b.voiceDailyCap)).Run(ctx)
+	go smsworker.New(b.store, b.secret, log, smsworker.WithKeyring(b.keyring), smsworker.WithHTTPClient(b.guard.HTTPClient(30*time.Second)), smsworker.WithDailyCap(b.smsDailyCap)).Run(ctx)
+	go pushworker.New(b.store, b.secret, b.vapid, log, pushworker.WithKeyring(b.keyring), pushworker.WithHTTPClient(b.pushClient)).Run(ctx)
+	go voiceworker.New(b.store, b.secret, log, voiceworker.WithKeyring(b.keyring), voiceworker.WithPublicURL(b.publicURL), voiceworker.WithHTTPClient(b.voiceClient), voiceworker.WithGuard(b.guard), voiceworker.WithDailyCap(b.voiceDailyCap)).Run(ctx)
 }
 
 // worker runs only the background loops — outbox drain, webhook
@@ -719,7 +725,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, AllowedDestinationPrefixes: cfg.allowedDestPrefixes, SMSDailyCap: cfg.smsDailyCap, VoiceDailyCap: cfg.voiceDailyCap, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: backgroundLoops, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg, Posture: posture}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, SecretKeyring: b.keyring, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, AllowedDestinationPrefixes: cfg.allowedDestPrefixes, SMSDailyCap: cfg.smsDailyCap, VoiceDailyCap: cfg.voiceDailyCap, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: backgroundLoops, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg, Posture: posture}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

@@ -280,6 +280,36 @@ func (kr *Keyring) Open(ciphertext []byte) ([]byte, error) {
 // OpenAny is Open (alias for call sites favouring that name).
 func (kr *Keyring) OpenAny(ciphertext []byte) ([]byte, error) { return kr.Open(ciphertext) }
 
+// VerificationKeys includes retired signing keys while their tokens remain valid.
+// Only the active key may be used for issuing new tokens.
+func (kr *Keyring) VerificationKeys(fallback Key) []Key {
+	if kr == nil {
+		return []Key{fallback}
+	}
+	keys := make([]Key, 0, len(kr.order))
+	for _, id := range kr.order {
+		keys = append(keys, kr.keys[id])
+	}
+	return keys
+}
+
+// OpenWith decrypts using kr when non-nil, falling back to legacy Open(k, ciphertext).
+func OpenWith(kr *Keyring, k Key, ciphertext []byte) ([]byte, error) {
+	if kr != nil {
+		return kr.Open(ciphertext)
+	}
+	return Open(k, ciphertext)
+}
+
+// SealWith encrypts using kr's active key when kr is configured with a
+// non-legacy active key id, keeping legacy Seal(k, plaintext) format otherwise.
+func SealWith(kr *Keyring, k Key, plaintext []byte) ([]byte, error) {
+	if kr != nil && kr.ActiveID() != LegacyKeyID {
+		return kr.Seal(plaintext)
+	}
+	return Seal(k, plaintext)
+}
+
 // NeedsRotation reports whether ciphertext is not sealed with the
 // active key (legacy format, or a retired key id).
 func (kr *Keyring) NeedsRotation(ciphertext []byte) bool {

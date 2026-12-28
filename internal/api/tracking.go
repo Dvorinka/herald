@@ -229,7 +229,7 @@ func (h *handlers) verifyTrackingDomain(c *gin.Context) {
 // trackOpen serves the 1px pixel and records email.opened.
 func (h *handlers) trackOpen(c *gin.Context) {
 	token := strings.TrimSuffix(c.Param("token"), ".gif")
-	claims, err := optintoken.Parse(h.tokenKey(), token)
+	claims, err := h.parseToken(token)
 	if err != nil || claims.Purpose != optintoken.PurposeOpen {
 		c.Data(http.StatusNotFound, "image/gif", trackingPixel)
 		return
@@ -243,7 +243,7 @@ func (h *handlers) trackOpen(c *gin.Context) {
 
 // trackClick records email.clicked and redirects to the signed target URL.
 func (h *handlers) trackClick(c *gin.Context) {
-	claims, err := optintoken.Parse(h.tokenKey(), c.Param("token"))
+	claims, err := h.parseToken(c.Param("token"))
 	if err != nil || claims.Purpose != optintoken.PurposeClick || claims.URL == "" {
 		c.Data(http.StatusBadRequest, "text/plain; charset=utf-8", []byte("This link is no longer valid."))
 		return

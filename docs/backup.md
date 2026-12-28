@@ -6,7 +6,8 @@ classic way to lose mail:
 1. **Postgres** — projects, keys, events, metadata, and (in the default
    `postgres` storage mode) the raw inbound MIME and attachment bytes
    themselves.
-2. **The env file** — above all `HERALD_SECRET_KEY`. It decrypts stored
+2. **The env file** — including `HERALD_SECRET_KEY` and every key in
+   `HERALD_SECRET_KEYS` when configured. These decrypt stored
    webhook secrets and DKIM private keys. A database restored without the
    *same* secret key restores fine and then cannot read those values; a
    lost key cannot be regenerated back into usefulness.
@@ -32,7 +33,8 @@ herald backup verify --sample 100
 
 | Check | What it proves |
 |---|---|
-| `secret_key` | `HERALD_SECRET_KEY` is set and parses as a base64 32-byte key (the value is never printed) |
+| `secret_key` | The single key or configured keyring parses successfully |
+| `secret_decrypt` | One non-empty value per populated encrypted column opens with the configured keys, including previous webhook secrets and push subscriptions |
 | `database` | Postgres answers a ping on `HERALD_DATABASE_URL` |
 | `migrations` | No goose migrations are pending for this binary (`herald migrate up` if it fails) |
 | `schema` | Every core table the migrations create exists |
@@ -189,10 +191,11 @@ substitute for a restore drill:
   in bytea mode, non-emptiness — not a full hash audit.)
 - **Runnability of old dumps.** Nothing here restores a `pg_dump` file.
   Only `pg_restore` into a scratch database proves a dump file is intact.
-- **The secret key's *correctness*.** The check parses the format; a
-  well-formed but wrong key passes the shape check and fails later when
-  stored secrets are decrypted. Only a drill against real restored data
-  proves you backed up the right key.
+- **Every stored secret.** The decryption check samples one value per
+  column. Empty columns cannot prove that a key is correct. Keep older
+  keys securely alongside their backups. After rotation verify a restored
+  copy, including access to older credentials. Allow outstanding signed
+  links and bounce addresses to expire before retiring a verification key.
 - **Bucket posture.** Versioning, replication, lifecycle and
   encryption-at-rest settings are provider configuration; verify can use
   the bucket but cannot audit its settings, nor the freshness or

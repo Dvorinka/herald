@@ -62,7 +62,11 @@ func (h *handlers) sendgridInbound(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "The message could not be checked; it was not acknowledged.")
 		return
 	}
-	creds := h.storedCredentials(src)
+	creds, err := h.storedCredentials(src)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the stored source credentials.")
+		return
+	}
 	// Optional HTTP Basic Auth, mirroring the Postmark inbound source:
 	// when the source stores a webhook_username/webhook_password pair
 	// the post must carry matching credentials (constant-time compared)

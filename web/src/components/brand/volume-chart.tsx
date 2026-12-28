@@ -93,7 +93,7 @@ export function VolumeChart({ buckets, hourly }: { buckets: Bucket[]; hourly: bo
           </table>
         </div>
       ) : (
-        <div className="relative" onMouseLeave={() => setHover(null)}>
+        <div className="relative max-sm:mt-10" onMouseLeave={() => setHover(null)}>
           <div className="vol" style={{ height: 200 }}>
             <div className="y"><span>{formatNumber(vMax)}</span><span>{formatNumber(vMax / 2)}</span><span>0</span></div>
             <div className="plot" role="img" aria-label={peak ? t("Emails sent per {unit}, peak {peak} at {when}", { unit: hourly ? t("hour") : t("day"), peak: formatNumber(peak.sent), when: label(peak) }) : t("No emails sent")}>
@@ -103,7 +103,7 @@ export function VolumeChart({ buckets, hourly }: { buckets: Bucket[]; hourly: bo
                 <path className="line" d={line} />
               </svg>
               {peak && peak.sent > 0 && (
-                <div className={`peak ${peakI > n * 0.7 ? "left" : ""}`} style={{ left: `${((peakI + 0.5) / n) * 100}%`, top: `${100 - (peak.sent / vMax) * 100}%` }} data-testid="peak">
+                <div className={`peak ${peakI + 0.5 > n * 0.5 ? "left" : ""}`} style={{ left: `${((peakI + 0.5) / n) * 100}%`, top: `${100 - (peak.sent / vMax) * 100}%` }} data-testid="peak">
                   <span className="flag">{hourly ? t("Peak {count} at {when}", { count: formatNumber(peak.sent), when: label(peak) }) : t("Peak {count} on {when}", { count: formatNumber(peak.sent), when: label(peak) })}</span>
                   <span className="pole" />
                 </div>
@@ -135,7 +135,7 @@ export function VolumeChart({ buckets, hourly }: { buckets: Bucket[]; hourly: bo
             <div />
             <div className="xlab">
               {buckets.map((b, i) => (
-                <span key={b.start}>{i % every === 0 ? label(b) : ""}</span>
+                <span key={b.start} className={i % (every * 2) === 0 ? undefined : "max-sm:invisible"}>{i % every === 0 ? label(b) : ""}</span>
               ))}
             </div>
           </div>

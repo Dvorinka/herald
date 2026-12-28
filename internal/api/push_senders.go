@@ -63,7 +63,7 @@ func (h *handlers) pushCredsSet(snd store.PushSender) bool {
 	if len(snd.CredentialsEncrypted) == 0 {
 		return false
 	}
-	plain, err := secret.Open(h.secretKey, snd.CredentialsEncrypted)
+	plain, err := secret.OpenWith(h.secretKeyring, h.secretKey, snd.CredentialsEncrypted)
 	if err != nil {
 		return false
 	}
@@ -79,14 +79,14 @@ func (h *handlers) sealPushCreds(c store.PushCredentials) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return secret.Seal(h.secretKey, plain)
+	return secret.SealWith(h.secretKeyring, h.secretKey, plain)
 }
 
 func (h *handlers) openPushCreds(snd store.PushSender) (store.PushCredentials, error) {
 	if len(snd.CredentialsEncrypted) == 0 {
 		return store.PushCredentials{}, nil
 	}
-	plain, err := secret.Open(h.secretKey, snd.CredentialsEncrypted)
+	plain, err := secret.OpenWith(h.secretKeyring, h.secretKey, snd.CredentialsEncrypted)
 	if err != nil {
 		return store.PushCredentials{}, err
 	}

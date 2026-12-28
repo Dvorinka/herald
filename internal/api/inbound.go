@@ -418,8 +418,7 @@ func (h *handlers) getInboundAttachment(c *gin.Context) {
 		fail(c, http.StatusNotFound, "not_found", "There is no attachment at that part path in this message.")
 		return
 	}
-	name := strings.NewReplacer("\r", "", "\n", "", `"`, "").Replace(*part.Filename)
-	c.Header("Content-Disposition", `attachment; filename="`+name+`"`)
+	c.Header("Content-Disposition", attachmentDisposition(*part.Filename))
 	c.Data(http.StatusOK, part.ContentType, part.Body)
 }
 
@@ -470,7 +469,7 @@ func (h *handlers) reprocessInbound(c *gin.Context) {
 }
 
 func (h *handlers) processDSN(ctx context.Context, projectID string, recipients []string, raw []byte) {
-	svc := feedback.NewService(h.store, h.log, h.softBounceThreshold, h.secretKey, h.bounceDomain)
+	svc := feedback.NewService(h.store, h.log, h.softBounceThreshold, h.secretKey, h.bounceDomain).WithKeyring(h.secretKeyring)
 	if err := svc.ProcessDSN(ctx, projectID, recipients, raw); err != nil {
 		h.log.WarnContext(ctx, "dsn feedback failed", "error", err)
 	}

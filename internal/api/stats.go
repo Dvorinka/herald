@@ -52,7 +52,8 @@ func (h *handlers) getStats(c *gin.Context) {
 		}
 		filter.GroupBy = raw
 	}
-	stats, err := h.store.EmailStats(c.Request.Context(), keyOf(c).ProjectID, rangeName, filter, time.Now())
+	now := time.Now()
+	stats, err := h.store.EmailStats(c.Request.Context(), keyOf(c).ProjectID, rangeName, filter, now)
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "read stats", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read sending stats. Try again shortly.")
@@ -63,6 +64,18 @@ func (h *handlers) getStats(c *gin.Context) {
 		h.log.ErrorContext(c.Request.Context(), "read alert thresholds", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read sending stats. Try again shortly.")
 		return
+	}
+	scopes := keyOf(c).Scopes
+	include := store.ChannelSelection{SMS: apikey.Allows(scopes, apikey.SMSRead), Voice: apikey.Allows(scopes, apikey.VoiceRead), Limits: apikey.Allows(scopes, apikey.Admin)}
+	smsStats, voiceStats, orgQuota, err := h.store.MultiChannelStats(c.Request.Context(), keyOf(c).ProjectID, rangeName, now, include)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "read multi-channel stats", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read sending stats. Try again shortly.")
+		return
+	}
+	prefixes := h.allowedDestPrefixes
+	if prefixes == nil {
+		prefixes = []string{}
 	}
 	buckets := make([]gin.H, 0, len(stats.Buckets))
 	for _, bucket := range stats.Buckets {
@@ -76,6 +89,33 @@ func (h *handlers) getStats(c *gin.Context) {
 		"received":   stats.Received,
 		"thresholds": gin.H{"bounce_rate": thresholds.BounceRate, "complaint_rate": thresholds.ComplaintRate},
 		"buckets":    buckets,
+	}
+
+	if include.SMS {
+		body["sms"] = gin.H{
+			"sent":       smsStats.Sent,
+			"delivered":  smsStats.Delivered,
+			"failed":     smsStats.Failed,
+			"segments":   smsStats.Segments,
+			"today_sent": smsStats.TodaySent,
+			"daily_cap":  h.smsDailyCap,
+		}
+	}
+	if include.Voice {
+		body["voice"] = gin.H{
+			"dialed":       voiceStats.Dialed,
+			"completed":    voiceStats.Completed,
+			"failed":       voiceStats.Failed,
+			"today_dialed": voiceStats.TodayDialed,
+			"daily_cap":    h.voiceDailyCap,
+		}
+	}
+	if include.Limits {
+		body["limits"] = gin.H{
+			"allowed_destination_prefixes": prefixes,
+			"org_monthly_limit":            orgQuota.Limit,
+			"org_monthly_used":             orgQuota.Used,
+		}
 	}
 	if filter.GroupBy != "" {
 		groups := make([]gin.H, 0, len(stats.Groups))

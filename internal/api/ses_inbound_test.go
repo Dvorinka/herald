@@ -450,6 +450,18 @@ func TestSESInboundTopicARNPin(t *testing.T) {
 		t.Fatalf("subscribe URLs confirmed after topic mismatch: %v, want none", s.confirmed)
 	}
 
+	// An unreadable credential blob must never silently turn off topic pinning.
+	if _, err := s.d.DB.Exec(context.Background(), `UPDATE inbound_sources SET credentials_encrypted='invalid' WHERE id=$1`, src.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := s.post(t, r, *src.Token, env); rec.Code != http.StatusServiceUnavailable || len(s.confirmed) != 0 {
+		t.Fatalf("unreadable pin: status=%d confirmations=%d", rec.Code, len(s.confirmed))
+	}
+
+	if rec := jsonRequest(t, r, "PATCH", "/v1/inbound-sources/"+src.ID, key, map[string]any{"credentials": map[string]string{"region": "eu-west-1"}}, nil); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("merge with unreadable credentials: %d", rec.Code)
+	}
+
 	// Pinned to the signing topic: the same notification stores.
 	seedSESTopicARN(t, s.d, src.ID, testTopicARN)
 	rec := s.post(t, r, *src.Token, s.notification(t, msg))

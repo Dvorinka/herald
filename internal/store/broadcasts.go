@@ -464,6 +464,10 @@ func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bo
 		return false, fmt.Errorf("read broadcast template version: %w", err)
 	}
 
+	usage, err := organizationUsage(ctx, tx, b.ProjectID)
+	if err != nil {
+		return false, err
+	}
 	for _, t := range targets {
 		if t.suppressed {
 			if _, err := tx.Exec(ctx, `INSERT INTO broadcast_sends (broadcast_id, contact_id, status, detail) VALUES ($1, $2, 'suppressed', 'on the suppression list')`, b.ID, t.id); err != nil {
@@ -499,6 +503,20 @@ func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bo
 			}
 			continue
 		}
+		// Keep the remaining audience unclaimed so an operator can resume
+		// after raising the limit or waiting for the next UTC month.
+		if usage.Limit != nil && usage.Used >= *usage.Limit {
+			if _, err := tx.Exec(ctx, `UPDATE broadcasts SET status='paused', updated_at=now() WHERE id=$1`, b.ID); err != nil {
+				return false, fmt.Errorf("pause broadcast: %w", err)
+			}
+			if _, err := insertEventActorTx(ctx, tx, b.ProjectID, "broadcast.paused", "broadcast", b.ID, map[string]any{"name": b.Name, "reason": "org_quota_exceeded"}, EventActor{}); err != nil {
+				return false, err
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return false, fmt.Errorf("commit broadcast pause: %w", err)
+			}
+			return true, nil
+		}
 		tid, ver := b.TemplateID, version
 		e, _, err := s.createEmailTx(ctx, tx, CreateEmailInput{
 			ProjectID: b.ProjectID, Sender: b.From, Subject: out.Subject, HTML: out.HTML, Text: out.Text,
@@ -510,6 +528,7 @@ func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bo
 		if err != nil {
 			return false, fmt.Errorf("queue broadcast email: %w", err)
 		}
+		usage.Used++
 		if _, err := tx.Exec(ctx, `INSERT INTO broadcast_sends (broadcast_id, contact_id, email_id, status) VALUES ($1, $2, $3, 'queued')`, b.ID, t.id, e.ID); err != nil {
 			return false, fmt.Errorf("record broadcast send: %w", err)
 		}

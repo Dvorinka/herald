@@ -42,7 +42,7 @@ var legacyHelpText = map[string]string{
 	"doctor direct":   "usage: herald doctor direct [--json] [--offline] [--domain D] [--helo H] [--ip IP]",
 	"config":          "usage: herald config check",
 	"config check":    "usage: herald config check",
-	"send":            "usage: herald send --from A --to B --subject S --text T [--html H] [--cc C] [--reply-to R] [--idempotency-key K] [--project P] [--yes] [--dry-run] [--json]",
+	"send":            "usage: herald send --from A --to B --subject S --text T [--html H] [--cc C] [--reply-to R] [--message-id ID] [--idempotency-key K] [--project P] [--yes] [--dry-run] [--json]",
 	"replay":          "usage: herald replay <delivery-id> [--dry-run] [--yes] [--json]",
 	"events":          "usage: herald events tail [--subject ID] [--type T] [--once] [--interval 2s] [--json] | herald events list [--subject ID] [--type T] [--limit N] [--cursor C] [--json]",
 	"events tail":     "usage: herald events tail [--subject ID] [--type T] [--once] [--interval 2s] [--json]",

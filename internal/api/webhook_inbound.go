@@ -53,7 +53,11 @@ func (h *handlers) webhookInbound(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not a JSON object.")
 		return
 	}
-	creds := h.storedCredentials(src)
+	creds, err := h.storedCredentials(src)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the stored source credentials.")
+		return
+	}
 	mapper, err := parseWebhookMapper(creds.MapperJSON)
 	if err != nil {
 		h.log.ErrorContext(ctx, "webhook source mapper misconfigured", "source", src.ID, "error", err)

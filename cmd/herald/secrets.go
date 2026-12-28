@@ -20,10 +20,6 @@ type sealedColumn struct {
 // sealedColumnsToRotate lists every sealed column rotated to the
 // keyring's active key: DKIM keys, provider/sender credentials,
 // inbound-source credentials, webhook signing secrets and TOTP.
-// push_subscriptions.keys_encrypted is deliberately excluded: it is
-// also sealed, but rotating subscription keys requires the
-// subscription row owner semantics; it opens via the legacy keyring
-// fallback until a follow-up extends this list.
 var sealedColumnsToRotate = []sealedColumn{
 	{"domains", "dkim_private_encrypted"},
 	{"providers", "credentials_encrypted"},
@@ -34,6 +30,8 @@ var sealedColumnsToRotate = []sealedColumn{
 	{"users", "totp_pending_enc"},
 	{"sms_senders", "credentials_encrypted"},
 	{"push_senders", "credentials_encrypted"},
+	{"push_subscriptions", "keys_encrypted"},
+	{"voice_senders", "credentials_encrypted"},
 }
 
 // RotateStats summarises one rotation pass.
@@ -62,7 +60,7 @@ func runSecretsRotate(ctx context.Context, st *store.Store, keyring *secret.Keyr
 	pool := st.Pool()
 	for _, sc := range sealedColumnsToRotate {
 		// Table/column come from the fixed list above, never user input.
-		rows, err := pool.Query(ctx, fmt.Sprintf(`SELECT id, %s FROM %s WHERE %s IS NOT NULL AND octet_length(%s) > 0`, sc.column, sc.table, sc.column, sc.column))
+		rows, err := pool.Query(ctx, fmt.Sprintf(`SELECT id::text, %s FROM %s WHERE %s IS NOT NULL AND octet_length(%s) > 0`, sc.column, sc.table, sc.column, sc.column))
 		if err != nil {
 			return stats, fmt.Errorf("secrets rotate: scan %s.%s: %w", sc.table, sc.column, err)
 		}
@@ -104,7 +102,7 @@ func runSecretsRotate(ctx context.Context, st *store.Store, keyring *secret.Keyr
 				return stats, fmt.Errorf("secrets rotate: seal %s.%s row %s: %w", sc.table, sc.column, p.id, err)
 			}
 			tag, err := pool.Exec(ctx,
-				fmt.Sprintf(`UPDATE %s SET %s = $1 WHERE id = $2 AND %s = $3`, sc.table, sc.column, sc.column),
+				fmt.Sprintf(`UPDATE %s SET %s = $1 WHERE id::text = $2 AND %s = $3`, sc.table, sc.column, sc.column),
 				sealed, p.id, p.old)
 			if err != nil {
 				return stats, fmt.Errorf("secrets rotate: update %s.%s row %s: %w", sc.table, sc.column, p.id, err)

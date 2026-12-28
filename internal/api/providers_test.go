@@ -499,3 +499,15 @@ func TestDomainSelectsProviderRow(t *testing.T) {
 		t.Fatalf("get deleted provider: %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestProviderBaseURLContainsNoInlineCredentials(t *testing.T) {
+	for _, host := range []string{"https://user:pass@example.org", "https://example.org?token=value", "https://example.org/#token", "https://:443", "example.org"} {
+		if validProviderBaseURL(&host) {
+			t.Error("accepted invalid provider endpoint")
+		}
+	}
+	valid := "https://api.example.org:8443/v1"
+	if !validProviderBaseURL(&valid) {
+		t.Fatal("valid override rejected")
+	}
+}

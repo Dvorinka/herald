@@ -6,6 +6,51 @@ follows the additive-only compatibility policy in
 
 ## [Unreleased]
 
+## [v1.9.0] - 2026-12-28
+
+### Added
+- Caller-supplied RFC 5322 `message_id` on `POST /v1/emails` (and batch
+  items), echoed in `SendEmailResponse` and exposed by CLI (`herald send
+  --message-id`), MCP and SDKs. Delivery feedback events now carry the
+  email's `tags` map so callers can correlate receipts without Herald
+  internal ids.
+- Combined SPF records (for example a sending domain that also keeps its
+  mailbox provider's `include:`) satisfy Herald's SES/SESv2 domain
+  verification and health checks as long as they contain the provider
+  include. Printable UTF-8 attachment filenames are accepted and encoded
+  with RFC 2231; downloads return safe Content-Disposition headers.
+- `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058 standard
+  spelling) is accepted alongside the legacy `List-Unsubscribe=One`.
+- Amazon SNS SMS origination numbers now use the current
+  `AWS.MM.SMS.OriginationNumber` message attribute required by AWS End User
+  Messaging SMS (retaining `AWS.SNS.SMS.SenderID` for alphanumeric sender IDs).
+- The Costs view shows SMS segments, voice activity, daily caps, allowed
+  destinations and monthly email limits according to the caller's scopes.
+  Settings supports delivery alert recipients and thresholds.
+- Go, TypeScript and Python SDKs can manage inbound sources and retention,
+  configure alerts and download outbound attachments.
+- Project admins can opt into expiring outbound attachments with bodies.
+  The setting defaults to off. Enabling it includes existing files.
+
+### Fixed
+- SES receipt sources support SNS topic and S3 bucket restrictions. Feedback
+  checks recipients and ignores ambiguous live matches. Delivery retries
+  preserve tags without duplicating SES events.
+- Credentials and signed links continue to work across staged key rotation.
+  Backup verification checks decryption samples and rotation includes Web
+  Push subscriptions and previous webhook secrets.
+- Batch sends account for remaining monthly quota. Broadcasts pause at
+  the limit. Test keys cannot mutate project configuration.
+- The mobile dashboard keeps audit filters, selected tabs and SMS sender
+  controls visible. DNS setup offers a merged SPF value where appropriate.
+
+## [v1.8.1] - 2026-12-27
+
+### Documentation
+- Documented settings parity and the Dashboard 2 roadmap.
+
+## [v1.8.0] - 2026-12-26
+
 ### Added
 - Programmable voice (`/v1/voice/*`): Twilio, Telnyx, Plivo and self-hosted
   HTTP SIP bridge senders, outbound TTS/audio calls, DNC suppression checks

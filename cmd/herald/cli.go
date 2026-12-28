@@ -84,7 +84,7 @@ func configCheck(getenv func(string) string, stdout io.Writer) error {
 	if err != nil {
 		problems = append(problems, err.Error())
 	}
-	if _, err := secret.ParseKey(cfg.secretKey); err != nil {
+	if _, err := secret.ParseKeyring(cfg.secretKey, cfg.secretKeys); err != nil {
 		problems = append(problems, err.Error())
 	}
 	switch cfg.provider {
@@ -192,7 +192,7 @@ func sendCLI(ctx context.Context, args []string, getenv func(string) string, std
 	}
 	for _, req := range []string{"from", "to", "subject"} {
 		if f[req] == "" {
-			return fmt.Errorf("send needs --%s (usage: herald send --from a@b.co --to c@d.co --subject Hi --text \"hello\" [--html <p>hello</p>] [--cc x@y.z] [--reply-to r@x.z] [--idempotency-key k])", req)
+			return fmt.Errorf("send needs --%s (usage: herald send --from a@b.co --to c@d.co --subject Hi --text \"hello\" [--html <p>hello</p>] [--cc x@y.z] [--reply-to r@x.z] [--message-id '<id@domain>'] [--idempotency-key k])", req)
 		}
 	}
 	if f["text"] == "" && f["html"] == "" {
@@ -216,6 +216,9 @@ func sendCLI(ctx context.Context, args []string, getenv func(string) string, std
 	}
 	if f["reply-to"] != "" {
 		payload["reply_to"] = f["reply-to"]
+	}
+	if f["message-id"] != "" {
+		payload["message_id"] = f["message-id"]
 	}
 	raw, _ := json.Marshal(payload)
 	c, err := newAPIClient(getenv)

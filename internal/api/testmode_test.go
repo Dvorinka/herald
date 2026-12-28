@@ -241,6 +241,9 @@ func TestTestModeKeyCannotManageKeysOrPushInbound(t *testing.T) {
 		token  string
 		body   any
 	}{
+		{"create project", "POST", "/v1/projects", testAdmin.Key, map[string]any{"slug": "blocked", "name": "Blocked"}},
+		{"edit project", "PATCH", "/v1/projects/blocked", testAdmin.Key, map[string]any{"name": "Blocked"}},
+		{"delete project", "DELETE", "/v1/projects/blocked", testAdmin.Key, nil},
 		{"create key", "POST", "/v1/api-keys", testAdmin.Key, map[string]any{"name": "escalation", "scopes": []string{"admin"}}},
 		{"list keys", "GET", "/v1/api-keys", testAdmin.Key, nil},
 		{"revoke key", "DELETE", "/v1/api-keys/" + target.ID, testAdmin.Key, nil},

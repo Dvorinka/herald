@@ -1128,3 +1128,15 @@ func TestResendUILinkRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestOperatorSecretsRedacted(t *testing.T) {
+	for _, preview := range []bool{false, true} {
+		for _, field := range []string{"alert_webhook_url", "signing_key", "access_key", "vapid_private_key", "credentials"} {
+			result := sanitizeValue(map[string]any{"params": map[string]any{field: "private-value"}}, preview)
+			raw, err := json.Marshal(result)
+			if err != nil || strings.Contains(string(raw), "private-value") {
+				t.Errorf("field %s exposed in preview=%t", field, preview)
+			}
+		}
+	}
+}

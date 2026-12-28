@@ -92,9 +92,12 @@ type InboundSourceCredentials struct {
 	SigningSecret string `json:"signing_secret,omitempty"`
 	// SES receipt-bucket access (ses sources only). Region is not secret
 	// but rides in the same sealed blob so one write replaces all of it.
+	// TopicARN pins the SNS TopicArn; BucketName allowlists the S3 bucket.
 	AccessKeyID     string `json:"access_key_id,omitempty"`
 	SecretAccessKey string `json:"secret_access_key,omitempty"`
 	Region          string `json:"region,omitempty"`
+	TopicARN        string `json:"topic_arn,omitempty"`
+	BucketName      string `json:"bucket_name,omitempty"`
 	// SendGrid Inbound Parse verification key (sendgrid sources only).
 	// WebhookPublicKey is the optional ECDSA P-256 public key; when set,
 	// the Inbound Parse signature must verify against it, and when empty
@@ -140,7 +143,7 @@ func (c InboundSourceCredentials) empty() bool {
 		c.OAuthRefreshToken == "" && c.OAuthProvider == "" &&
 		c.Folder == "" && c.MoveToFolder == "" && !c.DeleteAfter &&
 		c.APIKey == "" && c.SigningSecret == "" &&
-		c.AccessKeyID == "" && c.SecretAccessKey == "" && c.Region == "" &&
+		c.AccessKeyID == "" && c.SecretAccessKey == "" && c.Region == "" && c.TopicARN == "" && c.BucketName == "" &&
 		c.SigningKey == "" && c.WebhookUsername == "" && c.WebhookPassword == "" && c.WebhookPublicKey == "" &&
 		c.AccessToken == "" && c.MailboxID == "" && c.AccountID == "" && c.MapperJSON == ""
 }

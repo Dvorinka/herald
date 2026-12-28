@@ -99,6 +99,15 @@ func (h *handlers) tokenKey() []byte {
 	return k[:]
 }
 
+func (h *handlers) parseToken(token string) (optintoken.Claims, error) {
+	for _, key := range h.secretKeyring.VerificationKeys(h.secretKey) {
+		if claims, err := optintoken.Parse(key[:], token); err == nil {
+			return claims, nil
+		}
+	}
+	return optintoken.Claims{}, optintoken.ErrInvalid
+}
+
 // registerPublicRoutes mounts the no-account pages a contact reaches from
 // email links. They are deliberately outside /v1 (no API key, no session):
 // the signed token in the path is the credential.
@@ -160,7 +169,7 @@ func (h *handlers) projectBranding(ctx context.Context, projectID string) *store
 }
 
 func (h *handlers) publicClaims(c *gin.Context, purpose string) (optintoken.Claims, bool) {
-	claims, err := optintoken.Parse(h.tokenKey(), c.Param("token"))
+	claims, err := h.parseToken(c.Param("token"))
 	if err != nil || claims.Purpose != purpose {
 		c.Data(http.StatusBadRequest, "text/html; charset=utf-8",
 			[]byte(publicPage("Link no longer valid",
@@ -287,7 +296,7 @@ func (h *handlers) savePreferences(c *gin.Context) {
 // oneClickUnsubscribe is the RFC 8058 endpoint: a POST with
 // List-Unsubscribe-Post set unsubscribes without further confirmation.
 func (h *handlers) oneClickUnsubscribe(c *gin.Context) {
-	claims, err := optintoken.Parse(h.tokenKey(), c.Param("token"))
+	claims, err := h.parseToken(c.Param("token"))
 	if err != nil || claims.Purpose != optintoken.PurposeContact {
 		c.Data(http.StatusBadRequest, "text/plain; charset=utf-8", []byte("This link is no longer valid."))
 		return

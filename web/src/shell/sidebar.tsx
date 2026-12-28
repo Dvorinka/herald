@@ -1,7 +1,7 @@
 import { ChevronsUpDown, KeyRound, LogOut, Search } from "lucide-react";
 import { useState } from "react";
 import { LayoutGroup, m } from "motion/react";
-import { NavLink, useNavigate } from "react-router";
+import { NavLink, useLocation, useNavigate } from "react-router";
 
 import { useApiKeys } from "@/api/queries/api-keys";
 import { useLogout, useMe } from "@/api/queries/auth";
@@ -16,7 +16,7 @@ import { SecurityDialog } from "@/components/security-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { formatNumber } from "@/lib/format";
+import { formatNumber, formatVersion } from "@/lib/format";
 import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { modeSuffix, useMode } from "@/lib/mode";
 import { springLayout } from "@/lib/motion";
@@ -189,10 +189,10 @@ function Health({ onNavigate }: { onNavigate?: () => void }) {
       >
         <Mark status={status} label="" />
         <span>{word}</span>
-        <span className="v"><Glyph className="mr-1 size-4" />v{version.split("-")[0]}</span>
+        <span className="v"><Glyph className="mr-1 size-4" />{formatVersion(version)}</span>
       </TooltipTrigger>
       <TooltipContent side="right">
-        {t("{running} of {total} workers running. {queued} jobs queued, oldest {oldest} s. herald v{version}.", { running: formatNumber(workers.running), total: formatNumber(workers.total), queued: formatNumber(queue_depth), oldest: formatNumber(oldest_job_seconds), version })}
+        {t("{running} of {total} workers running. {queued} jobs queued, oldest {oldest} s. herald {version}.", { running: formatNumber(workers.running), total: formatNumber(workers.total), queued: formatNumber(queue_depth), oldest: formatNumber(oldest_job_seconds), version: formatVersion(version) })}
       </TooltipContent>
     </Tooltip>
   );
@@ -205,6 +205,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const orgs = useOrganizations();
   const logout = useLogout();
   const navigate = useNavigate();
+  const location = useLocation();
   const { openPalette } = useShell();
   const user = me.data?.user;
   const role = me.data?.projects.find((p) => p.slug === project)?.role;
@@ -212,6 +213,12 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const mode = useMode();
   const showInstance = (me.data?.projects.length ?? 0) > 1 || (orgs.data?.organizations.length ?? 0) > 0;
   const groups = navGroups(showInstance);
+  const prefix = `/p/${project}/`;
+  const relPath = location.pathname.startsWith(prefix) ? location.pathname.slice(prefix.length).replace(/\/+$/, "") : "";
+  const allItems = groups.flatMap((g) => g.items).filter((it) => it.key !== "sandbox" || mode === "test");
+  const activeNavKey = allItems
+    .filter((it) => relPath === it.path || relPath.startsWith(it.path + "/"))
+    .toSorted((a, b) => b.path.length - a.path.length)[0]?.key;
   return (
     <LayoutGroup id={onNavigate ? "sheet" : "rail"}>
     <nav className="sidebar h-full" aria-label={t("Main")}>
@@ -225,27 +232,29 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         {groups.map((g, gi) => (
           <div className="nav-group" key={g.label ?? gi}>
             {g.label && <div className="nav-label">{tText(g.label)}</div>}
-            {g.items.filter((it) => it.key !== "sandbox" || mode === "test").map((it) => (
+            {g.items.filter((it) => it.key !== "sandbox" || mode === "test").map((it) => {
+              const isNavActive = activeNavKey === it.key;
+              return (
               <NavLink
                 key={it.key}
                 to={`/p/${project}/${it.path}${modeSuffix(mode)}`}
-                className="nav-item"
+                className={() => (isNavActive ? "nav-item active" : "nav-item")}
+                aria-current={isNavActive ? "page" : undefined}
                 onClick={onNavigate}
                 onMouseEnter={() => prefetchRoute(it.path)}
                 onFocus={() => prefetchRoute(it.path)}
                 data-testid={`nav-${it.key}`}
               >
-                {({ isActive }) => (
-                  <>
-                    {isActive && <m.span layoutId="nav-pennant" className="pennant" transition={springLayout} />}
-                    <it.icon size={17} strokeWidth={1.5} />
-                    <span>{tText(it.label)}</span>
-                    <NavCounter k={it.key} />
-                    {it.hotkey && <span className="hint"><Kbd>G {it.hotkey.toUpperCase()}</Kbd></span>}
-                  </>
-                )}
+                <>
+                  {isNavActive && <m.span layoutId="nav-pennant" className="pennant" transition={springLayout} />}
+                  <it.icon size={17} strokeWidth={1.5} />
+                  <span>{tText(it.label)}</span>
+                  <NavCounter k={it.key} />
+                  {it.hotkey && <span className="hint"><Kbd>G {it.hotkey.toUpperCase()}</Kbd></span>}
+                </>
               </NavLink>
-            ))}
+              );
+            })}
           </div>
         ))}
       </div>

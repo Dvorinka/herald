@@ -312,8 +312,12 @@ func resendTags(tags map[string]string) []gin.H {
 }
 
 func resendEmailItem(e store.Email) gin.H {
+	var messageID any
+	if e.MessageID != "" {
+		messageID = e.MessageID
+	}
 	return gin.H{
-		"id": e.ID, "message_id": nil, "to": resendRecipientsOf(e, "to"),
+		"id": e.ID, "message_id": messageID, "to": resendRecipientsOf(e, "to"),
 		"from": e.Sender, "created_at": e.CreatedAt, "subject": e.Subject,
 		"bcc": resendRecipientsOf(e, "bcc"), "cc": resendRecipientsOf(e, "cc"),
 		"reply_to":     nil,
