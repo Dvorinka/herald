@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import type { Schemas } from "@/api/client";
 import { useCreateSegment, useCreateTopic, useDeleteSegment, useDeleteTopic, useSegmentPreview, useSegments, useTopics, useUpdateSegment, useUpdateTopic } from "@/api/queries/audience";
 import { Arms } from "@/components/brand/marks";
+import { CapCells } from "@/components/brand/devices";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs, errorText, useListKeys } from "@/components/common";
 import { Picker, topicOptions } from "@/components/pickers";
 import { Button } from "@/components/ui/button";
@@ -422,7 +423,7 @@ export default function Segments() {
             <table className="table table-stack" aria-label={t("Segments")} data-testid="segments-table">
               <colgroup>
                 <col />
-                <col style={{ width: 110 }} />
+                <col style={{ width: 260 }} />
                 <col style={{ width: 120 }} className="hide-sm" />
                 <col style={{ width: 140 }} />
               </colgroup>
@@ -448,7 +449,12 @@ export default function Segments() {
                         </div>
                       </div>
                     </td>
-                    <td className="num tabular-nums" data-testid="segment-count">{formatNumber(s.contact_count)}</td>
+                    <td>
+                      <span className="sized">
+                        <CapCells used={s.contact_count} cap={Math.max(1, ...segments.map((x) => x.contact_count))} n={20} plain />
+                        <b data-testid="segment-count">{formatNumber(s.contact_count)}</b>
+                      </span>
+                    </td>
                     <td className="subtle" data-sm="hide" title={s.updated_at}>{formatRelative(s.updated_at)}</td>
                     <td className="num" data-sm="end">
                       <span className="row-acts">

@@ -311,7 +311,7 @@ export async function subscribeThisBrowser(project: string): Promise<PushSubscri
     userVisibleOnly: true,
     applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource,
   });
-  // SAFETY: PushSubscription.toJSON() is specified to return {endpoint, keys{p256dh, auth}, expirationTime} — exactly BrowserPushSubscriptionJSON's shape.
+  // SAFETY: PushSubscription.toJSON() is specified to return {endpoint, keys{p256dh, auth}, expirationTime} - exactly BrowserPushSubscriptionJSON's shape.
   const json = sub.toJSON() as BrowserPushSubscriptionJSON;
   return createPushSubscription(project, subscriptionBody(json, navigator.userAgent));
 }

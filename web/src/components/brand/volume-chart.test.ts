@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { niceMax, smoothPath } from "./volume-chart";
+import { exceptionLayers, niceMax } from "./volume-chart";
 
 describe("niceMax", () => {
   it("rounds the axis top up to a clean step", () => {
@@ -12,13 +12,11 @@ describe("niceMax", () => {
   });
 });
 
-describe("smoothPath", () => {
-  it("draws one curve per gap and never dips below the floor", () => {
-    expect(smoothPath([])).toBe("");
-    const d = smoothPath([[0, 50], [10, 100], [20, 0]]);
-    expect(d.startsWith("M0 50")).toBe(true);
-    expect(d.match(/ C/g)).toHaveLength(2);
-    const ys = [...d.matchAll(/(-?\d+\.\d+) (-?\d+\.\d+)/g)].map((m) => Number(m[2]));
-    expect(Math.max(...ys)).toBeLessThanOrEqual(100);
+describe("exceptionLayers", () => {
+  it("puts every kind of exception on one shared scale", () => {
+    const b = { start: "2026-01-01T00:00:00Z", sent: 100, delivered: 80, bounced: 10, complained: 2, failed: 3, suppressed: 5 };
+    const { max, layers } = exceptionLayers([b], 12);
+    expect(max).toBe(20);
+    expect(layers.map((l) => l.values[0])).toEqual([10, 2, 8]);
   });
 });

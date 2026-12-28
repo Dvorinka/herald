@@ -112,3 +112,13 @@ export function asProperties(p: ContactProperties): Schemas["CreateContactReques
   // SAFETY: the generated schema types free-form properties as Record<string, never>; at runtime p is the JSON object to send.
   return p as Schemas["CreateContactRequest"]["properties"];
 }
+
+/** The commonest values of one property, with the long tail folded into `rest`. */
+export function propertyMix(rows: readonly Contact[], key: string, top = 4): { label: string; value: number }[] {
+  const counts = new Map<string, number>();
+  for (const c of rows) {
+    const v = propertyValueText(propertiesOf(c)[key]);
+    if (v !== "") counts.set(v, (counts.get(v) ?? 0) + 1);
+  }
+  return [...counts].toSorted((a, b) => b[1] - a[1]).slice(0, top).map(([label, value]) => ({ label, value }));
+}

@@ -134,7 +134,7 @@ export function tlsrptBreakdown(report: Schemas["TlsrptReport"]): { resultType: 
 
 /** The reporting period as two calendar dates, as the API stamps them. */
 export function tlsrptPeriodLabel(report: Schemas["TlsrptReport"]): string {
-  return `${report.period_start.slice(0, 10)} – ${report.period_end.slice(0, 10)}`;
+  return `${report.period_start.slice(0, 10)} - ${report.period_end.slice(0, 10)}`;
 }
 
 /** Total failure rows across a page of reports. */

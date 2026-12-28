@@ -162,7 +162,7 @@ export function CreateKeyDialog({ open, onOpenChange, defaultScopes = ["read"], 
                 </div>
                 {scopes.length === 0 && <p className="field-help text-gules-text">{t("Choose at least one scope.")}</p>}
               </fieldset>
-              <div className="grid gap-2">
+              <div className="field">
                 <Label htmlFor="key-expiry">{t("Expires")}</Label>
                 <Select
                   id="key-expiry"
@@ -177,7 +177,7 @@ export function CreateKeyDialog({ open, onOpenChange, defaultScopes = ["read"], 
                   <option value="1y">{t("In 1 year")}</option>
                 </Select>
               </div>
-              <div className="grid gap-2">
+              <div className="field">
                 <Label htmlFor="key-cidrs">{t("Allowed client IPs / CIDRs (optional)")}</Label>
                 <Input id="key-cidrs" value={cidrsText} onChange={(e) => setCidrsText(e.target.value)} placeholder="203.0.113.0/24, 198.51.100.7" spellCheck={false} data-testid="key-cidrs" aria-describedby="key-cidrs-hint" />
                 <p id="key-cidrs-hint" className="field-help">{t("Comma-separated CIDR prefixes or IPs. Empty allows any IP. Enforced on the HTTP API.")}</p>

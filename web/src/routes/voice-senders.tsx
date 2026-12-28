@@ -396,7 +396,7 @@ export default function VoiceSenders() {
                 <th scope="col">{t("From")}</th>
                 <th scope="col">{t("State")}</th>
                 <th scope="col">{t("Updated")}</th>
-                <th scope="col">{t("Actions")}</th>
+                <th scope="col" className="num"><span className="sr-only">{t("Actions")}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -415,19 +415,13 @@ export default function VoiceSenders() {
                     {s.credentials_set && <span className="s ms-2 text-fg-subtle">{t("Credentials set")}</span>}
                   </td>
                   <td className="subtle" data-sm="hide" title={s.updated_at}>{formatRelative(s.updated_at)}</td>
-                  <td className="provider-actions">
-                    <div className="flex flex-wrap gap-1">
-                      <Button variant="ghost" size="sm" onClick={() => setWebhooks(s)} data-testid={`voice-webhooks-${s.id}`}>
-                        <Webhook className="size-3.5" /> {t("Webhooks")}
-                      </Button>
+                  <td className="num provider-actions" data-sm="end">
+                    <div className="acts">
+                      <Button variant="ghost" size="icon-sm" aria-label={t("Webhooks")} onClick={() => setWebhooks(s)} data-testid={`voice-webhooks-${s.id}`}><Webhook /></Button>
                       {canAdmin && (
                         <>
-                          <Button variant="ghost" size="sm" onClick={() => openEdit(s)} data-testid={`voice-edit-${s.id}`}>
-                            <Pencil className="size-3.5" /> {t("Edit")}
-                          </Button>
-                          <Button variant="ghost" size="sm" onClick={() => { setDeleteError(null); setDeleting(s); }} data-testid={`voice-delete-${s.id}`}>
-                            <Trash2 className="size-3.5" /> {t("Delete")}
-                          </Button>
+                          <Button variant="ghost" size="icon-sm" aria-label={t("Edit")} onClick={() => openEdit(s)} data-testid={`voice-edit-${s.id}`}><Pencil /></Button>
+                          <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} onClick={() => { setDeleteError(null); setDeleting(s); }} data-testid={`voice-delete-${s.id}`}><Trash2 /></Button>
                         </>
                       )}
                     </div>

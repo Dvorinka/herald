@@ -2,6 +2,8 @@ import { Button as ButtonPrimitive } from "@base-ui/react/button"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+
 // herald buttons: pills, ink primary, 0.96 press. system.md section 13.
 const buttonVariants = cva(
   "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full border border-transparent font-medium whitespace-nowrap select-none transition-[background-color,border-color,color,scale] duration-[120ms] ease-out outline-none active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
@@ -26,18 +28,29 @@ const buttonVariants = cva(
   }
 )
 
+/** An icon-only button says its name in a tooltip; its aria-label is the source. */
 function Button({
   className,
   variant,
   size,
+  title,
   ...props
 }: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
-  return (
+  const tip = size === "icon" || size === "icon-sm" ? (props["aria-label"] ?? title) : undefined
+  const button = (
     <ButtonPrimitive
       data-slot="button"
       className={cn(buttonVariants({ variant, size, className }))}
+      title={tip ? undefined : title}
       {...props}
     />
+  )
+  if (!tip) return button
+  return (
+    <Tooltip>
+      <TooltipTrigger render={button} />
+      <TooltipContent>{tip}</TooltipContent>
+    </Tooltip>
   )
 }
 

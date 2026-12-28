@@ -6,9 +6,8 @@ import { useNavigate, useSearchParams } from "react-router";
 import type { Schemas } from "@/api/client";
 import { useEmailPulse, useEmails } from "@/api/queries/emails";
 import { useLiveArrivals } from "@/api/queries/events";
-import { useStats } from "@/api/queries/stats";
-import { TickStrip } from "@/components/brand/devices";
 import { Kbd, Mark, Pennant } from "@/components/brand/marks";
+import { Recent } from "@/components/brand/recent";
 import { CurlButton, Empty, ErrorState, LiveIndicator, Loading, PageHead } from "@/components/common";
 import { QueryInput } from "@/components/query-input";
 import { Button } from "@/components/ui/button";
@@ -16,9 +15,9 @@ import { splitArrivals } from "@/lib/arrivals";
 import { useListKeys } from "@/lib/keyboard";
 import { formatDateTime, formatFacetCount, formatHour, formatNumber, formatRelative } from "@/lib/format";
 import { t, tn, tText, useLocale } from "@/lib/i18n";
-import { useMode } from "@/lib/mode";
+import { modeSuffix, useMode } from "@/lib/mode";
 import { EMAIL_QUERY_KEYS, paramsToTokens } from "@/lib/query-syntax";
-import type { Tincture } from "@/lib/status";
+import { statusOf } from "@/lib/status";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
 import { useShell } from "@/shell/shell-context";
@@ -39,30 +38,16 @@ const FACETS: { value: FacetValue; label: string }[] = [
 ];
 const isStatus = (v: string | null): v is Exclude<FacetValue, ""> => FACETS.some((f) => f.value !== "" && f.value === v);
 
-const TICK: Partial<Record<Status, Tincture>> = { delivered: "argent", delayed: "or", bounced: "gules", complained: "purpure", failed: "sable", suppressed: "sable" };
-
 function Pulse() {
   useLocale();
-  const pulse = useEmailPulse();
-  const stats = useStats("24h");
-  const list = pulse.data?.data ?? [];
-  if (list.length === 0) return null;
-  const counts = list.reduce<Record<string, number>>((acc, e) => ({ ...acc, [e.status]: (acc[e.status] ?? 0) + 1 }), {});
-  const ticks = list.toReversed().map((e) => ({ key: e.id, tincture: TICK[e.status] ?? ("none" as const), title: `${e.status}: ${e.to[0] ?? ""}` }));
-  const summary = Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(", ");
+  const project = useProject();
+  const mode = useMode();
+  const list = useEmailPulse().data?.data ?? [];
   return (
-    <section className="pulse" aria-label={t("Last {count} emails", { count: formatNumber(list.length) })}>
-      <div className="k">
-        <b>{stats.data ? formatNumber(stats.data.totals.sent) : "-"}</b>{t("last 24 hours")}
-      </div>
-      <div className="min-w-0">
-        <TickStrip ticks={ticks} label={t("Last {count} emails, oldest on the left: {summary}", { count: formatNumber(list.length), summary })} />
-        <div className="row subtle mt-2 justify-between text-sm">
-          <span>{tn(list.length, "{count} email ago")}</span>
-          <span className="live">{t("Now")}</span>
-        </div>
-      </div>
-    </section>
+    <Recent
+      label={t("Last {count} emails", { count: formatNumber(list.length) })}
+      items={list.map((e) => ({ id: e.id, status: e.status, title: `${e.to[0] ?? e.id}: ${statusOf(e.status).label}`, to: `/p/${project}/emails/${e.id}${modeSuffix(mode)}` }))}
+    />
   );
 }
 

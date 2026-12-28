@@ -6,12 +6,13 @@ import { toast } from "sonner";
 import { ApiError, type Schemas } from "@/api/client";
 import { useContacts, useContactTimeline, useCreateContact, useDeleteContact, useExportContacts, useImportContactsCsv, useUpdateContact } from "@/api/queries/contacts";
 import { Arms, Mark, Status } from "@/components/brand/marks";
+import { Mix } from "@/components/brand/mix";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { asProperties, parsePropertiesJson, patchProperties, propertiesOf, columnTitle, contactName, propertyColumns, propertyValueText } from "@/lib/contacts";
+import { asProperties, parsePropertiesJson, patchProperties, propertiesOf, columnTitle, contactName, propertyColumns, propertyMix, propertyValueText } from "@/lib/contacts";
 import { formatDateTime, formatNumber, formatRelative } from "@/lib/format";
 import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
@@ -630,6 +631,11 @@ export default function Contacts() {
             <h2 id="contacts-heading">{t("Audience")}</h2>
             <span className="meta">{tn(rows.length, "{count} shown")}{q ? t(" matching") : ""}</span>
           </div>
+          {columns.length > 0 && (
+            <div className="mixes">
+              {columns.slice(0, 3).map((key) => <Mix key={key} title={columnTitle(key)} parts={propertyMix(rows, key)} />)}
+            </div>
+          )}
           <div style={{ opacity: contacts.isPlaceholderData ? 0.6 : 1 }}>
             <table className="table table-stack contacts" aria-label={t("Contacts")} data-testid="contacts-table">
               <colgroup>

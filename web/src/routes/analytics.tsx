@@ -5,10 +5,10 @@ import type { Schemas } from "@/api/client";
 import { useMe } from "@/api/queries/auth";
 import { useDomains } from "@/api/queries/domains";
 import { useDmarcSummary, useStats } from "@/api/queries/stats";
-import { Swatch, Notice } from "@/components/brand/devices";
-import { Mark } from "@/components/brand/marks";
-import { Tiles } from "@/components/brand/tiles";
-import { smoothPath, VolumeChart } from "@/components/brand/volume-chart";
+import { Meter, Notice } from "@/components/brand/devices";
+import { GroupsTable } from "@/components/brand/groups-table";
+import { HeatRows, type HeatRow } from "@/components/brand/heat-rows";
+import { VolumeChart } from "@/components/brand/volume-chart";
 import { Empty, ErrorState, PageHead, Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -79,23 +79,22 @@ function RateChart({ stats, hourly }: { stats: Schemas["Stats"]; hourly: boolean
   const [asTable, setAsTable] = useState(false);
   const series = rateSeries(stats.buckets);
   const n = series.length;
-  const maxFor = (field: RateField, threshold: number): number => {
-    if (field === "delivered") return 1;
-    return Math.max(threshold * 2, ...series.map((s) => s[field]), 0.0001);
-  };
-  const panels = RATE_PANELS.map((p) => {
-    const threshold = p.field === "bounced" ? stats.thresholds.bounce_rate : p.field === "complained" ? stats.thresholds.complaint_rate : undefined;
-    const max = maxFor(p.field, threshold ?? 0);
-    const peak = Math.max(0, ...series.map((s) => s[p.field]));
-    const pts = series.map((s, i): [number, number] => [((i + 0.5) / n) * 240, 100 - (s[p.field] / max) * 100]);
-    return { ...p, max, threshold, peak, line: smoothPath(pts) };
+  const rows = RATE_PANELS.map((p): HeatRow => {
+    const limit = p.field === "bounced" ? stats.thresholds.bounce_rate : p.field === "complained" ? stats.thresholds.complaint_rate : undefined;
+    const values = series.map((s) => s[p.field]);
+    return {
+      key: p.field, label: tText(p.label), tincture: p.tincture, values,
+      // Delivery lives near the top, so its scale starts at 90%.
+      ...(p.field === "delivered" ? { min: 0.9, max: 1 } : { max: Math.max(limit ?? 0, ...values, 0.0001) }),
+      ...(limit === undefined ? {} : { limit }),
+    };
   });
   const every = hourly ? 3 : n > 10 ? 5 : 1;
   return (
     <section className="section card" aria-labelledby="rates-title" data-testid="analytics-rates">
       <div className="card-head">
         <h2 id="rates-title">{hourly ? t("Rates per hour") : t("Rates per day")}</h2>
-        <span className="meta hidden sm:inline">{t("each panel its own scale; the dashed line is the alert threshold")}</span>
+        <span className="meta hidden sm:inline">{t("stronger is more; a ringed cell crossed its alert level")}</span>
         <div className="actions">
           <Button variant="ghost" size="sm" onClick={() => setAsTable((v) => !v)} aria-pressed={asTable}>
             {asTable ? t("Show as chart") : t("Show as table")}
@@ -126,69 +125,8 @@ function RateChart({ stats, hourly }: { stats: Schemas["Stats"]; hourly: boolean
           </table>
         </div>
       ) : (
-        <>
-          {panels.map((p, pi) => (
-        <div key={p.field}>
-          <div className="plot-label" style={{ margin: "var(--space-5) 0 var(--space-3) 20px" }}>
-            <span className="row-3"><Swatch tincture={p.tincture} /><b>{tText(p.label)}</b></span>
-            <span>{t("peak {value}%", { value: formatPercent(p.peak) })}</span>
-            {p.threshold !== undefined && <span>{t("alert at {value}%", { value: formatPercent(p.threshold) })}</span>}
-          </div>
-          <div className="vol" style={{ height: 90 }}>
-            <div className="y"><span>{formatPercent(p.max)}%</span><span>{formatPercent(p.max / 2)}%</span><span>0</span></div>
-            <div className="plot" role="img" aria-label={t("{label} rate per {unit}, peak {peak}%", { label: tText(p.label), unit: hourly ? t("hour") : t("day"), peak: formatPercent(p.peak) })}>
-              <div className="g"><i /><i /><i /></div>
-              {p.threshold !== undefined && (
-                <div
-                  aria-hidden="true"
-                  style={{ position: "absolute", left: 0, right: 0, bottom: `${(p.threshold / p.max) * 100}%`, borderTop: "1px dashed var(--fg-subtle)" }}
-                />
-              )}
-              <svg className="area" viewBox="0 0 240 100" preserveAspectRatio="none" aria-hidden="true">
-                <path className="line" d={p.line} style={{ stroke: p.stroke }} />
-              </svg>
-            </div>
-          </div>
-          {pi === panels.length - 1 && (
-            <div className="vol">
-              <div />
-              <div className="xlab">
-                {series.map((s, i) => (
-                  <span key={s.start}>{i % every === 0 ? bucketLabel(s.start, hourly) : ""}</span>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-          ))}
-        </>
+        <HeatRows rows={rows} columns={series.map((x) => bucketLabel(x.start, hourly))} every={every} />
       )}
-    </section>
-  );
-}
-
-const ofSent = (rate: number) => t("{value}% of sent", { value: formatPercent(rate) });
-const alertAt = (rate: number) => t("alert at {value}%", { value: formatPercent(rate) });
-
-function Totals({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
-  useLocale();
-  const tot = stats.totals;
-  const r = ratesOf(tot);
-  return (
-    <section className="section" aria-label={t("Totals")}>
-      <Tiles label={t("Totals")} testId="analytics-totals" tiles={[
-        { key: "sent", label: t("Sent"), value: formatNumber(tot.sent), tincture: "azure", share: 1, sub: t("in the last {range}", { range: tText(RANGE_WORDS[range]) }) },
-        { key: "delivered", label: t("Delivered"), value: formatNumber(tot.delivered), tincture: "vert", share: r.delivered, sub: ofSent(r.delivered) },
-        { key: "received", label: t("Received"), value: formatNumber(stats.received), tincture: "azure", sub: t("inbound messages") },
-      ]} />
-      <div className="mt-4">
-        <Tiles label={t("Exceptions")} tiles={[
-          { key: "bounced", label: t("Bounced"), value: formatNumber(tot.bounced), tincture: "gules", share: r.bounced / Math.max(stats.thresholds.bounce_rate, 1e-9), sub: `${ofSent(r.bounced)}, ${alertAt(stats.thresholds.bounce_rate)}` },
-          { key: "complained", label: t("Complained"), value: formatNumber(tot.complained), tincture: "purpure", share: r.complained / Math.max(stats.thresholds.complaint_rate, 1e-9), sub: `${ofSent(r.complained)}, ${alertAt(stats.thresholds.complaint_rate)}` },
-          { key: "failed", label: t("Failed"), value: formatNumber(tot.failed), tincture: "sable", share: r.failed, sub: ofSent(r.failed) },
-          { key: "suppressed", label: t("Suppressed"), value: formatNumber(tot.suppressed), tincture: "argent", share: r.suppressed, sub: ofSent(r.suppressed) },
-        ]} />
-      </div>
     </section>
   );
 }
@@ -218,80 +156,6 @@ const GROUP_LABELS: Record<Exclude<GroupBy, "">, { title: string; column: string
   topic: { title: "By topic", column: "Topic" },
 };
 
-function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; groupBy: Exclude<GroupBy, "">; onPick: (key: string) => void }) {
-  useLocale();
-  const groups = stats.groups ?? [];
-  const labels = GROUP_LABELS[groupBy];
-  const filterable = groupBy === "domain" || groupBy === "tag";
-  const cols: { label: string; field: keyof Counts }[] = [
-    { label: "Sent", field: "sent" },
-    { label: "Delivered", field: "delivered" },
-    { label: "Bounced", field: "bounced" },
-    { label: "Complained", field: "complained" },
-    { label: "Failed", field: "failed" },
-    { label: "Suppressed", field: "suppressed" },
-  ];
-  return (
-    <section className="card" aria-label={t("Grouped stats")}>
-      <div className="card-head">
-        <h2>{tText(labels.title)}</h2>
-        <span className="meta">{tn(groups.length, "{count} group")}</span>
-      </div>
-      {groups.length === 0 ? (
-        <p className="text-sm text-fg-muted">{t("No groups match the current filters.")}</p>
-      ) : (
-        <table className="table table-stack" aria-label={t("Stats groups")} data-testid="analytics-groups">
-          <thead>
-            <tr>
-              <th scope="col">{tText(labels.column)}</th>
-              {cols.map((c) => <th scope="col" key={c.field} className="num">{tText(c.label)}</th>)}
-              <th scope="col" className="num">{t("Delivered %")}</th>
-              <th scope="col" className="num">{t("Bounce %")}</th>
-              <th scope="col" className="num">{t("Complaint %")}</th>
-              <th scope="col" className="num">{t("Received")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {groups.map((g) => {
-              const r = ratesOf(g.totals);
-              const s = thresholdState(g.totals, stats.thresholds);
-              return (
-                <tr key={g.key} data-testid="analytics-group-row">
-                  <td>
-                    {filterable ? (
-                      <button type="button" className="font-medium hover:underline" onClick={() => onPick(g.key)} title={groupBy === "domain" ? t("Filter by this domain") : t("Filter by this tag")}>
-                        {g.key}
-                      </button>
-                    ) : (
-                      <span className="font-medium">{g.key}</span>
-                    )}
-                  </td>
-                  {cols.map((c) => (
-                    <td key={c.field} className="num" {...(c.field === "sent" ? { "data-sm": "end" } : { "data-sm": "hide" })}>
-                      {c.field === "sent" && <span className="gl-l">{t("Sent")}</span>}
-                      {formatNumber(g.totals[c.field])}
-                    </td>
-                  ))}
-                  <td className="num" data-sm="hide"><span className="gl-l">{t("Delivered %")}</span>{formatPercent(r.delivered)}%</td>
-                  <td className="num" data-sm="hide">
-                    <span className="gl-l">{t("Bounce %")}</span>{formatPercent(r.bounced)}%
-                    {s.bounceBreached && <Mark status="warn" label={t("Over the bounce alert threshold")} />}
-                  </td>
-                  <td className="num" data-sm="hide">
-                    <span className="gl-l">{t("Complaint %")}</span>{formatPercent(r.complained)}%
-                    {s.complaintBreached && <Mark status="warn" label={t("Over the complaint alert threshold")} />}
-                  </td>
-                  <td className="num" data-sm="hide"><span className="gl-l">{t("Received")}</span>{formatNumber(g.received)}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-    </section>
-  );
-}
-
 /** Share of a domain's DMARC messages that aligned (SPF or DKIM pass). */
 export function dmarcAlignedRate(row: Schemas["DmarcDomainSummary"]): number {
   return row.messages > 0 ? row.aligned / row.messages : 0;
@@ -302,7 +166,7 @@ function DmarcSection({ range, domain }: { range: Range; domain: string }) {
   const q = useDmarcSummary(range, domain || undefined);
   const rows = q.data?.domains ?? [];
   return (
-    <section className="card" aria-label={t("DMARC reports")} data-testid="analytics-dmarc">
+    <section className="section card" aria-label={t("DMARC reports")} data-testid="analytics-dmarc">
       <div className="card-head">
         <h2>{t("DMARC reports")}</h2>
         <span className="meta hidden sm:inline">{t("aggregate (rua) reports from the last {range}", { range: tText(RANGE_WORDS[range]) })}</span>
@@ -319,36 +183,47 @@ function DmarcSection({ range, domain }: { range: Range; domain: string }) {
           {t("No DMARC aggregate reports in this range. Point a domain's ")}<code>rua=</code>{t(" at an inbound mailbox and providers' daily reports will be parsed and charted here.")}
         </p>
       ) : (
-        <table className="table table-stack" aria-label={t("DMARC summary by domain")}>
+        <table className="table table-stack groups" aria-label={t("DMARC summary by domain")}>
+          <colgroup>
+            <col style={{ width: "20%" }} />
+            <col />
+            <col style={{ width: 100 }} />
+            <col style={{ width: 110 }} />
+            <col style={{ width: 90 }} />
+            <col style={{ width: "26%" }} />
+          </colgroup>
           <thead>
             <tr>
               <th scope="col">{t("Domain")}</th>
-              <th scope="col" className="num">{t("Reports")}</th>
-              <th scope="col" className="num">{t("Messages")}</th>
+              <th scope="col"><span className="sr-only">{t("Aligned %")}</span></th>
               <th scope="col" className="num">{t("Aligned %")}</th>
-              <th scope="col" className="num" data-sm="hide">{t("SPF pass")}</th>
-              <th scope="col" className="num" data-sm="hide">{t("DKIM pass")}</th>
-              <th scope="col" className="num" data-sm="hide">{t("Quarantine")}</th>
-              <th scope="col" className="num" data-sm="hide">{t("Reject")}</th>
-              <th scope="col" data-sm="hide">{t("Top failing sources")}</th>
+              <th scope="col" className="num">{t("Messages")}</th>
+              <th scope="col" className="num">{t("Reports")}</th>
+              <th scope="col">{t("Top failing sources")}</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.domain} data-testid="analytics-dmarc-row">
                 <td className="font-medium">{r.domain}</td>
-                <td className="num" data-sm="hide"><span className="gl-l">{t("Reports")}</span>{formatNumber(r.reports)}</td>
-                <td className="num"><span className="gl-l">{t("Messages")}</span>{formatNumber(r.messages)}</td>
-                <td className="num"><span className="gl-l">{t("Aligned %")}</span>{formatPercent(dmarcAlignedRate(r))}%</td>
-                <td className="num" data-sm="hide"><span className="gl-l">{t("SPF pass")}</span>{formatNumber(r.spf_pass)}</td>
-                <td className="num" data-sm="hide"><span className="gl-l">{t("DKIM pass")}</span>{formatNumber(r.dkim_pass)}</td>
-                <td className="num" data-sm="hide"><span className="gl-l">{t("Quarantine")}</span>{formatNumber(r.disposition_quarantine)}</td>
-                <td className="num" data-sm="hide"><span className="gl-l">{t("Reject")}</span>{formatNumber(r.disposition_reject)}</td>
                 <td data-sm="hide">
-                  <span className="gl-l">{t("Top failing sources")}</span>
+                  <div className="groups-bar" title={t("SPF {spf}, DKIM {dkim}, quarantined {quarantined}, rejected {rejected}", { spf: formatNumber(r.spf_pass), dkim: formatNumber(r.dkim_pass), quarantined: formatNumber(r.disposition_quarantine), rejected: formatNumber(r.disposition_reject) })}>
+                    <Meter
+                      label={t("{aligned} of {messages} messages aligned", { aligned: formatNumber(r.aligned), messages: formatNumber(r.messages) })}
+                      parts={[
+                        { key: "a", label: "Aligned", value: r.aligned, tincture: "vert" },
+                        { key: "f", label: "Failing", value: r.messages - r.aligned, tincture: "gules" },
+                      ]}
+                    />
+                  </div>
+                </td>
+                <td className="num" data-sm="end">{formatPercent(dmarcAlignedRate(r))}%</td>
+                <td className="num" data-sm="hide">{formatNumber(r.messages)}</td>
+                <td className="num" data-sm="hide">{formatNumber(r.reports)}</td>
+                <td data-sm="hide">
                   {r.top_failing_sources.length === 0
                     ? "-"
-                    : r.top_failing_sources.map((s) => `${s.source_ip} (${s.header_from}) · ${formatNumber(s.messages)}`).join("; ")}
+                    : r.top_failing_sources.map((x) => <span key={x.source_ip} className="val" title={x.header_from}>{x.source_ip} · {formatNumber(x.messages)}</span>)}
                 </td>
               </tr>
             ))}
@@ -457,18 +332,21 @@ export default function Analytics() {
       ) : (
         <>
           <ThresholdAlert stats={stats.data} />
-          <Totals stats={stats.data} range={range} />
+          <VolumeChart buckets={stats.data.buckets} hourly={range === "24h"} received={stats.data.received} />
           {stats.data.totals.sent > 0 && (
             <>
               <Health stats={stats.data} />
-              <VolumeChart buckets={stats.data.buckets} hourly={range === "24h"} />
               <RateChart stats={stats.data} hourly={range === "24h"} />
             </>
           )}
           {groupBy !== "" && (
             <GroupsTable
               stats={stats.data}
-              groupBy={groupBy}
+              kind={groupBy}
+              title={tText(GROUP_LABELS[groupBy].title)}
+              column={tText(GROUP_LABELS[groupBy].column)}
+              testId="analytics-groups"
+              rowTestId="analytics-group-row"
               onPick={(key) => {
                 if (groupBy === "domain") setDomain(key);
                 else if (groupBy === "tag") {

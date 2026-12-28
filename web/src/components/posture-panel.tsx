@@ -37,7 +37,6 @@ const STATUS_LABEL: Record<PostureStatus, "Self-hosted" | "Hybrid" | "External" 
   disabled: "Disabled",
 };
 
-const BORDURE_TINCTURES = ["sable", "argent", "azure", "vert", "or", "gules", "purpure"] as const;
 
 function observedHostName(entry: ObservedHost): string {
   return typeof entry === "string" ? entry : entry.host;
@@ -111,11 +110,6 @@ export function PosturePanel() {
         </div>
       )}
       <section className="card card-flush" aria-label={t("Platform sovereignty summary")}>
-        <div className="bordure" aria-hidden="true">
-          {BORDURE_TINCTURES.map((tnName) => (
-            <i key={tnName} className={`tinct t-${tnName}`} />
-          ))}
-        </div>
         <div className="flex flex-wrap items-center gap-8 p-6">
           <Seal of={Math.max(1, summary.total_active)} done={summary.self_hosted} tincture={sealTincture} size={156} label={t("{done} of {total} active subsystems self-hosted", { done: formatNumber(summary.self_hosted), total: formatNumber(summary.total_active) })}>
             <div className="figure num" data-testid="posture-score">{formatNumber(summary.sovereignty_pct)}%</div>
@@ -163,14 +157,10 @@ export function PosturePanel() {
             aria-pressed={filter === c.value}
             data-testid={`posture-filter-${c.value}`}
             onClick={() => setFilter(c.value)}
-            className={`inline-flex h-8 cursor-pointer items-center gap-2 rounded-full border px-3 text-xs font-medium transition-[background-color,border-color,color] duration-120 ${
-              filter === c.value
-                ? "border-bg-inverse bg-bg-inverse text-fg-inverse"
-                : "border-border-strong bg-bg text-fg-muted hover:bg-bg-hover hover:text-fg"
-            }`}
+            className="chip"
           >
             <span>{c.label}</span>
-            <span className="num opacity-75">{formatNumber(c.count)}</span>
+            <span className="n">{formatNumber(c.count)}</span>
           </button>
         ))}
       </div>

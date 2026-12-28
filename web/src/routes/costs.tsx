@@ -4,6 +4,7 @@ import { Link } from "react-router";
 
 import type { Schemas } from "@/api/client";
 import { useStats } from "@/api/queries/stats";
+import { CapCells } from "@/components/brand/devices";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -154,12 +155,13 @@ export default function Costs() {
               </div>
               <div className="cols cols-3 mt-4 gap-4">
                 {sms && (
-                  <div className="rounded-md border border-border bg-bg-subtle p-4">
-                    <div className="text-sm font-medium text-fg">{t("SMS requests today (UTC)")}</div>
-                    <div className="mt-1 text-2xl font-semibold tabular-nums">
-                      {formatNumber(sms.today_sent ?? 0)}{sms.daily_cap ? ` / ${formatNumber(sms.daily_cap)}` : ""}
+                  <div className="gate">
+                    <div className="gate-k">{t("SMS requests today (UTC)")}</div>
+                    <div className="figure">
+                      {formatNumber(sms.today_sent ?? 0)}{sms.daily_cap ? <small> / {formatNumber(sms.daily_cap)}</small> : null}
                     </div>
-                    <div className="mt-1 text-sm text-fg-muted [overflow-wrap:anywhere]">
+                    {sms.daily_cap ? <CapCells used={sms.today_sent ?? 0} cap={sms.daily_cap} /> : null}
+                    <div className="figure-l">
                       {t("{sent} sent, {segments} est. segments in {range}", {
                         sent: formatNumber(sms.sent ?? 0),
                         segments: formatNumber(sms.segments ?? 0),
@@ -169,12 +171,13 @@ export default function Costs() {
                   </div>
                 )}
                 {voice && (
-                  <div className="rounded-md border border-border bg-bg-subtle p-4">
-                    <div className="text-sm font-medium text-fg">{t("Calls started today (UTC)")}</div>
-                    <div className="mt-1 text-2xl font-semibold tabular-nums">
-                      {formatNumber(voice.today_dialed ?? 0)}{voice.daily_cap ? ` / ${formatNumber(voice.daily_cap)}` : ""}
+                  <div className="gate">
+                    <div className="gate-k">{t("Calls started today (UTC)")}</div>
+                    <div className="figure">
+                      {formatNumber(voice.today_dialed ?? 0)}{voice.daily_cap ? <small> / {formatNumber(voice.daily_cap)}</small> : null}
                     </div>
-                    <div className="mt-1 text-sm text-fg-muted [overflow-wrap:anywhere]">
+                    {voice.daily_cap ? <CapCells used={voice.today_dialed ?? 0} cap={voice.daily_cap} /> : null}
+                    <div className="figure-l">
                       {t("{dialed} dialed, {completed} completed in {range}", {
                         dialed: formatNumber(voice.dialed ?? 0),
                         completed: formatNumber(voice.completed ?? 0),
@@ -184,14 +187,15 @@ export default function Costs() {
                   </div>
                 )}
                 {limits && (
-                  <div className="rounded-md border border-border bg-bg-subtle p-4">
-                    <div className="text-sm font-medium text-fg">{t("Organization monthly quota")}</div>
-                    <div className="mt-1 text-2xl font-semibold tabular-nums">
+                  <div className="gate">
+                    <div className="gate-k">{t("Organization monthly quota")}</div>
+                    <div className="figure">
                       {limits.org_monthly_limit != null
                         ? `${formatNumber(limits.org_monthly_used ?? 0)} / ${formatNumber(limits.org_monthly_limit)}`
                         : t("Unlimited")}
                     </div>
-                    <div className="mt-1 text-sm text-fg-muted [overflow-wrap:anywhere]">
+                    {limits.org_monthly_limit != null && <CapCells used={limits.org_monthly_used ?? 0} cap={limits.org_monthly_limit} />}
+                    <div className="figure-l">
                       {(limits.allowed_destination_prefixes?.length ?? 0) > 0
                         ? t("Allowed E.164 prefixes: {prefixes}", { prefixes: limits.allowed_destination_prefixes?.join(", ") ?? "" })
                         : t("All valid E.164 destinations allowed")}
@@ -229,9 +233,7 @@ export default function Costs() {
                         <td className="num"><span className="gl-l">{t("Messages")}</span>{formatNumber(r.messages)}</td>
                         <td data-sm="hide">
                           <div className="flex items-center gap-2">
-                            <div className="h-2 min-w-20 flex-1 overflow-hidden rounded-full bg-bg-selected" aria-hidden="true">
-                              <div className="h-full rounded-full" style={{ width: `${share * 100}%`, background: "var(--fg)" }} />
-                            </div>
+                            <CapCells used={share} cap={1} n={20} plain />
                             <span className="w-12 text-right text-xs tabular-nums text-fg-muted">{Math.round(share * 100)}%</span>
                           </div>
                         </td>

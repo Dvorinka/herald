@@ -81,15 +81,15 @@ export default function Bootstrap() {
       <h1>{t("Create the owner account")}</h1>
       <p className="lead">{t("This is the first account on the instance, and its owner. herald stores only an Argon2id hash of the password. Your default workspace is ready immediately - no project setup needed. Afterwards, add a sending domain and send a test email.")}</p>
       <form className="mt-10 grid max-w-md gap-5" onSubmit={(e) => void submit(e)} noValidate>
-        <div className="grid gap-2">
+        <div className="field">
           <Label htmlFor="bootstrap-name">{t("Your name")}</Label>
           <Input id="bootstrap-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Sam Ortiz" autoComplete="name" spellCheck={false} data-testid="bootstrap-name" />
         </div>
-        <div className="grid gap-2">
+        <div className="field">
           <Label htmlFor="bootstrap-email">{t("Email")}</Label>
           <Input id="bootstrap-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" spellCheck={false} data-testid="bootstrap-email" />
         </div>
-        <div className="grid gap-2">
+        <div className="field">
           <Label htmlFor="bootstrap-password">{t("Password")}</Label>
           <div className="relative">
             <Input id="bootstrap-password" type={showPassword ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" aria-describedby="bootstrap-password-hint" data-testid="bootstrap-password" className="pr-10" />
@@ -118,14 +118,14 @@ export default function Bootstrap() {
         )}
         {showOptional && (
           <>
-        <div className="grid gap-2">
+        <div className="field">
           <Label htmlFor="bootstrap-admin-key">{t("Admin API key (optional)")}</Label>
           <Input id="bootstrap-admin-key" type="password" value={adminKey} onChange={(e) => setAdminKey(e.target.value)} autoComplete="off" spellCheck={false} aria-describedby="bootstrap-admin-key-hint" placeholder="hk_…" data-testid="bootstrap-admin-key" />
           <p id="bootstrap-admin-key-hint" className="text-sm text-fg-muted">
             {t("Only when this instance already has a project (for example after ")}<code>herald init</code>{t("): paste a project API key with the legacy admin scope and you become its owner. On a fresh instance, leave this blank.")}
           </p>
         </div>
-        <div className="grid gap-2">
+        <div className="field">
           <Label htmlFor="bootstrap-token">{t("Bootstrap token (optional)")}</Label>
           <Input id="bootstrap-token" type="password" value={bootstrapToken} onChange={(e) => setBootstrapToken(e.target.value)} autoComplete="off" spellCheck={false} aria-describedby="bootstrap-token-hint" data-testid="bootstrap-token" />
           <p id="bootstrap-token-hint" className="text-sm text-fg-muted">

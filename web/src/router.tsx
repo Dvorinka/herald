@@ -1,8 +1,10 @@
 import { lazy, Suspense } from "react";
-import { createBrowserRouter, Navigate, useLocation, useRouteError } from "react-router";
+import { createBrowserRouter, Link, Navigate, useLocation, useRouteError } from "react-router";
 
 import { useMe } from "@/api/queries/auth";
+import { QuietTrumpet } from "@/components/brand/marks";
 import { ErrorState, Loading } from "@/components/common";
+import { buttonVariants } from "@/components/ui/button";
 import { authGate } from "@/lib/auth";
 import { t, useLocale } from "@/lib/i18n";
 import { AppShell } from "@/shell/app-shell";
@@ -153,11 +155,20 @@ function Crashed() {
 
 function NotFound() {
   useLocale();
+  const { pathname } = useLocation();
   return (
-    <div className="mx-auto max-w-xl p-10">
-      <h1 className="mb-2 text-2xl font-semibold">{t("Nothing here")}</h1>
-      <p className="text-fg-muted">{t("This address is not a page in herald.")} <a className="link" href="/">{t("Go to the overview")}</a>.</p>
-    </div>
+    <main className="lost">
+      <QuietTrumpet />
+      <p className="lost-n" aria-hidden="true">404</p>
+      <h1>{t("Nothing here")}</h1>
+      <p>{t("This address is not a page in herald.")}</p>
+      <code>{pathname}</code>
+      <div className="actions">
+        <Link className={buttonVariants()} to="/overview">{t("Go to the overview")}</Link>
+        <Link className={buttonVariants({ variant: "secondary" })} to="/emails">{t("Emails")}</Link>
+        <Link className={buttonVariants({ variant: "secondary" })} to="/settings">{t("Settings")}</Link>
+      </div>
+    </main>
   );
 }
 

@@ -47,8 +47,9 @@ export function Tabs<T extends string>({ value, tabs, onChange, label, idPrefix 
     if (rect.right > bounds.right) list.scrollLeft += rect.right - bounds.right;
   }, [selected]);
   const onKey = (e: KeyboardEvent, i: number) => {
-    const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
     if (!d) return;
+    e.preventDefault();
     const next = (i + d + tabs.length) % tabs.length;
     const tab = tabs[next];
     if (tab) onChange(tab.value);
@@ -86,10 +87,12 @@ export function Tabs<T extends string>({ value, tabs, onChange, label, idPrefix 
 export function Empty({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
   return (
     <div className="empty" data-testid="empty">
+      <div className="empty-copy">
+        <h2>{title}</h2>
+        <div className="empty-t">{children}</div>
+        {action}
+      </div>
       <QuietTrumpet />
-      <h2>{title}</h2>
-      <p>{children}</p>
-      {action}
     </div>
   );
 }

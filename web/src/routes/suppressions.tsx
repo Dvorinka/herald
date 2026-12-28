@@ -6,6 +6,8 @@ import { toast } from "sonner";
 import { ApiError, scoped, type Schemas } from "@/api/client";
 import { useCreateSuppression, useDeleteSuppression, useImportSuppressions, useSuppressions } from "@/api/queries/suppressions";
 import { Kbd, Mark, Status } from "@/components/brand/marks";
+import { Mix } from "@/components/brand/mix";
+import type { Tincture } from "@/lib/status";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -32,6 +34,8 @@ const TYPE_META: Record<SuppressionType, { status: string; label: string; help: 
   sms: { status: "suppressed", label: "SMS", help: "An SMS provider permanently rejected this number." },
   voice: { status: "suppressed", label: "Voice DNC", help: "A voice call must never dial this number." },
 };
+// The same tinctures as the marks in the list below.
+const MIX_TINCTURE: Record<SuppressionType, Tincture> = { bounce: "gules", complaint: "purpure", manual: "azure", sms: "vert", voice: "or" };
 const TYPES: SuppressionType[] = ["bounce", "complaint", "manual", "sms", "voice"];
 const isType = (v: string | null): v is SuppressionType => TYPES.some((x) => x === v);
 const targetOf = (s: Suppression) => s.address ?? s.domain ?? "";
@@ -496,6 +500,11 @@ export default function Suppressions() {
           ))}
         </div>
       </div>
+      {total > 0 && (
+        <div className="mixes mt-5">
+          <Mix title={t("Why they are blocked")} parts={TYPES.map((type) => ({ label: tText(TYPE_META[type].label), value: counts[type], tincture: MIX_TINCTURE[type] }))} />
+        </div>
+      )}
       {total === 0 ? (
         <Empty
           title={t("No suppressions yet")}
@@ -565,7 +574,7 @@ export default function Suppressions() {
                     {formatRelative(s.created_at)}
                   </td>
                   <td className="num" data-sm="end">
-                    <Button variant="danger" size="sm" onClick={() => setRemoving(s)} data-testid={`remove-${s.id}`}>
+                    <Button variant="ghost" size="sm" className="act-danger" onClick={() => setRemoving(s)} data-testid={`remove-${s.id}`}>
                       <Trash2 />{t("Remove")}
                     </Button>
                   </td>

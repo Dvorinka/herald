@@ -1,6 +1,6 @@
 import { ArrowRight, Inbox, MessageSquareText, PhoneCall, Send } from "lucide-react";
 import { m } from "motion/react";
-import { useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router";
 
 import type { Schemas } from "@/api/client";
@@ -10,11 +10,13 @@ import { useDomains } from "@/api/queries/domains";
 import { useInboundList } from "@/api/queries/inbound";
 import { useStats } from "@/api/queries/stats";
 import { useWebhookEndpoints } from "@/api/queries/webhooks";
-import { Call } from "@/components/brand/call";
 import { CountUp } from "@/components/brand/count-up";
-import { Gauge, Meter, Swatch } from "@/components/brand/devices";
-import { Glyph, Mark } from "@/components/brand/marks";
-import { VolumeChart } from "@/components/brand/volume-chart";
+import { CapCells, Gauge } from "@/components/brand/devices";
+import { DotField } from "@/components/brand/dot-field";
+import { GroupsTable } from "@/components/brand/groups-table";
+import { Mark } from "@/components/brand/marks";
+import { Terrain } from "@/components/brand/terrain";
+import { bucketLabel, exceptionLayers, peakIndex } from "@/components/brand/volume-chart";
 import { ErrorState, PageHead, Seg } from "@/components/common";
 import { LiveOpsPulse } from "@/components/live-ops-pulse";
 import { Button } from "@/components/ui/button";
@@ -25,6 +27,7 @@ import { setupSteps } from "@/lib/setup-checklist";
 import { useFirstTime } from "@/lib/motion";
 import { modeSuffix, useMode } from "@/lib/mode";
 import { useProject } from "@/lib/project";
+import { statusOf } from "@/lib/status";
 import { useShell } from "@/shell/shell-context";
 
 type Range = Schemas["StatsRange"];
@@ -35,10 +38,17 @@ function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
   useLocale();
   const project = useProject();
   const mode = useMode();
-  const glyph = useRef<SVGSVGElement>(null);
   const play = useFirstTime("proclamation");
+  const [hover, setHover] = useState<number | null>(null);
+  const hourly = range === "24h";
   const tot = stats.totals;
   const rate = (n: number) => (tot.sent > 0 ? n / tot.sent : 0);
+  const values = useMemo(() => stats.buckets.map((b) => b.sent), [stats.buckets]);
+  const below = useMemo(() => exceptionLayers(stats.buckets, 7), [stats.buckets]);
+  const peakI = peakIndex(stats.buckets);
+  const shownI = hover ?? peakI;
+  const shown = stats.buckets[shownI];
+  const every = hourly ? 3 : stats.buckets.length > 10 ? 5 : 1;
   const emailLink = (status: string) => {
     const q = new URLSearchParams({ status });
     if (mode === "test") q.set("mode", "test");
@@ -52,8 +62,6 @@ function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
   ];
   return (
     <section className="hero on-ink" aria-label={t("Last {range}", { range: tText(RANGE_WORDS[range]) })} data-testid="hero">
-      <Call bell={glyph} mode={play ? "proclaim" : "still"} wave={30} spread={0.5} />
-      <Glyph ref={glyph} className="glyph" />
       <div className="hero-copy">
         <div className="row-3">
           <span className="k">{t("Sent in the last {range}", { range: tText(RANGE_WORDS[range]) })}</span>
@@ -82,6 +90,20 @@ function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
           ))}
         </div>
       </div>
+      {tot.sent > 0 && shown && (
+        <div className="hero-land" data-testid="volume">
+          <div className="hero-read" data-live={hover !== null || undefined} style={{ left: `clamp(0px, calc(${((shownI + 0.5) / stats.buckets.length) * 100}% - 75px), calc(100% - 150px))` }} aria-hidden="true">
+            <b>{formatNumber(shown.sent)}</b>
+            <span>{hover === null ? t("peak") : t("Sent")} · {bucketLabel(shown, hourly)}</span>
+          </div>
+          <div className="land" role="img" aria-label={t("Emails sent per {unit}, peak {peak} at {when}", { unit: hourly ? t("hour") : t("day"), peak: formatNumber(stats.buckets[peakI]?.sent ?? 0), when: bucketLabel(stats.buckets[peakI] ?? shown, hourly) })}>
+            <Terrain values={values} max={Math.max(1, ...values) * 1.04} below={below} live active={hover} onActive={setHover} />
+          </div>
+          <div className="land-x" aria-hidden="true">
+            {stats.buckets.map((b, i) => <span key={b.start} data-at={hover === i || undefined} className={i % (every * 2) === 0 ? undefined : "max-sm:invisible"}>{i % every === 0 ? bucketLabel(b, hourly) : ""}</span>)}
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -199,22 +221,17 @@ function Attention() {
   );
 }
 
-function percentUsed(used: number | undefined, cap: number | undefined): number {
-  return cap && cap > 0 ? Math.min(100, ((used ?? 0) / cap) * 100) : 0;
-}
-
 function ChannelSnapshot({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
   useLocale();
   const project = useProject();
   const mode = useMode();
   const rangeLabel = tText(RANGE_WORDS[range]);
   const tot = stats.totals;
-  const stopped = tot.failed + tot.suppressed;
+  const values = useMemo(() => stats.buckets.map((b) => b.sent), [stats.buckets]);
   const rate = (n: number) => (tot.sent > 0 ? n / tot.sent : 0);
+  const inbox = useInboundList().data?.pages[0]?.data ?? [];
   const sms = stats.sms;
   const voice = stats.voice;
-  const smsPct = percentUsed(sms?.today_sent, sms?.daily_cap);
-  const voicePct = percentUsed(voice?.today_dialed, voice?.daily_cap);
   return (
     <section className="section" aria-labelledby="channels-title" data-testid="channel-snapshot">
       <div className="section-head">
@@ -222,7 +239,7 @@ function ChannelSnapshot({ stats, range }: { stats: Schemas["Stats"]; range: Ran
         <span className="meta">{t("in the last {range}", { range: rangeLabel })}</span>
       </div>
       <div className="channel-grid">
-        <Link className="channel-card" to={`/p/${project}/emails${modeSuffix(mode)}`} data-testid="channel-card-email">
+        <Link className="channel-card t-azure" to={`/p/${project}/emails${modeSuffix(mode)}`} data-testid="channel-card-email" data-wide>
           <span className="channel-top">
             <span className="channel-icon"><Send size={15} aria-hidden="true" /></span>
             <span className="channel-name">{t("Email")}</span>
@@ -230,25 +247,13 @@ function ChannelSnapshot({ stats, range }: { stats: Schemas["Stats"]; range: Ran
           </span>
           <span className="channel-figure">{formatNumber(tot.sent)}</span>
           <span className="figure-l">{t("Sent")}</span>
-          {tot.sent > 0 ? (
-            <Meter
-              label={t("{delivered} delivered, {bounced} bounced, {complained} complained, {stopped} failed or suppressed", { delivered: formatNumber(tot.delivered), bounced: formatNumber(tot.bounced), complained: formatNumber(tot.complained), stopped: formatNumber(stopped) })}
-              parts={[
-                { key: "d", label: "Delivered", value: tot.delivered, tincture: "argent" },
-                { key: "c", label: "Complained", value: tot.complained, tincture: "purpure" },
-                { key: "b", label: "Bounced", value: tot.bounced, tincture: "gules" },
-                { key: "s", label: t("Stopped"), value: stopped, tincture: "sable" },
-              ]}
-            />
-          ) : (
-            <div className="channel-meter" aria-hidden="true"><i style={{ width: "0%" }} /></div>
-          )}
+          <span className="channel-land t-azure"><Terrain values={values} max={Math.max(1, ...values)} cell={4} /></span>
           <span className="channel-foot">
             {formatPercent(rate(tot.delivered))}% {t("Delivered")} · {formatPercent(rate(tot.bounced))}% {t("Bounced")}
           </span>
         </Link>
 
-        <Link className="channel-card" to={`/p/${project}/inbound${modeSuffix(mode)}`} data-testid="channel-card-inbound">
+        <Link className="channel-card t-azure" to={`/p/${project}/inbound${modeSuffix(mode)}`} data-testid="channel-card-inbound">
           <span className="channel-top">
             <span className="channel-icon"><Inbox size={15} aria-hidden="true" /></span>
             <span className="channel-name">{t("Inbound")}</span>
@@ -256,11 +261,16 @@ function ChannelSnapshot({ stats, range }: { stats: Schemas["Stats"]; range: Ran
           </span>
           <span className="channel-figure">{formatNumber(stats.received)}</span>
           <span className="figure-l">{t("Received")}</span>
+          {inbox.length > 0 && (
+            <span className="capcells" aria-hidden="true">
+              {inbox.slice(0, 36).toReversed().map((x) => <i key={x.id} data-on className={`t-${statusOf(x.status).tincture}`} />)}
+            </span>
+          )}
           <span className="channel-foot">{t("in the last {range}", { range: rangeLabel })}</span>
         </Link>
 
         {sms && (
-          <Link className="channel-card" to={`/p/${project}/sms${modeSuffix(mode)}`} data-testid="channel-card-sms">
+          <Link className="channel-card t-vert" to={`/p/${project}/sms${modeSuffix(mode)}`} data-testid="channel-card-sms">
             <span className="channel-top">
               <span className="channel-icon"><MessageSquareText size={15} aria-hidden="true" /></span>
               <span className="channel-name">{t("SMS")}</span>
@@ -270,7 +280,7 @@ function ChannelSnapshot({ stats, range }: { stats: Schemas["Stats"]; range: Ran
               {formatNumber(sms.today_sent ?? 0)}{sms.daily_cap ? <small> / {formatNumber(sms.daily_cap)}</small> : null}
             </span>
             <span className="figure-l">{t("SMS requests today (UTC)")}</span>
-            <div className={`channel-meter${smsPct >= 80 ? " near-cap" : ""}`} aria-hidden="true"><i style={{ width: `${smsPct}%` }} /></div>
+            {sms.daily_cap ? <CapCells used={sms.today_sent ?? 0} cap={sms.daily_cap} /> : null}
             <span className="channel-foot">
               {t("{sent} sent, {segments} est. segments in {range}", { sent: formatNumber(sms.sent ?? 0), segments: formatNumber(sms.segments ?? 0), range: rangeLabel })}
             </span>
@@ -278,7 +288,7 @@ function ChannelSnapshot({ stats, range }: { stats: Schemas["Stats"]; range: Ran
         )}
 
         {voice && (
-          <Link className="channel-card" to={`/p/${project}/voice${modeSuffix(mode)}`} data-testid="channel-card-voice">
+          <Link className="channel-card t-vert" to={`/p/${project}/voice${modeSuffix(mode)}`} data-testid="channel-card-voice">
             <span className="channel-top">
               <span className="channel-icon"><PhoneCall size={15} aria-hidden="true" /></span>
               <span className="channel-name">{t("Voice")}</span>
@@ -288,7 +298,7 @@ function ChannelSnapshot({ stats, range }: { stats: Schemas["Stats"]; range: Ran
               {formatNumber(voice.today_dialed ?? 0)}{voice.daily_cap ? <small> / {formatNumber(voice.daily_cap)}</small> : null}
             </span>
             <span className="figure-l">{t("Calls started today (UTC)")}</span>
-            <div className={`channel-meter${voicePct >= 80 ? " near-cap" : ""}`} aria-hidden="true"><i style={{ width: `${voicePct}%` }} /></div>
+            {voice.daily_cap ? <CapCells used={voice.today_dialed ?? 0} cap={voice.daily_cap} /> : null}
             <span className="channel-foot">
               {t("{dialed} dialed, {completed} completed in {range}", { dialed: formatNumber(voice.dialed ?? 0), completed: formatNumber(voice.completed ?? 0), range: rangeLabel })}
             </span>
@@ -301,6 +311,9 @@ function ChannelSnapshot({ stats, range }: { stats: Schemas["Stats"]; range: Ran
 
 export function Health({ stats }: { stats: Schemas["Stats"] }) {
   useLocale();
+  const project = useProject();
+  const mode = useMode();
+  const link = (status: string) => `/p/${project}/emails?status=${status}${mode === "test" ? "&mode=test" : ""}`;
   const tot = stats.totals;
   const stopped = tot.failed + tot.suppressed;
   const rate = (n: number) => (tot.sent > 0 ? n / tot.sent : 0);
@@ -320,28 +333,18 @@ export function Health({ stats }: { stats: Schemas["Stats"] }) {
       : t("on {when}", { when: new Date(peakBucket.at).toLocaleDateString(intlLocale(), { month: "short", day: "numeric" }) })
     : "";
   return (
-    <section className="section cols cols-3" aria-label={t("Delivery health")}>
+    <section className="section bento" aria-label={t("Delivery health")}>
       <div className="card">
-        <div className="card-head"><h2>{t("Outcomes")}</h2><span className="meta">{t("{count} with feedback", { count: formatNumber(tot.sent) })}</span></div>
-        <div className="figure">{formatPercent(rate(tot.delivered))}<small>%</small></div>
-        <div className="figure-l">{t("delivered")}</div>
-        <div style={{ margin: "var(--space-6) 0 var(--space-5)" }}>
-          <Meter
-            label={t("{delivered} delivered, {bounced} bounced, {complained} complained, {stopped} failed or suppressed", { delivered: formatNumber(tot.delivered), bounced: formatNumber(tot.bounced), complained: formatNumber(tot.complained), stopped: formatNumber(stopped) })}
-            parts={[
-              { key: "d", label: "Delivered", value: tot.delivered, tincture: "argent" },
-              { key: "c", label: "Complained", value: tot.complained, tincture: "purpure" },
-              { key: "b", label: "Bounced", value: tot.bounced, tincture: "gules" },
-              { key: "s", label: t("Stopped"), value: stopped, tincture: "sable" },
-            ]}
-          />
-        </div>
-        <div className="legend grid grid-cols-2 gap-x-4 gap-y-2">
-          <span><Swatch tincture="argent" />{t("Delivered")} <b>{formatNumber(tot.delivered)}</b></span>
-          <span><Swatch tincture="gules" />{t("Bounced")} <b>{formatNumber(tot.bounced)}</b></span>
-          <span><Swatch tincture="purpure" />{t("Complained")} <b>{formatNumber(tot.complained)}</b></span>
-          <span><Swatch tincture="sable" />{t("Stopped")} <b>{formatNumber(stopped)}</b></span>
-        </div>
+        <div className="card-head"><h2>{t("Outcomes")}</h2><span className="meta">{t("{value}% delivered", { value: formatPercent(rate(tot.delivered)) })}</span></div>
+        <DotField
+          label={t("{delivered} delivered, {bounced} bounced, {complained} complained, {stopped} failed or suppressed", { delivered: formatNumber(tot.delivered), bounced: formatNumber(tot.bounced), complained: formatNumber(tot.complained), stopped: formatNumber(stopped) })}
+          parts={[
+            { key: "delivered", label: t("Delivered"), value: tot.delivered, tincture: "vert", to: link("delivered") },
+            { key: "bounced", label: t("Bounced"), value: tot.bounced, tincture: "gules", to: link("bounced") },
+            { key: "complained", label: t("Complained"), value: tot.complained, tincture: "purpure", to: link("complained") },
+            { key: "stopped", label: t("Stopped"), value: stopped, tincture: "sable", to: link("suppressed") },
+          ]}
+        />
       </div>
       <div className="card gauge-card">
         <div className="card-head"><h2>{t("Bounce rate")}</h2><span className="meta">{t("alert at {value}%", { value: formatPercent(stats.thresholds.bounce_rate) })}</span></div>
@@ -367,70 +370,6 @@ export function Health({ stats }: { stats: Schemas["Stats"] }) {
             : tn(tot.complained, "{count} complaint, under the limit")}
         </div>
       </div>
-    </section>
-  );
-}
-
-const formatGroupCell = (g: Schemas["StatsGroup"], field: keyof Schemas["StatsCounts"]) => formatNumber(g.totals[field]);
-
-function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; groupBy: Exclude<GroupBy, "">; onPick: (key: string) => void }) {
-  useLocale();
-  const groups = stats.groups ?? [];
-  const cols: { label: string; field: keyof Schemas["StatsCounts"] }[] = [
-    { label: "Sent", field: "sent" },
-    { label: "Delivered", field: "delivered" },
-    { label: "Bounced", field: "bounced" },
-    { label: "Complained", field: "complained" },
-    { label: "Failed", field: "failed" },
-    { label: "Suppressed", field: "suppressed" },
-  ];
-  const cell = formatGroupCell;
-  return (
-    <section className="card" aria-label={t("Grouped stats")}>
-      <div className="card-head">
-        <h2>{groupBy === "domain" ? t("By sender domain") : groupBy === "tag" ? t("By tag") : t("By provider")}</h2>
-        <span className="meta">{tn(groups.length, "{count} group")}</span>
-      </div>
-      {groups.length === 0 ? (
-        <p className="text-sm text-fg-muted">{t("No groups match the current filters.")}</p>
-      ) : (
-        <table className="table table-stack" aria-label={t("Stats groups")} data-testid="stats-groups">
-          <colgroup>
-            <col style={{ width: "26%" }} />
-            {cols.map((c) => <col key={c.field} />)}
-            <col />
-          </colgroup>
-          <thead>
-            <tr>
-              <th scope="col">{groupBy === "domain" ? t("Domain") : groupBy === "tag" ? t("Tag") : t("Provider")}</th>
-              {cols.map((c) => <th scope="col" key={c.field} className="num">{tText(c.label)}</th>)}
-              <th scope="col" className="num">{t("Received")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {groups.map((g) => (
-              <tr key={g.key} data-testid="stats-group-row">
-                <td>
-                  {groupBy === "provider" ? (
-                    <span className="font-medium">{g.key}</span>
-                  ) : (
-                    <button type="button" className="font-medium hover:underline" onClick={() => onPick(g.key)} title={groupBy === "domain" ? t("Filter by this domain") : t("Filter by this tag")}>
-                      {g.key}
-                    </button>
-                  )}
-                </td>
-                {cols.map((c) => (
-                  <td key={c.field} className="num" {...(c.field === "sent" ? { "data-sm": "end" } : { "data-sm": "hide" })}>
-                    {c.field === "sent" && <span className="gl-l">{t("Sent")}</span>}
-                    {cell(g, c.field)}
-                  </td>
-                ))}
-                <td className="num"><span className="gl-l">{t("Received")}</span>{formatNumber(g.received)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
     </section>
   );
 }
@@ -529,21 +468,14 @@ export default function Overview() {
           ]}
         />
       </div>
-      <Attention />
-      {stats.data && <ChannelSnapshot stats={stats.data} range={range} />}
-      {stats.data && stats.data.totals.sent > 0 && (
-        <>
-          <Health stats={stats.data} />
-          <VolumeChart buckets={stats.data.buckets} hourly={range === "24h"} />
-        </>
-      )}
-      <div className="mt-8">
-        <LiveOpsPulse />
-      </div>
       {stats.data && groupBy !== "" && (
         <GroupsTable
           stats={stats.data}
-          groupBy={groupBy}
+          kind={groupBy}
+          title={groupBy === "domain" ? t("By sender domain") : groupBy === "tag" ? t("By tag") : t("By provider")}
+          column={groupBy === "domain" ? t("Domain") : groupBy === "tag" ? t("Tag") : t("Provider")}
+          testId="stats-groups"
+          rowTestId="stats-group-row"
           onPick={(key) => {
             if (groupBy === "domain") {
               setDomain(key);
@@ -555,6 +487,14 @@ export default function Overview() {
           }}
         />
       )}
+      <Attention />
+      {stats.data && <ChannelSnapshot stats={stats.data} range={range} />}
+      {stats.data && stats.data.totals.sent > 0 && (
+        <Health stats={stats.data} />
+      )}
+      <div className="mt-8">
+        <LiveOpsPulse />
+      </div>
     </>
   );
 }

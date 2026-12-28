@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SwitchButton } from "@/components/ui/switch";
 import { filterObjectToRows, filterRowsToObject, formatDelay, type FilterRow } from "@/lib/audience";
 import { formatNumber, formatRelative } from "@/lib/format";
 import { t, tn, useLocale } from "@/lib/i18n";
@@ -25,12 +26,6 @@ export function triggerSummary(trig: Trigger, templates: Schemas["TemplateSummar
   const entries = Object.entries(filter);
   const when = entries.length > 0 ? t(" and {conditions}", { conditions: entries.map(([k, v]) => t("{key} is {value}", { key: k, value: typeof v === "string" ? v : JSON.stringify(v) })).join(", ") }) : "";
   return `${t("When {event} arrives", { event: trig.event_name })}${when}${t(", wait {delay}, then send {template}", { delay: formatDelay(trig.delay_seconds), template: templateName(templates, trig.template_id) })}`;
-}
-
-function SwitchButton({ checked, onToggle, label, testId }: { checked: boolean; onToggle: () => void; label: string; testId: string }) {
-  return (
-    <button type="button" role="switch" aria-checked={checked} aria-label={label} className={`switch ${checked ? "on" : ""}`} onClick={(e) => { e.stopPropagation(); onToggle(); }} data-testid={testId} />
-  );
 }
 
 export function TriggerDialog({ trigger, templates, topics, onClose }: { trigger: Trigger | "new" | null; templates: Schemas["TemplateSummary"][]; topics: Schemas["Topic"][]; onClose: () => void }) {

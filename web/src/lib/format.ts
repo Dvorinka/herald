@@ -72,7 +72,7 @@ export const formatDateTime = (iso: string) =>
 /** "30 days" while the body is stored, "Removed" after the sweeper nulls it. */
 export function formatRetention(days: number | null | undefined, present: boolean | undefined): string {
   if (present === false) return t("Removed");
-  if (days == null) return "—";
+  if (days == null) return "-";
   return tn(days, "{count} day");
 }
 

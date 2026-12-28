@@ -7,6 +7,7 @@ import type { Schemas } from "@/api/client";
 import { useDomains } from "@/api/queries/domains";
 import { useProviderHealth, useProviders, useTestProviderConnection } from "@/api/queries/providers";
 import { Mark } from "@/components/brand/marks";
+import { Meter } from "@/components/brand/devices";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Tabs } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { formatNumber, formatRelative } from "@/lib/format";
@@ -89,7 +90,7 @@ function ProviderHealthSection() {
           <tr>
             <th scope="col">{t("Provider")}</th>
             <th scope="col">{t("Status")}</th>
-            <th scope="col" data-sm="hide">{t("24 h sends · ok · failed")}</th>
+            <th scope="col" data-sm="hide">{t("Last 24 hours")}</th>
             <th scope="col" data-sm="hide">{t("Last success")}</th>
             <th scope="col" data-sm="hide">{t("Last failure")}</th>
           </tr>
@@ -104,7 +105,18 @@ function ProviderHealthSection() {
                 </div>
               </td>
               <td>{healthPill(h)}</td>
-              <td className="mono subtle" data-sm="hide">{formatNumber(h.sends_24h)} · {formatNumber(h.successes_24h)} · {formatNumber(h.failures_24h)}</td>
+              <td data-sm="hide">
+                <div className="row-meter">
+                  <Meter
+                    label={t("{ok} accepted, {failed} failed", { ok: formatNumber(h.successes_24h), failed: formatNumber(h.failures_24h) })}
+                    parts={[
+                      { key: "ok", label: "Accepted", value: h.successes_24h, tincture: "vert" },
+                      { key: "fail", label: "Failed", value: h.failures_24h, tincture: "gules" },
+                    ]}
+                  />
+                  <span>{t("{ok} accepted, {failed} failed", { ok: formatNumber(h.successes_24h), failed: formatNumber(h.failures_24h) })}</span>
+                </div>
+              </td>
               <td className="subtle" data-sm="hide" title={h.last_success_at ?? undefined}>{h.last_success_at ? formatRelative(h.last_success_at) : t("Never")}</td>
               <td className="subtle" data-sm="hide" title={h.last_failure_at ?? undefined}>{h.last_failure_at ? formatRelative(h.last_failure_at) : t("Never")}</td>
             </tr>

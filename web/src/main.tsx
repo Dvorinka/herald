@@ -8,6 +8,7 @@ import { RouterProvider } from "react-router";
 
 import { ApiError } from "@/api/client";
 import { Toaster } from "@/components/ui/sonner";
+import { TitleTips } from "@/components/ui/tips";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 import { ensureLocaleLoaded, getLocale, useLocale } from "./lib/i18n";
@@ -39,6 +40,7 @@ function Root() {
             <TooltipProvider>
               <RouterProvider router={router} />
               <Toaster />
+              <TitleTips />
             </TooltipProvider>
           </MotionConfig>
         </LazyMotion>

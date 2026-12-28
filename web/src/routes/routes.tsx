@@ -232,10 +232,10 @@ function RouteTestPanel() {
         <div className="mt-4 grid gap-2" data-testid="route-test-result" aria-live="polite">
           {result.matched_rule_id && result.action ? (
             <p>
-              {t("Matches")} <strong>{winner?.name ?? result.matched_rule_id}</strong>{t(" — {action}.", { action: testActionLabel(result.action) })}
+              {t("Matches")} <strong>{winner?.name ?? result.matched_rule_id}</strong>{t(" - {action}.", { action: testActionLabel(result.action) })}
             </p>
           ) : (
-            <p>{t("No rule matches — default handling (fan-out to all webhook endpoints).")}</p>
+            <p>{t("No rule matches - default handling (fan-out to all webhook endpoints).")}</p>
           )}
           {result.evaluated.length > 0 && (
             <ul className="grid gap-1">
@@ -391,7 +391,7 @@ function RouteDialog({ route, endpoints, open, onClose }: { route: Route | null;
             <Field
               id="route-endpoint"
               label={t("Webhook endpoint")}
-              help={endpoints.length === 0 ? t("This project has no webhook endpoints yet — create one on the Webhooks screen first.") : undefined}
+              help={endpoints.length === 0 ? t("This project has no webhook endpoints yet - create one on the Webhooks screen first.") : undefined}
             >
               <Select id="route-endpoint" className={selectClass} value={form.endpointId} onChange={(e) => set({ endpointId: e.target.value })} data-testid="route-endpoint">
                 <option value="">{t("Select an endpoint")}</option>
@@ -508,7 +508,7 @@ export default function Routes() {
       />
       {list.length === 0 ? (
         <Empty title={t("No routes yet")} action={<Button onClick={() => setCreating(true)}><Plus />{t("Add route")}</Button>}>
-          {t("Without rules every inbound message fans out to all webhook endpoints. Add a rule to route one sender, mailbox or subject to a single endpoint — or to store it quietly, or drop it.")}
+          {t("Without rules every inbound message fans out to all webhook endpoints. Add a rule to route one sender, mailbox or subject to a single endpoint - or to store it quietly, or drop it.")}
         </Empty>
       ) : (
         <section className="section" aria-labelledby="routes-heading">
@@ -541,8 +541,8 @@ export default function Routes() {
                   <td>
                     <span className="flex items-center gap-1">
                       <span className="mono subtle" title={t("position {position}", { position: r.position })}>{i + 1}</span>
-                      <Button variant="secondary" size="icon" onClick={() => void move(i, -1)} disabled={i === 0 || movingId !== null} aria-label={t("Move {name} up", { name: r.name })} title={t("Move up — evaluates earlier")} data-testid={`move-up-${r.id}`}><ChevronUp /></Button>
-                      <Button variant="secondary" size="icon" onClick={() => void move(i, 1)} disabled={i === list.length - 1 || movingId !== null} aria-label={t("Move {name} down", { name: r.name })} title={t("Move down — evaluates later")} data-testid={`move-down-${r.id}`}><ChevronDown /></Button>
+                      <Button variant="secondary" size="icon" onClick={() => void move(i, -1)} disabled={i === 0 || movingId !== null} aria-label={t("Move {name} up", { name: r.name })} title={t("Move up - evaluates earlier")} data-testid={`move-up-${r.id}`}><ChevronUp /></Button>
+                      <Button variant="secondary" size="icon" onClick={() => void move(i, 1)} disabled={i === list.length - 1 || movingId !== null} aria-label={t("Move {name} down", { name: r.name })} title={t("Move down - evaluates later")} data-testid={`move-down-${r.id}`}><ChevronDown /></Button>
                     </span>
                   </td>
                   <td>

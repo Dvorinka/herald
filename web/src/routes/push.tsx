@@ -3,12 +3,14 @@ import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
+import { Recent } from "@/components/brand/recent";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { formatRelative } from "@/lib/format";
 import { t, tText, useLocale } from "@/lib/i18n";
 import { endpointHost } from "@/lib/push";
 import { useProject } from "@/lib/project";
+import { statusOf } from "@/lib/status";
 import { PUSH_STATUSES, PushStatusWord, SendPushDialog, canSendPush, subscriptionLabel, useProjectRole, usePushMessages, usePushSubscriptions } from "./push-shared";
 
 export default function PushMessages() {
@@ -53,6 +55,7 @@ export default function PushMessages() {
         </p>
       )}
 
+      <Recent label={t("Recent messages")} items={rows.map((r) => ({ id: r.id, status: r.status, title: `${r.title}: ${statusOf(r.status).label}`, to: `/p/${project}/push/${r.id}` }))} />
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-1" role="group" aria-label={t("Status")}>
           <button type="button" className="chip" aria-pressed={status === ""} onClick={() => setFilter("status", "")} data-testid="push-facet-all">

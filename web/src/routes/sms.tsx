@@ -4,11 +4,13 @@ import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { Recent } from "@/components/brand/recent";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatRelative } from "@/lib/format";
 import { t, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
+import { statusOf } from "@/lib/status";
 import { SMS_STATUSES, SendSmsDialog, SmsStatusWord, canSendSms, senderName, useProjectRole, useSmsMessages, useSmsSenders } from "./sms-shared";
 
 export default function SmsMessages() {
@@ -59,6 +61,7 @@ export default function SmsMessages() {
         </p>
       )}
 
+      <Recent label={t("Recent messages")} items={rows.map((r) => ({ id: r.id, status: r.status, title: `${r.to}: ${statusOf(r.status).label}`, to: `/p/${project}/sms/${r.id}` }))} />
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-1" role="group" aria-label={t("Status")}>
           <button type="button" className="chip" aria-pressed={status === ""} onClick={() => setFilter("status", "")} data-testid="sms-facet-all">

@@ -1,5 +1,5 @@
 import { Select } from "@/components/ui/select";
-import { Plus } from "lucide-react";
+import { PlugZap, Plus, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SwitchButton } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { formatRelative } from "@/lib/format";
 import { t, useLocale } from "@/lib/i18n";
@@ -120,6 +121,15 @@ export default function PushSenders() {
       ) : (
         <div className="card card-flush overflow-hidden">
           <table className="table table-stack" aria-label={t("Push senders")} data-testid="push-senders-table">
+            <colgroup>
+              <col style={{ width: 180 }} />
+              <col style={{ width: 120 }} />
+              <col />
+              <col style={{ width: 120 }} />
+              <col style={{ width: 150 }} />
+              <col style={{ width: 120 }} />
+              <col style={{ width: 96 }} />
+            </colgroup>
             <thead>
               <tr>
                 <th>{t("Name")}</th>
@@ -134,23 +144,21 @@ export default function PushSenders() {
             <tbody>
               {rows.map((snd) => (
                 <tr key={snd.id} data-testid="push-sender-row">
-                  <td>{snd.name}</td>
-                  <td>{kindLabel(snd.kind)}</td>
+                  <td><span className="two"><span>{snd.name}</span></span></td>
+                  <td><span className="tag">{kindLabel(snd.kind)}</span></td>
                   <td className="font-mono text-sm">{configSummary(snd)}</td>
                   <td>{snd.credentials_set ? t("Stored") : "-"}</td>
-                  <td>{snd.enabled ? t("Enabled") : t("Disabled")}</td>
+                  <td>
+                    <span className="onoff">
+                      <SwitchButton checked={snd.enabled} disabled={!canWrite || toggling === snd.id} onToggle={() => void toggle(snd)} label={snd.enabled ? t("Disable {name}", { name: snd.name }) : t("Enable {name}", { name: snd.name })} testId={`push-sender-toggle-${snd.id}`} />
+                      {snd.enabled ? t("Enabled") : t("Disabled")}
+                    </span>
+                  </td>
                   <td title={snd.created_at}>{formatRelative(snd.created_at)}</td>
                   <td className="num">
-                    <div className="flex justify-end gap-2">
-                      <Button variant="secondary" size="sm" disabled={!canWrite || testing === snd.id} onClick={() => void test(snd)} data-testid={`push-sender-test-${snd.id}`}>
-                        {testing === snd.id ? t("Testing…") : t("Test")}
-                      </Button>
-                      <Button variant="secondary" size="sm" disabled={!canWrite || toggling === snd.id} onClick={() => void toggle(snd)} data-testid={`push-sender-toggle-${snd.id}`}>
-                        {snd.enabled ? t("Disable") : t("Enable")}
-                      </Button>
-                      <Button variant="danger" size="sm" disabled={!canWrite || deleting === snd.id} onClick={() => void remove(snd)} data-testid={`push-sender-delete-${snd.id}`}>
-                        {t("Delete")}
-                      </Button>
+                    <div className="acts">
+                      <Button variant="ghost" size="icon-sm" aria-label={t("Test connection")} disabled={!canWrite || testing === snd.id} onClick={() => void test(snd)} data-testid={`push-sender-test-${snd.id}`}><PlugZap /></Button>
+                      <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} disabled={!canWrite || deleting === snd.id} onClick={() => void remove(snd)} data-testid={`push-sender-delete-${snd.id}`}><Trash2 /></Button>
                     </div>
                   </td>
                 </tr>

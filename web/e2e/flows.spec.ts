@@ -267,13 +267,13 @@ test("test a sample message against the routing rules", async ({ page }) => {
   await page.getByTestId("route-test-recipient").fill("someone@in.example.com");
   await page.getByTestId("route-test-from").fill("ops@else.example");
   await page.getByTestId("route-test-submit").click();
-  await expect(page.getByTestId("route-test-result")).toContainText("No rule matches — default handling");
+  await expect(page.getByTestId("route-test-result")).toContainText("No rule matches - default handling");
 
   // The seeded store rule matches on the seeded.invalid sender domain
   // (the disabled seeded drop rule is never evaluated).
   await page.getByTestId("route-test-from").fill("ops@seeded.invalid");
   await page.getByTestId("route-test-submit").click();
-  await expect(page.getByTestId("route-test-result")).toContainText("Matches Seeded store rule — Store only");
+  await expect(page.getByTestId("route-test-result")).toContainText("Matches Seeded store rule - Store only");
   await expect(page.getByTestId("route-test-result")).not.toContainText("Seeded drop rule");
 });
 
@@ -1046,7 +1046,7 @@ test("templates: comparing versions shows the changed lines and identical versio
   await expect(page.getByTestId("compare-summary")).toContainText("v2 and v2 are identical.");
 });
 
-test("templates: blocks round-trip — created in Blocks mode, reopened restored, code edit clears the blocks", async ({ page }) => {
+test("templates: blocks round-trip - created in Blocks mode, reopened restored, code edit clears the blocks", async ({ page }) => {
   const name = `blocks-${Date.now().toString(36)}`;
   const create = page.getByTestId("create-template");
   await page.goto(`${P}/templates`);

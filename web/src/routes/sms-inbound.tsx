@@ -3,6 +3,7 @@ import { Reply, Search } from "lucide-react";
 import { Fragment, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
+import { Recent } from "@/components/brand/recent";
 import { Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -106,6 +107,10 @@ export default function SmsInbound() {
         title={t("Inbound SMS")}
         sub={t("Text messages herald received, and the actions they triggered.")}
       />
+      <Recent label={t("Recent messages")} items={rows.map((r) => {
+          const a = SMS_INBOUND_ACTIONS.find((x) => x.value === r.action);
+          return { id: r.id, status: a?.status ?? "received", title: r.from_number, ...(a ? { word: tText(a.label) } : {}) };
+        })} />
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-1" role="group" aria-label={t("Action")}>

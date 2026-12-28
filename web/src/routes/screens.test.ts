@@ -653,7 +653,7 @@ describe("tlsrpt helpers", () => {
   });
 
   it("labels the reporting period by its calendar dates and totals failures across reports", () => {
-    expect(tlsrptPeriodLabel(report)).toBe("2026-12-11 – 2026-12-12");
+    expect(tlsrptPeriodLabel(report)).toBe("2026-12-11 - 2026-12-12");
     expect(tlsrptFailureTotal([report, { ...report, failure_count: 1 }])).toBe(5);
     expect(tlsrptFailureTotal([])).toBe(0);
   });

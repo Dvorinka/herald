@@ -7,6 +7,7 @@ import { ApiError, type Schemas } from "@/api/client";
 import { useLiveArrivals } from "@/api/queries/events";
 import { useBulkReprocessInbound, useInboundList } from "@/api/queries/inbound";
 import { Kbd, Mark } from "@/components/brand/marks";
+import { Recent } from "@/components/brand/recent";
 import { CurlButton, Empty, ErrorState, LiveIndicator, Loading, PageHead } from "@/components/common";
 import { QueryInput } from "@/components/query-input";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,7 @@ import { formatFacetCount } from "@/lib/format";
 import { INBOUND_QUERY_KEYS, paramsToTokens } from "@/lib/query-syntax";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
+import { statusOf } from "@/lib/status";
 
 import { InboundAddressesDialog } from "./inbound-addresses-dialog";
 
@@ -173,6 +175,7 @@ export default function Inbound() {
           </>
         }
       />
+      <Recent label={t("Recent messages")} items={rows.map((r) => ({ id: r.id, status: r.status, title: `${r.subject || r.id}: ${statusOf(r.status).label}`, to: `/p/${project}/inbound/${r.id}` }))} />
       <div className="filterbar">
         <QueryInput
           key={q}

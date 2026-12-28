@@ -1,4 +1,4 @@
-import { Radio, Search } from "lucide-react";
+import { Braces, Radio, Search } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 
@@ -199,6 +199,14 @@ export default function EventLog() {
       ) : (
         <>
           <table className="table table-stack event-log" aria-label={t("Event log")} data-testid="event-table">
+            <colgroup>
+              <col style={{ width: 116 }} />
+              <col style={{ width: 190 }} />
+              <col style={{ width: 210 }} />
+              <col />
+              <col style={{ width: 150 }} />
+              <col style={{ width: 64 }} />
+            </colgroup>
             <thead>
               <tr><th scope="col">{t("When")}</th><th scope="col">{t("Event")}</th><th scope="col">{t("Subject")}</th><th scope="col">{t("Summary")}</th><th scope="col">{t("Actor")}</th><th scope="col"><span className="sr-only">{t("Inspect")}</span></th></tr>
             </thead>
@@ -215,7 +223,7 @@ export default function EventLog() {
                     <td data-label={t("Summary")}>{e.detail ?? ""}</td>
                     <td data-label={t("Actor")}>{actorLabel(e) ?? "-"}</td>
                     <td data-label={t("Inspect")}>
-                      <Button variant="ghost" size="sm" onClick={() => setSelected(e)}>{t("Inspect")}</Button>
+                      <Button variant="ghost" size="icon-sm" aria-label={t("Inspect")} onClick={() => setSelected(e)}><Braces /></Button>
                     </td>
                   </tr>
                 );
@@ -248,7 +256,6 @@ export default function EventLog() {
               <DialogHeader>
                 <DialogTitle className="font-mono text-lg font-semibold">{picked.type}</DialogTitle>
                 <DialogDescription>
-                  <span className="mono">{picked.subject_id}</span> · <time title={picked.created_at}>{formatRelative(picked.created_at)}</time>
                   <span className="mono">{picked.subject_id}</span> · <time title={picked.created_at}>{formatRelative(picked.created_at)}</time>
                   {actorLabel(picked) && <> · {actorLabel(picked)}</>}
                   {subjectRoute && (

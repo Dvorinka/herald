@@ -1,6 +1,7 @@
 import * as React from "react"
 import { Input as InputPrimitive } from "@base-ui/react/input"
 import { cn } from "cn"
+import { ChevronDown, ChevronUp } from "lucide-react"
 import { DateField, DateTimeField, TimeField } from "./date-time-field"
 
 type DateValueEvent = { target: { value: string } }
@@ -22,7 +23,7 @@ function Input({ className, type, ...props }: React.ComponentProps<"input">) {
     }
     return <DateField {...fieldProps} className={className} />
   }
-  return (
+  const field = (
     <InputPrimitive
       type={type}
       data-slot="input"
@@ -33,6 +34,25 @@ function Input({ className, type, ...props }: React.ComponentProps<"input">) {
       {...props}
     />
   )
+  if (type !== "number") return field
+  return (
+    <span className="stepper">
+      {field}
+      <span className="stepper-keys" aria-hidden="true">
+        <button type="button" tabIndex={-1} disabled={props.disabled} onClick={(e) => step(e.currentTarget, 1)}><ChevronUp /></button>
+        <button type="button" tabIndex={-1} disabled={props.disabled} onClick={(e) => step(e.currentTarget, -1)}><ChevronDown /></button>
+      </span>
+    </span>
+  )
+}
+
+/** The arrow keys do the same from the keyboard, so these stay out of the tab order. */
+function step(button: HTMLButtonElement, by: 1 | -1) {
+  const input = button.closest(".stepper")?.querySelector("input")
+  if (!input) return
+  if (by > 0) input.stepUp()
+  else input.stepDown()
+  input.dispatchEvent(new Event("input", { bubbles: true }))
 }
 
 export { Input }

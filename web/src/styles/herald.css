@@ -811,8 +811,6 @@ button.health { width: 100%; border: 0; background: none; font: inherit; text-al
 /* ---------- Self-hosting advisor (Settings -> Sovereignty) ---------- */
 .advisor { border-top: 1px solid var(--border); padding-top: var(--space-3); font-size: var(--text-sm); }
 .advisor summary { cursor: pointer; color: var(--fg-muted); font-weight: 500; list-style: none; display: inline-flex; align-items: center; gap: 6px; }
-.advisor summary::before { content: "+"; font-family: var(--font-mono); color: var(--fg-subtle); }
-.advisor[open] summary::before { content: "-"; }
 .advisor summary:hover { color: var(--fg); }
 .advisor ol { margin: var(--space-2) 0 0; padding-left: 1.25em; color: var(--fg-muted); display: grid; gap: var(--space-1-5); list-style: decimal; }
 .advisor-env { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-3); min-width: 0; }

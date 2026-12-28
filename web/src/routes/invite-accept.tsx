@@ -45,7 +45,7 @@ function Shell({ title, sub, children }: { title: string; sub: string; children:
           <Glyph className="size-8" />
           <span>{title}</span>
         </div>
-        <div className="ob-inner"><div className="mb-4 flex justify-end"><LocaleSwitcher /></div>{children}</div>
+        <div className="ob-inner"><div className="ob-lang"><LocaleSwitcher /></div>{children}</div>
       </main>
     </div>
   );
@@ -122,17 +122,17 @@ export default function InviteAccept() {
               {t("Signed in as {email}. Accepting joins this account to the project; an invite sent to a different email will be refused.", { email: me.data.user.email })}
             </p>
           )}
-          <div className="grid gap-2">
+          <div className="field">
             <Label htmlFor="invite-token">{t("Invite token")}</Label>
             <Input id="invite-token" value={token} onChange={(e) => setToken(e.target.value)} placeholder={t("Paste the token from your invite")} autoComplete="off" spellCheck={false} data-testid="invite-token" />
           </div>
           {anonymous && (
             <>
-              <div className="grid gap-2">
+              <div className="field">
                 <Label htmlFor="invite-name">{t("Your name")}</Label>
                 <Input id="invite-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Sam Ortiz" autoComplete="name" spellCheck={false} data-testid="invite-name" />
               </div>
-              <div className="grid gap-2">
+              <div className="field">
                 <Label htmlFor="invite-password">{t("Password")}</Label>
                 <Input id="invite-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" data-testid="invite-password" />
                 <p className="text-sm text-fg-muted">{t("12 to 1024 characters. This creates your herald account for the invited email and signs you in.")}</p>

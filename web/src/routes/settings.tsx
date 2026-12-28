@@ -12,6 +12,7 @@ import { useProjectRecord, useSetProjectDefaultProvider } from "@/api/queries/pr
 import { useProviders } from "@/api/queries/providers";
 import { useAlertThresholds, useUpdateAlertThresholds, useAuditEvents, useProjectRateLimits, useRetentionSettings, useSetProjectRateLimits, useTrackingSettings, useUpdateRetentionSettings, useUpdateTrackingSettings, useVerifyTrackingDomain } from "@/api/queries/settings";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
+import { Plaque } from "@/components/detail";
 import { PosturePanel } from "@/components/posture-panel";
 import { actorLabel } from "@/components/timeline";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -23,6 +24,7 @@ import { useProject } from "@/lib/project";
 import { routeForId } from "@/shell/nav";
 
 import { CampaignsTab } from "./settings-campaigns";
+import { AlertGlance, LinkGlance, RateGlance, RetentionGlance } from "./settings-glance";
 
 type Tab = "project" | "sovereignty" | "members" | "retention" | "tracking" | "rate-limits" | "campaigns" | "alerts" | "audit";
 type Retention = Schemas["RetentionSettings"];
@@ -110,17 +112,21 @@ function ProjectTab() {
   }
   return (
     <>
-      <dl className="kv" data-testid="project-info">
-        <div><dt>{t("Name")}</dt><dd>{p.name}</dd></div>
-        <div><dt>{t("Slug")}</dt><dd className="mono">{p.slug}</dd></div>
-        <div><dt>{t("Project ID")}</dt><dd className="mono">{p.id}</dd></div>
-        <div><dt>{t("Your role")}</dt><dd>{tText(p.role)}</dd></div>
-        <div><dt>{t("Domains")}</dt><dd>{p.domains}</dd></div>
-      </dl>
+      <Plaque
+        label={t("Project")}
+        testId="project-info"
+        facts={[
+          { k: t("Name"), v: p.name },
+          { k: t("Slug"), v: p.slug, copy: p.slug },
+          { k: t("Project ID"), v: p.id, copy: p.id },
+          { k: t("Your role"), v: tText(p.role) },
+          { k: t("Domains"), v: p.domains },
+        ]}
+      />
       <DefaultProvider slug={project} />
       <section className="section" aria-label={t("Workspace management")} data-testid="workspace-links">
         <p className="sub">{t("Create another workspace or group projects under an organization.")}</p>
-        <div className="actions">
+        <div className="actions mt-3">
           <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to={`/p/${project}/projects`}>{t("Projects")}</Link>
           <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to={`/p/${project}/organizations`}>{t("Organizations")}</Link>
         </div>
@@ -241,8 +247,8 @@ function AlertForm({ cur }: { cur: Schemas["AlertThresholds"] }) {
     });
   };
   return (
-    <form onSubmit={onSubmit}>
-      <fieldset disabled={save.isPending} className="grid min-w-0 max-w-2xl gap-5 justify-items-start [&>.field]:w-full">
+    <form className="twin" onSubmit={onSubmit}>
+      <fieldset disabled={save.isPending} className="twin-main justify-items-start [&>.field]:w-full">
         <div className="field">
           <Label htmlFor="alert-bounce">{t("Bounce rate (%)")}</Label>
           <Input id="alert-bounce" type="number" step="any" min="0" max="100" required value={bounce} onChange={(e) => setBounce(e.target.value)} />
@@ -267,6 +273,7 @@ function AlertForm({ cur }: { cur: Schemas["AlertThresholds"] }) {
           {save.isPending ? t("Saving…") : t("Save alerts")}
         </Button>
       </fieldset>
+      <AlertGlance bounce={bounce} complaint={complaint} />
     </form>
   );
 }
@@ -299,7 +306,8 @@ function RetentionForm({ cur }: { cur: Retention }) {
   };
 
   return (
-    <form className="grid max-w-2xl gap-5" onSubmit={onSubmit} data-testid="retention-form">
+    <form className="twin" onSubmit={onSubmit} data-testid="retention-form">
+      <div className="twin-main">
       <p className="sub">
         {t("A nightly sweeper removes message bodies older than these windows and keeps metadata and events. Raw inbound past its window answers ")}<span className="mono">410 raw_expired</span>{t(". ")}<span className="mono">0</span>{t(" expires bodies on the next sweep.")}
       </p>
@@ -326,6 +334,8 @@ function RetentionForm({ cur }: { cur: Retention }) {
         </Button>
         {body !== null && <CurlButton method="PATCH" path="/v1/settings/retention" body={body} />}
       </div>
+      </div>
+      <RetentionGlance inbound={inbound} outbound={outbound} />
     </form>
   );
 }
@@ -369,7 +379,8 @@ function RateLimitsForm({ slug, cur }: { slug: string; cur: RateLimits }) {
   };
 
   return (
-    <form className="grid max-w-2xl gap-5" onSubmit={onSubmit} data-testid="rate-limits-form">
+    <form className="twin" onSubmit={onSubmit} data-testid="rate-limits-form">
+      <div className="twin-main">
       <p className="sub">
         {t("Requests per minute, over the instance defaults. Leave a field empty to use the instance default, enter ")}<span className="mono">0</span>{t(" to disable that bucket for this project. Takes effect on the next request; tokens already spent stay spent.")}
       </p>
@@ -391,6 +402,8 @@ function RateLimitsForm({ slug, cur }: { slug: string; cur: RateLimits }) {
           {save.isPending ? t("Saving…") : t("Save rate limits")}
         </Button>
       </div>
+      </div>
+      <RateGlance perKey={key} perProject={project} />
     </form>
   );
 }
@@ -458,7 +471,8 @@ function TrackingForm({ cur }: { cur: Tracking }) {
   };
 
   return (
-    <form className="grid max-w-2xl gap-5" onSubmit={onSubmit} data-testid="tracking-form">
+    <form className="twin" onSubmit={onSubmit} data-testid="tracking-form">
+      <div className="twin-main">
       <p className="sub">
         {t("Open and click tracking is off until enabled. When on, sends carry a 1px open pixel and rewritten click links. A verified custom domain replaces the instance host in those links; until it verifies, links keep using the instance host.")}
       </p>
@@ -504,6 +518,8 @@ function TrackingForm({ cur }: { cur: Tracking }) {
         </Button>
         {body !== null && <CurlButton method="PATCH" path="/v1/settings/tracking" body={body} />}
       </div>
+      </div>
+      <LinkGlance enabled={enabled} host={cur.tracking_domain_status === "verified" ? domain.trim() : (cur.tracking_target_host ?? "")} />
     </form>
   );
 }
@@ -513,7 +529,7 @@ function TokenNotice({ token }: { token: string }) {
   useLocale();
   return (
     <div className="notice" role="alert" data-testid="invite-token-notice">
-      <div className="title"><KeyRound size={16} /> {t("Invite token — copy it now, it will not be shown again")}</div>
+      <div className="title"><KeyRound size={16} /> {t("Invite token - copy it now, it will not be shown again")}</div>
       <pre className="code mt-2">{token}</pre>
       <p className="subtle mt-2">
         {t("Send it to the invitee. They accept at ")}<span className="mono">POST /v1/invites/accept</span>{t(" with this token alone if they have no account yet, or signed in as the invited email. Herald stores only its hash; the invite expires in 7 days.")}
@@ -687,7 +703,7 @@ function MembersTab() {
       )}
 
       {admin && !invitesForbidden ? (
-        <form onSubmit={onInvite} data-testid="invite-form">
+        <form onSubmit={onInvite} className="askbar mt-3" data-testid="invite-form">
           <div className="field">
             <Label htmlFor="invite-email">{t("Invite by email")}</Label>
             <Input id="invite-email" data-testid="invite-email" type="email" autoComplete="off" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -799,6 +815,14 @@ function AuditTab() {
       ) : (
         <>
           <table className="table table-stack audit-log" aria-label={t("Audit log")} data-testid="audit-table">
+            <colgroup>
+              <col style={{ width: 96 }} />
+              <col style={{ width: "24%" }} />
+              <col style={{ width: "19%" }} />
+              <col />
+              <col style={{ width: "16%" }} />
+              <col style={{ width: 148 }} />
+            </colgroup>
             <thead>
               <tr><th scope="col">{t("When")}</th><th scope="col">{t("Action")}</th><th scope="col">{t("Target")}</th><th scope="col">{t("Detail")}</th><th scope="col">{t("Actor")}</th><th scope="col">{t("IP")}</th></tr>
             </thead>
@@ -855,6 +879,7 @@ export default function Settings() {
                 : t("This project, as the API sees it.")}
         actions={tab === "sovereignty" ? <CurlButton path="/v1/instance/posture" /> : tab === "retention" ? <CurlButton path="/v1/settings/retention" /> : tab === "campaigns" ? <CurlButton path="/v1/settings/campaigns" /> : undefined}
       />
+      <div className="railed">
       <Tabs
         label={t("Settings sections")}
         idPrefix="settings-sections"
@@ -882,6 +907,7 @@ export default function Settings() {
         {tab === "campaigns" && <CampaignsTab />}
         {tab === "alerts" && <AlertsTab />}
         {tab === "audit" && <AuditTab />}
+      </div>
       </div>
     </div>
   );

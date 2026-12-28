@@ -6,6 +6,8 @@
 @import "./styles/herald.css" layer(components);
 @import "./styles/arms.css" layer(components);
 @import "./styles/controls.css";
+@import "./styles/surfaces.css";
+@import "./styles/charts.css";
 
 /* `.table` is herald's component class (herald.css); Tailwind's `table` utility would
    override its phone stacking from the utilities layer. */

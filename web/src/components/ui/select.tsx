@@ -251,7 +251,8 @@ export function Select({
             id={menuId}
             role="listbox"
             aria-label={typeof rest["aria-label"] === "string" ? rest["aria-label"] : undefined}
-            className="fixed z-[120] grid gap-0.5 overflow-y-auto rounded-md border border-border-strong bg-bg p-1 text-sm text-fg shadow-lg"
+            data-slot="select-menu"
+            className="fixed z-[120] grid gap-0.5 overflow-y-auto border bg-bg text-sm text-fg"
             style={menuStyle}
           >
             {options.map((option, index) => (

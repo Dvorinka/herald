@@ -1,7 +1,9 @@
 import { Select } from "@/components/ui/select";
 import { useState, type FormEvent } from "react";
 
+import { Status } from "@/components/brand/marks";
 import { CurlButton, PageHead } from "@/components/common";
+import { Plaque } from "@/components/detail";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -42,7 +44,7 @@ export default function SmsLookup() {
         sub={t("Validate an E.164 number, or look up its carrier through a Twilio or Telnyx sender.")}
         actions={<CurlButton method="POST" path="/v1/sms/lookup" body={{ number: number || "+14155550132" }} />}
       />
-      <form className="card grid max-w-xl gap-4 p-5" onSubmit={(e) => void submit(e)} data-testid="sms-lookup-form">
+      <form className="askbar" onSubmit={(e) => void submit(e)} data-testid="sms-lookup-form">
         <div className="field">
           <Label htmlFor="sms-lookup-number">{t("Phone number")}</Label>
           <Input id="sms-lookup-number" required value={number} onChange={(e) => setNumber(e.target.value)} placeholder="+1 415 555 0132" data-testid="sms-lookup-number" />
@@ -54,18 +56,23 @@ export default function SmsLookup() {
             {senderRows.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.kind})</option>)}
           </Select>
         </div>
-        <Button type="submit" disabled={busy} className="w-fit" data-testid="sms-lookup-submit">{t("Look up")}</Button>
+        <Button type="submit" disabled={busy} data-testid="sms-lookup-submit">{t("Look up")}</Button>
       </form>
       {error && <p className="text-sm text-gules-text" data-testid="sms-lookup-error">{error}</p>}
       {result && (
-        <div className="card grid max-w-xl gap-2.5 p-5 text-sm" data-testid="sms-lookup-result">
-          <div className="flex justify-between gap-4"><span>{t("Valid")}</span><strong className="num">{result.valid ? t("Yes") : t("No")}</strong></div>
-          <div className="flex justify-between gap-4"><span>{t("E.164")}</span><span className="mono num">{result.e164 ?? "-"}</span></div>
-          <div className="flex justify-between gap-4"><span>{t("Country code")}</span><span className="num">{result.country_code ?? "-"}</span></div>
-          <div className="flex justify-between gap-4"><span>{t("Carrier")}</span><span>{result.carrier ?? "-"}</span></div>
-          <div className="flex justify-between gap-4"><span>{t("Line type")}</span><span>{result.line_type ?? "-"}</span></div>
-          <div className="flex justify-between gap-4"><span>{t("Source")}</span><span className="mono">{result.source}</span></div>
-          {result.reason && <p className="pt-1 text-fg-subtle">{result.reason}</p>}
+        <div data-testid="sms-lookup-result">
+          <Plaque
+            label={t("Result")}
+            facts={[
+              { k: t("Valid"), v: <Status status={result.valid ? "ok" : "fail"}>{result.valid ? t("Yes") : t("No")}</Status> },
+              { k: t("E.164"), v: result.e164 ?? "-", ...(result.e164 ? { copy: result.e164 } : {}) },
+              { k: t("Country code"), v: result.country_code ?? "-" },
+              { k: t("Carrier"), v: result.carrier ?? "-" },
+              { k: t("Line type"), v: result.line_type ?? "-" },
+              { k: t("Source"), v: result.source },
+            ]}
+          />
+          {result.reason && <p className="mt-3 text-sm text-fg-muted">{result.reason}</p>}
         </div>
       )}
     </div>

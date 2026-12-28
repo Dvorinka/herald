@@ -1,8 +1,9 @@
-import { BellPlus } from "lucide-react";
+import { BellPlus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { Status } from "@/components/brand/marks";
 import { Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { formatRelative } from "@/lib/format";
@@ -83,6 +84,15 @@ export default function PushSubscriptions() {
       ) : (
         <div className="card card-flush overflow-hidden">
           <table className="table table-stack" aria-label={t("Push subscriptions")} data-testid="push-subscriptions-table">
+            <colgroup>
+              <col style={{ width: 230 }} />
+              <col style={{ width: 170 }} />
+              <col />
+              <col style={{ width: 110 }} />
+              <col style={{ width: 120 }} />
+              <col style={{ width: 120 }} />
+              <col style={{ width: 64 }} />
+            </colgroup>
             <thead>
               <tr>
                 <th>{t("Push service")}</th>
@@ -97,16 +107,14 @@ export default function PushSubscriptions() {
             <tbody>
               {rows.map((s) => (
                 <tr key={s.id} data-testid="push-subscription-row">
-                  <td className="font-mono text-sm">{endpointHost(s.endpoint)}</td>
+                  <td className="truncate font-medium" title={endpointHost(s.endpoint)}>{endpointHost(s.endpoint)}</td>
                   <td>{senderKindLabel(s, senderRows)}</td>
-                  <td>{s.user_agent ?? "-"}</td>
-                  <td>{s.status === "gone" ? t("Gone") : t("Active")}</td>
+                  <td className="truncate" title={s.user_agent ?? undefined}>{s.user_agent ?? "-"}</td>
+                  <td><Status status={s.status === "gone" ? "expired" : "ok"}>{s.status === "gone" ? t("Gone") : t("Active")}</Status></td>
                   <td title={s.created_at}>{formatRelative(s.created_at)}</td>
                   <td title={s.last_used_at ?? ""}>{s.last_used_at ? formatRelative(s.last_used_at) : "-"}</td>
                   <td className="num">
-                    <Button variant="danger" size="sm" disabled={!canWrite || deleting === s.id} onClick={() => void remove(s.id)} data-testid={`push-delete-${s.id}`}>
-                      {t("Delete")}
-                    </Button>
+                    <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} disabled={!canWrite || deleting === s.id} onClick={() => void remove(s.id)} data-testid={`push-delete-${s.id}`}><Trash2 /></Button>
                   </td>
                 </tr>
               ))}

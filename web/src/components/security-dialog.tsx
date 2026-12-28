@@ -132,7 +132,7 @@ function SecurityForm({ onClose }: { onClose: () => void }) {
       {recoveryCodes ? (
         <div className="grid gap-3">
           <p className="text-sm">
-            {t("Save these recovery codes somewhere safe. Each one signs you in once, and herald only stores their hashes — they will not be shown again.")}
+            {t("Save these recovery codes somewhere safe. Each one signs you in once, and herald only stores their hashes - they will not be shown again.")}
           </p>
           <ul className="grid gap-1 font-mono text-sm" data-testid="totp-recovery-codes">
             {recoveryCodes.map((code) => (
@@ -147,11 +147,11 @@ function SecurityForm({ onClose }: { onClose: () => void }) {
         <>
           <div className="grid gap-3">
             <h3 className="text-sm font-semibold">{t("Password")}</h3>
-            <div className="grid gap-2">
+            <div className="field">
               <Label htmlFor="pwd-current">{t("Current password")}</Label>
               <Input id="pwd-current" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} autoComplete="current-password" data-testid="pwd-current" />
             </div>
-            <div className="grid gap-2">
+            <div className="field">
               <Label htmlFor="pwd-new">{t("New password")}</Label>
               <Input id="pwd-new" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} autoComplete="new-password" placeholder={t("12 or more characters")} data-testid="pwd-new" />
             </div>
@@ -172,7 +172,7 @@ function SecurityForm({ onClose }: { onClose: () => void }) {
             {enabled ? (
               <div className="grid gap-4">
                 <p className="text-sm text-fg-muted" data-testid="totp-enabled">{t("Authenticator sign-in is on for this account.")}</p>
-                <div className="grid gap-2">
+                <div className="field">
                   <Label htmlFor="totp-action-code">{t("Current code")}</Label>
                   <Input id="totp-action-code" value={actionCode} onChange={(e) => setActionCode(e.target.value)} autoComplete="one-time-code" spellCheck={false} placeholder={t("123456 or a recovery code")} data-testid="totp-action-code" />
                 </div>
@@ -189,7 +189,7 @@ function SecurityForm({ onClose }: { onClose: () => void }) {
                 </p>
                 <p className="font-mono text-sm break-all" data-testid="totp-secret">{enrollment.secret}</p>
                 <p className="font-mono text-xs break-all text-fg-muted" data-testid="totp-otpauth">{enrollment.otpauth_url}</p>
-                <div className="grid gap-2">
+                <div className="field">
                   <Label htmlFor="totp-confirm-code">{t("Code from the app")}</Label>
                   <Input id="totp-confirm-code" value={confirmCode} onChange={(e) => setConfirmCode(e.target.value)} autoComplete="one-time-code" spellCheck={false} placeholder="123456" data-testid="totp-confirm-code" />
                 </div>

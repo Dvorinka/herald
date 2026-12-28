@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import type { Schemas } from "@/api/client";
 import { useCreateDirectWarmupSchedule, useDeleteDirectWarmupSchedule, useDirectWarmupSchedules, useUpdateDirectWarmupSchedule } from "@/api/queries/providers";
+import { CapCells } from "@/components/brand/devices";
 import { Empty, ErrorState, Loading, Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -187,7 +188,7 @@ export function DirectWarmupSection() {
         <span className="meta">{t("{count} schedules", { count: formatNumber(list.length) })}</span>
         <Button variant="secondary" size="sm" onClick={() => setCreating(true)} data-testid="open-create-warmup"><Plus />{t("Add warm-up schedule")}</Button>
       </div>
-      <p className="sub">{t("Daily send caps ramping per UTC day for direct delivery: one schedule per source IP or recipient domain. Messages over the cap wait queued for the next UTC day.")}</p>
+      <p className="sub mb-4">{t("Daily send caps ramping per UTC day for direct delivery: one schedule per source IP or recipient domain. Messages over the cap wait queued for the next UTC day.")}</p>
       {list.length === 0 ? (
         <Empty title={t("No warm-up schedules yet")}>
           {t("Direct delivery is uncapped unless a schedule limits a source IP or recipient domain.")}
@@ -213,7 +214,7 @@ export function DirectWarmupSection() {
                   </div>
                 </td>
                 <td className="mono subtle">{w.initial_cap} -&gt; {w.max_cap} (+{w.daily_increment}/{t("day")})</td>
-                <td><span className="tag">{t("{used} of {cap} today", { used: formatNumber(w.today_used), cap: formatNumber(w.today_cap) })}</span></td>
+                <td><div className="row-meter"><CapCells used={w.today_used} cap={w.today_cap} n={24} /><span>{t("{used} of {cap} today", { used: formatNumber(w.today_used), cap: formatNumber(w.today_cap) })}</span></div></td>
                 <td>{w.enabled ? <span className="tag">{t("Enabled")}</span> : <span className="subtle">{t("Paused")}</span>}</td>
                 <td className="num">
                   <span className="flex justify-end gap-2">
