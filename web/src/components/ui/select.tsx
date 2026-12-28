@@ -221,6 +221,7 @@ export function Select({
         ref={triggerRef}
         id={id}
         style={style}
+        data-value={current}
         className={cn("select-trigger", className)}
         role="combobox"
         aria-haspopup="listbox"
@@ -259,6 +260,7 @@ export function Select({
                 type="button"
                 id={`${menuId}-opt-${index}`}
                 role="option"
+                data-value={option.value}
                 aria-selected={option.value === current}
                 disabled={option.disabled}
                 tabIndex={-1}
