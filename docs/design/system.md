@@ -276,7 +276,11 @@ hatching; none needs a chart library.
 | Device | What it shows | Used on |
 |---|---|---|
 | **Hero** ("proclamation") | An ink card with the call radiating from the glyph, one 72 px figure and up to four facts | Overview |
-| **The call** | Ordered (Bayer 8 × 8) dither on `<canvas>`, concentric wavefronts from the bell of the mark inside a cone at the mark's -9° pose, fading with distance; drawn in CSS `color` | Overview hero, onboarding rail. Nowhere else |
+| **The call** | Ordered (Bayer 8 × 8) dither on `<canvas>`, concentric wavefronts from the bell of the mark inside a cone at the mark's -9° pose, fading with distance; drawn in CSS `color` | Overview hero, onboarding rail, section banners |
+| **Section banner** | Every page head: a shield with the page's icon, the section's tincture, the call at the right and the section's line of partition as its lower edge. Mail is azure and wavy, Audience purpure and engrailed, Channels vert and indented, Deliverability or and embattled, the rest sable and potenty. Gules is never a section colour: red only means failure | Every page |
+| **Ink frame** | The sidebar uses the dark tokens in both themes (`.sable`); the page is an inset rounded sheet on it | App shell |
+| **Figure tiles** | A row of figures, each on its own tincture's hatching | Analytics, broadcast detail |
+| **Ticket** | A summary aside with a perforated edge that repeats what is about to happen | Campaign composer, broadcast detail |
 | **Blazon** | A coat of arms generated from the project name: one of ten divisions (per pale, per fess, per bend, quarterly, per chevron, chief, pale, per saltire, cross, bend), ink on paper, a third of them crosshatched. Deterministic (FNV-1a), so a project keeps its arms | Project switcher, project lists |
 | **Pennant nav** | The active sidebar item is cut as a swallowtail pennant (`clip-path`), the same shape as tags | Sidebar |
 | **Peak flag** | An ink pennant on a pole marking a chart's one notable point, with its value written on it | Sent per hour |

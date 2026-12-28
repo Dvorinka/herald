@@ -374,7 +374,6 @@ canvas.dither { display: block; color: var(--fg); }
 
 /* ---------- Responsive: phone ---------- */
 @media (max-width: 760px) {
-  :root { --gutter: 16px; }
   .app { grid-template-columns: 1fr; }
   .sidebar { display: none; }
   .topbar { padding: 0 var(--space-2); }

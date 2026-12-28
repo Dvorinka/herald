@@ -1,5 +1,6 @@
 import type { Route, S } from "../shared.ts";
-import { broadcastOut, fanOut, iso, newId, segmentMatches, segmentOut, settle } from "../data.ts";
+import { insights, preflight } from "../campaigns.ts";
+import { addEmail, broadcastOut, fanOut, iso, newId, segmentMatches, segmentOut, settle } from "../data.ts";
 import { HttpError, field, find, isObj, mailbox, namedField, page, readJson, segmentDefinition, storeFor, triggerFilter, validAppEventName } from "../shared.ts";
 
 export const routes: Route[] = [
@@ -137,8 +138,12 @@ export const routes: Route[] = [
         }
       }
     }
+    const utm = isObj(body) ? field(body, "utm") : undefined;
+    const pace = isObj(body) ? field(body, "throttle_per_hour") : undefined;
     const b: S["Broadcast"] = {
       id: newId("bc_"),
+      utm: isObj(utm) ? utm : null,
+      throttle_per_hour: typeof pace === "number" ? pace : null,
       name,
       template_id: templateId,
       from,
@@ -167,6 +172,40 @@ export const routes: Route[] = [
   ["GET", /^\/v1\/broadcasts\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [200, broadcastOut(s, find(s.broadcasts, id, "broadcast"))];
+  }],
+  ["PATCH", /^\/v1\/broadcasts\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const b = find(s.broadcasts, id, "broadcast");
+    const body = await readJson(req);
+    if (!isObj(body) || Object.keys(body).length === 0) throw new HttpError(400, "invalid_request", "Give at least one broadcast field to change.");
+    if (b.status !== "draft" && b.status !== "scheduled") throw new HttpError(409, "broadcast_state_conflict", "Only a draft or scheduled broadcast can be changed.");
+    const next = { ...b, ...body, id: b.id };
+    if (!next.segment_id && !next.topic_id) throw new HttpError(400, "invalid_request", "A broadcast needs a segment_id and/or topic_id audience.");
+    Object.assign(b, next, { status: next.scheduled_at ? "scheduled" : "draft", updated_at: iso(Date.now()) });
+    return [200, broadcastOut(s, b)];
+  }],
+  ["GET", /^\/v1\/broadcasts\/([\w-]+)\/preflight$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    return [200, preflight(s, find(s.broadcasts, id, "broadcast"))];
+  }],
+  ["GET", /^\/v1\/broadcasts\/([\w-]+)\/insights$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    return [200, insights(s, find(s.broadcasts, id, "broadcast"))];
+  }],
+  ["POST", /^\/v1\/broadcasts\/([\w-]+)\/test$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const b = find(s.broadcasts, id, "broadcast");
+    const body = await readJson(req);
+    const raw = isObj(body) ? field(body, "to") : undefined;
+    const to = Array.isArray(raw) ? raw.map((x) => mailbox(x)) : [];
+    if (to.length < 1 || to.length > 5) throw new HttpError(400, "invalid_request", "to must contain between 1 and 5 addresses.");
+    if (to.some((x) => !x)) throw new HttpError(400, "invalid_request", "to must contain valid email addresses.");
+    const sample = preflight(s, b).sample;
+    const data = to.map((addr) => {
+      const e = addEmail(s, { from: b.from, to: [addr ?? ""], subject: `[Test] ${sample?.subject ?? b.name}`, html: sample?.html ?? undefined, text: sample?.text ?? undefined, tags: { broadcast_test: b.id } });
+      return { to: addr, email_id: e.id, status: "queued" };
+    });
+    return [202, { data }];
   }],
   ...(["start", "pause", "resume", "cancel"] as const).map(
     (action): Route => [

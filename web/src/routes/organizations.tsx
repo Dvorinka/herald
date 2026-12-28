@@ -150,7 +150,7 @@ function OrgMemberRow({ orgId, member, callerRole, selfId }: { orgId: string; me
       </td>
       <td data-label={t("Role")} className="capitalize">{tText(member.role)}</td>
       <td data-label={t("Joined")} data-sm="hide" className="whitespace-nowrap">
-        {member.joined_at ? <time title={member.joined_at}>{formatRelative(member.joined_at)}</time> : "—"}
+        {member.joined_at ? <time title={member.joined_at}>{formatRelative(member.joined_at)}</time> : "-"}
       </td>
       <td data-label="">
         {manage &&

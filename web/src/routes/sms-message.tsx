@@ -146,10 +146,10 @@ export default function SmsMessageDetail() {
       <div className="card grid gap-2 text-sm" data-testid="sms-facts">
         <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Sender")}</span><span>{senderName(senders.data?.data ?? [], m.sender_id)}</span></div>
         <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Attempts")}</span><span>{m.attempts}</span></div>
-        <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Provider message id")}</span><span className="font-mono">{m.provider_message_id ?? "—"}</span></div>
+        <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Provider message id")}</span><span className="font-mono">{m.provider_message_id ?? "-"}</span></div>
         <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Created")}</span><span>{formatDateTime(m.created_at)}</span></div>
-        <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Sent at")}</span><span>{m.sent_at ? formatDateTime(m.sent_at) : "—"}</span></div>
-        <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Delivered at")}</span><span>{m.delivered_at ? formatDateTime(m.delivered_at) : "—"}</span></div>
+        <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Sent at")}</span><span>{m.sent_at ? formatDateTime(m.sent_at) : "-"}</span></div>
+        <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Delivered at")}</span><span>{m.delivered_at ? formatDateTime(m.delivered_at) : "-"}</span></div>
         <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Updated")}</span><span>{formatDateTime(m.updated_at)}</span></div>
       </div>
 

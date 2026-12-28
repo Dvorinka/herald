@@ -134,17 +134,26 @@ func publicPage(title, body string) string {
 // styling, so no raw CSS value is ever injected. A nil project (no project
 // context, e.g. an invalid link) renders the default page unchanged.
 func publicPageBranded(title, body string, project *store.Project) string {
+	return publicPageIn("en", title, body, project)
+}
+
+func publicPageIn(lang, title, body string, project *store.Project) string {
 	accent := "#111"
 	if project != nil && project.BrandColor != nil && brandColorShape.MatchString(*project.BrandColor) {
 		accent = *project.BrandColor
 	}
-	return "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">" +
+	return "<!doctype html><html lang=\"" + lang + "\"><head><meta charset=\"utf-8\">" +
 		"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+		"<meta name=\"robots\" content=\"noindex\">" +
 		"<title>" + html.EscapeString(title) + "</title>" +
 		"<style>body{font-family:system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem;color:#111}" +
 		"h1{color:" + accent + "}a{color:" + accent + "}" +
 		"button{background:" + accent + ";color:#fff;border:0;padding:.6rem 1.2rem;border-radius:.375rem;cursor:pointer}" +
-		"label{display:block;padding:.5rem 0} .note{color:#555}</style></head><body>" +
+		"label{display:flex;gap:.6rem;align-items:center;min-height:2.75rem} input[type=checkbox]{width:1.15rem;height:1.15rem;accent-color:" + accent + "}" +
+		"button{font:inherit;min-height:2.75rem} button.plain{background:none;color:" + accent + ";border:1px solid currentColor}" +
+		"button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid " + accent + ";outline-offset:2px}" +
+		".note{color:#555} .saved{border-left:4px solid " + accent + ";padding:.25rem 0 .25rem .9rem}" +
+		"hr{border:0;border-top:1px solid #ddd;margin:2rem 0} footer{margin-top:2.5rem;font-size:.85rem;color:#555;white-space:pre-line}</style></head><body>" +
 		body + "</body></html>"
 }
 
@@ -191,9 +200,16 @@ func (h *handlers) confirmOptIn(c *gin.Context) {
 			[]byte(publicPage("Link no longer valid", "<h1>This link is no longer valid</h1>")))
 		return
 	}
-	if _, err := h.store.SetSubscription(ctx, claims.ProjectID, claims.ContactID, claims.TopicID, "subscribed", store.EventActor{}); err != nil {
+	if _, err := h.store.SetSubscription(ctx, claims.ProjectID, claims.ContactID, claims.TopicID, "subscribed", store.EventActor{}, consentDetail(claims, "double_opt_in")); err != nil {
 		c.Data(http.StatusBadRequest, "text/html; charset=utf-8",
 			[]byte(publicPage("Link no longer valid", "<h1>This link is no longer valid</h1>")))
+		return
+	}
+	// Confirming is a fresh, explicit yes, so it outranks an older opt-out.
+	if err := h.store.SetContactOptOut(ctx, claims.ProjectID, claims.ContactID, false, store.EventActor{}, consentDetail(claims, "double_opt_in")); err != nil {
+		h.log.ErrorContext(ctx, "clear opt-out after confirmation", "error", err)
+		c.Data(http.StatusServiceUnavailable, "text/html; charset=utf-8",
+			[]byte(publicPage("Unavailable", "<h1>Confirmation is unavailable right now</h1><p class=\"note\">Open the link again in a moment.</p>")))
 		return
 	}
 	c.Data(http.StatusOK, "text/html; charset=utf-8",
@@ -233,35 +249,120 @@ func (h *handlers) preferenceState(c *gin.Context) (store.Contact, []store.Topic
 	return contact, topics, state, h.projectBranding(ctx, claims.ProjectID), true
 }
 
+// consentWords are the preference center's texts. The project's campaign
+// locale picks one, matching the footer the recipient came from.
+type consentWords struct {
+	title, forAddress, forBrand, saved, save, leaveAll, leaveNote, isOut, rejoin, noTopics, privacy string
+}
+
+var consentText = map[string]consentWords{
+	"en": {
+		title: "Email preferences", forAddress: "For %s - choose which topics to receive.", forBrand: "For %s - choose which topics to receive from %s.",
+		saved: "Your preferences were saved.", save: "Save preferences", leaveAll: "Unsubscribe from all marketing email",
+		leaveNote: "You will still get messages about your account or orders.",
+		isOut:     "You are unsubscribed from all marketing email.", rejoin: "Receive marketing email again",
+		noTopics: "%s has no topics.", privacy: "Privacy policy",
+	},
+	"cs": {
+		title: "Nastavení e-mailů", forAddress: "Pro %s - vyberte témata, která chcete dostávat.", forBrand: "Pro %s - vyberte témata, která chcete dostávat od %s.",
+		saved: "Nastavení bylo uloženo.", save: "Uložit nastavení", leaveAll: "Odhlásit se ze všech marketingových e-mailů",
+		leaveNote: "Zprávy o vašem účtu nebo objednávkách budete dostávat dál.",
+		isOut:     "Jste odhlášeni ze všech marketingových e-mailů.", rejoin: "Znovu dostávat marketingové e-maily",
+		noTopics: "%s nemá žádná témata.", privacy: "Ochrana osobních údajů",
+	},
+}
+
 func (h *handlers) showPreferences(c *gin.Context) {
 	contact, topics, state, project, ok := h.preferenceState(c)
 	if !ok {
 		return
 	}
+	// The legal details are an addition to the page, never a reason to
+	// withhold the opt-out: a failed read shows the page without them.
+	settings, err := h.store.GetCampaignSettings(c.Request.Context(), contact.ProjectID)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "read campaign settings", "error", err)
+	}
+	lang := settings.Locale
+	w, known := consentText[lang]
+	if !known {
+		lang, w = "en", consentText["en"]
+	}
+	esc := html.EscapeString
+	out := contact.Unsubscribed()
+
 	var b strings.Builder
-	b.WriteString("<h1>Email preferences</h1>")
+	b.WriteString("<h1>" + w.title + "</h1>")
 	if c.Query("saved") != "" {
-		b.WriteString("<p>Your preferences were saved.</p>")
+		b.WriteString("<p class=\"saved\" role=\"status\">" + w.saved + "</p>")
 	}
 	if project != nil && project.BrandName != nil && strings.TrimSpace(*project.BrandName) != "" {
-		b.WriteString(fmt.Sprintf("<p class=\"note\">For %s — choose which topics to receive from %s.</p>", html.EscapeString(contact.EmailAddress), html.EscapeString(*project.BrandName)))
+		b.WriteString("<p class=\"note\">" + fmt.Sprintf(w.forBrand, esc(contact.EmailAddress), esc(*project.BrandName)) + "</p>")
 	} else {
-		b.WriteString(fmt.Sprintf("<p class=\"note\">For %s — choose which topics to receive.</p>", html.EscapeString(contact.EmailAddress)))
+		b.WriteString("<p class=\"note\">" + fmt.Sprintf(w.forAddress, esc(contact.EmailAddress)) + "</p>")
 	}
-	b.WriteString(fmt.Sprintf("<form method=\"post\" action=\"/preferences/%s\">", html.EscapeString(c.Param("token"))))
+	if out {
+		b.WriteString("<p><strong>" + w.isOut + "</strong></p>")
+	}
+	form := "<form method=\"post\" action=\"/preferences/" + esc(c.Param("token")) + "\">"
+	b.WriteString(form)
 	for _, t := range topics {
 		checked := ""
-		if state[t.ID] == "subscribed" {
+		if !out && state[t.ID] == "subscribed" {
 			checked = " checked"
 		}
 		b.WriteString(fmt.Sprintf("<label><input type=\"checkbox\" name=\"topic_%s\" value=\"subscribed\"%s> %s</label>",
-			html.EscapeString(t.ID), checked, html.EscapeString(t.Name)))
+			esc(t.ID), checked, esc(t.Name)))
 	}
-	if len(topics) == 0 {
-		b.WriteString(fmt.Sprintf("<p class=\"note\">%s has no topics.</p>", html.EscapeString(senderLabel(project))))
+	if len(topics) > 0 {
+		b.WriteString("<p><button type=\"submit\">" + w.save + "</button></p>")
+	} else {
+		b.WriteString("<p class=\"note\">" + fmt.Sprintf(w.noTopics, esc(senderLabel(project))) + "</p>")
 	}
-	b.WriteString("<p><button type=\"submit\">Save preferences</button></p></form>")
-	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(publicPageBranded("Email preferences", b.String(), project)))
+	b.WriteString("</form>")
+	switch {
+	case !out:
+		b.WriteString("<hr>" + form + "<button class=\"plain\" type=\"submit\" name=\"all\" value=\"unsubscribe\">" + w.leaveAll + "</button><p class=\"note\">" + w.leaveNote + "</p></form>")
+	case len(topics) == 0:
+		b.WriteString(form + "<button type=\"submit\" name=\"all\" value=\"subscribe\">" + w.rejoin + "</button></form>")
+	}
+	if settings.LegalName != "" || settings.PostalAddress != "" || settings.PrivacyURL != "" {
+		b.WriteString("<footer>" + esc(strings.TrimSpace(settings.LegalName+"\n"+settings.PostalAddress)))
+		if settings.PrivacyURL != "" {
+			b.WriteString("\n<a href=\"" + esc(settings.PrivacyURL) + "\" rel=\"noopener\">" + w.privacy + "</a>")
+		}
+		b.WriteString("</footer>")
+	}
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(publicPageIn(lang, w.title, b.String(), project)))
+}
+
+// optOutEverywhere leaves every topic and records the project-wide opt-out,
+// which also covers segment-only broadcasts and topics created later.
+func (h *handlers) optOutEverywhere(ctx context.Context, claims optintoken.Claims, consent map[string]any) error {
+	// The opt-out itself comes first: a failure below must not lose it.
+	if err := h.store.SetContactOptOut(ctx, claims.ProjectID, claims.ContactID, true, store.EventActor{}, consent); err != nil {
+		return err
+	}
+	topics, err := h.store.ListTopics(ctx, claims.ProjectID)
+	if err != nil {
+		return err
+	}
+	for _, t := range topics {
+		if _, err := h.store.SetSubscription(ctx, claims.ProjectID, claims.ContactID, t.ID, "unsubscribed", store.EventActor{}, consent); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// consentDetail is the evidence stored on a consent event: how the person
+// chose, and which broadcast carried the link.
+func consentDetail(claims optintoken.Claims, method string) map[string]any {
+	detail := map[string]any{"method": method}
+	if claims.BroadcastID != "" {
+		detail["broadcast_id"] = claims.BroadcastID
+	}
+	return detail
 }
 
 func (h *handlers) savePreferences(c *gin.Context) {
@@ -270,24 +371,47 @@ func (h *handlers) savePreferences(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
+	unavailable := func(err error) {
+		h.log.ErrorContext(ctx, "save preferences", "error", err)
+		c.Data(http.StatusServiceUnavailable, "text/plain; charset=utf-8", []byte("Preferences are unavailable right now."))
+	}
 	topics, err := h.store.ListTopics(ctx, claims.ProjectID)
 	if err != nil {
-		c.Data(http.StatusServiceUnavailable, "text/plain; charset=utf-8", []byte("Preferences are unavailable right now."))
+		unavailable(err)
 		return
 	}
 	if err := c.Request.ParseForm(); err != nil {
 		c.Data(http.StatusBadRequest, "text/plain; charset=utf-8", []byte("Invalid preferences form."))
 		return
 	}
+	chosen := map[string]bool{}
 	for _, t := range topics {
-		status := "unsubscribed"
 		if c.PostForm("topic_"+t.ID) == "subscribed" {
-			status = "subscribed"
+			chosen[t.ID] = true
 		}
-		if _, err := h.store.SetSubscription(ctx, claims.ProjectID, claims.ContactID, t.ID, status, store.EventActor{}); err != nil {
-			h.log.ErrorContext(ctx, "save preferences", "error", err)
-			c.Data(http.StatusServiceUnavailable, "text/plain; charset=utf-8", []byte("Preferences are unavailable right now."))
+	}
+	detail := consentDetail(claims, "preference_center")
+	all := c.PostForm("all")
+	// Clearing every topic means the same as the button that says so.
+	if all == "unsubscribe" || (all == "" && len(chosen) == 0) {
+		if err := h.optOutEverywhere(ctx, claims, detail); err != nil {
+			unavailable(err)
 			return
+		}
+	} else {
+		if err := h.store.SetContactOptOut(ctx, claims.ProjectID, claims.ContactID, false, store.EventActor{}, detail); err != nil {
+			unavailable(err)
+			return
+		}
+		for _, t := range topics {
+			status := "unsubscribed"
+			if chosen[t.ID] {
+				status = "subscribed"
+			}
+			if _, err := h.store.SetSubscription(ctx, claims.ProjectID, claims.ContactID, t.ID, status, store.EventActor{}, detail); err != nil {
+				unavailable(err)
+				return
+			}
 		}
 	}
 	c.Redirect(http.StatusSeeOther, "/preferences/"+c.Param("token")+"?saved=1")
@@ -302,23 +426,24 @@ func (h *handlers) oneClickUnsubscribe(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
+	detail := consentDetail(claims, "one_click")
 	if claims.TopicID != "" {
-		if _, err := h.store.SetSubscription(ctx, claims.ProjectID, claims.ContactID, claims.TopicID, "unsubscribed", store.EventActor{}); err != nil {
-			c.Data(http.StatusBadRequest, "text/plain; charset=utf-8", []byte("This link is no longer valid."))
-			return
+		_, err = h.store.SetSubscription(ctx, claims.ProjectID, claims.ContactID, claims.TopicID, "unsubscribed", store.EventActor{}, detail)
+		if errors.Is(err, store.ErrTopicNotFound) {
+			// The topic was deleted after the send: honor the opt-out anyway.
+			err = h.optOutEverywhere(ctx, claims, detail)
 		}
 	} else {
-		topics, err := h.store.ListTopics(ctx, claims.ProjectID)
-		if err != nil {
-			c.Data(http.StatusServiceUnavailable, "text/plain; charset=utf-8", []byte("Unsubscribe is unavailable right now."))
-			return
-		}
-		for _, t := range topics {
-			if _, err := h.store.SetSubscription(ctx, claims.ProjectID, claims.ContactID, t.ID, "unsubscribed", store.EventActor{}); err != nil {
-				c.Data(http.StatusServiceUnavailable, "text/plain; charset=utf-8", []byte("Unsubscribe is unavailable right now."))
-				return
-			}
-		}
+		err = h.optOutEverywhere(ctx, claims, detail)
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		c.Data(http.StatusBadRequest, "text/plain; charset=utf-8", []byte("This link is no longer valid."))
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(ctx, "one-click unsubscribe", "error", err)
+		c.Data(http.StatusServiceUnavailable, "text/plain; charset=utf-8", []byte("Unsubscribe is unavailable right now."))
+		return
 	}
 	c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte("You have been unsubscribed."))
 }

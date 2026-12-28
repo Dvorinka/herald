@@ -21,7 +21,9 @@ import { t, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 import { routeForId } from "@/shell/nav";
 
-type Tab = "project" | "sovereignty" | "members" | "retention" | "tracking" | "rate-limits" | "alerts" | "audit";
+import { CampaignsTab } from "./settings-campaigns";
+
+type Tab = "project" | "sovereignty" | "members" | "retention" | "tracking" | "rate-limits" | "campaigns" | "alerts" | "audit";
 type Retention = Schemas["RetentionSettings"];
 type Member = Schemas["Member"];
 type Role = Member["role"];
@@ -810,8 +812,8 @@ function AuditTab() {
                       {route ? <Link className="link" to={`/p/${project}/${route}`}>{e.subject_id}</Link> : e.subject_id}
                     </td>
                     <td data-label={t("Detail")}>{auditDetail(e)}</td>
-                    <td data-label={t("Actor")}>{actorLabel(e) ?? "—"}</td>
-                    <td data-label={t("IP")} className="mono">{e.actor_ip ?? "—"}</td>
+                    <td data-label={t("Actor")}>{actorLabel(e) ?? "-"}</td>
+                    <td data-label={t("IP")} className="mono">{e.actor_ip ?? "-"}</td>
                   </tr>
                 );
               })}
@@ -834,12 +836,12 @@ export default function Settings() {
   useLocale();
   const [searchParams, setSearchParams] = useSearchParams();
   const raw = searchParams.get("tab");
-  const tab: Tab = raw === "sovereignty" || raw === "members" || raw === "retention" || raw === "tracking" || raw === "rate-limits" || raw === "alerts" || raw === "audit" ? raw : "project";
+  const tab: Tab = raw === "sovereignty" || raw === "members" || raw === "retention" || raw === "tracking" || raw === "rate-limits" || raw === "campaigns" || raw === "alerts" || raw === "audit" ? raw : "project";
   return (
     <div>
       <PageHead
         title={t("Settings")}
-        sub={tab === "alerts" ? t("Set bounce and complaint thresholds and choose where alerts go.") : tab === "sovereignty"
+        sub={tab === "campaigns" ? t("Sender identity, unsubscribe footer and safety limits for broadcasts.") : tab === "alerts" ? t("Set bounce and complaint thresholds and choose where alerts go.") : tab === "sovereignty"
           ? t("Live audit of every subsystem and external service this instance relies on.")
           : tab === "retention"
           ? t("How long herald keeps message bodies for this project.")
@@ -850,7 +852,7 @@ export default function Settings() {
               : tab === "audit"
                 ? t("Every admin action in this project, by whom and from where.")
                 : t("This project, as the API sees it.")}
-        actions={tab === "sovereignty" ? <CurlButton path="/v1/instance/posture" /> : tab === "retention" ? <CurlButton path="/v1/settings/retention" /> : undefined}
+        actions={tab === "sovereignty" ? <CurlButton path="/v1/instance/posture" /> : tab === "retention" ? <CurlButton path="/v1/settings/retention" /> : tab === "campaigns" ? <CurlButton path="/v1/settings/campaigns" /> : undefined}
       />
       <Tabs
         label={t("Settings sections")}
@@ -864,6 +866,7 @@ export default function Settings() {
           { value: "retention", label: t("Retention") },
           { value: "tracking", label: t("Tracking") },
           { value: "rate-limits", label: t("Rate limits") },
+          { value: "campaigns", label: t("Campaigns") },
           { value: "alerts", label: t("Alerts") },
           { value: "audit", label: t("Audit log") },
         ]}
@@ -875,6 +878,7 @@ export default function Settings() {
         {tab === "retention" && <RetentionTab />}
         {tab === "tracking" && <TrackingTab />}
         {tab === "rate-limits" && <RateLimitsTab />}
+        {tab === "campaigns" && <CampaignsTab />}
         {tab === "alerts" && <AlertsTab />}
         {tab === "audit" && <AuditTab />}
       </div>

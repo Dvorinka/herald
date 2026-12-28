@@ -25,10 +25,10 @@ function kindLabel(kind: string): string {
 
 function configSummary(snd: PushSender): string {
   const c = snd.config ?? {};
-  if (snd.kind === "fcm") return typeof c.project_id === "string" ? c.project_id : "—";
-  if (snd.kind === "ntfy" || snd.kind === "gotify") return typeof c.server_url === "string" ? c.server_url : "—";
+  if (snd.kind === "fcm") return typeof c.project_id === "string" ? c.project_id : "-";
+  if (snd.kind === "ntfy" || snd.kind === "gotify") return typeof c.server_url === "string" ? c.server_url : "-";
   const parts = [c.team_id, c.key_id, c.bundle_id].filter((v) => typeof v === "string" && v !== "");
-  return parts.length ? parts.join(" · ") : "—";
+  return parts.length ? parts.join(" · ") : "-";
 }
 
 export default function PushSenders() {
@@ -136,7 +136,7 @@ export default function PushSenders() {
                   <td>{snd.name}</td>
                   <td>{kindLabel(snd.kind)}</td>
                   <td className="font-mono text-sm">{configSummary(snd)}</td>
-                  <td>{snd.credentials_set ? t("Stored") : "—"}</td>
+                  <td>{snd.credentials_set ? t("Stored") : "-"}</td>
                   <td>{snd.enabled ? t("Enabled") : t("Disabled")}</td>
                   <td title={snd.created_at}>{formatRelative(snd.created_at)}</td>
                   <td className="num">

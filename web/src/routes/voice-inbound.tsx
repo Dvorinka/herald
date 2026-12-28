@@ -34,14 +34,14 @@ function InboundDialog({ id, onClose }: { id: string | null; onClose: () => void
               <div><dt>{t("From")}</dt><dd className="font-mono">{call.from_number}</dd></div>
               <div><dt>{t("To")}</dt><dd className="font-mono">{call.to_number}</dd></div>
               <div><dt>{t("Sender")}</dt><dd>{voiceSenderName(senders.data?.data ?? [], call.sender_id)}</dd></div>
-              <div><dt>{t("Provider call id")}</dt><dd className="font-mono trunc">{call.provider_call_id ?? "—"}</dd></div>
+              <div><dt>{t("Provider call id")}</dt><dd className="font-mono trunc">{call.provider_call_id ?? "-"}</dd></div>
               <div><dt>{t("Duration")}</dt><dd className="tabular">{durationLabel(call.duration_seconds)}</dd></div>
-              <div><dt>{t("Digits")}</dt><dd className="font-mono">{call.digits ?? "—"}</dd></div>
+              <div><dt>{t("Digits")}</dt><dd className="font-mono">{call.digits ?? "-"}</dd></div>
               <div><dt>{t("Received")}</dt><dd className="tabular">{formatDateTime(call.created_at)}</dd></div>
               <div>
                 <dt>{t("Recording URL")}</dt>
                 <dd className="break-all font-mono text-xs">
-                  {call.recording_url ? <a className="link" href={call.recording_url} target="_blank" rel="noreferrer">{call.recording_url}</a> : "—"}
+                  {call.recording_url ? <a className="link" href={call.recording_url} target="_blank" rel="noreferrer">{call.recording_url}</a> : "-"}
                 </dd>
               </div>
             </dl>
@@ -153,7 +153,7 @@ export default function VoiceInbound() {
                     </span>
                   </td>
                   <td className="font-mono text-sm" data-sm="hide">{c.to_number}</td>
-                  <td className="font-mono text-sm" data-sm="hide">{c.digits ?? "—"}</td>
+                  <td className="font-mono text-sm" data-sm="hide">{c.digits ?? "-"}</td>
                   <td className="num" data-sm="hide">{durationLabel(c.duration_seconds)}</td>
                   <td title={c.created_at}>{formatRelative(c.created_at)}</td>
                 </tr>

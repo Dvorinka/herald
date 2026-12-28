@@ -53,7 +53,7 @@ function Crumbs() {
         <>
           <Link to={`/p/${project}/${section}${modeSuffix(mode)}`} className="hide-sm">{label}</Link>
           <span className="sep" aria-hidden="true">/</span>
-          <span aria-current="page" className="mono trunc">{decodeURIComponent(tail)}</span>
+          <span aria-current="page" className={/^(new|[\w-]+\/edit)$/.test(tail) ? "trunc" : "mono trunc"}>{tail === "new" ? t("New") : tail.endsWith("/edit") ? t("Edit") : decodeURIComponent(tail)}</span>
         </>
       ) : (
         <span aria-current="page">{label}</span>

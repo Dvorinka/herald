@@ -1,6 +1,6 @@
 import { useId, type ComponentProps, type ReactNode } from "react";
 
-import { blazonFor } from "@/lib/blazon";
+import { blazonFor, nameHash } from "@/lib/blazon";
 import { statusOf, type Shape } from "@/lib/status";
 
 const RING = <circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" strokeWidth="1.5" />;
@@ -63,6 +63,17 @@ export function Blazon({ name, className = "" }: { name: string; className?: str
         </g>
         <path d={shield} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
       </svg>
+    </span>
+  );
+}
+
+const ARMS_TINCTURES = ["azure", "vert", "or", "purpure", "sable"] as const;
+
+/** A record's arms in a list: the same blazon, tinctured by its name. Never gules, which means failure. */
+export function Arms({ name }: { name: string }) {
+  return (
+    <span className={`arms t-${ARMS_TINCTURES[(nameHash(name) >>> 4) % ARMS_TINCTURES.length] ?? "sable"}`}>
+      <Blazon name={name} />
     </span>
   );
 }

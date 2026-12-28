@@ -6,7 +6,39 @@ follows the additive-only compatibility policy in
 
 ## [Unreleased]
 
+### Added
+- Campaign compliance settings (`/v1/settings/campaigns`): legal sender name,
+  postal address, privacy link and footer language, an automatic
+  identity-and-unsubscribe footer, a per-contact frequency cap, a reputation
+  guard and required checks. New projects start with the footer and the guard
+  on; existing projects keep their current output until they opt in.
+- Broadcast preflight: audience size, who is left out and why, and legal,
+  sender and content checks before anything is sent.
+- Broadcast insights: engagement timeline, top links, mailbox providers,
+  skipped contacts, unique opens and clicks, automated hits counted apart.
+- Broadcast test sends, draft editing (`PATCH /v1/broadcasts/{id}`), UTM link
+  tags and hourly pacing.
+- The reputation guard pauses a running broadcast whose complaint or bounce
+  rate passes the project's alert thresholds and says why (`pause_reason`,
+  `broadcast.paused`).
+- Contacts carry a project-wide `unsubscribed` flag.
+- Full broadcast lifecycle and campaign settings in the CLI, MCP and the Go,
+  TypeScript and Python SDKs.
+
+### Fixed
+- One-click unsubscribe had no effect in projects without topics, and a
+  segment-only broadcast still mailed people who had unsubscribed. Both now
+  stop marketing mail project-wide; contacts who had already left every topic
+  are opted out by the migration.
+- `unsubscribed: true` set through the Resend-compatible API is honored by
+  broadcasts.
+- Unsubscribe and preference links are no longer rewritten by click tracking.
+- Event filters accept `contact.unsubscribed`.
+
 ### Changed
+- Dashboard visual identity: an ink frame around an inset page, heraldic
+  section banners with their own tincture and edge, blazons on records,
+  hatched figure tiles and a three-step campaign composer.
 - Dashboard sidebar reduced from 38 entries to 16 hub entries that fit without
   scrolling at 1440x900. Sub-pages move into hub tabs under the topbar (Mail,
   Audience, SMS, Push, Voice, Insights, Connect); every route and shortcut

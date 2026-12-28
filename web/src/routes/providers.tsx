@@ -211,11 +211,11 @@ export default function Providers() {
             <colgroup>
               <col />
               <col style={{ width: 90 }} />
-              <col style={{ width: 210 }} />
-              <col style={{ width: 110 }} />
-              <col style={{ width: 170 }} />
-              <col style={{ width: 90 }} />
-              <col style={{ width: 320 }} />
+              <col style={{ width: 180 }} />
+              <col style={{ width: 100 }} />
+              <col style={{ width: 150 }} />
+              <col style={{ width: 80 }} />
+              <col style={{ width: 270 }} />
             </colgroup>
             <thead>
               <tr>
@@ -247,8 +247,8 @@ export default function Providers() {
                     <td className="num provider-actions" data-sm="end">
                       <span className="flex justify-end gap-2">
                         <Button variant="secondary" size="sm" onClick={() => runTest(p)} disabled={testingId === p.id} data-testid={`test-connection-${p.id}`}><PlugZap />{t("Test")}</Button>
-                        <Button variant="secondary" size="sm" onClick={() => setEditing(p)} data-testid={`edit-${p.id}`}><Pencil />{t("Edit")}</Button>
-                        <Button variant="danger" size="sm" onClick={() => setDeleting(p)} data-testid={`delete-${p.id}`}><Trash2 />{t("Delete")}</Button>
+                        <Button variant="ghost" size="icon-sm" aria-label={t("Edit")} title={t("Edit")} onClick={() => setEditing(p)} data-testid={`edit-${p.id}`}><Pencil /></Button>
+                        <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} title={t("Delete")} onClick={() => setDeleting(p)} data-testid={`delete-${p.id}`}><Trash2 /></Button>
                       </span>
                     </td>
                   </tr>

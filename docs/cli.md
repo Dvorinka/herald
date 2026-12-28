@@ -68,6 +68,8 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald push subscriptions list` | GET | `/v1/push/subscriptions` | Push subscriptions in this project (keys never returned) |
 | `herald settings alerts get` | GET | `/v1/settings/alert-thresholds` | This project's stats alert thresholds |
 | `herald settings alerts update` | PATCH | `/v1/settings/alert-thresholds` | Change this project's stats alert thresholds |
+| `herald settings campaigns get` | GET | `/v1/settings/campaigns` | This project's campaign compliance settings |
+| `herald settings campaigns update` | PATCH | `/v1/settings/campaigns` | Change this project's campaign compliance settings |
 | `herald settings retention get` | GET | `/v1/settings/retention` | This project's retention windows |
 | `herald settings retention update` | PATCH | `/v1/settings/retention` | Change this project's retention windows |
 | `herald settings tracking get` | GET | `/v1/settings/tracking` | Tracking settings for this project |
@@ -116,11 +118,14 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald broadcasts cancel` | POST | `/v1/broadcasts/{id}/cancel` | Cancel a broadcast before completion |
 | `herald broadcasts create` | POST | `/v1/broadcasts` | Create a broadcast (draft or scheduled) |
 | `herald broadcasts get` | GET | `/v1/broadcasts/{id}` | One broadcast with live stats |
+| `herald broadcasts insights` | GET | `/v1/broadcasts/{id}/insights` | Engagement over time, by link and by mailbox provider |
 | `herald broadcasts list` | GET | `/v1/broadcasts` | List broadcasts with live stats |
 | `herald broadcasts pause` | POST | `/v1/broadcasts/{id}/pause` | Pause a sending broadcast |
+| `herald broadcasts preflight` | GET | `/v1/broadcasts/{id}/preflight` | Check a broadcast before it sends |
 | `herald broadcasts resume` | POST | `/v1/broadcasts/{id}/resume` | Resume a paused broadcast |
 | `herald broadcasts start` | POST | `/v1/broadcasts/{id}/start` | Start a draft or scheduled broadcast now |
-| `herald broadcasts update` | PATCH | `/resend/broadcasts/{broadcast_id}` | Update a broadcast (Resend shape) |
+| `herald broadcasts test` | POST | `/v1/broadcasts/{id}/test` | Mail a test copy of a broadcast |
+| `herald broadcasts update` | PATCH | `/v1/broadcasts/{id}` | Edit a draft or scheduled broadcast |
 | `herald contacts create` | POST | `/v1/contacts` | Add a contact |
 | `herald contacts delete` | DELETE | `/v1/contacts/{id}` | Delete a contact |
 | `herald contacts erase` | POST | `/v1/contacts/{id}/erase` | GDPR erasure of one contact (idempotent) |

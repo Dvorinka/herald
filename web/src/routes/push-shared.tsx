@@ -61,7 +61,7 @@ export function PushStatusWord({ status }: { status: string }) {
 }
 
 export function subscriptionLabel(subs: PushSubscription[], id: string | null): string {
-  if (!id) return "—";
+  if (!id) return "-";
   const found = subs.find((s) => s.id === id);
   return found ? endpointHost(found.endpoint) : id;
 }

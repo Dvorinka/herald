@@ -587,7 +587,7 @@ export default function SmsSenders() {
                       </span>
                     </td>
                     <td><KindBadge kind={s.kind} /></td>
-                    <td className="font-mono text-sm" data-sm="hide">{s.from_number ?? "—"}</td>
+                    <td className="font-mono text-sm" data-sm="hide">{s.from_number ?? "-"}</td>
                     <td data-sm="hide">
                       <span className="two">
                         <Status status={s.enabled ? "enabled" : "disabled"}>{s.enabled ? t("Enabled") : t("Disabled")}</Status>
@@ -605,7 +605,7 @@ export default function SmsSenders() {
                           </span>
                         </span>
                       ) : (
-                        <span className="text-fg-subtle">—</span>
+                        <span className="text-fg-subtle">-</span>
                       )}
                     </td>
                     <td className="num provider-actions" data-sm="end">

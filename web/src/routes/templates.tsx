@@ -1,5 +1,5 @@
 import { Eye, Plus, Send, Trash2 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
@@ -490,7 +490,7 @@ function CompareVersions({ versions, currentVersion }: { versions: TemplateVersi
   );
 }
 
-function Detail({ summaryId }: { summaryId: string }) {
+function Detail({ summaryId, switcher }: { summaryId: string; switcher: ReactNode }) {
   useLocale();
   const project = useProject();
   const navigate = useNavigate();
@@ -578,6 +578,8 @@ function Detail({ summaryId }: { summaryId: string }) {
         }
       />
 
+      {switcher}
+
       <div className="grid items-start gap-8 xl:grid-cols-2">
         <Editor key={`${template.id}-${template.version}`} template={template} />
 
@@ -652,7 +654,7 @@ function Detail({ summaryId }: { summaryId: string }) {
                       {v.version === template.version && <span className="subtle">{" "}{t("current")}</span>}
                     </td>
                     <td className="trunc">{v.subject}</td>
-                    <td className="mono subtle">{v.variables.map((n) => `{{${n}}}`).join(" ") || "—"}</td>
+                    <td className="mono subtle">{v.variables.map((n) => `{{${n}}}`).join(" ") || "-"}</td>
                     <td className="num subtle">{formatDateTime(v.created_at)}</td>
                   </tr>
                 ))}
@@ -730,6 +732,28 @@ export default function Templates() {
     </Button>
   );
 
+  const switcher = (
+    <nav className="switcher" aria-label={t("Templates")}>
+      {list.map((x) => (
+        <button
+          key={x.id}
+          type="button"
+          className="chip"
+          aria-pressed={x.id === id}
+          onClick={() => void navigate(`/p/${project}/templates/${x.id}`, { replace: true })}
+          data-testid="template-chip"
+        >
+          {x.name}
+          <span className="sub">v{x.version}</span>
+        </button>
+      ))}
+      <button type="button" className="chip add" onClick={() => setCreating(true)} data-testid="template-new-chip">
+        <Plus size={16} />
+        {t("New template")}
+      </button>
+    </nav>
+  );
+
   return (
     <div data-testid="templates">
       {list.length === 0 ? (
@@ -741,29 +765,10 @@ export default function Templates() {
         </>
       ) : (
         <>
-          <nav className="switcher" aria-label={t("Templates")}>
-            {list.map((x) => (
-              <button
-                key={x.id}
-                type="button"
-                className="chip"
-                aria-pressed={x.id === id}
-                onClick={() => void navigate(`/p/${project}/templates/${x.id}`, { replace: true })}
-                data-testid="template-chip"
-              >
-                {x.name}
-                <span className="sub">v{x.version}</span>
-              </button>
-            ))}
-            <button type="button" className="chip add" onClick={() => setCreating(true)} data-testid="template-new-chip">
-              <Plus size={16} />
-              {t("New template")}
-            </button>
-          </nav>
           {id && list.some((x) => x.id === id) ? (
-            <Detail key={id} summaryId={id} />
+            <Detail key={id} summaryId={id} switcher={switcher} />
           ) : id ? (
-            <ErrorState error={new Error(t("This template is not in this project."))} />
+            <>{switcher}<ErrorState error={new Error(t("This template is not in this project."))} /></>
           ) : list[0] ? (
             <Navigate to={list[0].id} replace />
           ) : null}

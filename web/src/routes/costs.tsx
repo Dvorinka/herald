@@ -248,7 +248,7 @@ export default function Costs() {
                             data-testid={`costs-rate-${r.key}`}
                           />
                         </td>
-                        <td className="num font-medium" data-sm="end" data-testid="costs-provider-cost"><span className="gl-l">{t("Estimated cost")}</span>{r.valid ? formatUsd(r.cost) : "—"}</td>
+                        <td className="num font-medium" data-sm="end" data-testid="costs-provider-cost"><span className="gl-l">{t("Estimated cost")}</span>{r.valid ? formatUsd(r.cost) : "-"}</td>
                       </tr>
                     );
                   })}

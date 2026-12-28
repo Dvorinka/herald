@@ -279,12 +279,12 @@ export default function ApiKeys() {
           </div>
           <table className="table table-stack" aria-label={t("API keys")} data-testid="api-keys-table">
             <colgroup>
-              <col style={{ width: 52 }} />
+              <col style={{ width: 110 }} />
               <col />
-              <col style={{ width: 150 }} />
-              <col style={{ width: 190 }} />
+              <col style={{ width: 210 }} />
+              <col style={{ width: 110 }} />
               <col style={{ width: 130 }} />
-              <col style={{ width: 116 }} />
+              <col style={{ width: 130 }} />
             </colgroup>
             <thead>
               <tr>

@@ -6,26 +6,12 @@ import { toast } from "sonner";
 import type { EventStreamState } from "@/api/queries/events";
 import { ApiError } from "@/api/client";
 import { QuietTrumpet } from "@/components/brand/marks";
+export { PageHead } from "@/components/brand/banner";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { springLayout } from "@/lib/motion";
 import { t, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
-
-export function PageHead({ title, sub, actions, eyebrow }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; eyebrow?: ReactNode }) {
-  return (
-    <>
-      {eyebrow && <div className="eyebrow-st">{eyebrow}</div>}
-      <div className="page-head">
-        <div className="min-w-0">
-          <h1>{title}</h1>
-          {sub && <div className="sub">{sub}</div>}
-        </div>
-        {actions && <div className="actions">{actions}</div>}
-      </div>
-    </>
-  );
-}
 
 /** Segmented control; the thumb moves between options (layoutId). */
 export function Seg<T extends string>({ value, options, onChange, label, wrap = false }: { value: T; options: { value: T; label: ReactNode }[]; onChange: (v: T) => void; label: string; wrap?: boolean }) {

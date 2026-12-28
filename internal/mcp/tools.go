@@ -359,7 +359,7 @@ var propAllowlist = map[string][]string{
 	"contacts":          {"id", "email", "name", "q"},
 	"segments":          {"id", "name", "definition"},
 	"topics":            {"id", "name"},
-	"broadcasts":        {"id", "name", "subject", "template_id"},
+	"broadcasts":        {"id", "name", "template_id", "from", "segment_id", "topic_id", "scheduled_at", "throttle_per_hour"},
 	"triggers":          {"id", "name", "event_type", "enabled"},
 	"sms":               {"id", "to", "body", "sender_id", "in_reply_to", "template_id", "status"},
 	"sms_senders":       {"id", "kind", "name", "from_number"},
@@ -370,7 +370,7 @@ var propAllowlist = map[string][]string{
 	"voice":             {"id", "to", "sender_id", "tts_text", "audio_url", "record", "kind", "name"},
 	"api_keys":          {"id"},
 	"projects":          {"id", "slug", "name"},
-	"settings":          {"bounce_rate", "complaint_rate", "inbound_days", "outbound_days", "expire_attachments", "tracking_enabled", "tracking_domain"},
+	"settings":          {"bounce_rate", "complaint_rate", "inbound_days", "outbound_days", "expire_attachments", "tracking_enabled", "tracking_domain", "locale", "frequency_cap", "frequency_days", "auto_footer", "reputation_guard", "require_checks"},
 	"analytics":         {"range", "domain", "tag", "group_by"},
 	"deliverability":    {"domain", "from", "to"},
 }
@@ -657,22 +657,25 @@ func toolMetaDefs() map[string]toolMeta {
 	})
 	add("broadcasts", toolMeta{
 		Title:       "Broadcasts",
-		Description: "List, get, create, start, pause, resume or cancel email broadcasts. Starting sends to real recipients and requires confirm=true.",
+		Description: "List, get, create, update, start, pause, resume or cancel email broadcasts. Run preflight before start: it reports the audience and every legal, sender and content check without sending. Starting, resuming and test sends deliver real mail and require confirm=true. insights reads links, domains and the engagement timeline.",
 		Example:     map[string]any{"action": "list"},
 		Props: map[string]any{
-			"id":           pID(),
-			"name":         sString("Broadcast name."),
-			"subject":      sString("Subject line."),
-			"from":         sString("Sender address."),
-			"template_id":  sString("Template id."),
-			"segment_id":   sString("Segment id target."),
-			"topic_id":     sString("Topic id target."),
-			"html":         sString("HTML body."),
-			"text":         sString("Text body."),
-			"scheduled_at": sString("Future RFC3339 schedule."),
-			"status":       sString("Broadcast status filter."),
-			"limit":        pLimit(),
-			"cursor":       pCursor(),
+			"id":                pID(),
+			"name":              sString("Broadcast name."),
+			"subject":           sString("Subject line."),
+			"from":              sString("Sender address."),
+			"template_id":       sString("Template id."),
+			"segment_id":        sString("Segment id target."),
+			"topic_id":          sString("Topic id target."),
+			"html":              sString("HTML body."),
+			"text":              sString("Text body."),
+			"scheduled_at":      sString("Future RFC3339 schedule."),
+			"utm":               map[string]any{"type": "object", "description": "Link tags: source, medium, campaign."},
+			"throttle_per_hour": sInt("Most recipients to queue per hour.", 1, 1000000),
+			"to":                map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Test recipients (action=test)."},
+			"status":            sString("Broadcast status filter."),
+			"limit":             pLimit(),
+			"cursor":            pCursor(),
 		},
 	})
 	add("triggers", toolMeta{
@@ -852,7 +855,7 @@ func toolMetaDefs() map[string]toolMeta {
 	})
 	add("settings", toolMeta{
 		Title:       "Project settings",
-		Description: "Read or update alert thresholds, retention windows and tracking settings, or re-check a custom tracking domain CNAME.",
+		Description: "Read or update alert thresholds, retention windows, tracking and campaign compliance settings (sender identity, footer, frequency cap, reputation guard), or re-check a custom tracking domain CNAME.",
 		Example:     map[string]any{"action": "alerts_get"},
 		Props: map[string]any{
 			"bounce_rate":        map[string]any{"type": "number", "description": "Bounce fraction, 0 < rate <= 1."},
@@ -862,6 +865,15 @@ func toolMetaDefs() map[string]toolMeta {
 			"expire_attachments": sBool("Delete files with expired bodies."),
 			"tracking_enabled":   sBool("Enable or disable open/click tracking."),
 			"tracking_domain":    sString("Custom tracking domain."),
+			"legal_name":         sString("Legal sender name shown in the broadcast footer."),
+			"postal_address":     sString("Postal address shown in the broadcast footer."),
+			"privacy_url":        sString("Privacy notice URL linked from the broadcast footer."),
+			"locale":             sString("Footer language: en or cs."),
+			"frequency_cap":      sInt("Broadcasts one contact may receive per window (0 = off).", 0, 1000),
+			"frequency_days":     sInt("Frequency cap window in days.", 1, 365),
+			"auto_footer":        sBool("Add the identity and unsubscribe footer when a template lacks it."),
+			"reputation_guard":   sBool("Pause a broadcast whose bounce or complaint rate passes the alert thresholds."),
+			"require_checks":     sBool("Refuse to start a broadcast with a failed check."),
 		},
 	})
 	add("analytics", toolMeta{

@@ -1819,6 +1819,70 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
+        /**
+         * Edit a draft or scheduled broadcast
+         * @description Omitted fields keep their value; `null` clears `segment_id`, `topic_id`, `scheduled_at`, `utm` and `throttle_per_hour`. A broadcast that has started answers `409 broadcast_state_conflict`.
+         */
+        patch: operations["updateBroadcast"];
+        trace?: never;
+    };
+    "/v1/broadcasts/{id}/preflight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check a broadcast before it sends
+         * @description Requires `broadcasts:read` and `contacts:read`, because the sample is rendered with a real contact's data. Reports who would receive the broadcast, who is left out and why, and the legal, sender, content and audience checks. Nothing is sent. `ready` is false when any check fails; with `require_checks` on, starting then answers `422 campaign_checks_failed`.
+         */
+        get: operations["preflightBroadcast"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/broadcasts/{id}/insights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Engagement over time, by link and by mailbox provider
+         * @description Automated opens and clicks are left out of every figure and counted in `bot_events`.
+         */
+        get: operations["getBroadcastInsights"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/broadcasts/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mail a test copy of a broadcast
+         * @description Sends the rendered message, with `[Test]` before the subject, to one to five addresses. It uses the normal send path, so suppressions and quotas apply. It never counts toward the broadcast's results, and its unsubscribe links change nobody's consent.
+         */
+        post: operations["testBroadcast"];
+        delete?: never;
+        options?: never;
+        head?: never;
         patch?: never;
         trace?: never;
     };
@@ -5045,6 +5109,30 @@ export interface paths {
         patch: operations["updateRetentionSettings"];
         trace?: never;
     };
+    "/v1/settings/campaigns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * This project's campaign compliance settings
+         * @description Requires the `settings:admin` scope. The sender identity, footer, frequency cap and reputation guard applied to broadcasts.
+         */
+        get: operations["getCampaignSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change this project's campaign compliance settings
+         * @description Requires the `settings:admin` scope. At least one field is required; omitted fields keep their values.
+         */
+        patch: operations["updateCampaignSettings"];
+        trace?: never;
+    };
     "/v1/settings/alert-thresholds": {
         parameters: {
             query?: never;
@@ -5913,6 +6001,8 @@ export interface components {
             email_address: string;
             /** @description Free-form contact properties. Always a JSON object; keys are merged shallowly by PATCH. */
             properties: Record<string, never>;
+            /** @description True when the contact opted out of every broadcast. It outranks topic subscriptions. Stored as the reserved `unsubscribed` property (v1.10). */
+            unsubscribed?: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -5994,12 +6084,16 @@ export interface components {
             email_address: string;
             /** @description Optional free-form properties object; omitted means `{}`. */
             properties?: Record<string, never>;
+            /** @description Opt the contact out of every broadcast (v1.10). */
+            unsubscribed?: boolean;
         };
         UpdateContactRequest: {
             /** @description Replacement address, normalized like on create. */
             email_address?: string;
             /** @description Keys to set; a key with value null is removed. */
             properties?: Record<string, never>;
+            /** @description Opt the contact out of every broadcast (v1.10). */
+            unsubscribed?: boolean;
         };
         ImportContactsRequest: {
             entries: components["schemas"]["CreateContactRequest"][];
@@ -6153,12 +6247,21 @@ export interface components {
             delivered_count: number;
             bounced_count: number;
             complained_count: number;
-            /** @description Recipients who now hold an explicit unsubscribed row for any topic. */
+            /** @description Recipients who unsubscribed through this broadcast. */
             unsubscribed_count: number;
             /** @description Human (non-bot) email.opened events across this broadcast's sends. */
             opened_count: number;
             /** @description Human (non-bot) email.clicked events across this broadcast's sends. */
             clicked_count: number;
+            /** @description Emails opened at least once by a person (v1.10). */
+            unique_opened_count?: number;
+            /** @description Emails clicked at least once by a person (v1.10). */
+            unique_clicked_count?: number;
+            utm?: components["schemas"]["BroadcastUTM"];
+            /** @description Most contacts to queue per hour, or null for as fast as possible (v1.10). */
+            throttle_per_hour?: number | null;
+            /** @description Why herald paused the broadcast by itself - `org_quota_exceeded`, `complaint_rate`, `bounce_rate` or `checks_failed`. Null when a person paused it or it is not paused (v1.10). */
+            pause_reason?: string | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -6181,6 +6284,148 @@ export interface components {
              * @description Optional future start. Omit for a draft that waits for the start call.
              */
             scheduled_at?: string;
+            utm?: components["schemas"]["BroadcastUTM"];
+            /** @description Most contacts to queue per hour, or null for as fast as possible (v1.10). */
+            throttle_per_hour?: number | null;
+        };
+        UpdateBroadcastRequest: {
+            name?: string;
+            template_id?: string;
+            from?: string;
+            segment_id?: string | null;
+            topic_id?: string | null;
+            /** Format: date-time */
+            scheduled_at?: string | null;
+            utm?: components["schemas"]["BroadcastUTM"];
+            /** @description Most contacts to queue per hour, or null for as fast as possible (v1.10). */
+            throttle_per_hour?: number | null;
+        };
+        /** @description Campaign tags added to every web link that does not already carry them. Consent and preference links are never changed (v1.10). */
+        BroadcastUTM: {
+            source?: string;
+            medium?: string;
+            campaign?: string;
+        } | null;
+        CampaignCheck: {
+            /** @description Stable check name */
+            id: string;
+            /** @enum {string} */
+            group: "legal" | "sender" | "content" | "audience";
+            /** @enum {string} */
+            level: "pass" | "warn" | "fail";
+            message: string;
+        };
+        BroadcastPreflight: {
+            /** @description False when any check fails. */
+            ready: boolean;
+            audience: {
+                /** @description Contacts in the segment and topic. */
+                matched: number;
+                /** @description Contacts who would receive it now. */
+                deliverable: number;
+                suppressed: number;
+                unsubscribed: number;
+                frequency_capped: number;
+                /** @description Shared mailboxes such as info@ among the deliverable contacts. */
+                role_addresses: number;
+            };
+            checks: components["schemas"]["CampaignCheck"][];
+            /** @description The message as one matched contact would get it, footer included. Null when it cannot be rendered. */
+            sample: {
+                subject: string;
+                html: string | null;
+                text: string | null;
+            } | null;
+        };
+        BroadcastInsights: {
+            /** @enum {string} */
+            bucket: "hour" | "day";
+            timeline: {
+                /** Format: date-time */
+                start: string;
+                delivered: number;
+                opened: number;
+                clicked: number;
+            }[];
+            /** @description The most clicked links, at most 20. */
+            links: {
+                url: string;
+                clicks: number;
+                unique_clicks: number;
+            }[];
+            /** @description The largest recipient domains, at most 10. */
+            domains: {
+                domain: string;
+                sent: number;
+                delivered: number;
+                bounced: number;
+                complained: number;
+                opened: number;
+            }[];
+            skipped: {
+                /** @enum {string} */
+                reason: "suppressed" | "unsubscribed" | "frequency_cap" | "render_failed";
+                count: number;
+            }[];
+            /** @description Automated opens and clicks left out of the other figures. */
+            bot_events: number;
+            /** @description Whether this project tracks opens and clicks now. */
+            tracking_enabled: boolean;
+        };
+        TestBroadcastRequest: {
+            to: string[];
+        };
+        TestBroadcastResult: {
+            data: {
+                /** Format: email */
+                to: string;
+                email_id: string;
+                status: string;
+            }[];
+        };
+        CampaignSettings: {
+            /** @description Who the campaign legally comes from. */
+            legal_name: string;
+            /** @description Physical address shown in the footer. */
+            postal_address: string;
+            /** @description Privacy notice link. An empty string clears it. */
+            privacy_url: string;
+            /**
+             * @description Language of the footer and the preference page.
+             * @enum {string}
+             */
+            locale: "en" | "cs";
+            /** @description Most broadcasts one contact receives within `frequency_days`; 0 means no cap. */
+            frequency_cap: number;
+            frequency_days: number;
+            /** @description Add the sender identity and any missing unsubscribe link to broadcasts. */
+            auto_footer: boolean;
+            /** @description Pause a broadcast whose bounce or complaint rate passes the project's alert thresholds. */
+            reputation_guard: boolean;
+            /** @description Refuse to start a broadcast while a preflight check fails. */
+            require_checks: boolean;
+        };
+        CampaignSettingsUpdate: {
+            /** @description Who the campaign legally comes from. */
+            legal_name?: string;
+            /** @description Physical address shown in the footer. */
+            postal_address?: string;
+            /** @description Privacy notice link. An empty string clears it. */
+            privacy_url?: string;
+            /**
+             * @description Language of the footer and the preference page.
+             * @enum {string}
+             */
+            locale?: "en" | "cs";
+            /** @description Most broadcasts one contact receives within `frequency_days`; 0 means no cap. */
+            frequency_cap?: number;
+            frequency_days?: number;
+            /** @description Add the sender identity and any missing unsubscribe link to broadcasts. */
+            auto_footer?: boolean;
+            /** @description Pause a broadcast whose bounce or complaint rate passes the project's alert thresholds. */
+            reputation_guard?: boolean;
+            /** @description Refuse to start a broadcast while a preflight check fails. */
+            require_checks?: boolean;
         };
         TrackingSettings: {
             tracking_enabled: boolean;
@@ -12881,6 +13126,118 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    updateBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBroadcastRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Broadcast"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    preflightBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BroadcastPreflight"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBroadcastInsights: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BroadcastInsights"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    testBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestBroadcastRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestBroadcastResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     startBroadcast: {
         parameters: {
             query?: never;
@@ -18637,6 +18994,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCampaignSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateCampaignSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CampaignSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignSettings"];
                 };
             };
             default: components["responses"]["Error"];

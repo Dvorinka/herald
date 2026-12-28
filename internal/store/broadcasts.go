@@ -6,14 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Dvorinka/herald/internal/campaign"
 	"github.com/Dvorinka/herald/internal/id"
-	"github.com/Dvorinka/herald/internal/optintoken"
-	"github.com/Dvorinka/herald/internal/render"
 )
 
 // ErrBroadcastState means the requested action does not fit the
@@ -33,47 +31,77 @@ type Broadcast struct {
 	ScheduledAt *time.Time
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	// UTM tags the campaign's web links; ThrottlePerHour spreads fan-out.
+	UTM             *campaign.UTM
+	ThrottlePerHour *int
+	// PauseReason is set when herald paused the broadcast by itself.
+	PauseReason     *string
+	GuardCheckedAt  *time.Time
+	GuardOverridden bool
 }
+
+// Reasons herald pauses a broadcast by itself.
+const (
+	PauseQuota     = "org_quota_exceeded"
+	PauseComplaint = "complaint_rate"
+	PauseBounce    = "bounce_rate"
+	PauseChecks    = "checks_failed"
+)
 
 type BroadcastStats struct {
-	Recipients   int
-	Suppressed   int
-	Failed       int
-	Pending      int
-	Sent         int
-	Delivered    int
-	Bounced      int
-	Complained   int
-	Unsubscribed int
-	Opened       int
-	Clicked      int
+	Recipients    int
+	Suppressed    int
+	Failed        int
+	Pending       int
+	Sent          int
+	Delivered     int
+	Bounced       int
+	Complained    int
+	Unsubscribed  int
+	Opened        int
+	Clicked       int
+	UniqueOpened  int
+	UniqueClicked int
 }
 
-const broadcastColumns = `id, project_id, name, template_id, from_address, segment_id, topic_id, status, warning, scheduled_at, created_at, updated_at`
+const broadcastColumns = `id, project_id, name, template_id, from_address, segment_id, topic_id, status, warning, scheduled_at, created_at, updated_at,
+	utm, throttle_per_hour, pause_reason, guard_checked_at, guard_overridden`
 
 func scanBroadcast(row pgx.Row) (Broadcast, error) {
 	var b Broadcast
 	err := row.Scan(&b.ID, &b.ProjectID, &b.Name, &b.TemplateID, &b.From, &b.SegmentID, &b.TopicID,
-		&b.Status, &b.Warning, &b.ScheduledAt, &b.CreatedAt, &b.UpdatedAt)
+		&b.Status, &b.Warning, &b.ScheduledAt, &b.CreatedAt, &b.UpdatedAt,
+		&b.UTM, &b.ThrottlePerHour, &b.PauseReason, &b.GuardCheckedAt, &b.GuardOverridden)
 	return b, err
 }
 
-func (s *Store) CreateBroadcast(ctx context.Context, projectID, name, templateID, from string, segmentID, topicID *string, scheduledAt *time.Time, warning string) (Broadcast, error) {
+// BroadcastOptions are the campaign extras of a new broadcast.
+type BroadcastOptions struct {
+	UTM             *campaign.UTM
+	ThrottlePerHour *int
+}
+
+func (s *Store) CreateBroadcast(ctx context.Context, projectID, name, templateID, from string, segmentID, topicID *string, scheduledAt *time.Time, warning string, opts ...BroadcastOptions) (Broadcast, error) {
+	var opt BroadcastOptions
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
 	status := "draft"
 	if scheduledAt != nil && scheduledAt.After(time.Now()) {
 		status = "scheduled"
 	}
 	b := Broadcast{ID: id.New("bc"), ProjectID: projectID, Name: name, TemplateID: templateID, From: from,
-		SegmentID: segmentID, TopicID: topicID, Status: status, ScheduledAt: scheduledAt}
+		SegmentID: segmentID, TopicID: topicID, Status: status, ScheduledAt: scheduledAt,
+		UTM: opt.UTM, ThrottlePerHour: opt.ThrottlePerHour}
 	var warningArg *string
 	if warning != "" {
 		b.Warning = &warning
 		warningArg = &warning
 	}
 	if err := s.db.QueryRow(ctx, `
-		INSERT INTO broadcasts (id, project_id, name, template_id, from_address, segment_id, topic_id, status, scheduled_at, warning)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING created_at, updated_at`,
-		b.ID, projectID, name, templateID, from, segmentID, topicID, status, scheduledAt, warningArg,
+		INSERT INTO broadcasts (id, project_id, name, template_id, from_address, segment_id, topic_id, status, scheduled_at, warning, utm, throttle_per_hour)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING created_at, updated_at`,
+		b.ID, projectID, name, templateID, from, segmentID, topicID, status, scheduledAt, warningArg, opt.UTM, opt.ThrottlePerHour,
 	).Scan(&b.CreatedAt, &b.UpdatedAt); err != nil {
 		return Broadcast{}, fmt.Errorf("create broadcast: %w", err)
 	}
@@ -83,12 +111,22 @@ func (s *Store) CreateBroadcast(ctx context.Context, projectID, name, templateID
 // BroadcastPatch is the partial update accepted by UpdateBroadcast. The
 // Set* flags distinguish "leave unchanged" from "set or clear to nil".
 type BroadcastPatch struct {
-	Name       *string
-	From       *string
-	SetSegment bool
-	SegmentID  *string
-	SetTopic   bool
-	TopicID    *string
+	Name            *string
+	From            *string
+	SetSegment      bool
+	SegmentID       *string
+	SetTopic        bool
+	TopicID         *string
+	TemplateID      *string
+	SetUTM          bool
+	UTM             *campaign.UTM
+	SetThrottle     bool
+	ThrottlePerHour *int
+	// SetSchedule moves the start; a nil ScheduledAt returns it to a draft.
+	SetSchedule bool
+	ScheduledAt *time.Time
+	// DraftOnly refuses broadcasts that already started (ErrBroadcastState).
+	DraftOnly bool
 }
 
 // UpdateBroadcast applies a partial update to one broadcast and returns the
@@ -106,6 +144,24 @@ func (s *Store) UpdateBroadcast(ctx context.Context, projectID, broadcastID stri
 	if err != nil {
 		return Broadcast{}, BroadcastStats{}, fmt.Errorf("read broadcast: %w", err)
 	}
+	if patch.DraftOnly && b.Status != "draft" && b.Status != "scheduled" {
+		return Broadcast{}, BroadcastStats{}, ErrBroadcastState
+	}
+	if patch.TemplateID != nil {
+		b.TemplateID = *patch.TemplateID
+	}
+	if patch.SetUTM {
+		b.UTM = patch.UTM
+	}
+	if patch.SetThrottle {
+		b.ThrottlePerHour = patch.ThrottlePerHour
+	}
+	if patch.SetSchedule {
+		b.ScheduledAt, b.Status = patch.ScheduledAt, "draft"
+		if patch.ScheduledAt != nil {
+			b.Status = "scheduled"
+		}
+	}
 	if patch.Name != nil {
 		b.Name = *patch.Name
 	}
@@ -119,9 +175,11 @@ func (s *Store) UpdateBroadcast(ctx context.Context, projectID, broadcastID stri
 		b.TopicID = patch.TopicID
 	}
 	if err := tx.QueryRow(ctx, `
-		UPDATE broadcasts SET name = $2, from_address = $3, segment_id = $4, topic_id = $5, updated_at = now()
+		UPDATE broadcasts SET name = $2, from_address = $3, segment_id = $4, topic_id = $5,
+			template_id = $7, utm = $8, throttle_per_hour = $9, scheduled_at = $10, status = $11, updated_at = now()
 		WHERE project_id = $1 AND id = $6 RETURNING updated_at`,
-		projectID, b.Name, b.From, b.SegmentID, b.TopicID, b.ID).Scan(&b.UpdatedAt); err != nil {
+		projectID, b.Name, b.From, b.SegmentID, b.TopicID, b.ID,
+		b.TemplateID, b.UTM, b.ThrottlePerHour, b.ScheduledAt, b.Status).Scan(&b.UpdatedAt); err != nil {
 		return Broadcast{}, BroadcastStats{}, fmt.Errorf("update broadcast: %w", err)
 	}
 	st, err := s.broadcastStats(ctx, tx, b.ID)
@@ -198,6 +256,13 @@ func (s *Store) MaxBroadcastRecipientsForSegment(ctx context.Context, projectID,
 	return n, nil
 }
 
+// broadcastOptOutSQL matches a ledger row (bs) whose contact opted out after
+// the send, unless the opt-out names another broadcast as its cause.
+const broadcastOptOutSQL = `EXISTS (
+	SELECT 1 FROM events o WHERE o.subject_id = bs.contact_id AND o.type = 'contact.unsubscribed'
+		AND o.created_at >= bs.created_at AND bs.status = 'queued'
+		AND coalesce(o.data->>'broadcast_id', bs.broadcast_id) = bs.broadcast_id)`
+
 func (s *Store) broadcastStats(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, broadcastID string) (BroadcastStats, error) {
@@ -218,24 +283,20 @@ func (s *Store) broadcastStats(ctx context.Context, q interface {
 	if err != nil {
 		return BroadcastStats{}, fmt.Errorf("broadcast stats: %w", err)
 	}
-	// Engagement counts join the ledger to the immutable event log.
-	// Opens/clicks count human events only (bot-flagged hits excluded);
-	// unsubscribed counts distinct recipients now holding any explicit
-	// unsubscribed row.
+	// Engagement joins the ledger to the immutable event log. Opens and
+	// clicks count human events only (bot-flagged hits excluded).
 	err = q.QueryRow(ctx, `
 		SELECT
-			(SELECT count(DISTINCT bs.contact_id) FROM broadcast_sends bs
-				WHERE bs.broadcast_id = $1 AND EXISTS (
-					SELECT 1 FROM subscriptions s
-					WHERE s.contact_id = bs.contact_id AND s.status = 'unsubscribed')),
-			(SELECT count(*) FROM events ev JOIN broadcast_sends bs ON bs.email_id = ev.subject_id
-				WHERE bs.broadcast_id = $1 AND ev.type = 'email.opened'
-					AND coalesce(ev.data->>'bot', 'false') <> 'true'),
-			(SELECT count(*) FROM events ev JOIN broadcast_sends bs ON bs.email_id = ev.subject_id
-				WHERE bs.broadcast_id = $1 AND ev.type = 'email.clicked'
-					AND coalesce(ev.data->>'bot', 'false') <> 'true')`,
+			(SELECT count(*) FROM broadcast_sends bs WHERE bs.broadcast_id = $1 AND `+broadcastOptOutSQL+`),
+			count(*) FILTER (WHERE ev.type = 'email.opened'),
+			count(*) FILTER (WHERE ev.type = 'email.clicked'),
+			count(DISTINCT ev.subject_id) FILTER (WHERE ev.type = 'email.opened'),
+			count(DISTINCT ev.subject_id) FILTER (WHERE ev.type = 'email.clicked')
+		FROM events ev JOIN broadcast_sends bs ON bs.email_id = ev.subject_id
+		WHERE bs.broadcast_id = $1 AND ev.type IN ('email.opened', 'email.clicked')
+			AND coalesce(ev.data->>'bot', 'false') <> 'true'`,
 		broadcastID,
-	).Scan(&st.Unsubscribed, &st.Opened, &st.Clicked)
+	).Scan(&st.Unsubscribed, &st.Opened, &st.Clicked, &st.UniqueOpened, &st.UniqueClicked)
 	if err != nil {
 		return BroadcastStats{}, fmt.Errorf("broadcast stats: %w", err)
 	}
@@ -320,8 +381,17 @@ func (s *Store) TransitionBroadcast(ctx context.Context, projectID, broadcastID,
 	if next == "" {
 		return Broadcast{}, BroadcastStats{}, ErrBroadcastState
 	}
-	if err := tx.QueryRow(ctx, `UPDATE broadcasts SET status = $2, updated_at = now() WHERE id = $1 RETURNING updated_at`,
-		broadcastID, next).Scan(&b.UpdatedAt); err != nil {
+	// Resuming after a reputation pause is the operator's decision to go on,
+	// so the guard does not stop the same broadcast twice.
+	overridden := b.GuardOverridden
+	if action == "resume" && b.PauseReason != nil && (*b.PauseReason == PauseComplaint || *b.PauseReason == PauseBounce) {
+		overridden = true
+	}
+	b.PauseReason, b.GuardOverridden = nil, overridden
+	if err := tx.QueryRow(ctx, `
+		UPDATE broadcasts SET status = $2, updated_at = now(), pause_reason = NULL, next_batch_at = NULL, guard_overridden = $3
+		WHERE id = $1 RETURNING updated_at`,
+		broadcastID, next, overridden).Scan(&b.UpdatedAt); err != nil {
 		return Broadcast{}, BroadcastStats{}, fmt.Errorf("transition broadcast: %w", err)
 	}
 	b.Status = next
@@ -352,11 +422,11 @@ type FanOutOptions struct {
 }
 
 // FanOutBroadcastOnce claims the oldest due broadcast and prepares one
-// batch of sends in a single transaction: suppressed contacts are
-// recorded without an email, render failures are recorded as failed, and
-// everyone else gets a real queued email through the shared create path
-// (so suppressions, events, and the outbox all behave as for API sends).
-// It reports whether a broadcast was claimed and processed.
+// batch of sends in a single transaction: suppressed, opted-out and
+// frequency-capped contacts are recorded without an email, render failures
+// are recorded as failed, and everyone else gets a real queued email through
+// the shared create path (so suppressions, events, and the outbox all behave
+// as for API sends). It reports whether a broadcast was claimed.
 func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bool, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -365,7 +435,8 @@ func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bo
 	defer tx.Rollback(ctx) //nolint:errcheck
 	b, err := scanBroadcast(tx.QueryRow(ctx, `
 		SELECT `+broadcastColumns+` FROM broadcasts
-		WHERE status = 'sending' OR (status = 'scheduled' AND scheduled_at <= now())
+		WHERE (status = 'sending' AND (next_batch_at IS NULL OR next_batch_at <= now()))
+			OR (status = 'scheduled' AND scheduled_at <= now())
 		ORDER BY coalesce(scheduled_at, created_at), id
 		LIMIT 1 FOR UPDATE SKIP LOCKED`))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -374,7 +445,20 @@ func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bo
 	if err != nil {
 		return false, fmt.Errorf("claim broadcast: %w", err)
 	}
+	settings, err := readCampaignSettings(ctx, tx, b.ProjectID, "")
+	if err != nil {
+		return false, err
+	}
 	if b.Status == "scheduled" {
+		if settings.RequireChecks {
+			pre, err := s.broadcastPreflight(ctx, tx, b, settings, opts)
+			if err != nil {
+				return false, err
+			}
+			if failed := pre.Failed(); len(failed) > 0 {
+				return s.pauseBroadcastTx(ctx, tx, b, PauseChecks, map[string]any{"checks": failed})
+			}
+		}
 		if err := tx.QueryRow(ctx, `UPDATE broadcasts SET status = 'sending', updated_at = now() WHERE id = $1 RETURNING updated_at`, b.ID).Scan(&b.UpdatedAt); err != nil {
 			return false, fmt.Errorf("start scheduled broadcast: %w", err)
 		}
@@ -383,43 +467,37 @@ func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bo
 			return false, err
 		}
 	}
-
-	// Audience: segment conditions (if any) intersected with an explicit
-	// topic subscription (if a topic was given), minus contacts already
-	// reached by earlier batches.
-	where := "c.project_id = $1"
-	args := []any{b.ProjectID}
-	if b.SegmentID != nil {
-		var raw json.RawMessage
-		err := tx.QueryRow(ctx, `SELECT definition FROM segments WHERE project_id = $1 AND id = $2`, b.ProjectID, *b.SegmentID).Scan(&raw)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return s.completeBroadcastTx(ctx, tx, b)
-		}
+	if settings.Guard && !b.GuardOverridden && (b.GuardCheckedAt == nil || time.Since(*b.GuardCheckedAt) > guardInterval) {
+		reason, detail, err := s.checkBroadcastGuard(ctx, tx, b)
 		if err != nil {
-			return false, fmt.Errorf("read broadcast segment: %w", err)
+			return false, err
 		}
-		var def SegmentDefinition
-		if err := json.Unmarshal(raw, &def); err != nil {
-			return s.completeBroadcastTx(ctx, tx, b)
+		if reason != "" {
+			return s.pauseBroadcastTx(ctx, tx, b, reason, detail)
 		}
-		segWhere, segArgs := segmentWhere(b.ProjectID, def)
-		// segmentWhere numbers from $1 = project; splice its conditions in.
-		conds := strings.TrimPrefix(segWhere, "c.project_id = $1")
-		where += conds
-		args = append(args, segArgs[1:]...)
 	}
-	if b.TopicID != nil {
-		args = append(args, *b.TopicID)
-		where += fmt.Sprintf(" AND EXISTS (SELECT 1 FROM subscriptions sub WHERE sub.contact_id = c.id AND sub.topic_id = $%d AND sub.status = 'subscribed')", len(args))
+
+	where, args, ok, err := broadcastAudience(ctx, tx, b)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		// The segment is gone or unreadable: nobody can be matched.
+		return s.completeBroadcastTx(ctx, tx, b)
+	}
+	batch, wait := fanOutBatch, time.Duration(0)
+	if b.ThrottlePerHour != nil {
+		// About one batch a minute keeps the pace smooth.
+		batch = min(fanOutBatch, max(1, *b.ThrottlePerHour/60))
+		wait = time.Duration(float64(batch) / float64(*b.ThrottlePerHour) * float64(time.Hour))
 	}
 	args = append(args, b.ID)
 	where += fmt.Sprintf(" AND NOT EXISTS (SELECT 1 FROM broadcast_sends bs WHERE bs.broadcast_id = $%d AND bs.contact_id = c.id)", len(args))
-	args = append(args, fanOutBatch)
+	skip, args := skipReasonSQL(settings, b.ID, args)
+	args = append(args, batch)
 
 	rows, err := tx.Query(ctx, `
-		SELECT c.id, c.email_address, c.properties,
-			EXISTS (SELECT 1 FROM suppressions sup WHERE sup.project_id = c.project_id
-				AND (sup.address = c.email_address OR sup.domain = split_part(c.email_address, '@', 2)))
+		SELECT c.id, c.email_address, c.properties, `+skip+`
 		FROM contacts c WHERE `+where+` ORDER BY c.id ASC LIMIT $`+fmt.Sprint(len(args)), args...)
 	if err != nil {
 		return false, fmt.Errorf("broadcast audience: %w", err)
@@ -428,12 +506,12 @@ func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bo
 		id         string
 		email      string
 		properties json.RawMessage
-		suppressed bool
+		skip       string
 	}
 	var targets []target
 	for rows.Next() {
 		var t target
-		if err := rows.Scan(&t.id, &t.email, &t.properties, &t.suppressed); err != nil {
+		if err := rows.Scan(&t.id, &t.email, &t.properties, &t.skip); err != nil {
 			rows.Close()
 			return false, fmt.Errorf("scan broadcast contact: %w", err)
 		}
@@ -450,18 +528,13 @@ func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bo
 	}
 
 	// Pin the template version this batch renders from.
-	var version int
-	err = tx.QueryRow(ctx, `SELECT current_version FROM templates WHERE project_id = $1 AND id = $2`, b.ProjectID, b.TemplateID).Scan(&version)
-	if errors.Is(err, pgx.ErrNoRows) {
+	tpl, version, err := s.broadcastTemplate(ctx, tx, b)
+	if errors.Is(err, ErrNotFound) {
 		// Template deleted mid-send: stop fan-out rather than spin.
 		return s.completeBroadcastTx(ctx, tx, b)
 	}
 	if err != nil {
-		return false, fmt.Errorf("read broadcast template: %w", err)
-	}
-	tpl, err := s.GetTemplateVersion(ctx, b.ProjectID, b.TemplateID, version)
-	if err != nil {
-		return false, fmt.Errorf("read broadcast template version: %w", err)
+		return false, err
 	}
 
 	usage, err := organizationUsage(ctx, tx, b.ProjectID)
@@ -469,30 +542,15 @@ func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bo
 		return false, err
 	}
 	for _, t := range targets {
-		if t.suppressed {
-			if _, err := tx.Exec(ctx, `INSERT INTO broadcast_sends (broadcast_id, contact_id, status, detail) VALUES ($1, $2, 'suppressed', 'on the suppression list')`, b.ID, t.id); err != nil {
+		if t.skip != "" {
+			if _, err := tx.Exec(ctx, `INSERT INTO broadcast_sends (broadcast_id, contact_id, status, detail) VALUES ($1, $2, 'suppressed', $3)`, b.ID, t.id, t.skip); err != nil {
 				return false, fmt.Errorf("record suppressed send: %w", err)
 			}
 			continue
 		}
 		vars := FlattenProperties(t.properties)
 		vars["email"] = t.email
-		headers := map[string]string{"X-Herald-Broadcast-ID": b.ID}
-		if opts.PublicURL != "" && len(opts.TokenKey) > 0 {
-			topicID := ""
-			if b.TopicID != nil {
-				topicID = *b.TopicID
-			}
-			tok := optintoken.Mint(opts.TokenKey, 90*24*time.Hour, optintoken.Claims{
-				Purpose: optintoken.PurposeContact, ProjectID: b.ProjectID,
-				ContactID: t.id, TopicID: topicID,
-			})
-			unsubURL := opts.PublicURL + "/unsubscribe/" + tok
-			headers["List-Unsubscribe"] = "<" + unsubURL + ">"
-			headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
-			vars["unsubscribe_url"] = unsubURL
-		}
-		out, rerr := render.Render(render.Input{Subject: tpl.Subject, HTML: tpl.HTML, Text: tpl.Text, Format: tpl.Format}, vars)
+		out, headers, rerr := renderBroadcast(b, tpl, settings, vars, broadcastLinks(b, t.id, opts), opts)
 		if rerr != nil {
 			detail := rerr.Error()
 			if len(detail) > 300 {
@@ -506,16 +564,7 @@ func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bo
 		// Keep the remaining audience unclaimed so an operator can resume
 		// after raising the limit or waiting for the next UTC month.
 		if usage.Limit != nil && usage.Used >= *usage.Limit {
-			if _, err := tx.Exec(ctx, `UPDATE broadcasts SET status='paused', updated_at=now() WHERE id=$1`, b.ID); err != nil {
-				return false, fmt.Errorf("pause broadcast: %w", err)
-			}
-			if _, err := insertEventActorTx(ctx, tx, b.ProjectID, "broadcast.paused", "broadcast", b.ID, map[string]any{"name": b.Name, "reason": "org_quota_exceeded"}, EventActor{}); err != nil {
-				return false, err
-			}
-			if err := tx.Commit(ctx); err != nil {
-				return false, fmt.Errorf("commit broadcast pause: %w", err)
-			}
-			return true, nil
+			return s.pauseBroadcastTx(ctx, tx, b, PauseQuota, nil)
 		}
 		tid, ver := b.TemplateID, version
 		e, _, err := s.createEmailTx(ctx, tx, CreateEmailInput{
@@ -534,11 +583,34 @@ func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bo
 		}
 	}
 
-	if len(targets) < fanOutBatch {
+	if len(targets) < batch {
 		return s.completeBroadcastTx(ctx, tx, b)
+	}
+	if wait > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE broadcasts SET next_batch_at = now() + make_interval(secs => $2) WHERE id = $1`, b.ID, wait.Seconds()); err != nil {
+			return false, fmt.Errorf("pace broadcast: %w", err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return false, fmt.Errorf("commit broadcast batch: %w", err)
+	}
+	return true, nil
+}
+
+// pauseBroadcastTx stops fan-out for a reason of herald's own and commits.
+func (s *Store) pauseBroadcastTx(ctx context.Context, tx pgx.Tx, b Broadcast, reason string, detail map[string]any) (bool, error) {
+	if _, err := tx.Exec(ctx, `UPDATE broadcasts SET status = 'paused', pause_reason = $2, updated_at = now() WHERE id = $1`, b.ID, reason); err != nil {
+		return false, fmt.Errorf("pause broadcast: %w", err)
+	}
+	data := map[string]any{"name": b.Name, "reason": reason}
+	for k, v := range detail {
+		data[k] = v
+	}
+	if _, err := insertEventActorTx(ctx, tx, b.ProjectID, "broadcast.paused", "broadcast", b.ID, data, EventActor{}); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("commit broadcast pause: %w", err)
 	}
 	return true, nil
 }

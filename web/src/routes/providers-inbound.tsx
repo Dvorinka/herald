@@ -612,8 +612,8 @@ export function InboundSourcesTab({
                       {TOKEN_BEARING.has(src.type) && (
                         <Button variant="secondary" size="sm" onClick={() => void onRotate(src)} aria-label={t("Rotate token for {name}", { name: src.name })} title={t("Rotate token - the old token stops working at once")} data-testid={`rotate-${src.id}`}><RotateCw />{t("Rotate")}</Button>
                       )}
-                      <Button variant="secondary" size="sm" onClick={() => setEditing(src)} data-testid={`edit-${src.id}`}><Pencil />{t("Edit")}</Button>
-                      <Button variant="danger" size="sm" onClick={() => setDeleting(src)} data-testid={`delete-${src.id}`}><Trash2 />{t("Delete")}</Button>
+                      <Button variant="ghost" size="icon-sm" aria-label={t("Edit")} title={t("Edit")} onClick={() => setEditing(src)} data-testid={`edit-${src.id}`}><Pencil /></Button>
+                      <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} title={t("Delete")} onClick={() => setDeleting(src)} data-testid={`delete-${src.id}`}><Trash2 /></Button>
                     </span>
                   </td>
                 </tr>

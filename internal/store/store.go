@@ -42,6 +42,7 @@ var (
 // queryer is satisfied by both the pool and a transaction, so one query
 // helper can run inside either.
 type queryer interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
 

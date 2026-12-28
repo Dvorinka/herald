@@ -216,8 +216,8 @@ export function DirectWarmupSection() {
                 <td>{w.enabled ? <span className="tag">{t("Enabled")}</span> : <span className="subtle">{t("Paused")}</span>}</td>
                 <td className="num">
                   <span className="flex justify-end gap-2">
-                    <Button variant="secondary" size="sm" onClick={() => setEditing(w)} data-testid={`edit-warmup-${w.id}`}><Pencil />{t("Edit")}</Button>
-                    <Button variant="danger" size="sm" onClick={() => setDeleting(w)} data-testid={`delete-warmup-${w.id}`}><Trash2 />{t("Delete")}</Button>
+                    <Button variant="ghost" size="icon-sm" aria-label={t("Edit")} title={t("Edit")} onClick={() => setEditing(w)} data-testid={`edit-warmup-${w.id}`}><Pencil /></Button>
+                    <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} title={t("Delete")} onClick={() => setDeleting(w)} data-testid={`delete-warmup-${w.id}`}><Trash2 /></Button>
                   </span>
                 </td>
               </tr>

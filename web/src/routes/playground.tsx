@@ -595,7 +595,7 @@ export default function Playground() {
                     <pre className="code max-h-48 overflow-auto text-xs">{delivery.request_body}</pre>
                     {delivery.attempts.at(-1) && (
                       <div className="text-xs text-fg-subtle">
-                        {t("Last attempt")}: {delivery.attempts.at(-1)?.status_code ?? "—"} · {delivery.attempts.at(-1)?.duration_ms} ms
+                        {t("Last attempt")}: {delivery.attempts.at(-1)?.status_code ?? "-"} · {delivery.attempts.at(-1)?.duration_ms} ms
                         {delivery.attempts.at(-1)?.error ? ` · ${delivery.attempts.at(-1)?.error}` : ""}
                       </div>
                     )}

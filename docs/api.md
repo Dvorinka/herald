@@ -1094,6 +1094,36 @@ bot-flagged opens/clicks never count. Unknown keys or operators answer
 - `POST /v1/broadcasts/:id/start|pause|resume|cancel` — `409 broadcast_state_conflict`
   when the action does not fit the current status. Pausing or canceling stops fan-out
   between batches; emails already queued still send
+- `PATCH /v1/broadcasts/:id` - edits a draft or scheduled broadcast; `null` clears an
+  optional field, a started broadcast answers `409 broadcast_state_conflict`
+- `GET /v1/broadcasts/:id/preflight` - who it would reach, who is left out and why
+  (suppressed, unsubscribed, frequency capped), one rendered sample, and a `pass`,
+  `warn` or `fail` verdict per legal, sender, content and audience check. Sends nothing
+- `POST /v1/broadcasts/:id/test` - `{ "to": [...] }`, one to five addresses. Uses the
+  ordinary send path and inert consent links, and never starts the broadcast
+- `GET /v1/broadcasts/:id/insights` - engagement timeline, top links, mailbox
+  providers and skipped contacts. Automated opens and clicks appear only in `bot_events`
+
+A broadcast also takes `utm` (`source`, `medium`, `campaign`, added to web links that
+have no `utm_` parameter yet) and `throttle_per_hour` (spreads fan-out evenly).
+
+**Campaign settings.** `GET`/`PATCH /v1/settings/campaigns` (`settings:admin`) hold the
+rules every broadcast of the project follows:
+
+| Field | Effect |
+|---|---|
+| `legal_name`, `postal_address`, `privacy_url`, `locale` | The sender identity in the footer (`en` or `cs`). Also template variables `sender_name`, `postal_address`, `privacy_url` |
+| `auto_footer` | Adds the identity and unsubscribe links when a template lacks them |
+| `frequency_cap`, `frequency_days` | Most broadcasts one contact gets per window; `0` is off |
+| `reputation_guard` | Pauses a running broadcast whose complaint or bounce rate passes the alert thresholds, after 100 sends and 3 events. `pause_reason` says why; resuming overrides the guard for that broadcast |
+| `require_checks` | A failed check refuses the start (`422 campaign_checks_failed`); a schedule that comes due pauses with `checks_failed` |
+
+New projects start with the footer and guard on. Projects from before v1.10 keep both off
+until someone turns them on. herald checks what it can see; it does not give legal advice
+and cannot prove that a contact consented.
+
+**Opting out.** A contact with `unsubscribed: true` gets no broadcast, whatever its topics
+say. API sends and transactional mail are unaffected.
 
 Broadcasts fan out in batches through the same send path as `POST /v1/emails`: suppressed
 contacts are recorded without an email, each send renders the template's current version
@@ -1119,7 +1149,8 @@ preference links in mail 90 days). All need `HERALD_PUBLIC_URL` set on the insta
   one checkbox per topic for that contact; saving writes subscribed/unsubscribed rows
   per topic (with events on change only)
 - `POST /unsubscribe/:token` — the RFC 8058 one-click endpoint: with a broadcast's
-  topic-scoped token it unsubscribes that topic, with a topic-less token every topic
+  topic-scoped token it unsubscribes that topic; a topic-less token opts the contact out of all marketing
+  mail, also in projects without topics
 - `GET /unsubscribe/:token` — redirects to the preference center for humans following
   the `List-Unsubscribe` link
 

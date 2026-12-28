@@ -33,7 +33,9 @@ type Claims struct {
 	TopicID   string `json:"t,omitempty"`
 	EmailID   string `json:"e,omitempty"`
 	URL       string `json:"u,omitempty"`
-	ExpiresAt int64  `json:"x"`
+	// BroadcastID names the campaign a consent link was sent in.
+	BroadcastID string `json:"b,omitempty"`
+	ExpiresAt   int64  `json:"x"`
 }
 
 // Mint returns payload.signature for the claims, with expiry set to now+ttl.

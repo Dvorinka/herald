@@ -3646,6 +3646,99 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Broadcast" }
         default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [contacts]
+      operationId: updateBroadcast
+      summary: Edit a draft or scheduled broadcast
+      description: >-
+        Omitted fields keep their value; `null` clears `segment_id`,
+        `topic_id`, `scheduled_at`, `utm` and `throttle_per_hour`. A broadcast
+        that has started answers `409 broadcast_state_conflict`.
+      x-herald-since: v1.10
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateBroadcastRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Broadcast" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/broadcasts/{id}/preflight:
+    get:
+      tags: [contacts]
+      operationId: preflightBroadcast
+      summary: Check a broadcast before it sends
+      description: >-
+        Requires `broadcasts:read` and `contacts:read`, because the sample is
+        rendered with a real contact's data. Reports who would receive the
+        broadcast, who is left out and why, and the legal, sender, content and
+        audience checks. Nothing is sent. `ready` is false when any check
+        fails; with `require_checks` on, starting then answers
+        `422 campaign_checks_failed`.
+      x-herald-since: v1.10
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BroadcastPreflight" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/broadcasts/{id}/insights:
+    get:
+      tags: [contacts]
+      operationId: getBroadcastInsights
+      summary: Engagement over time, by link and by mailbox provider
+      description: Automated opens and clicks are left out of every figure and counted in `bot_events`.
+      x-herald-since: v1.10
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BroadcastInsights" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/broadcasts/{id}/test:
+    post:
+      tags: [contacts]
+      operationId: testBroadcast
+      summary: Mail a test copy of a broadcast
+      description: >-
+        Sends the rendered message, with `[Test]` before the subject, to one to
+        five addresses. It uses the normal send path, so suppressions and
+        quotas apply. It never counts toward the broadcast's results, and its
+        unsubscribe links change nobody's consent.
+      x-herald-since: v1.10
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TestBroadcastRequest" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TestBroadcastResult" }
+        default: { $ref: "#/components/responses/Error" }
 
   /v1/broadcasts/{id}/start:
     post:
@@ -9077,6 +9170,43 @@ paths:
               schema: { $ref: "#/components/schemas/RetentionSettings" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/settings/campaigns:
+    get:
+      tags: [settings]
+      operationId: getCampaignSettings
+      summary: This project's campaign compliance settings
+      description: Requires the `settings:admin` scope. The sender identity, footer, frequency cap and reputation guard applied to broadcasts.
+      x-herald-since: v1.10
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CampaignSettings" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [settings]
+      operationId: updateCampaignSettings
+      summary: Change this project's campaign compliance settings
+      description: Requires the `settings:admin` scope. At least one field is required; omitted fields keep their values.
+      x-herald-since: v1.10
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CampaignSettingsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CampaignSettings" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/settings/alert-thresholds:
     get:
       tags: [settings]
@@ -10346,6 +10476,9 @@ components:
         properties:
           description: Free-form contact properties. Always a JSON object; keys are merged shallowly by PATCH.
           type: object
+        unsubscribed:
+          type: boolean
+          description: True when the contact opted out of every broadcast. It outranks topic subscriptions. Stored as the reserved `unsubscribed` property (v1.10).
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
@@ -10448,6 +10581,7 @@ components:
         properties:
           type: object
           description: Optional free-form properties object; omitted means `{}`.
+        unsubscribed: { type: boolean, description: Opt the contact out of every broadcast (v1.10). }
 
     UpdateContactRequest:
       type: object
@@ -10460,6 +10594,7 @@ components:
         properties:
           type: object
           description: Keys to set; a key with value null is removed.
+        unsubscribed: { type: boolean, description: Opt the contact out of every broadcast (v1.10). }
 
     ImportContactsRequest:
       type: object
@@ -10678,9 +10813,16 @@ components:
         delivered_count: { type: integer, minimum: 0 }
         bounced_count: { type: integer, minimum: 0 }
         complained_count: { type: integer, minimum: 0 }
-        unsubscribed_count: { type: integer, minimum: 0, description: Recipients who now hold an explicit unsubscribed row for any topic. }
+        unsubscribed_count: { type: integer, minimum: 0, description: Recipients who unsubscribed through this broadcast. }
         opened_count: { type: integer, minimum: 0, description: Human (non-bot) email.opened events across this broadcast's sends. }
         clicked_count: { type: integer, minimum: 0, description: Human (non-bot) email.clicked events across this broadcast's sends. }
+        unique_opened_count: { type: integer, minimum: 0, description: Emails opened at least once by a person (v1.10). }
+        unique_clicked_count: { type: integer, minimum: 0, description: Emails clicked at least once by a person (v1.10). }
+        utm: { $ref: "#/components/schemas/BroadcastUTM" }
+        throttle_per_hour: { type: [integer, "null"], minimum: 1, maximum: 1000000, description: "Most contacts to queue per hour, or null for as fast as possible (v1.10)." }
+        pause_reason:
+          type: [string, "null"]
+          description: Why herald paused the broadcast by itself - `org_quota_exceeded`, `complaint_rate`, `bounce_rate` or `checks_failed`. Null when a person paused it or it is not paused (v1.10).
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
@@ -10706,6 +10848,160 @@ components:
           type: string
           format: date-time
           description: Optional future start. Omit for a draft that waits for the start call.
+        utm: { $ref: "#/components/schemas/BroadcastUTM" }
+        throttle_per_hour: { type: [integer, "null"], minimum: 1, maximum: 1000000, description: "Most contacts to queue per hour, or null for as fast as possible (v1.10)." }
+
+    UpdateBroadcastRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        template_id: { type: string }
+        from: { type: string, maxLength: 320 }
+        segment_id: { type: [string, "null"] }
+        topic_id: { type: [string, "null"] }
+        scheduled_at: { type: [string, "null"], format: date-time }
+        utm: { $ref: "#/components/schemas/BroadcastUTM" }
+        throttle_per_hour: { type: [integer, "null"], minimum: 1, maximum: 1000000, description: "Most contacts to queue per hour, or null for as fast as possible (v1.10)." }
+
+    BroadcastUTM:
+      type: [object, "null"]
+      description: Campaign tags added to every web link that does not already carry them. Consent and preference links are never changed (v1.10).
+      properties:
+        source: { type: string, maxLength: 100 }
+        medium: { type: string, maxLength: 100 }
+        campaign: { type: string, maxLength: 100 }
+
+    CampaignCheck:
+      type: object
+      required: [id, group, level, message]
+      properties:
+        id: { type: string, description: Stable check name, for example `unsubscribe` or `sender_identity`. }
+        group: { type: string, enum: [legal, sender, content, audience] }
+        level: { type: string, enum: [pass, warn, fail] }
+        message: { type: string }
+
+    BroadcastPreflight:
+      type: object
+      required: [ready, audience, checks, sample]
+      properties:
+        ready: { type: boolean, description: False when any check fails. }
+        audience:
+          type: object
+          required: [matched, deliverable, suppressed, unsubscribed, frequency_capped, role_addresses]
+          properties:
+            matched: { type: integer, minimum: 0, description: Contacts in the segment and topic. }
+            deliverable: { type: integer, minimum: 0, description: Contacts who would receive it now. }
+            suppressed: { type: integer, minimum: 0 }
+            unsubscribed: { type: integer, minimum: 0 }
+            frequency_capped: { type: integer, minimum: 0 }
+            role_addresses: { type: integer, minimum: 0, description: Shared mailboxes such as info@ among the deliverable contacts. }
+        checks: { type: array, items: { $ref: "#/components/schemas/CampaignCheck" } }
+        sample:
+          description: The message as one matched contact would get it, footer included. Null when it cannot be rendered.
+          type: [object, "null"]
+          required: [subject, html, text]
+          properties:
+            subject: { type: string }
+            html: { type: [string, "null"] }
+            text: { type: [string, "null"] }
+
+    BroadcastInsights:
+      type: object
+      required: [bucket, timeline, links, domains, skipped, bot_events, tracking_enabled]
+      properties:
+        bucket: { type: string, enum: [hour, day] }
+        timeline:
+          type: array
+          items:
+            type: object
+            required: [start, delivered, opened, clicked]
+            properties:
+              start: { type: string, format: date-time }
+              delivered: { type: integer, minimum: 0 }
+              opened: { type: integer, minimum: 0 }
+              clicked: { type: integer, minimum: 0 }
+        links:
+          type: array
+          description: The most clicked links, at most 20.
+          items:
+            type: object
+            required: [url, clicks, unique_clicks]
+            properties:
+              url: { type: string }
+              clicks: { type: integer, minimum: 0 }
+              unique_clicks: { type: integer, minimum: 0 }
+        domains:
+          type: array
+          description: The largest recipient domains, at most 10.
+          items:
+            type: object
+            required: [domain, sent, delivered, bounced, complained, opened]
+            properties:
+              domain: { type: string }
+              sent: { type: integer, minimum: 0 }
+              delivered: { type: integer, minimum: 0 }
+              bounced: { type: integer, minimum: 0 }
+              complained: { type: integer, minimum: 0 }
+              opened: { type: integer, minimum: 0 }
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [reason, count]
+            properties:
+              reason: { type: string, enum: [suppressed, unsubscribed, frequency_cap, render_failed] }
+              count: { type: integer, minimum: 0 }
+        bot_events: { type: integer, minimum: 0, description: Automated opens and clicks left out of the other figures. }
+        tracking_enabled: { type: boolean, description: Whether this project tracks opens and clicks now. }
+
+    TestBroadcastRequest:
+      type: object
+      required: [to]
+      properties:
+        to: { type: array, minItems: 1, maxItems: 5, items: { type: string, format: email } }
+
+    TestBroadcastResult:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required: [to, email_id, status]
+            properties:
+              to: { type: string, format: email }
+              email_id: { type: string }
+              status: { type: string }
+
+    CampaignSettings:
+      type: object
+      required: [legal_name, postal_address, privacy_url, locale, frequency_cap, frequency_days, auto_footer, reputation_guard, require_checks]
+      properties:
+        legal_name: { type: string, maxLength: 200, description: Who the campaign legally comes from. }
+        postal_address: { type: string, maxLength: 500, description: Physical address shown in the footer. }
+        privacy_url: { type: string, maxLength: 2048, description: Privacy notice link. An empty string clears it. }
+        locale: { type: string, enum: [en, cs], description: Language of the footer and the preference page. }
+        frequency_cap: { type: integer, minimum: 0, maximum: 1000, description: Most broadcasts one contact receives within `frequency_days`; 0 means no cap. }
+        frequency_days: { type: integer, minimum: 1, maximum: 365 }
+        auto_footer: { type: boolean, description: Add the sender identity and any missing unsubscribe link to broadcasts. }
+        reputation_guard: { type: boolean, description: Pause a broadcast whose bounce or complaint rate passes the project's alert thresholds. }
+        require_checks: { type: boolean, description: Refuse to start a broadcast while a preflight check fails. }
+
+    CampaignSettingsUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        legal_name: { type: string, maxLength: 200, description: Who the campaign legally comes from. }
+        postal_address: { type: string, maxLength: 500, description: Physical address shown in the footer. }
+        privacy_url: { type: string, maxLength: 2048, description: Privacy notice link. An empty string clears it. }
+        locale: { type: string, enum: [en, cs], description: Language of the footer and the preference page. }
+        frequency_cap: { type: integer, minimum: 0, maximum: 1000, description: Most broadcasts one contact receives within `frequency_days`; 0 means no cap. }
+        frequency_days: { type: integer, minimum: 1, maximum: 365 }
+        auto_footer: { type: boolean, description: Add the sender identity and any missing unsubscribe link to broadcasts. }
+        reputation_guard: { type: boolean, description: Pause a broadcast whose bounce or complaint rate passes the project's alert thresholds. }
+        require_checks: { type: boolean, description: Refuse to start a broadcast while a preflight check fails. }
 
     TrackingSettings:
       type: object

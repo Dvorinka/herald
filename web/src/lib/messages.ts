@@ -18,6 +18,18 @@ export type MessageKey = keyof typeof csCatalogue;
 export type PluralBaseKey = MessageKey extends infer K ? (K extends `${infer B}#one` ? B : never) : never;
 
 export const en: Partial<Record<MessageKey, string>> = {
+  "{count} check failed#one": "{count} check failed",
+  "{count} check failed#few": "{count} checks failed",
+  "{count} check failed#other": "{count} checks failed",
+  "{count} warning to review#one": "{count} warning to review",
+  "{count} warning to review#few": "{count} warnings to review",
+  "{count} warning to review#other": "{count} warnings to review",
+  "Test sent to {count} address#one": "Test sent to {count} address",
+  "Test sent to {count} address#few": "Test sent to {count} addresses",
+  "Test sent to {count} address#other": "Test sent to {count} addresses",
+  "About {count} hour to reach everyone. A slow start is kinder to a new domain.#one": "About {count} hour to reach everyone. A slow start is kinder to a new domain.",
+  "About {count} hour to reach everyone. A slow start is kinder to a new domain.#few": "About {count} hours to reach everyone. A slow start is kinder to a new domain.",
+  "About {count} hour to reach everyone. A slow start is kinder to a new domain.#other": "About {count} hours to reach everyone. A slow start is kinder to a new domain.",
   "{count} message#one": "{count} message",
   "{count} message#few": "{count} messages",
   "{count} message#other": "{count} messages",

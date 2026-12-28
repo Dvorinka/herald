@@ -519,10 +519,10 @@ export default function Routes() {
             <colgroup>
               <col style={{ width: 124 }} />
               <col />
-              <col style={{ width: 300 }} />
-              <col style={{ width: 210 }} />
+              <col style={{ width: 270 }} />
+              <col style={{ width: 190 }} />
               <col style={{ width: 110 }} />
-              <col style={{ width: 230 }} />
+              <col style={{ width: 110 }} />
             </colgroup>
             <thead>
               <tr>
@@ -559,8 +559,8 @@ export default function Routes() {
                   </td>
                   <td className="num" data-sm="end">
                     <span className="flex justify-end gap-2">
-                      <Button variant="secondary" size="sm" onClick={() => setEditing(r)} data-testid={`edit-${r.id}`}><Pencil />{t("Edit")}</Button>
-                      <Button variant="danger" size="sm" onClick={() => setDeleting(r)} data-testid={`delete-${r.id}`}><Trash2 />{t("Delete")}</Button>
+                      <Button variant="ghost" size="icon-sm" aria-label={t("Edit")} title={t("Edit")} onClick={() => setEditing(r)} data-testid={`edit-${r.id}`}><Pencil /></Button>
+                      <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} title={t("Delete")} onClick={() => setDeleting(r)} data-testid={`delete-${r.id}`}><Trash2 /></Button>
                     </span>
                   </td>
                 </tr>

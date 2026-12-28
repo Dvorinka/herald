@@ -262,6 +262,7 @@ func New(d Deps) *gin.Engine {
 	h.registerVoiceRoutes(v1, cb)
 	h.registerRetentionRoutes(v1)
 	h.registerThresholdRoutes(v1)
+	h.registerCampaignRoutes(v1)
 	h.registerProjectRoutes(v1)
 	h.registerTemplateRoutes(v1)
 	h.registerSearchRoutes(v1)

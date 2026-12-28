@@ -248,6 +248,7 @@ export const router = createBrowserRouter([
           { path: "broadcasts", element: <Broadcasts /> },
           { path: "broadcasts/new", element: <BroadcastNew /> },
           { path: "broadcasts/:id", element: <BroadcastDetail /> },
+          { path: "broadcasts/:id/edit", element: <BroadcastNew /> },
           { path: "triggers", element: <Triggers /> },
           { path: "triggers/:id", element: <TriggerDetail /> },
           { path: "webhooks", element: <Webhooks /> },

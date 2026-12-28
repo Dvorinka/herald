@@ -213,7 +213,7 @@ export default function EventLog() {
                       {route ? <Link className="link" to={`/p/${project}/${route}`}>{e.subject_id}</Link> : e.subject_id}
                     </td>
                     <td data-label={t("Summary")}>{e.detail ?? ""}</td>
-                    <td data-label={t("Actor")}>{actorLabel(e) ?? "—"}</td>
+                    <td data-label={t("Actor")}>{actorLabel(e) ?? "-"}</td>
                     <td data-label={t("Inspect")}>
                       <Button variant="ghost" size="sm" onClick={() => setSelected(e)}>{t("Inspect")}</Button>
                     </td>

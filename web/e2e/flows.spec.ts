@@ -1307,7 +1307,7 @@ test("event log: type facet, subject search, live tail and inspector", async ({ 
   await page.getByRole("button", { name: "Inbound", exact: true }).click();
   await expect(table.locator("tbody tr").first()).toContainText("inbound.");
   await expect(table.locator("tbody tr").first().locator("a")).toContainText("in_");
-  await expect(table.locator("tbody tr").first().locator('td[data-label="Actor"]')).toHaveText("—");
+  await expect(table.locator("tbody tr").first().locator('td[data-label="Actor"]')).toHaveText("-");
 
   const live = page.getByTestId("event-live");
   await expect(live).toHaveAttribute("aria-pressed", "false");

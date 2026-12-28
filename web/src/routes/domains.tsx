@@ -193,7 +193,7 @@ function TlsrptReports({ d }: { d: Domain }) {
                     </td>
                     <td><span className="gl-l">{t("Period")}</span>{tlsrptPeriodLabel(r)}</td>
                     <td className="num"><span className="gl-l">{t("Failures")}</span>{formatNumber(r.failure_count)}</td>
-                    <td><span className="gl-l">{t("Failure types")}</span>{breakdown.length === 0 ? "—" : breakdown.map((b) => `${b.resultType} ×${formatNumber(b.count)}`).join(", ")}</td>
+                    <td><span className="gl-l">{t("Failure types")}</span>{breakdown.length === 0 ? "-" : breakdown.map((b) => `${b.resultType} ×${formatNumber(b.count)}`).join(", ")}</td>
                     <td>
                       <Button
                         variant="secondary"

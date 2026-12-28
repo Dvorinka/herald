@@ -86,6 +86,9 @@ operations:
   createPushSubscription:
     cli: push subscriptions create
     mcp: push/subscriptions_create
+  createSegment:
+    cli: segments create
+    mcp: segments/create
   createSMSBroadcast:
     cli: sms broadcasts create
     mcp: sms_broadcasts/create
@@ -95,9 +98,6 @@ operations:
   createSMSTemplate:
     cli: sms templates create
     mcp: sms_templates/create
-  createSegment:
-    cli: segments create
-    mcp: segments/create
   createSuppression:
     cli: suppressions add
     mcp: suppressions/add
@@ -155,6 +155,9 @@ operations:
   deletePushSubscription:
     cli: push subscriptions delete
     mcp: push/subscriptions_delete
+  deleteSegment:
+    cli: segments delete
+    mcp: segments/delete
   deleteSMSBroadcast:
     cli: sms broadcasts delete
     mcp: sms_broadcasts/delete
@@ -164,9 +167,6 @@ operations:
   deleteSMSTemplate:
     cli: sms templates delete
     mcp: sms_templates/delete
-  deleteSegment:
-    cli: segments delete
-    mcp: segments/delete
   deleteSuppression:
     cli: suppressions remove
     mcp: suppressions/remove
@@ -209,6 +209,12 @@ operations:
   getBroadcast:
     cli: broadcasts get
     mcp: broadcasts/get
+  getBroadcastInsights:
+    cli: broadcasts insights
+    mcp: broadcasts/insights
+  getCampaignSettings:
+    cli: settings campaigns get
+    mcp: settings/campaigns_get
   getContact:
     cli: contacts get
     mcp: contacts/get
@@ -291,6 +297,9 @@ operations:
   getRetentionSettings:
     cli: settings retention get
     mcp: settings/retention_get
+  getSegment:
+    cli: segments get
+    mcp: segments/get
   getSMSBroadcast:
     cli: sms broadcasts get
     mcp: sms_broadcasts/get
@@ -309,9 +318,6 @@ operations:
   getSMSTemplate:
     cli: sms templates get
     mcp: sms_templates/get
-  getSegment:
-    cli: segments get
-    mcp: segments/get
   getStats:
     cli: analytics stats
     mcp: analytics/stats
@@ -378,12 +384,12 @@ operations:
   listBroadcasts:
     cli: broadcasts list
     mcp: broadcasts/list
-  listContactSubscriptions:
-    cli: contacts subscriptions
-    mcp: contacts/subscriptions
   listContacts:
     cli: contacts list
     mcp: contacts/list
+  listContactSubscriptions:
+    cli: contacts subscriptions
+    mcp: contacts/subscriptions
   listDirectWarmupSchedules:
     cli: warmup list
     mcp: warmup/list
@@ -449,6 +455,12 @@ operations:
   listPushSubscriptions:
     cli: push subscriptions list
     mcp: push/subscriptions_list
+  listSegmentContacts:
+    cli: segments contacts
+    mcp: segments/contacts
+  listSegments:
+    cli: segments list
+    mcp: segments/list
   listSMSBroadcasts:
     cli: sms broadcasts list
     mcp: sms_broadcasts/list
@@ -464,27 +476,21 @@ operations:
   listSMSSenders:
     cli: sms senders list
     mcp: sms_senders/list
-  listSMSTemplateVersions:
-    cli: sms templates versions
-    mcp: sms_templates/versions
   listSMSTemplates:
     cli: sms templates list
     mcp: sms_templates/list
-  listSegmentContacts:
-    cli: segments contacts
-    mcp: segments/contacts
-  listSegments:
-    cli: segments list
-    mcp: segments/list
+  listSMSTemplateVersions:
+    cli: sms templates versions
+    mcp: sms_templates/versions
   listSuppressions:
     cli: suppressions list
     mcp: suppressions/list
-  listTemplateVersions:
-    cli: templates versions
-    mcp: templates/versions
   listTemplates:
     cli: templates list
     mcp: templates/list
+  listTemplateVersions:
+    cli: templates versions
+    mcp: templates/versions
   listTlsrptReports:
     cli: deliverability tlsrpt
     mcp: deliverability/tlsrpt
@@ -546,6 +552,8 @@ operations:
     excluded: Provider delivery-event webhook receiver authenticated by provider signature.
   postMailjetWebhook:
     excluded: Provider delivery-event webhook receiver authenticated by provider signature.
+  postmarkInbound:
+    excluded: Inbound provider webhook receiver authenticated by source token.
   postPostmarkWebhook:
     excluded: Provider delivery-event webhook receiver authenticated by provider signature.
   postResendWebhook:
@@ -558,14 +566,15 @@ operations:
     excluded: Provider feedback webhook receiver authenticated by provider signature, not an agent operation.
   postSparkPostWebhook:
     excluded: Provider delivery-event webhook receiver authenticated by provider signature.
-  postmarkInbound:
-    excluded: Inbound provider webhook receiver authenticated by source token.
-  previewSMSTemplate:
-    cli: sms templates preview
-    mcp: sms_templates/preview
+  preflightBroadcast:
+    cli: broadcasts preflight
+    mcp: broadcasts/preflight
   previewSegment:
     cli: segments preview
     mcp: segments/preview
+  previewSMSTemplate:
+    cli: sms templates preview
+    mcp: sms_templates/preview
   previewTemplate:
     cli: templates preview
     mcp: templates/preview
@@ -756,9 +765,6 @@ operations:
     cli: contacts subscription-set
     mcp: contacts/subscription_set
     note: Resend compatibility alias (delete//resend/audiences/{audience_id}/contacts/{contact_id}); CLI and MCP use the native equivalent.
-  resendSMSMessage:
-    cli: sms resend
-    mcp: sms/resend
   resendSendBatch:
     cli: emails batch
     mcp: emails/batch
@@ -771,6 +777,9 @@ operations:
     cli: emails send
     mcp: emails/send
     note: Resend compatibility alias (post//resend/emails); CLI and MCP use the native equivalent.
+  resendSMSMessage:
+    cli: sms resend
+    mcp: sms/resend
   resendUpdateAudience:
     cli: topics update
     mcp: topics/update
@@ -782,7 +791,7 @@ operations:
   resendUpdateBroadcast:
     cli: broadcasts update
     mcp: broadcasts/update
-    note: Resend-only operation (no native PATCH /v1/broadcasts/{id}); shared CLI/MCP decision calls /resend with API-key auth only, so dashboard sessions cannot use it.
+    note: Resend compatibility alias (patch//resend/broadcasts/{broadcast_id}); CLI and MCP use the native equivalent.
   resendUpdateContact:
     cli: contacts update
     mcp: contacts/update
@@ -834,6 +843,8 @@ operations:
   sendEmailsBatch:
     cli: emails batch
     mcp: emails/batch
+  sendgridInboundParse:
+    excluded: Inbound provider webhook receiver authenticated by source token.
   sendPushMessage:
     cli: push send
     mcp: push/send
@@ -846,8 +857,6 @@ operations:
   sendSMSMessage:
     cli: sms send
     mcp: sms/send
-  sendgridInboundParse:
-    excluded: Inbound provider webhook receiver authenticated by source token.
   sesInboundNotification:
     excluded: Inbound provider webhook receiver authenticated by source token.
   setContactSubscription:
@@ -875,6 +884,9 @@ operations:
     excluded: Provider/Android device webhook and polling protocol; not an agent API operation.
   telnyxVoiceFeedback:
     excluded: Provider feedback webhook receiver authenticated by provider signature, not an agent operation.
+  testBroadcast:
+    cli: broadcasts test
+    mcp: broadcasts/test
   testInboundRoute:
     cli: inbound-routes test
     mcp: inbound_routes/test
@@ -884,12 +896,12 @@ operations:
   testPushSender:
     cli: push senders test
     mcp: push/senders_test
-  testSMSSender:
-    cli: sms senders test
-    mcp: sms_senders/test
   testSendTemplate:
     cli: templates test-send
     mcp: templates/test_send
+  testSMSSender:
+    cli: sms senders test
+    mcp: sms_senders/test
   testWebhookEndpoint:
     cli: webhooks test
     mcp: webhooks/test
@@ -904,6 +916,12 @@ operations:
   updateAlertThresholds:
     cli: settings alerts update
     mcp: settings/alerts_update
+  updateBroadcast:
+    cli: broadcasts update
+    mcp: broadcasts/update
+  updateCampaignSettings:
+    cli: settings campaigns update
+    mcp: settings/campaigns_update
   updateContact:
     cli: contacts update
     mcp: contacts/update
@@ -937,15 +955,15 @@ operations:
   updateRetentionSettings:
     cli: settings retention update
     mcp: settings/retention_update
+  updateSegment:
+    cli: segments update
+    mcp: segments/update
   updateSMSSender:
     cli: sms senders update
     mcp: sms_senders/update
   updateSMSTemplate:
     cli: sms templates update
     mcp: sms_templates/update
-  updateSegment:
-    cli: segments update
-    mcp: segments/update
   updateTemplate:
     cli: templates update
     mcp: templates/update

@@ -24,6 +24,16 @@ export const routes: Route[] = [
     s.retention = next;
     return [200, s.retention];
   }],
+  ["GET", /^\/v1\/settings\/campaigns$/, (_m, req) => [200, storeFor(req).campaign]],
+  ["PATCH", /^\/v1\/settings\/campaigns$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    if (!isObj(body) || Object.keys(body).length === 0) throw new HttpError(400, "invalid_request", "Give at least one campaign setting to change.");
+    const privacy = field(body, "privacy_url");
+    if (typeof privacy === "string" && privacy !== "" && !/^https?:\/\/[^/]+/.test(privacy)) throw new HttpError(400, "invalid_request", "privacy_url must be an http or https URL.");
+    s.campaign = { ...s.campaign, ...body };
+    return [200, s.campaign];
+  }],
   ["GET", /^\/v1\/settings\/tracking$/, (_m, req) => [200, storeFor(req).tracking]],
   ["PATCH", /^\/v1\/settings\/tracking$/, async (_m, req) => {
     const s = storeFor(req);

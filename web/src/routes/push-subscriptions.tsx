@@ -99,10 +99,10 @@ export default function PushSubscriptions() {
                 <tr key={s.id} data-testid="push-subscription-row">
                   <td className="font-mono text-sm">{endpointHost(s.endpoint)}</td>
                   <td>{senderKindLabel(s, senderRows)}</td>
-                  <td>{s.user_agent ?? "—"}</td>
+                  <td>{s.user_agent ?? "-"}</td>
                   <td>{s.status === "gone" ? t("Gone") : t("Active")}</td>
                   <td title={s.created_at}>{formatRelative(s.created_at)}</td>
-                  <td title={s.last_used_at ?? ""}>{s.last_used_at ? formatRelative(s.last_used_at) : "—"}</td>
+                  <td title={s.last_used_at ?? ""}>{s.last_used_at ? formatRelative(s.last_used_at) : "-"}</td>
                   <td className="num">
                     <Button variant="danger" size="sm" disabled={!canWrite || deleting === s.id} onClick={() => void remove(s.id)} data-testid={`push-delete-${s.id}`}>
                       {t("Delete")}

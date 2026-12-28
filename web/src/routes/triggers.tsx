@@ -304,7 +304,7 @@ export default function Triggers() {
               <col />
               <col style={{ width: 120 }} className="hide-sm" />
               <col style={{ width: 110 }} className="hide-sm" />
-              <col style={{ width: 245 }} />
+              <col style={{ width: 150 }} />
             </colgroup>
             <thead>
               <tr>
@@ -334,12 +334,8 @@ export default function Triggers() {
                   <td className="num" data-sm="end">
                     <span className="inline-flex flex-wrap items-center justify-end gap-1">
                       <SwitchButton checked={trig.enabled} onToggle={() => void toggle(trig)} label={trig.enabled ? t("Disable {name}", { name: trig.name }) : t("Enable {name}", { name: trig.name })} testId={`trigger-toggle-${trig.id}`} />
-                      <Button variant="secondary" size="sm" onClick={(e) => { e.stopPropagation(); setDialog(trig); }} data-testid={`edit-trigger-${trig.id}`}>
-                        <Pencil />{t("Edit")}
-                      </Button>
-                      <Button variant="danger" size="sm" onClick={(e) => { e.stopPropagation(); setDeleting(trig); }} data-testid={`delete-trigger-${trig.id}`}>
-                        <Trash2 />{t("Delete")}
-                      </Button>
+                      <Button variant="ghost" size="icon-sm" aria-label={t("Edit")} title={t("Edit")} onClick={(e) => { e.stopPropagation(); setDialog(trig); }} data-testid={`edit-trigger-${trig.id}`}><Pencil /></Button>
+                      <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} title={t("Delete")} onClick={(e) => { e.stopPropagation(); setDeleting(trig); }} data-testid={`delete-trigger-${trig.id}`}><Trash2 /></Button>
                     </span>
                   </td>
                 </tr>
@@ -347,7 +343,7 @@ export default function Triggers() {
             </tbody>
           </table>
           <div className="list-foot">
-            <span>{t("{count} enabled · last change {when}", { count: formatNumber(rows.filter((x) => x.enabled).length), when: rows[0] ? formatRelative(rows[0].updated_at) : "—" })}</span>
+            <span>{t("{count} enabled · last change {when}", { count: formatNumber(rows.filter((x) => x.enabled).length), when: rows[0] ? formatRelative(rows[0].updated_at) : "-" })}</span>
           </div>
         </section>
       )}

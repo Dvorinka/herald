@@ -172,7 +172,7 @@ export default function VoiceCallDetail() {
         title={call.to}
         sub={
           <div className="head-meta">
-            <span>{t("From")} <b className="font-mono">{call.from || "—"}</b></span>
+            <span>{t("From")} <b className="font-mono">{call.from || "-"}</b></span>
             <span>{t("Sender")} <b>{voiceSenderName(senders, call.sender_id)}</b></span>
             <span>{t("Created")} <b>{formatDateTime(call.created_at)}</b></span>
           </div>
@@ -209,8 +209,8 @@ export default function VoiceCallDetail() {
               <div className="grid gap-3">
                 <p className="whitespace-pre-wrap text-sm" data-testid="voice-script">{call.tts_text}</p>
                 <div className="grid grid-cols-2 gap-3 text-xs text-fg-subtle">
-                  <span>{t("Voice")}: <b className="text-fg">{call.tts_voice || "—"}</b></span>
-                  <span>{t("Language")}: <b className="text-fg">{call.tts_language || "—"}</b></span>
+                  <span>{t("Voice")}: <b className="text-fg">{call.tts_voice || "-"}</b></span>
+                  <span>{t("Language")}: <b className="text-fg">{call.tts_language || "-"}</b></span>
                 </div>
               </div>
             ) : call.audio_url ? (
@@ -283,23 +283,23 @@ export default function VoiceCallDetail() {
             <dt>{t("To")}</dt>
             <dd className="font-mono">{call.to}</dd>
             <dt>{t("From")}</dt>
-            <dd className="font-mono">{call.from || "—"}</dd>
+            <dd className="font-mono">{call.from || "-"}</dd>
             <dt>{t("Sender")}</dt>
             <dd>{voiceSenderName(senders, call.sender_id)}</dd>
             <dt>{t("Attempts")}</dt>
             <dd className="tabular">{call.attempts}</dd>
             <dt>{t("Provider call id")}</dt>
-            <dd><span className="mono trunc">{call.provider_call_id ?? "—"}</span></dd>
+            <dd><span className="mono trunc">{call.provider_call_id ?? "-"}</span></dd>
             <dt>{t("Duration")}</dt>
             <dd className="tabular">{durationLabel(call.duration_seconds)}</dd>
             <dt>{t("Scheduled")}</dt>
-            <dd className="tabular">{call.scheduled_at ? formatDateTime(call.scheduled_at) : "—"}</dd>
+            <dd className="tabular">{call.scheduled_at ? formatDateTime(call.scheduled_at) : "-"}</dd>
             <dt>{t("Started")}</dt>
-            <dd className="tabular">{call.started_at ? formatDateTime(call.started_at) : "—"}</dd>
+            <dd className="tabular">{call.started_at ? formatDateTime(call.started_at) : "-"}</dd>
             <dt>{t("Answered")}</dt>
-            <dd className="tabular">{call.answered_at ? formatDateTime(call.answered_at) : "—"}</dd>
+            <dd className="tabular">{call.answered_at ? formatDateTime(call.answered_at) : "-"}</dd>
             <dt>{t("Ended")}</dt>
-            <dd className="tabular">{call.ended_at ? formatDateTime(call.ended_at) : "—"}</dd>
+            <dd className="tabular">{call.ended_at ? formatDateTime(call.ended_at) : "-"}</dd>
             <dt>{t("Updated")}</dt>
             <dd className="tabular">{formatDateTime(call.updated_at)}</dd>
             {call.last_error && (

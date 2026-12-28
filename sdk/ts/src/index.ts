@@ -282,6 +282,27 @@ export class Herald {
     return {
       list: () => this.#req<components["schemas"]["BroadcastList"]>("/v1/broadcasts"),
       get: (id: string) => this.#req<components["schemas"]["Broadcast"]>(`/v1/broadcasts/${encodeURIComponent(id)}`),
+      create: (req: components["schemas"]["CreateBroadcastRequest"]) =>
+        this.#req<components["schemas"]["Broadcast"]>("/v1/broadcasts", { method: "POST", body: JSON.stringify(req) }),
+      /** Changes a broadcast that has not started; null clears an optional field. */
+      update: (id: string, req: components["schemas"]["UpdateBroadcastRequest"]) =>
+        this.#req<components["schemas"]["Broadcast"]>(`/v1/broadcasts/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(req) }),
+      /** Who it would reach and every campaign check. Sends nothing. */
+      preflight: (id: string) =>
+        this.#req<components["schemas"]["BroadcastPreflight"]>(`/v1/broadcasts/${encodeURIComponent(id)}/preflight`),
+      insights: (id: string) =>
+        this.#req<components["schemas"]["BroadcastInsights"]>(`/v1/broadcasts/${encodeURIComponent(id)}/insights`),
+      /** Sends the rendered broadcast to these addresses only. */
+      test: (id: string, to: string[]) =>
+        this.#req<components["schemas"]["TestBroadcastResult"]>(`/v1/broadcasts/${encodeURIComponent(id)}/test`, { method: "POST", body: JSON.stringify({ to }) }),
+      start: (id: string) =>
+        this.#req<components["schemas"]["Broadcast"]>(`/v1/broadcasts/${encodeURIComponent(id)}/start`, { method: "POST", body: "{}" }),
+      pause: (id: string) =>
+        this.#req<components["schemas"]["Broadcast"]>(`/v1/broadcasts/${encodeURIComponent(id)}/pause`, { method: "POST", body: "{}" }),
+      resume: (id: string) =>
+        this.#req<components["schemas"]["Broadcast"]>(`/v1/broadcasts/${encodeURIComponent(id)}/resume`, { method: "POST", body: "{}" }),
+      cancel: (id: string) =>
+        this.#req<components["schemas"]["Broadcast"]>(`/v1/broadcasts/${encodeURIComponent(id)}/cancel`, { method: "POST", body: "{}" }),
     };
   }
 
@@ -295,6 +316,9 @@ export class Herald {
         this.#req<components["schemas"]["AlertThresholds"]>("/v1/settings/alert-thresholds"),
       updateAlertThresholds: (req: components["schemas"]["AlertThresholdsUpdate"]) =>
         this.#req<components["schemas"]["AlertThresholds"]>("/v1/settings/alert-thresholds", { method: "PATCH", body: JSON.stringify(req) }),
+      getCampaigns: () => this.#req<components["schemas"]["CampaignSettings"]>("/v1/settings/campaigns"),
+      updateCampaigns: (req: components["schemas"]["CampaignSettingsUpdate"]) =>
+        this.#req<components["schemas"]["CampaignSettings"]>("/v1/settings/campaigns", { method: "PATCH", body: JSON.stringify(req) }),
     };
   }
 

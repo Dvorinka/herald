@@ -218,7 +218,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const activeKey = activeNavKey(relPath, groups);
   return (
     <LayoutGroup id={onNavigate ? "sheet" : "rail"}>
-    <nav className="sidebar h-full" aria-label={t("Main")}>
+    <nav className="sidebar sable h-full" aria-label={t("Main")}>
       <ProjectSwitcher />
       <button type="button" className="jump" onClick={openPalette} data-testid="jump">
         <Search size={16} />

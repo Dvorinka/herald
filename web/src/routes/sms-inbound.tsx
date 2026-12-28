@@ -34,13 +34,13 @@ function InboundDetail({ message, canReply, onReply }: { message: SmsInboundMess
         <dt>{t("From")}</dt>
         <dd className="font-mono">{message.from_number}</dd>
         <dt>{t("To number")}</dt>
-        <dd className="font-mono">{message.to_number ?? "—"}</dd>
+        <dd className="font-mono">{message.to_number ?? "-"}</dd>
         <dt>{t("Keyword")}</dt>
-        <dd>{message.keyword ?? "—"}</dd>
+        <dd>{message.keyword ?? "-"}</dd>
         <dt>{t("Provider message id")}</dt>
-        <dd className="font-mono">{message.provider_message_id ?? "—"}</dd>
+        <dd className="font-mono">{message.provider_message_id ?? "-"}</dd>
         <dt>{t("Suppressions")}</dt>
-        <dd className="font-mono">{message.suppression_id ?? "—"}</dd>
+        <dd className="font-mono">{message.suppression_id ?? "-"}</dd>
         <dt>{t("Received")}</dt>
         <dd title={message.received_at}>{formatRelative(message.received_at)}</dd>
       </dl>
@@ -196,7 +196,7 @@ export default function SmsInbound() {
                         {m.to_number && <span className="s font-mono">→ {m.to_number}</span>}
                       </span>
                     </td>
-                    <td>{m.keyword ? <span className="chip" data-testid="sms-inbound-keyword">{m.keyword}</span> : "—"}</td>
+                    <td>{m.keyword ? <span className="chip" data-testid="sms-inbound-keyword">{m.keyword}</span> : "-"}</td>
                     <td>{senderName(senderRows, m.sender_id)}</td>
                     <td title={m.received_at}>{formatRelative(m.received_at)}</td>
                   </tr>

@@ -6,6 +6,7 @@ import { useDomains } from "@/api/queries/domains";
 import { useDmarcSummary, useStats } from "@/api/queries/stats";
 import { Swatch, Notice } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
+import { Tiles } from "@/components/brand/tiles";
 import { smoothPath, VolumeChart } from "@/components/brand/volume-chart";
 import { Empty, ErrorState, PageHead, Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
@@ -165,33 +166,28 @@ function RateChart({ stats, hourly }: { stats: Schemas["Stats"]; hourly: boolean
   );
 }
 
+const ofSent = (rate: number) => t("{value}% of sent", { value: formatPercent(rate) });
+const alertAt = (rate: number) => t("alert at {value}%", { value: formatPercent(rate) });
+
 function Totals({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
   useLocale();
   const tot = stats.totals;
   const r = ratesOf(tot);
-  const cards: { label: string; status: string; value: number; sub: string; meta?: string }[] = [
-    { label: "Sent", status: "sent", value: tot.sent, sub: t("in the last {range}", { range: tText(RANGE_WORDS[range]) }) },
-    { label: "Delivered", status: "delivered", value: tot.delivered, sub: t("{value}% of sent", { value: formatPercent(r.delivered) }) },
-    { label: "Bounced", status: "bounced", value: tot.bounced, sub: t("{value}% of sent", { value: formatPercent(r.bounced) }), meta: t("alert at {value}%", { value: formatPercent(stats.thresholds.bounce_rate) }) },
-    { label: "Complained", status: "complained", value: tot.complained, sub: t("{value}% of sent", { value: formatPercent(r.complained) }), meta: t("alert at {value}%", { value: formatPercent(stats.thresholds.complaint_rate) }) },
-    { label: "Failed", status: "failed", value: tot.failed, sub: t("{value}% of sent", { value: formatPercent(r.failed) }) },
-    { label: "Suppressed", status: "suppressed", value: tot.suppressed, sub: t("{value}% of sent", { value: formatPercent(r.suppressed) }) },
-    { label: "Received", status: "received", value: stats.received, sub: t("inbound messages") },
-  ];
   return (
-    <section className="section cols cols-3" aria-label={t("Totals")} data-testid="analytics-totals">
-      {cards.map((c) => (
-        <div className="card" key={c.label}>
-          <div className="card-head">
-            <h2>{tText(c.label)}</h2>
-            {c.meta && <span className="meta">{c.meta}</span>}
-          </div>
-          <div className="figure">
-            <Mark status={c.status} label="" />{formatNumber(c.value)}
-          </div>
-          <div className="figure-l">{c.sub}</div>
-        </div>
-      ))}
+    <section className="section" aria-label={t("Totals")}>
+      <Tiles label={t("Totals")} testId="analytics-totals" tiles={[
+        { key: "sent", label: t("Sent"), value: formatNumber(tot.sent), tincture: "azure", share: 1, sub: t("in the last {range}", { range: tText(RANGE_WORDS[range]) }) },
+        { key: "delivered", label: t("Delivered"), value: formatNumber(tot.delivered), tincture: "vert", share: r.delivered, sub: ofSent(r.delivered) },
+        { key: "received", label: t("Received"), value: formatNumber(stats.received), tincture: "azure", sub: t("inbound messages") },
+      ]} />
+      <div className="mt-4">
+        <Tiles label={t("Exceptions")} tiles={[
+          { key: "bounced", label: t("Bounced"), value: formatNumber(tot.bounced), tincture: "gules", share: r.bounced / Math.max(stats.thresholds.bounce_rate, 1e-9), sub: `${ofSent(r.bounced)}, ${alertAt(stats.thresholds.bounce_rate)}` },
+          { key: "complained", label: t("Complained"), value: formatNumber(tot.complained), tincture: "purpure", share: r.complained / Math.max(stats.thresholds.complaint_rate, 1e-9), sub: `${ofSent(r.complained)}, ${alertAt(stats.thresholds.complaint_rate)}` },
+          { key: "failed", label: t("Failed"), value: formatNumber(tot.failed), tincture: "sable", share: r.failed, sub: ofSent(r.failed) },
+          { key: "suppressed", label: t("Suppressed"), value: formatNumber(tot.suppressed), tincture: "argent", share: r.suppressed, sub: ofSent(r.suppressed) },
+        ]} />
+      </div>
     </section>
   );
 }
@@ -350,7 +346,7 @@ function DmarcSection({ range, domain }: { range: Range; domain: string }) {
                 <td data-sm="hide">
                   <span className="gl-l">{t("Top failing sources")}</span>
                   {r.top_failing_sources.length === 0
-                    ? "—"
+                    ? "-"
                     : r.top_failing_sources.map((s) => `${s.source_ip} (${s.header_from}) · ${formatNumber(s.messages)}`).join("; ")}
                 </td>
               </tr>

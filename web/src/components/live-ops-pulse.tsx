@@ -112,7 +112,7 @@ export function LiveOpsPulse() {
 
         <div className="ops-cell ops-latency" data-testid="ops-latency">
           <div className="ops-k">{t("Delivery latency")}</div>
-          <div className="ops-figure num">{latency ? formatLatency(latency.medianMs) : "—"}</div>
+          <div className="ops-figure num">{latency ? formatLatency(latency.medianMs) : "-"}</div>
           <p className="ops-note">
             {latency
               ? t("median acceptance to delivery · p95 {p95} · {count} delivered emails", {

@@ -180,7 +180,7 @@ export function SendSmsDialog({
           <DialogTitle className="text-lg font-semibold">{replyTo ? t("Reply to SMS") : t("Send SMS")}</DialogTitle>
           <DialogDescription>
             {replyTo
-              ? t("Replying to {from} from {sender}. The recipient and sender are locked to this conversation.", { from: replyTo.from_number, sender: replySender?.name ?? replyTo.sender_id ?? "—" })
+              ? t("Replying to {from} from {sender}. The recipient and sender are locked to this conversation.", { from: replyTo.from_number, sender: replySender?.name ?? replyTo.sender_id ?? "-" })
               : t("herald hands the message to the chosen sender. Android devices send it from the phone's own number.")}
           </DialogDescription>
         </DialogHeader>

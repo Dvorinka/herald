@@ -1,5 +1,5 @@
-import { Clock, KeyRound, RotateCw, Send, Trash2 } from "lucide-react";
-import { Fragment, useEffect, useState } from "react";
+import { Clock, KeyRound, Plus, RotateCw, Send, Trash2 } from "lucide-react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
@@ -394,7 +394,7 @@ function SecretNotice({ secret }: { secret: string }) {
   );
 }
 
-function EndpointView({ ep }: { ep: Endpoint }) {
+function EndpointView({ ep, switcher }: { ep: Endpoint; switcher: ReactNode }) {
   useLocale();
   const deliveries = useDeliveries(ep.id);
   const test = useTestWebhook();
@@ -503,6 +503,7 @@ function EndpointView({ ep }: { ep: Endpoint }) {
           </>
         }
       />
+      {switcher}
       {secret && <SecretNotice secret={secret} />}
       <BulkReplayDialog ep={ep} open={bulkReplay} onOpenChange={setBulkReplay} />
       {editing && <EndpointForm initial={ep} onDone={() => setEditing(false)} />}
@@ -614,24 +615,24 @@ export default function Webhooks() {
     if (first && !creating && !newSecret) return <Navigate to={first.id} replace />;
   }
   const ep = list.find((e) => e.id === id) ?? (!id && (creating || newSecret) ? list[0] : undefined);
-  return (
+  const switcher = (
     <>
-      {list.length > 1 && (
-        <nav className="switcher" aria-label={t("Endpoints")}>
-          {list.map((e) => (
-            <button key={e.id} type="button" className="chip" aria-pressed={e.id === id} onClick={() => void navigate(`/p/${project}/webhooks/${e.id}`, { replace: true })} data-testid="endpoint-chip">
-              <Mark status={e.status} label="" />
-              {e.description || new URL(e.url).host}
-            </button>
-          ))}
-        </nav>
-      )}
-      <div className="mb-4 flex justify-end">
-        <Button variant="secondary" onClick={() => setCreating((v) => !v)} aria-expanded={creating} data-testid="new-endpoint">{t("New endpoint")}</Button>
-      </div>
+      <nav className="switcher" aria-label={t("Endpoints")}>
+        {list.map((e) => (
+          <button key={e.id} type="button" className="chip" aria-pressed={e.id === id} onClick={() => void navigate(`/p/${project}/webhooks/${e.id}`, { replace: true })} data-testid="endpoint-chip">
+            <Mark status={e.status} label="" />
+            {e.description || new URL(e.url).host}
+          </button>
+        ))}
+        <button type="button" className="chip add" onClick={() => setCreating((v) => !v)} aria-expanded={creating} data-testid="new-endpoint"><Plus size={16} />{t("New endpoint")}</button>
+      </nav>
       {newSecret && <SecretNotice secret={newSecret} />}
       {creating && <EndpointForm onDone={(s) => { setCreating(false); clearNew(); if (s) setNewSecret(s); }} />}
-      {ep ? <EndpointView key={ep.id} ep={ep} /> : <ErrorState error={new Error(t("This endpoint is not in this project."))} />}
+    </>
+  );
+  return (
+    <>
+      {ep ? <EndpointView key={ep.id} ep={ep} switcher={switcher} /> : <>{switcher}<ErrorState error={new Error(t("This endpoint is not in this project."))} /></>}
     </>
   );
 }

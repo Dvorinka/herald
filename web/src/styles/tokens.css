@@ -105,13 +105,15 @@
   --row: var(--row-compact);
 }
 @media (max-width: 760px) {
+  :root { --gutter: 16px; }
   :root[data-density="compact"] {
     --row: 56px;
   }
 }
 
 /* Dark: a peer, not an inversion. public/theme.js always sets data-theme before first paint. */
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+.sable {
   color-scheme: dark;
   --bg: #111111; --bg-sunken: #0c0c0c; --bg-raised: #181818; --bg-hover: #1c1c1c; --bg-selected: #262626; --bg-inverse: #ededed;
   --fg: #ededed; --fg-muted: #a6a6a6; --fg-subtle: #8c8c8c; --fg-faint: #5e5e5e; --fg-inverse: #111111;
