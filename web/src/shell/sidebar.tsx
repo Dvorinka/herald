@@ -1,7 +1,7 @@
 import { ChevronsUpDown, KeyRound, LogOut, Search } from "lucide-react";
 import { useState } from "react";
 import { LayoutGroup, m } from "motion/react";
-import { NavLink, useLocation, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 
 import { useApiKeys } from "@/api/queries/api-keys";
 import { useLogout, useMe } from "@/api/queries/auth";
@@ -23,7 +23,7 @@ import { springLayout } from "@/lib/motion";
 import { setupSteps } from "@/lib/setup-checklist";
 import { useProject } from "@/lib/project";
 
-import { navGroups } from "./nav";
+import { activeNavKey, navGroups } from "./nav";
 import { prefetchRoute } from "@/router";
 import { useShell } from "./shell-context";
 
@@ -131,7 +131,7 @@ function DomainsCount() {
 
 function NavCounter({ k }: { k: string }) {
   if (k === "overview") return <SetupCounter />;
-  if (k === "inbound") return <InboundCount />;
+  if (k === "emails") return <InboundCount />;
   if (k === "webhooks") return <WebhooksCount />;
   if (k === "domains") return <DomainsCount />;
   return null;
@@ -215,10 +215,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const groups = navGroups(showInstance);
   const prefix = `/p/${project}/`;
   const relPath = location.pathname.startsWith(prefix) ? location.pathname.slice(prefix.length).replace(/\/+$/, "") : "";
-  const allItems = groups.flatMap((g) => g.items).filter((it) => it.key !== "sandbox" || mode === "test");
-  const activeNavKey = allItems
-    .filter((it) => relPath === it.path || relPath.startsWith(it.path + "/"))
-    .toSorted((a, b) => b.path.length - a.path.length)[0]?.key;
+  const activeKey = activeNavKey(relPath, groups);
   return (
     <LayoutGroup id={onNavigate ? "sheet" : "rail"}>
     <nav className="sidebar h-full" aria-label={t("Main")}>
@@ -230,15 +227,15 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </button>
       <div className="nav">
         {groups.map((g, gi) => (
-          <div className="nav-group" key={g.label ?? gi}>
+          <div className={g.key === "utility" ? "nav-group utility" : "nav-group"} key={g.label ?? gi}>
             {g.label && <div className="nav-label">{tText(g.label)}</div>}
             {g.items.filter((it) => it.key !== "sandbox" || mode === "test").map((it) => {
-              const isNavActive = activeNavKey === it.key;
+              const isNavActive = activeKey === it.key;
               return (
-              <NavLink
+              <Link
                 key={it.key}
                 to={`/p/${project}/${it.path}${modeSuffix(mode)}`}
-                className={() => (isNavActive ? "nav-item active" : "nav-item")}
+                className={isNavActive ? "nav-item active" : "nav-item"}
                 aria-current={isNavActive ? "page" : undefined}
                 onClick={onNavigate}
                 onMouseEnter={() => prefetchRoute(it.path)}
@@ -252,7 +249,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                   <NavCounter k={it.key} />
                   {it.hotkey && <span className="hint"><Kbd>G {it.hotkey.toUpperCase()}</Kbd></span>}
                 </>
-              </NavLink>
+              </Link>
               );
             })}
           </div>

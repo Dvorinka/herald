@@ -6,6 +6,17 @@ follows the additive-only compatibility policy in
 
 ## [Unreleased]
 
+### Changed
+- Dashboard sidebar reduced from 38 entries to 16 hub entries that fit without
+  scrolling at 1440x900. Sub-pages move into hub tabs under the topbar (Mail,
+  Audience, SMS, Push, Voice, Insights, Connect); every route and shortcut
+  keeps working.
+- Overview is more visual and action-oriented: clickable outcome facts, a
+  cross-channel snapshot with Email, Inbound, SMS and Voice cards, and the
+  setup/attention list moved above the operational panels.
+- Fixed the active sidebar entry on hub sub-pages and added Czech labels for
+  the previously untranslated Calls, Inbound calls and Lookup entries.
+
 ## [v1.9.0] - 2026-12-28
 
 ### Added

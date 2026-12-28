@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { NAV, navGroups, routeForId } from "./nav";
+import { activeNavKey, hubForPath, NAV, navGroups, routeForId } from "./nav";
 
 describe("navGroups", () => {
   it("hides the Instance group for single-workspace accounts", () => {
@@ -16,8 +16,66 @@ describe("navGroups", () => {
     expect(groups).toBe(NAV);
     const instance = groups.find((g) => g.key === "instance");
     expect(instance?.items.map((i) => i.key)).toEqual(["projects", "organizations"]);
-    const voice = groups.find((g) => g.label === "Voice");
-    expect(voice?.items.map((i) => i.key)).toEqual(["voice", "voice-senders", "voice-inbound"]);
+    const channels = groups.find((g) => g.label === "Channels");
+    expect(channels?.items.map((i) => i.key)).toEqual(["sms", "push", "voice"]);
+  });
+
+  it("keeps the sidebar to the hub entries instead of every sub-page", () => {
+    const keys = NAV.flatMap((g) => g.items).map((i) => i.key);
+    expect(keys).toContain("emails");
+    expect(keys).toContain("contacts");
+    expect(keys).toContain("settings");
+    expect(keys).not.toContain("inbound");
+    expect(keys).not.toContain("sms-conversations");
+    expect(keys).not.toContain("push-subscriptions");
+    expect(keys).not.toContain("voice-senders");
+    expect(keys).not.toContain("costs");
+    expect(keys).not.toContain("playground");
+  });
+});
+
+describe("activeNavKey", () => {
+  const groups = navGroups(true);
+
+  it("maps every hub sub-page to its one sidebar entry", () => {
+    expect(activeNavKey("emails", groups)).toBe("emails");
+    expect(activeNavKey("emails/em_2xK9fQ7mRw4k", groups)).toBe("emails");
+    expect(activeNavKey("inbound", groups)).toBe("emails");
+    expect(activeNavKey("routes", groups)).toBe("emails");
+    expect(activeNavKey("templates", groups)).toBe("emails");
+    expect(activeNavKey("sandbox", groups)).toBe("emails");
+    expect(activeNavKey("contacts", groups)).toBe("contacts");
+    expect(activeNavKey("segments", groups)).toBe("contacts");
+    expect(activeNavKey("broadcasts/new", groups)).toBe("contacts");
+    expect(activeNavKey("triggers/trg_1", groups)).toBe("contacts");
+    expect(activeNavKey("sms", groups)).toBe("sms");
+    expect(activeNavKey("sms/conversations", groups)).toBe("sms");
+    expect(activeNavKey("sms/sms_2xK9fQ7mRw4k", groups)).toBe("sms");
+    expect(activeNavKey("push/subscriptions", groups)).toBe("push");
+    expect(activeNavKey("voice/inbound", groups)).toBe("voice");
+    expect(activeNavKey("analytics", groups)).toBe("analytics");
+    expect(activeNavKey("costs", groups)).toBe("analytics");
+    expect(activeNavKey("connect", groups)).toBe("connect");
+    expect(activeNavKey("playground", groups)).toBe("connect");
+    expect(activeNavKey("settings", groups)).toBe("settings");
+    expect(activeNavKey("unknown", groups)).toBeUndefined();
+  });
+});
+
+describe("hubForPath", () => {
+  it("picks the longest tab path inside a hub", () => {
+    expect(hubForPath("sms", false)?.tab.key).toBe("sms");
+    expect(hubForPath("sms/conversations", false)?.tab.key).toBe("sms-conversations");
+    expect(hubForPath("sms/sms_2xK9fQ7mRw4k", false)?.tab.key).toBe("sms");
+    expect(hubForPath("emails/em_2xK9fQ7mRw4k", false)?.tab.key).toBe("emails");
+    expect(hubForPath("costs", false)).toMatchObject({ hub: { key: "insights" }, tab: { key: "costs" } });
+    expect(hubForPath("playground", false)).toMatchObject({ hub: { key: "connect" }, tab: { key: "playground" } });
+    expect(hubForPath("settings", false)).toBeNull();
+  });
+
+  it("shows the Mail sandbox tab only in Test mode", () => {
+    expect(hubForPath("sandbox", false)).toBeNull();
+    expect(hubForPath("sandbox", true)).toMatchObject({ hub: { key: "mail" }, tab: { key: "sandbox" } });
   });
 });
 

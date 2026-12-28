@@ -82,6 +82,15 @@ A v0.2 instance therefore shows Overview, Emails, Inbound, Templates, Sandbox,
 Domains, Providers, Suppressions, API keys, Webhooks, Event log and Settings.
 Audience appears with v0.3, Routes with v0.4, Analytics with v0.5.
 
+The current React dashboard keeps the sidebar to one entry per hub and exposes
+each hub's sub-pages as a tab bar under the topbar: Mail (Emails, Inbound,
+Routes, Templates, and Sandbox in Test mode), Audience (Contacts, Segments &
+topics, Broadcasts, Triggers), SMS (Messages, Conversations, Senders, Inbound
+SMS, Templates, Broadcasts, Lookup), Push (Messages, Subscriptions, Senders),
+Voice (Calls, Senders, Inbound calls), Insights (Analytics, Costs), and
+Connect (Connect, Playground). Every sub-page keeps its existing URL and
+`G` shortcut; the sidebar highlights the one hub.
+
 Sidebar counters appear only for things that need a person: inbound messages
 that failed processing, failing webhook endpoints, domains not verified, and
 the setup steps still left on the Overview item while the first-run checklist
