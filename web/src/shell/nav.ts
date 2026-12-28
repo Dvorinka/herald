@@ -7,6 +7,8 @@ export interface NavItem {
   icon: LucideIcon;
   /** Second key of the G + letter shortcut. */
   hotkey: string;
+  /** Route prefixes that keep this sidebar hub highlighted. Defaults to `path`. */
+  match?: string[];
 }
 
 // Only screens that exist. ui.md lists the rest of the IA; each appears here
@@ -17,7 +19,10 @@ export interface NavGroup {
   items: NavItem[];
 }
 
-export const NAV: NavGroup[] = [
+// Every destination, used by the palette, the G-shortcuts and breadcrumbs.
+// The sidebar shows the shorter hub list below; sub-pages stay one keystroke
+// or tab away.
+const DETAIL_NAV: NavGroup[] = [
   { items: [{ key: "overview", label: "Overview", path: "overview", icon: LayoutDashboard, hotkey: "o" }] },
   {
     label: "Mail",
@@ -100,14 +105,180 @@ export const NAV: NavGroup[] = [
   },
 ];
 
-export const ALL_NAV = NAV.flatMap((g) => g.items);
+export const ALL_NAV = DETAIL_NAV.flatMap((g) => g.items);
 
-/** Single-workspace accounts keep the Instance group out of the sidebar; Settings still links to it. */
-export function navGroups(showInstance: boolean): NavGroup[] {
-  return showInstance ? NAV : NAV.filter((g) => g.key !== "instance");
+// The sidebar: one entry per hub. Its sub-pages are tabs inside the hub, so
+// the whole menu fits without scrolling on a laptop screen.
+export const NAV: NavGroup[] = [
+  {
+    items: [
+      { key: "overview", label: "Overview", path: "overview", icon: LayoutDashboard, hotkey: "o" },
+      { key: "emails", label: "Mail", path: "emails", icon: Send, hotkey: "e", match: ["emails", "inbound", "routes", "templates", "sandbox"] },
+      { key: "contacts", label: "Audience", path: "contacts", icon: Users, hotkey: "c", match: ["contacts", "segments", "broadcasts", "triggers"] },
+    ],
+  },
+  {
+    label: "Channels",
+    items: [
+      { key: "sms", label: "SMS", path: "sms", icon: MessageSquareText, hotkey: "m" },
+      { key: "push", label: "Push", path: "push", icon: Bell, hotkey: "" },
+      { key: "voice", label: "Voice", path: "voice", icon: PhoneCall, hotkey: "z" },
+    ],
+  },
+  {
+    label: "Deliverability",
+    items: [
+      { key: "domains", label: "Domains", path: "domains", icon: Globe, hotkey: "d" },
+      { key: "providers", label: "Providers", path: "providers", icon: Server, hotkey: "v" },
+      { key: "suppressions", label: "Suppressions", path: "suppressions", icon: Ban, hotkey: "u" },
+      { key: "analytics", label: "Insights", path: "analytics", icon: ChartColumn, hotkey: "n", match: ["analytics", "costs"] },
+    ],
+  },
+  {
+    label: "Developers",
+    items: [
+      { key: "connect", label: "Connect", path: "connect", icon: Cable, hotkey: "j", match: ["connect", "playground"] },
+      { key: "api-keys", label: "API keys", path: "api-keys", icon: KeyRound, hotkey: "k" },
+      { key: "webhooks", label: "Webhooks", path: "webhooks", icon: Webhook, hotkey: "w" },
+      { key: "events", label: "Event log", path: "events", icon: ScrollText, hotkey: "l" },
+      { key: "verifications", label: "Verifications", path: "verifications", icon: ShieldCheck, hotkey: "y" },
+    ],
+  },
+  {
+    key: "utility",
+    items: [{ key: "settings", label: "Settings", path: "settings", icon: SettingsIcon, hotkey: "s" }],
+  },
+  {
+    key: "instance",
+    label: "Instance",
+    items: [
+      { key: "projects", label: "Projects", path: "projects", icon: FolderGit2, hotkey: "p" },
+      { key: "organizations", label: "Organizations", path: "organizations", icon: Building2, hotkey: "" },
+    ],
+  },
+];
+
+export interface HubTab {
+  key: string;
+  label: string;
+  path: string;
+  /** Shown only in Test mode. */
+  testOnly?: boolean;
+  /** Alternate test id for the mode-only tab the shell still opens by name. */
+  testId?: string;
 }
 
-/** Ids open their detail page (or the screen whose inspector shows them): em_ -> emails, in_ -> inbound, we_ -> webhooks, dom_ -> domains, pv_ -> providers, ev_ -> the event inspector, wd_ -> the delivery inspector. */
+export interface Hub {
+  key: string;
+  label: string;
+  tabs: HubTab[];
+}
+
+export const HUBS: Hub[] = [
+  {
+    key: "mail",
+    label: "Mail",
+    tabs: [
+      { key: "emails", label: "Emails", path: "emails" },
+      { key: "inbound", label: "Inbound", path: "inbound" },
+      { key: "routes", label: "Routes", path: "routes" },
+      { key: "templates", label: "Templates", path: "templates" },
+      { key: "sandbox", label: "Sandbox", path: "sandbox", testOnly: true, testId: "nav-sandbox" },
+    ],
+  },
+  {
+    key: "audience",
+    label: "Audience",
+    tabs: [
+      { key: "contacts", label: "Contacts", path: "contacts" },
+      { key: "segments", label: "Segments & topics", path: "segments" },
+      { key: "broadcasts", label: "Broadcasts", path: "broadcasts" },
+      { key: "triggers", label: "Triggers", path: "triggers" },
+    ],
+  },
+  {
+    key: "sms",
+    label: "SMS",
+    tabs: [
+      { key: "sms", label: "Messages", path: "sms" },
+      { key: "sms-conversations", label: "Conversations", path: "sms/conversations" },
+      { key: "sms-senders", label: "Senders", path: "sms/senders" },
+      { key: "sms-inbound", label: "Inbound SMS", path: "sms/inbound" },
+      { key: "sms-templates", label: "Templates", path: "sms/templates" },
+      { key: "sms-broadcasts", label: "Broadcasts", path: "sms/broadcasts" },
+      { key: "sms-lookup", label: "Lookup", path: "sms/lookup" },
+    ],
+  },
+  {
+    key: "push",
+    label: "Push",
+    tabs: [
+      { key: "push", label: "Messages", path: "push" },
+      { key: "push-subscriptions", label: "Subscriptions", path: "push/subscriptions" },
+      { key: "push-senders", label: "Senders", path: "push/senders" },
+    ],
+  },
+  {
+    key: "voice",
+    label: "Voice",
+    tabs: [
+      { key: "voice", label: "Calls", path: "voice" },
+      { key: "voice-senders", label: "Senders", path: "voice/senders" },
+      { key: "voice-inbound", label: "Inbound calls", path: "voice/inbound" },
+    ],
+  },
+  {
+    key: "insights",
+    label: "Insights",
+    tabs: [
+      { key: "analytics", label: "Analytics", path: "analytics" },
+      { key: "costs", label: "Costs", path: "costs" },
+    ],
+  },
+  {
+    key: "connect",
+    label: "Connect",
+    tabs: [
+      { key: "connect", label: "Connect", path: "connect" },
+      { key: "playground", label: "Playground", path: "playground" },
+    ],
+  },
+];
+
+/** Single-workspace accounts keep the Instance group out of the sidebar; Settings still links to it. */
+export function navGroups(showInstance: boolean, groups = NAV): NavGroup[] {
+  return showInstance ? groups : groups.filter((g) => g.key !== "instance");
+}
+
+/** The hub and active tab for a project-relative path, visible in Live/Test. */
+export function hubForPath(relPath: string, testMode: boolean): { hub: Hub; tab: HubTab; length: number } | null {
+  const clean = relPath.replace(/\/+$/, "");
+  let best: { hub: Hub; tab: HubTab; length: number } | null = null;
+  for (const hub of HUBS) {
+    for (const tab of hub.tabs) {
+      if (tab.testOnly && !testMode) continue;
+      if (clean !== tab.path && !clean.startsWith(tab.path + "/")) continue;
+      if (!best || tab.path.length > best.length) best = { hub, tab, length: tab.path.length };
+    }
+  }
+  return best;
+}
+
+/** The sidebar hub to highlight for a project-relative path (longest matching prefix). */
+export function activeNavKey(relPath: string, groups: NavGroup[]): string | undefined {
+  const clean = relPath.replace(/\/+$/, "");
+  let best: { key: string; length: number } | undefined;
+  for (const item of groups.flatMap((g) => g.items)) {
+    const matches = item.match ?? [item.path];
+    for (const prefix of matches) {
+      if (clean === prefix || clean.startsWith(prefix + "/")) {
+        if (!best || prefix.length > best.length) best = { key: item.key, length: prefix.length };
+      }
+    }
+  }
+  return best?.key;
+}
+
 /** Ids open their detail page: em_ -> emails, in_ -> inbound, bc_ -> broadcasts, trg_ -> triggers, sg_ -> segments, src_ -> providers (Inbound tab). Contacts have no detail page; ct_ opens the list. */
 export function routeForId(id: string): string | null {
   if (/^em_[A-Za-z0-9]{4,}$/.test(id)) return `emails/${id}`;

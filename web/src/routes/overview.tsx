@@ -1,4 +1,4 @@
-import { ArrowRight, Send } from "lucide-react";
+import { ArrowRight, Inbox, MessageSquareText, PhoneCall, Send } from "lucide-react";
 import { m } from "motion/react";
 import { useRef, useState } from "react";
 import { Link } from "react-router";
@@ -23,6 +23,7 @@ import { formatCountdown, formatHour, formatNumber, formatPercent } from "@/lib/
 import { intlLocale, t, tn, tText, useLocale } from "@/lib/i18n";
 import { setupSteps } from "@/lib/setup-checklist";
 import { useFirstTime } from "@/lib/motion";
+import { modeSuffix, useMode } from "@/lib/mode";
 import { useProject } from "@/lib/project";
 import { useShell } from "@/shell/shell-context";
 
@@ -32,15 +33,22 @@ type GroupBy = "" | "domain" | "tag" | "provider";
 
 function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
   useLocale();
+  const project = useProject();
+  const mode = useMode();
   const glyph = useRef<SVGSVGElement>(null);
   const play = useFirstTime("proclamation");
   const tot = stats.totals;
   const rate = (n: number) => (tot.sent > 0 ? n / tot.sent : 0);
+  const emailLink = (status: string) => {
+    const q = new URLSearchParams({ status });
+    if (mode === "test") q.set("mode", "test");
+    return `/p/${project}/emails?${q.toString()}`;
+  };
   const facts = [
-    { status: "delivered", v: `${formatPercent(rate(tot.delivered))}%`, l: "Delivered" },
-    { status: "bounced", v: `${formatPercent(rate(tot.bounced))}%`, l: "Bounced" },
-    { status: "complained", v: `${formatPercent(rate(tot.complained))}%`, l: "Complaints" },
-    { status: "", v: formatNumber(stats.received), l: "Received" },
+    { status: "delivered", v: `${formatPercent(rate(tot.delivered))}%`, l: "Delivered", to: emailLink("delivered") },
+    { status: "bounced", v: `${formatPercent(rate(tot.bounced))}%`, l: "Bounced", to: emailLink("bounced") },
+    { status: "complained", v: `${formatPercent(rate(tot.complained))}%`, l: "Complaints", to: emailLink("complained") },
+    { status: "", v: formatNumber(stats.received), l: "Received", to: `/p/${project}/inbound${modeSuffix(mode)}` },
   ];
   return (
     <section className="hero on-ink" aria-label={t("Last {range}", { range: tText(RANGE_WORDS[range]) })} data-testid="hero">
@@ -63,11 +71,13 @@ function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.3, delay: 0.5 + i * 0.08, ease: [0.2, 0, 0, 1] }}
             >
-              <div className="v">
-                {f.status && <Mark status={f.status} label="" />}
-                {f.v}
-              </div>
-              <div className="l">{tText(f.l)}</div>
+              <Link className="hero-fact-link" to={f.to}>
+                <span className="v">
+                  {f.status && <Mark status={f.status} label="" />}
+                  {f.v}
+                </span>
+                <span className="l">{tText(f.l)}</span>
+              </Link>
             </m.div>
           ))}
         </div>
@@ -185,6 +195,106 @@ function Attention() {
           ))}
         </div>
       )}
+    </section>
+  );
+}
+
+function percentUsed(used: number | undefined, cap: number | undefined): number {
+  return cap && cap > 0 ? Math.min(100, ((used ?? 0) / cap) * 100) : 0;
+}
+
+function ChannelSnapshot({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
+  useLocale();
+  const project = useProject();
+  const mode = useMode();
+  const rangeLabel = tText(RANGE_WORDS[range]);
+  const tot = stats.totals;
+  const stopped = tot.failed + tot.suppressed;
+  const rate = (n: number) => (tot.sent > 0 ? n / tot.sent : 0);
+  const sms = stats.sms;
+  const voice = stats.voice;
+  const smsPct = percentUsed(sms?.today_sent, sms?.daily_cap);
+  const voicePct = percentUsed(voice?.today_dialed, voice?.daily_cap);
+  return (
+    <section className="section" aria-labelledby="channels-title" data-testid="channel-snapshot">
+      <div className="section-head">
+        <h2 id="channels-title">{t("Channels")}</h2>
+        <span className="meta">{t("in the last {range}", { range: rangeLabel })}</span>
+      </div>
+      <div className="channel-grid">
+        <Link className="channel-card" to={`/p/${project}/emails${modeSuffix(mode)}`} data-testid="channel-card-email">
+          <span className="channel-top">
+            <span className="channel-icon"><Send size={15} aria-hidden="true" /></span>
+            <span className="channel-name">{t("Email")}</span>
+            <ArrowRight size={15} className="channel-arrow" aria-hidden="true" />
+          </span>
+          <span className="channel-figure">{formatNumber(tot.sent)}</span>
+          <span className="figure-l">{t("Sent")}</span>
+          {tot.sent > 0 ? (
+            <Meter
+              label={t("{delivered} delivered, {bounced} bounced, {complained} complained, {stopped} failed or suppressed", { delivered: formatNumber(tot.delivered), bounced: formatNumber(tot.bounced), complained: formatNumber(tot.complained), stopped: formatNumber(stopped) })}
+              parts={[
+                { key: "d", label: "Delivered", value: tot.delivered, tincture: "argent" },
+                { key: "c", label: "Complained", value: tot.complained, tincture: "purpure" },
+                { key: "b", label: "Bounced", value: tot.bounced, tincture: "gules" },
+                { key: "s", label: t("Stopped"), value: stopped, tincture: "sable" },
+              ]}
+            />
+          ) : (
+            <div className="channel-meter" aria-hidden="true"><i style={{ width: "0%" }} /></div>
+          )}
+          <span className="channel-foot">
+            {formatPercent(rate(tot.delivered))}% {t("Delivered")} · {formatPercent(rate(tot.bounced))}% {t("Bounced")}
+          </span>
+        </Link>
+
+        <Link className="channel-card" to={`/p/${project}/inbound${modeSuffix(mode)}`} data-testid="channel-card-inbound">
+          <span className="channel-top">
+            <span className="channel-icon"><Inbox size={15} aria-hidden="true" /></span>
+            <span className="channel-name">{t("Inbound")}</span>
+            <ArrowRight size={15} className="channel-arrow" aria-hidden="true" />
+          </span>
+          <span className="channel-figure">{formatNumber(stats.received)}</span>
+          <span className="figure-l">{t("Received")}</span>
+          <span className="channel-foot">{t("in the last {range}", { range: rangeLabel })}</span>
+        </Link>
+
+        {sms && (
+          <Link className="channel-card" to={`/p/${project}/sms${modeSuffix(mode)}`} data-testid="channel-card-sms">
+            <span className="channel-top">
+              <span className="channel-icon"><MessageSquareText size={15} aria-hidden="true" /></span>
+              <span className="channel-name">{t("SMS")}</span>
+              <ArrowRight size={15} className="channel-arrow" aria-hidden="true" />
+            </span>
+            <span className="channel-figure">
+              {formatNumber(sms.today_sent ?? 0)}{sms.daily_cap ? <small> / {formatNumber(sms.daily_cap)}</small> : null}
+            </span>
+            <span className="figure-l">{t("SMS requests today (UTC)")}</span>
+            <div className={`channel-meter${smsPct >= 80 ? " near-cap" : ""}`} aria-hidden="true"><i style={{ width: `${smsPct}%` }} /></div>
+            <span className="channel-foot">
+              {t("{sent} sent, {segments} est. segments in {range}", { sent: formatNumber(sms.sent ?? 0), segments: formatNumber(sms.segments ?? 0), range: rangeLabel })}
+            </span>
+          </Link>
+        )}
+
+        {voice && (
+          <Link className="channel-card" to={`/p/${project}/voice${modeSuffix(mode)}`} data-testid="channel-card-voice">
+            <span className="channel-top">
+              <span className="channel-icon"><PhoneCall size={15} aria-hidden="true" /></span>
+              <span className="channel-name">{t("Voice")}</span>
+              <ArrowRight size={15} className="channel-arrow" aria-hidden="true" />
+            </span>
+            <span className="channel-figure">
+              {formatNumber(voice.today_dialed ?? 0)}{voice.daily_cap ? <small> / {formatNumber(voice.daily_cap)}</small> : null}
+            </span>
+            <span className="figure-l">{t("Calls started today (UTC)")}</span>
+            <div className={`channel-meter${voicePct >= 80 ? " near-cap" : ""}`} aria-hidden="true"><i style={{ width: `${voicePct}%` }} /></div>
+            <span className="channel-foot">
+              {t("{dialed} dialed, {completed} completed in {range}", { dialed: formatNumber(voice.dialed ?? 0), completed: formatNumber(voice.completed ?? 0), range: rangeLabel })}
+            </span>
+          </Link>
+        )}
+      </div>
     </section>
   );
 }
@@ -362,7 +472,14 @@ export default function Overview() {
           </>
         }
       />
-      <div className="filterbar">
+      {stats.isError ? (
+        <ErrorState error={stats.error} retry={() => void stats.refetch()} />
+      ) : !stats.data ? (
+        <Skeleton className="h-[300px] w-full rounded-[20px] bg-bg-hover" />
+      ) : (
+        <Hero stats={stats.data} range={range} />
+      )}
+      <div className="filterbar overview-filters">
         <form
           className="input search"
           role="search"
@@ -412,23 +529,17 @@ export default function Overview() {
           ]}
         />
       </div>
-      {stats.isError ? (
-        <ErrorState error={stats.error} retry={() => void stats.refetch()} />
-      ) : !stats.data ? (
-        <Skeleton className="h-[300px] w-full rounded-[20px] bg-bg-hover" />
-      ) : (
-        <Hero stats={stats.data} range={range} />
-      )}
-      <div className="mt-8">
-        <LiveOpsPulse />
-      </div>
       <Attention />
+      {stats.data && <ChannelSnapshot stats={stats.data} range={range} />}
       {stats.data && stats.data.totals.sent > 0 && (
         <>
           <Health stats={stats.data} />
           <VolumeChart buckets={stats.data.buckets} hourly={range === "24h"} />
         </>
       )}
+      <div className="mt-8">
+        <LiveOpsPulse />
+      </div>
       {stats.data && groupBy !== "" && (
         <GroupsTable
           stats={stats.data}

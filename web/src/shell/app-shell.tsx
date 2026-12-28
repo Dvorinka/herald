@@ -18,6 +18,7 @@ import { ProjectContext } from "@/lib/project";
 import { hydratePreferences, useDensity, useTheme } from "@/lib/theme";
 
 import { ALL_NAV } from "./nav";
+import { HubBar } from "./hub-bar";
 import { ShellContext } from "./shell-context";
 import { Sidebar } from "./sidebar";
 
@@ -260,6 +261,7 @@ export function AppShell() {
             </header>
             {mode === "test" && <div className="test-band" data-testid="test-band" />}
             <main className="main" id="main" tabIndex={-1}>
+              <HubBar relPath={location.pathname.startsWith(`/p/${project}/`) ? location.pathname.slice(`/p/${project}/`.length) : ""} />
               <div className="main-inner">
                 <Suspense fallback={<Skeleton className="h-40 w-full rounded-[20px]" />}>
                   <Outlet />

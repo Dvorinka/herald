@@ -2,6 +2,11 @@
 // Must contain every key used by the dashboard; i18n.test.ts enforces parity.
 
 export const cs = {
+  "Lookup": "Vyhledání čísla",
+  "Inbound calls": "Příchozí hovory",
+  "Calls": "Hovory",
+  "Channels": "Kanály",
+  "Insights": "Přehledy",
   "Expire outbound attachments with message bodies": "Odstranit odchozí přílohy spolu s těly zpráv",
   "The next sweep permanently deletes existing files older than the outbound window. Attachment metadata stays available.": "Příští úklid trvale odstraní i stávající soubory starší než nastavená lhůta pro odchozí zprávy. Metadata příloh zůstanou dostupná.",
   "Alerts": "Upozornění",
