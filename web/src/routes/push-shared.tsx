@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
@@ -126,7 +127,7 @@ export function SendPushDialog({
         <form className="grid gap-4" onSubmit={(e) => void submit(e)}>
           <div className="field">
             <Label htmlFor="push-subscription">{t("Subscription")}</Label>
-            <select
+            <Select
               id="push-subscription"
               className="h-9 rounded-md border border-border bg-bg px-3 text-sm"
               value={subscriptionId}
@@ -137,7 +138,7 @@ export function SendPushDialog({
               {active.map((s) => (
                 <option key={s.id} value={s.id}>{endpointHost(s.endpoint)} · {senderKindLabel(s, senderRows)}{s.user_agent ? ` · ${s.user_agent.slice(0, 40)}` : ""}</option>
               ))}
-            </select>
+            </Select>
             {active.length === 0 && (
               <p className="field-help">{t("No active push subscription yet. Enable notifications on a browser under Push → Subscriptions.")}</p>
             )}

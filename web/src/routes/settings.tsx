@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
@@ -167,7 +168,7 @@ function DefaultProviderForm({ slug, cur }: { slug: string; cur: string | null }
     <form className="grid max-w-2xl gap-5" onSubmit={onSubmit} data-testid="default-provider-form">
       <div className="field">
         <Label htmlFor="default-provider">{t("Default provider")}</Label>
-        <select
+        <Select
           id="default-provider"
           className="h-10 w-full min-w-0 rounded-md border border-border-strong bg-bg px-3 text-md text-fg"
           value={choice}
@@ -181,7 +182,7 @@ function DefaultProviderForm({ slug, cur }: { slug: string; cur: string | null }
           {rows.map((p) => (
             <option key={p.id} value={p.id}>{p.name} ({p.type.toUpperCase()})</option>
           ))}
-        </select>
+        </Select>
         <span className="field-help">{t("Used when a sending domain selects no provider of its own: request → domain → project → instance.")}</span>
       </div>
       <div className="actions">
@@ -553,7 +554,7 @@ function MemberRow({ member, callerRole, selfId }: { member: Member; callerRole:
         <div className="subtle mono truncate">{member.email}</div>
       </td>
       <td data-label={t("Role")}>
-        <select
+        <Select
           className={roleSelectClass}
           aria-label={t("Role for {email}", { email: member.email })}
           data-testid={`member-role-${member.id}`}
@@ -566,7 +567,7 @@ function MemberRow({ member, callerRole, selfId }: { member: Member; callerRole:
               {tText(r.label)}
             </option>
           ))}
-        </select>
+        </Select>
       </td>
       <td data-label={t("Joined")} data-sm="hide" className="whitespace-nowrap">
         <time title={member.created_at}>{formatRelative(member.created_at)}</time>
@@ -691,13 +692,13 @@ function MembersTab() {
           </div>
           <div className="field">
             <Label htmlFor="invite-role">{t("Role")}</Label>
-            <select id="invite-role" className={roleSelectClass} data-testid="invite-role" value={role} onChange={(e) => onSelectInviteRole(e.target.value)}>
+            <Select id="invite-role" className={roleSelectClass} data-testid="invite-role" value={role} onChange={(e) => onSelectInviteRole(e.target.value)}>
               {ROLES.map((r) => (
                 <option key={r.value} value={r.value} disabled={r.value === "owner" && callerRole !== "owner"}>
                   {tText(r.label)}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
           <div className="actions">
             <Button type="submit" data-testid="invite-send" disabled={!emailValid || create.isPending}>

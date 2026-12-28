@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { Plus, RotateCw, Trash2, Pencil } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router";
@@ -312,18 +313,18 @@ function InboundSourceDialog({
           )}
           <div className="grid gap-4 sm:grid-cols-2">
             <Field id="inbound-source-domain" label={t("Domain (optional)")}>
-              <select id="inbound-source-domain" className={selectClass} value={form.domainId} onChange={(e) => set({ domainId: e.target.value })} data-testid="inbound-source-domain">
+              <Select id="inbound-source-domain" className={selectClass} value={form.domainId} onChange={(e) => set({ domainId: e.target.value })} data-testid="inbound-source-domain">
                 <option value="">{t("Whole project")}</option>
                 {domains.map((d) => (
                   <option key={d.id} value={d.id}>{d.name}</option>
                 ))}
-              </select>
+              </Select>
             </Field>
             <Field id="inbound-source-enabled" label={t("State")}>
-              <select id="inbound-source-enabled" className={selectClass} value={form.enabled ? "enabled" : "disabled"} onChange={(e) => set({ enabled: e.target.value === "enabled" })} data-testid="inbound-source-enabled">
+              <Select id="inbound-source-enabled" className={selectClass} value={form.enabled ? "enabled" : "disabled"} onChange={(e) => set({ enabled: e.target.value === "enabled" })} data-testid="inbound-source-enabled">
                 <option value="enabled">{t("Enabled")}</option>
                 <option value="disabled">{t("Disabled")}</option>
-              </select>
+              </Select>
             </Field>
           </div>
           {type === "push" ? (

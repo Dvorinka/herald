@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { Copy, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
@@ -94,15 +95,15 @@ export function InboundAddressesDialog({ open, onClose }: { open: boolean; onClo
           <form className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem_auto] sm:items-end" onSubmit={(e) => void submit(e)} data-testid="inbound-address-form">
             <div className="field">
               <Label htmlFor="inbox-domain">{t("Receiving domain")}</Label>
-              <select id="inbox-domain" className="select" value={selectedDomain} onChange={(e) => setDomain(e.target.value)} data-testid="inbox-domain">
+              <Select id="inbox-domain" className="select" value={selectedDomain} onChange={(e) => setDomain(e.target.value)} data-testid="inbox-domain">
                 {receiving.map((d) => <option key={d.id} value={d.name}>{d.name}</option>)}
-              </select>
+              </Select>
             </div>
             <div className="field">
               <Label htmlFor="inbox-ttl">{t("Expires")}</Label>
-              <select id="inbox-ttl" className="select" value={ttl} onChange={(e) => setTtl(e.target.value)} data-testid="inbox-ttl">
+              <Select id="inbox-ttl" className="select" value={ttl} onChange={(e) => setTtl(e.target.value)} data-testid="inbox-ttl">
                 {TTL_OPTIONS.map((o) => <option key={o.value} value={o.value}>{t(o.label)}</option>)}
-              </select>
+              </Select>
             </div>
             <Button type="submit" disabled={create.isPending || !selectedDomain} data-testid="create-inbox-address">
               {create.isPending ? t("Creating…") : t("Create inbox")}

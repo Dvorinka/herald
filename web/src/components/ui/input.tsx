@@ -1,8 +1,27 @@
 import * as React from "react"
 import { Input as InputPrimitive } from "@base-ui/react/input"
 import { cn } from "cn"
+import { DateField, DateTimeField, TimeField } from "./date-time-field"
+
+type DateValueEvent = { target: { value: string } }
+type DateInputProps = Omit<React.ComponentProps<"input">, "type" | "onChange" | "value" | "defaultValue"> & {
+  value?: string
+  defaultValue?: string
+  onChange?: (event: DateValueEvent) => void
+}
 
 function Input({ className, type, ...props }: React.ComponentProps<"input">) {
+  if (type === "date" || type === "datetime-local" || type === "time") {
+    // SAFETY: The branch narrows type to a custom date/time picker and callers pass string date values.
+    const fieldProps = props as DateInputProps
+    if (type === "datetime-local") {
+      return <DateTimeField {...fieldProps} className={className} />
+    }
+    if (type === "time") {
+      return <TimeField {...fieldProps} className={className} />
+    }
+    return <DateField {...fieldProps} className={className} />
+  }
   return (
     <InputPrimitive
       type={type}

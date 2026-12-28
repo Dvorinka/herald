@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
@@ -588,11 +589,11 @@ export function ProviderDialog({ provider, open, onClose }: { provider: Provider
                   <Input id="provider-port" inputMode="numeric" value={form.port} onChange={(e) => set({ port: e.target.value })} data-testid="provider-port" />
                 </Field>
                 <Field id="provider-security" label={t("Security")}>
-                  <select id="provider-security" className={selectClass} value={form.security} onChange={(e) => { const v = e.target.value; if (v === "starttls" || v === "tls" || v === "none") set({ security: v }); }} data-testid="provider-security">
+                  <Select id="provider-security" className={selectClass} value={form.security} onChange={(e) => { const v = e.target.value; if (v === "starttls" || v === "tls" || v === "none") set({ security: v }); }} data-testid="provider-security">
                     <option value="starttls">STARTTLS</option>
                     <option value="tls">TLS</option>
                     <option value="none">{t("None")}</option>
-                  </select>
+                  </Select>
                 </Field>
               </div>
               <Field id="provider-username" label={t("Username (optional)")} help={editing ? credHelp : undefined}>

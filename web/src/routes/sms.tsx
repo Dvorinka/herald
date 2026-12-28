@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { Plus, Search } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
@@ -76,7 +77,7 @@ export default function SmsMessages() {
             </button>
           ))}
         </div>
-        <select
+        <Select
           className="h-9 rounded-md border border-border bg-bg px-3 text-sm"
           value={senderId}
           onChange={(e) => setFilter("sender_id", e.target.value)}
@@ -87,7 +88,7 @@ export default function SmsMessages() {
           {senderRows.map((s) => (
             <option key={s.id} value={s.id}>{s.name}</option>
           ))}
-        </select>
+        </Select>
         <form
           className="relative ms-auto"
           onSubmit={(e) => {

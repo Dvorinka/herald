@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import { Plus } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
@@ -241,10 +242,10 @@ function CreateSenderDialog({
               </div>
               <div className="field">
                 <Label htmlFor="sms-sns-sms-type">{t("SMS type")}</Label>
-                <select id="sms-sns-sms-type" className="h-9 rounded-md border border-border bg-bg px-3 text-sm" value={smsType} onChange={(e) => setSmsType(e.target.value)} data-testid="sms-sns-sms-type">
+                <Select id="sms-sns-sms-type" className="h-9 rounded-md border border-border bg-bg px-3 text-sm" value={smsType} onChange={(e) => setSmsType(e.target.value)} data-testid="sms-sns-sms-type">
                   <option value="transactional">{t("Transactional")}</option>
                   <option value="promotional">{t("Promotional")}</option>
-                </select>
+                </Select>
               </div>
               <div className="field">
                 <Label htmlFor="sms-sns-max-price">{t("Max price (optional)")}</Label>
@@ -265,10 +266,10 @@ function CreateSenderDialog({
               </div>
               <div className="field">
                 <Label htmlFor="sms-http-auth-style">{t("Auth style")}</Label>
-                <select id="sms-http-auth-style" className="h-9 rounded-md border border-border bg-bg px-3 text-sm" value={authStyle} onChange={(e) => setAuthStyle(e.target.value)} data-testid="sms-http-auth-style">
+                <Select id="sms-http-auth-style" className="h-9 rounded-md border border-border bg-bg px-3 text-sm" value={authStyle} onChange={(e) => setAuthStyle(e.target.value)} data-testid="sms-http-auth-style">
                   <option value="bearer">{t("Bearer token")}</option>
                   <option value="basic">{t("Basic auth")}</option>
-                </select>
+                </Select>
               </div>
               {authStyle === "bearer" && (
                 <div className="field">

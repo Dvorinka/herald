@@ -1,3 +1,4 @@
+import { DateTimeField } from "@/components/ui/date-time-field";
 import { ArrowLeft } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
@@ -115,7 +116,7 @@ export default function BroadcastNew() {
             <Label htmlFor="broadcast-scheduled">
               {t("Scheduled start")} <span className="text-fg-subtle">{t("optional")}</span>
             </Label>
-            <Input id="broadcast-scheduled" type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} data-testid="broadcast-scheduled" />
+            <DateTimeField id="broadcast-scheduled" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} data-testid="broadcast-scheduled" />
             <p className="field-help">{t("Leave empty to save as a draft and start it yourself.")}</p>
           </div>
           {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
