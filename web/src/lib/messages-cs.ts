@@ -1427,7 +1427,6 @@ export const cs = {
   "Stopped": "Zastaveno",
   "Store": "Uložit",
   "Store only": "Pouze uložit",
-  "Store only — no webhook": "Pouze uložit — bez webhooku",
   "Store this key now": "Uložte tento klíč nyní",
   "Stored blocks could not be read, so this template opens in Code mode. Saving in Code mode clears the stored blocks.": "Uložené bloky se nepodařilo načíst, takže se šablona otevře v režimu Kód. Uložení v režimu Kód uložené bloky smaže.",
   "Stored subject and bodies with ": "Uložený předmět a těla s ",

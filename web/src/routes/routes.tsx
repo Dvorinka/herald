@@ -255,7 +255,7 @@ const endpointLabel = (e: Endpoint): string => (e.description !== "" ? e.descrip
 
 /** One-line action summary; the endpoint's name when the rule posts to one. */
 export function actionSummary(r: Route, endpoints: Endpoint[]): string {
-  if (r.action === "store") return t("Store only — no webhook");
+  if (r.action === "store") return t("Store only");
   if (r.action === "drop") return t("Drop — stored, no event");
   if (r.action === "forward") {
     const to = r.action_config.forward_to ?? "";

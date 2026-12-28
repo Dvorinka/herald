@@ -207,3 +207,13 @@
 .banner:not(:first-child) { margin-top: var(--space-6); }
 :root[data-theme="dark"] .banner .seg .seg-thumb { background: var(--bg-inverse); }
 .filterbar .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+/* Inverted text carries its own ground, so it stays readable while the
+   sliding pennant or thumb is still on its way. */
+.sidebar .nav-item[aria-current="page"] > span:not(.pennant) { background: #fff; }
+.banner .seg button[aria-pressed="true"], :root[data-theme="dark"] .banner .seg button[aria-pressed="true"] { background: var(--bg-inverse); }
+.seg.seg-wrap button[aria-pressed="true"] { background: var(--bg); box-shadow: 0 0 0 1px var(--border); }
+:root[data-theme="dark"] .seg.seg-wrap button[aria-pressed="true"] { background: var(--bg-selected); box-shadow: none; }
+@media (max-width: 767px) {
+  /* The call fades out before it reaches the copy below it */
+  .hero .dither { height: 128px; mask-image: linear-gradient(#000 70%, transparent); }
+}

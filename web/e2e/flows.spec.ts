@@ -2187,3 +2187,35 @@ test("create and test an FCM push sender through the mock", async ({ page }) => 
   await page.goto(`${P}/push/subscriptions`);
   await expect(page.getByTestId("push-subscription-row").filter({ hasText: "fcm-mock-registration-token-1" })).toContainText("FCM");
 });
+
+test("campaigns: preflight explains the audience, a test send does not start the broadcast, and a draft can be edited", async ({ page }) => {
+  await createBroadcastDraft(page, "preflight");
+  await expect(page.getByTestId("preflight-deliverable")).toBeVisible();
+  await expect(page.getByTestId("preflight")).toContainText("Sender identity");
+  await page.getByTestId("broadcast-test").click();
+  await page.getByTestId("broadcast-test-to").fill("me@acme.test");
+  await page.getByTestId("broadcast-test-send").click();
+  await expect(page.getByTestId("broadcast-start")).toBeVisible();
+  await page.goto(page.url());
+  await page.getByTestId("broadcast-edit").click();
+  await expect(page).toHaveURL(/\/edit$/);
+  await page.getByTestId("broadcast-name").fill("Preflight flow, edited");
+  await page.getByTestId("broadcast-submit").click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Preflight flow, edited");
+});
+
+test("campaigns: insights show links, mailbox providers and who was skipped", async ({ page }) => {
+  await page.goto(`${P}/broadcasts/bc_7hT3wZ5pLx2n`);
+  for (const id of ["insight-timeline", "insight-links", "insight-domains", "insight-skipped"]) await expect(page.getByTestId(id)).toBeVisible();
+});
+
+test("campaigns: compliance settings save and survive a reload", async ({ page }) => {
+  await page.goto(`${P}/settings?tab=campaigns`);
+  await page.getByTestId("campaign-legal-name").fill("Acme Holding");
+  await page.getByTestId("campaign-require_checks").check();
+  await page.getByTestId("campaign-save").click();
+  await expect(page.getByText("Campaign settings saved")).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("campaign-legal-name")).toHaveValue("Acme Holding");
+  await expect(page.getByTestId("campaign-require_checks")).toBeChecked();
+});

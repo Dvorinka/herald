@@ -74,7 +74,7 @@ Read this project's admin and agent audit log, newest first (GET /v1/audit-log).
 
 ### `broadcasts` - Broadcasts
 
-List, get, create, update, start, pause, resume or cancel email broadcasts. Run preflight before start: it reports the audience and every legal, sender and content check without sending. Starting, resuming and test sends deliver real mail and require confirm=true. insights reads links, domains and the engagement timeline.
+List, get, create, update, start, pause, resume or cancel email broadcasts. Run preflight before start: it checks audience, legal, sender and content without sending. start, resume and test send real mail and require confirm=true.
 
 - Annotations: `readOnlyHint=no`, `destructiveHint=yes`
 - Actions: `cancel` (POST /v1/broadcasts/{id}/cancel), `create` (POST /v1/broadcasts), `get` (GET /v1/broadcasts/{id}), `insights` (GET /v1/broadcasts/{id}/insights), `list` (GET /v1/broadcasts), `pause` (POST /v1/broadcasts/{id}/pause), `preflight` (GET /v1/broadcasts/{id}/preflight), `resume` (POST /v1/broadcasts/{id}/resume), `start` (POST /v1/broadcasts/{id}/start), `test` (POST /v1/broadcasts/{id}/test), `update` (PATCH /v1/broadcasts/{id})
@@ -186,7 +186,7 @@ List, get, create, update, delete, preview or list contacts matching a segment d
 
 ### `settings` - Project settings
 
-Read or update alert thresholds, retention windows, tracking and campaign compliance settings (sender identity, footer, frequency cap, reputation guard), or re-check a custom tracking domain CNAME.
+Read or update alert thresholds, retention windows, tracking and campaign settings, or re-check a custom tracking domain CNAME.
 
 - Annotations: `readOnlyHint=no`, `destructiveHint=no`
 - Actions: `alerts_get` (GET /v1/settings/alert-thresholds), `alerts_update` (PATCH /v1/settings/alert-thresholds), `campaigns_get` (GET /v1/settings/campaigns), `campaigns_update` (PATCH /v1/settings/campaigns), `retention_get` (GET /v1/settings/retention), `retention_update` (PATCH /v1/settings/retention), `tracking_get` (GET /v1/settings/tracking), `tracking_update` (PATCH /v1/settings/tracking), `tracking_verify` (POST /v1/settings/tracking/verify)

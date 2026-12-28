@@ -428,6 +428,7 @@ export default function Analytics() {
           />
         </form>
         <Seg
+          wrap
           label={t("Group by")}
           value={groupBy}
           onChange={setGroupBy}
