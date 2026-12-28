@@ -1,5 +1,5 @@
 import { ArrowUp, Inbox, RotateCw } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
@@ -131,8 +131,7 @@ export default function Inbound() {
   const filterSentence = `${filterBits.join(" ")}. ${t("herald keeps every message it received, so widen the filter to see more.")}`;
   const onlyFailed = status === "failed" && !from && !to && !subject && !after && !before && !q;
 
-  // Esc from a detail lands back here with its row selected (?sel=, ui.md 1.5).
-  // This list has no filter field, so `/` has no target here.
+  const searchRef = useRef<HTMLInputElement>(null);
   const focusId = params.get("sel");
   const [focusSeen, setFocusSeen] = useState<string | null>(null);
   if (focusId && focusId !== focusSeen && shown.length > 0) {
@@ -155,6 +154,7 @@ export default function Inbound() {
       if (fresh.length > 0) setSince(rows[0]?.received_at ?? null);
       else void list.refetch();
     },
+    searchRef,
     copyId: shown[sel]?.id,
   });
 
@@ -180,6 +180,8 @@ export default function Inbound() {
           placeholder={t("Search, or filter like from:morgan.diaz@example.net subject:invoice")}
           ariaLabel={t("Search inbound messages")}
           testId="inbound-search"
+          shortcut
+          inputRef={searchRef}
         />
         <div className="facets basis-full" role="group" aria-label={t("Status")}>
           {FACETS.map((f) => (

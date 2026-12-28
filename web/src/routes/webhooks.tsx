@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
 import { useBulkReplayDeliveries, useCreateWebhook, useDeleteWebhook, useDeliveries, useReplayDelivery, useRotateWebhookSecret, useTestWebhook, useUpdateWebhook, useWebhookDelivery, useWebhookEndpoints } from "@/api/queries/webhooks";
+import { CopyButton } from "@/components/brand/copy-button";
 import { Swatch, TickStrip } from "@/components/brand/devices";
 import { Kbd, Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
@@ -220,7 +221,7 @@ function Inspector({ d }: { d: Delivery }) {
   );
 }
 
-const EVENT_PRESETS = ["email.*", "inbound.*", "webhook.test"];
+const EVENT_PRESETS = ["email.*", "inbound.*", "sms.*", "voice.*", "push.*", "webhook.test"];
 
 const BULK_REPLAY_STATUSES = ["failed", "retrying", "delivered", "pending"] as const;
 
@@ -382,9 +383,12 @@ function EndpointForm({ initial, onDone }: { initial?: Endpoint; onDone: (secret
 function SecretNotice({ secret }: { secret: string }) {
   useLocale();
   return (
-    <div className="notice" role="alert" data-testid="secret-notice">
+    <div className="notice t-or" role="alert" data-testid="secret-notice">
       <div className="title"><KeyRound size={16} /> {t("Signing secret — copy it now, it will not be shown again")}</div>
-      <pre className="code mt-2">{secret}</pre>
+      <div className="mt-2 flex items-center gap-2">
+        <pre className="code min-w-0 flex-1 break-all">{secret}</pre>
+        <CopyButton value={secret} label={t("Copy signing secret")} />
+      </div>
       <p className="subtle mt-2">{t("Verify Standard Webhooks signatures with this secret. After a rotation the old secret keeps verifying for 24 hours.")}</p>
     </div>
   );

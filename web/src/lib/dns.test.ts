@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Schemas } from "@/api/client";
 
-import { diffTail, outstanding, zoneFile } from "./dns";
+import { diffTail, mergedSpfValue, outstanding, zoneFile } from "./dns";
 
 const rec = (over: Partial<Schemas["DnsRecord"]>): Schemas["DnsRecord"] => ({
   purpose: "SPF", type: "TXT", host: "bounce.mail.example.com", value: "v=spf1 include:amazonses.com ~all", required: true, state: "found", found: null, ...over,
@@ -34,4 +34,14 @@ describe("outstanding", () => {
     const list = [rec({}), rec({ state: "missing" }), rec({ state: "mismatch", required: false })];
     expect(outstanding(list)).toHaveLength(1);
   });
+});
+
+const merge = (actual: string) => mergedSpfValue(actual, "v=spf1 include:amazonses.com ~all");
+
+it("offers safe SPF merges only and preserves the published fallback", () => {
+  expect(merge("v=spf1 include:small -all")).toBe("v=spf1 include:small include:amazonses.com -all");
+  expect(merge("v=spf1 mx")).toBe("v=spf1 mx include:amazonses.com");
+  expect(merge("v=spf1 mx redirect=example.org")).toBe("v=spf1 mx include:amazonses.com redirect=example.org");
+  expect(merge("v=spf1 -include:amazonses.com -all")).toBeNull();
+  expect(merge("v=spf1 mx\nv=spf1 a")).toBeNull();
 });

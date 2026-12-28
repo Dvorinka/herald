@@ -236,7 +236,7 @@ func Allows(scopes []string, s Scope) bool {
 		return true
 	}
 	switch {
-	case s == SMSRead || s == SMSSend || s == SMSAdmin || s == PushRead || s == PushSend || s == PushWrite || s == VerificationsRead || s == VerificationsWrite:
+	case s == SMSRead || s == SMSSend || s == SMSAdmin || s == PushRead || s == PushSend || s == PushWrite || s == VerificationsRead || s == VerificationsWrite || s == VoiceRead || s == VoiceSend || s == VoiceAdmin:
 		return false
 	case strings.HasSuffix(string(s), ":read"):
 		return slices.Contains(scopes, string(Read))

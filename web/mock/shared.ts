@@ -340,6 +340,11 @@ export function parseSend(v: unknown): S["SendEmailRequest"] {
   if (typeof subject === "string" && (subject.includes("\n") || subject.includes("\r"))) throw new HttpError(400, "invalid_subject", "subject must not contain newlines.");
   if ((html !== undefined && html !== null && typeof html !== "string") || (text !== undefined && text !== null && typeof text !== "string")) throw new HttpError(400, "invalid_request", "`html` and `text` must be strings.");
   if (!hasTemplate && (typeof html !== "string" || html === "") && (typeof text !== "string" || text === "")) throw new HttpError(400, "invalid_request", "Send html, text, or both.");
+  const messageID = field(v, "message_id");
+  if (messageID !== undefined && messageID !== "" && (typeof messageID !== "string" || messageID.length > 512 ||
+    !/^<[A-Za-z0-9!#$%&'*+/=?^_\x60{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_\x60{|}~-]+)*@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?>$/.test(messageID) || messageID.includes(".."))) {
+    throw new HttpError(400, "invalid_message_id", "Supply a Message-ID in angle brackets.");
+  }
   const customHeaders = stringMap(headers);
   for (const [name, value] of Object.entries(customHeaders ?? {})) {
     if (!/^(?:[!-9]|[;-~])+$/.test(name) || controlledHeaders.has(name.toLowerCase()) || value.includes("\n") || value.includes("\r")) {
@@ -350,6 +355,7 @@ export function parseSend(v: unknown): S["SendEmailRequest"] {
   if (scheduledAt !== undefined && scheduledAt !== null && (typeof scheduledAt !== "string" || !Number.isFinite(Date.parse(scheduledAt)))) throw new HttpError(400, "invalid_request", "scheduled_at must be a valid date-time.");
   return {
     from: from.trim(),
+    ...(messageID ? { message_id: messageID } : {}),
     to: toList,
     // With a template the subject comes from the template unless overridden here.
     ...(typeof subject === "string" && subject.trim() !== "" ? { subject } : {}),
@@ -370,6 +376,7 @@ export function parseSend(v: unknown): S["SendEmailRequest"] {
 export function canonicalSend(body: S["SendEmailRequest"]): string {
   return JSON.stringify({
     from: body.from,
+    message_id: body.message_id,
     to: [...new Set(body.to.map((x) => x.toLowerCase()))].toSorted(),
     cc: [...new Set((body.cc ?? []).map((x) => x.toLowerCase()))].toSorted(),
     bcc: [...new Set((body.bcc ?? []).map((x) => x.toLowerCase()))].toSorted(),
@@ -1209,7 +1216,7 @@ export function parseInboundRoute(s: ProjectStore, v: unknown, existing: S["Inbo
   return out;
 }
 
-export type InboundSourceCreds = { password?: string; oauth_client_id?: string; oauth_client_secret?: string; oauth_refresh_token?: string; oauth_provider?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string; signing_key?: string; public_key?: string; webhook_username?: string; webhook_password?: string; access_token?: string; mailbox_id?: string; account_id?: string; folder?: string; move_to_folder?: string; delete_after?: boolean; mapper_json?: string };
+export type InboundSourceCreds = { password?: string; oauth_client_id?: string; oauth_client_secret?: string; oauth_refresh_token?: string; oauth_provider?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string; topic_arn?: string; bucket_name?: string; signing_key?: string; public_key?: string; webhook_username?: string; webhook_password?: string; access_token?: string; mailbox_id?: string; account_id?: string; folder?: string; move_to_folder?: string; delete_after?: boolean; mapper_json?: string };
 
 export function inboundSourceOut(s: ProjectStore, src: S["InboundSource"]): S["InboundSource"] {
   const c = s.inboundSourceCreds.get(src.id);
@@ -1242,7 +1249,7 @@ export function parseInboundSource(s: ProjectStore, v: unknown, existing: S["Inb
     throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
   }
   const checkedType: S["InboundSourceType"] | undefined =
-    type === "push" || type === "smtp" || type === "provider" || type === "imap" || type === "ses" || type === "mailgun" || type === "postmark" || type === "sendgrid" || type === "jmap" || type === "graph" || type === "gmail" ? type : undefined;
+    type === "push" || type === "smtp" || type === "provider" || type === "imap" || type === "ses" || type === "mailgun" || type === "postmark" || type === "sendgrid" || type === "jmap" || type === "graph" || type === "gmail" || type === "webhook" ? type : undefined;
   const kind = existing?.type ?? checkedType;
   const out: ParsedInboundSource = { creds: null };
   if (name !== undefined) out.name = name;
@@ -1289,7 +1296,7 @@ export function parseInboundSource(s: ProjectStore, v: unknown, existing: S["Inb
     if (kind === "push") throw new HttpError(400, "invalid_request", "A push source authenticates with its generated token; credentials do not apply.");
     if (!isObj(credsRaw)) throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
     const creds: InboundSourceCreds = {};
-    for (const k of ["password", "oauth_client_id", "oauth_client_secret", "oauth_refresh_token", "oauth_provider", "api_key", "signing_secret", "access_key_id", "secret_access_key", "region", "signing_key", "public_key", "webhook_username", "webhook_password", "access_token", "mailbox_id", "account_id", "folder", "move_to_folder", "mapper_json"] as const) {
+    for (const k of ["password", "oauth_client_id", "oauth_client_secret", "oauth_refresh_token", "oauth_provider", "api_key", "signing_secret", "access_key_id", "secret_access_key", "region", "topic_arn", "bucket_name", "signing_key", "public_key", "webhook_username", "webhook_password", "access_token", "mailbox_id", "account_id", "folder", "move_to_folder", "mapper_json"] as const) {
       const raw = field(credsRaw, k);
       if (raw === undefined) continue;
       const cap = k === "oauth_refresh_token" || k === "access_token" ? 4096 : k === "mapper_json" ? 8192 : k === "public_key" ? 1024 : 512;
@@ -1302,6 +1309,18 @@ export function parseInboundSource(s: ProjectStore, v: unknown, existing: S["Inb
       creds.delete_after = delAfter;
     }
     out.creds = creds;
+  }
+  if (kind === "ses" && (!partial || credsRaw !== undefined)) {
+    const merged = { ...(existing ? s.inboundSourceCreds.get(existing.id) : {}), ...out.creds };
+    const bucket = merged.bucket_name?.trim();
+    const topic = merged.topic_arn?.trim();
+    if (!merged.access_key_id || !merged.secret_access_key ||
+      (merged.region && (!/^[a-z0-9][a-z0-9-]{0,30}$/.test(merged.region) || merged.region.endsWith("-"))) ||
+      (bucket && (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) || bucket.includes("..") || /^\d+\.\d+\.\d+\.\d+$/.test(bucket))) ||
+      (topic && !/^arn:aws(-[a-z-]+)?:sns:[a-z0-9-]+:[0-9]{12}:[a-zA-Z0-9_-]+(\.fifo)?$/.test(topic))) {
+      throw new HttpError(400, "invalid_request", "Check the SES credentials, region, SNS topic ARN and S3 bucket name.");
+    }
+    out.creds = merged;
   }
   if (kind === "imap") {
     const mergedUsername = usernameRaw !== undefined ? out.username : (existing?.username ?? null);

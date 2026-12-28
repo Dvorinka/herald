@@ -7,10 +7,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,14 +23,18 @@ import (
 // Config selects an S3-compatible endpoint. Endpoint set means path-style
 // addressing against that endpoint (MinIO, R2, custom gateways); empty means
 // AWS S3 virtual-hosted style derived from Region.
+// ErrTooLarge reports that a fetched object exceeded Config.MaxReadBytes.
+var ErrTooLarge = errors.New("blobstore: object exceeds maximum size")
+
 type Config struct {
-	Endpoint  string // e.g. https://<account>.r2.cloudflarestorage.com or http://127.0.0.1:9000
-	Region    string // default us-east-1
-	Bucket    string
-	AccessKey string
-	SecretKey string
-	Prefix    string // optional key prefix, trailing slash normalized
-	HTTP      *http.Client
+	Endpoint     string // e.g. https://<account>.r2.cloudflarestorage.com or http://127.0.0.1:9000
+	Region       string // default us-east-1
+	Bucket       string
+	AccessKey    string
+	SecretKey    string
+	Prefix       string // optional key prefix, trailing slash normalized
+	HTTP         *http.Client
+	MaxReadBytes int64 // optional cap on response body bytes; 0 keeps unbounded reads
 }
 
 type s3Store struct {
@@ -36,10 +43,17 @@ type s3Store struct {
 	now    func() time.Time
 }
 
+var bucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+
+// ValidBucketName checks the DNS component before constructing a signed S3 request.
+func ValidBucketName(name string) bool {
+	return bucketName.MatchString(name) && !strings.Contains(name, "..") && net.ParseIP(name) == nil
+}
+
 // NewS3 validates cfg and returns a Store. No network call is made.
 func NewS3(cfg Config) (Store, error) {
-	if cfg.Bucket == "" {
-		return nil, fmt.Errorf("blobstore: bucket is not set")
+	if cfg.Bucket == "" || (cfg.Endpoint == "" && !ValidBucketName(cfg.Bucket)) {
+		return nil, fmt.Errorf("blobstore: invalid bucket name")
 	}
 	if cfg.AccessKey == "" || cfg.SecretKey == "" {
 		return nil, fmt.Errorf("blobstore: access key and secret key are required")
@@ -129,9 +143,16 @@ func (s *s3Store) doHeaders(ctx context.Context, method, key string, body []byte
 		return nil, nil, fmt.Errorf("blobstore %s %s: %w", strings.ToLower(method), key, err)
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<62))
+	limit := int64(1 << 62)
+	if s.cfg.MaxReadBytes > 0 {
+		limit = s.cfg.MaxReadBytes + 1
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
 		return nil, nil, err
+	}
+	if s.cfg.MaxReadBytes > 0 && resp.StatusCode >= 200 && resp.StatusCode < 300 && int64(len(data)) > s.cfg.MaxReadBytes {
+		return nil, nil, ErrTooLarge
 	}
 	if resp.StatusCode == http.StatusNotFound && (method == http.MethodGet || method == http.MethodHead) {
 		return nil, nil, ErrNotFound

@@ -157,6 +157,10 @@ func TestAllowsGranular(t *testing.T) {
 		{[]string{"apikeys:admin"}, ApiKeysAdmin, true},
 		{[]string{"apikeys:admin"}, Admin, false},
 		{[]string{"admin"}, ApiKeysAdmin, true},
+		{[]string{"read"}, VoiceRead, false},
+		{[]string{"send"}, VoiceSend, false},
+		{[]string{"admin"}, VoiceRead, true},
+		{[]string{"voice:read"}, VoiceRead, true},
 	}
 	for _, c := range cases {
 		if got := Allows(c.scopes, c.need); got != c.want {

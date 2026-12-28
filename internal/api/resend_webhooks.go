@@ -118,7 +118,7 @@ func (h *handlers) resendCreateWebhook(c *gin.Context) {
 		return
 	}
 	sec := newWebhookSecret()
-	sealed, err := secret.Seal(h.secretKey, []byte(sec))
+	sealed, err := secret.SealWith(h.secretKeyring, h.secretKey, []byte(sec))
 	if err != nil {
 		resendFail(c, http.StatusServiceUnavailable, "unavailable", "Webhook secrets cannot be encrypted with this configuration.")
 		return

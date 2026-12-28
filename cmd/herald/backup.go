@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Dvorinka/herald/internal/blobstore"
@@ -209,10 +210,32 @@ func blobExists(ctx context.Context, blobs blobstore.Store, key string) error {
 	return nil
 }
 
-// verifyBackup runs every check against db/blobs and returns the report.
-// It never mutates anything and never includes secret values in its output:
-// the secret check reports only whether HERALD_SECRET_KEY parses.
+// Probe each column covered by rotation, including retired webhook secrets.
+// This is a spot check. A dry-run rotation verifies every row.
+func (d pgBackupDB) checkSealedSamples(ctx context.Context, kr *secret.Keyring) (int, error) {
+	checked := 0
+	for _, sc := range sealedColumnsToRotate {
+		var blob []byte
+		err := d.pool.QueryRow(ctx, fmt.Sprintf(`SELECT %s FROM %s WHERE octet_length(%s) > 0 LIMIT 1`, sc.column, sc.table, sc.column)).Scan(&blob)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return checked, fmt.Errorf("cannot sample %s.%s: %w", sc.table, sc.column, err)
+		}
+		if _, err := kr.Open(blob); err != nil {
+			return checked, fmt.Errorf("cannot decrypt sample from %s.%s", sc.table, sc.column)
+		}
+		checked++
+	}
+	return checked, nil
+}
+
 func verifyBackup(ctx context.Context, db backupDB, blobs blobstore.Store, secretKey string, sample int) backupReport {
+	return verifyBackupWithKeyring(ctx, db, blobs, secretKey, "", sample)
+}
+
+func verifyBackupWithKeyring(ctx context.Context, db backupDB, blobs blobstore.Store, secretKey, secretKeys string, sample int) backupReport {
 	if sample <= 0 {
 		sample = backupDefaultSample
 	}
@@ -221,10 +244,13 @@ func verifyBackup(ctx context.Context, db backupDB, blobs blobstore.Store, secre
 		checks = append(checks, backupCheck{Name: name, Status: status, Detail: detail})
 	}
 
-	// Secret key first: config-check style, and independent of the database
-	// so a restored host with a missing key still gets a clear verdict.
-	if _, err := secret.ParseKey(secretKey); err != nil {
-		add("secret_key", "fail", err.Error())
+	// Secret key / keyring first: independent of the database so a restored
+	// host with a missing key still gets a clear verdict.
+	kr, krErr := secret.ParseKeyring(secretKey, secretKeys)
+	if krErr != nil {
+		add("secret_key", "fail", krErr.Error())
+	} else if strings.TrimSpace(secretKeys) != "" {
+		add("secret_key", "pass", fmt.Sprintf("HERALD_SECRET_KEYS parses (%d keys, active=%s)", len(kr.KeyIDs()), kr.ActiveID()))
 	} else {
 		add("secret_key", "pass", "HERALD_SECRET_KEY is set and parses as a 32-byte base64 key")
 	}
@@ -239,6 +265,14 @@ func verifyBackup(ctx context.Context, db backupDB, blobs blobstore.Store, secre
 		return backupReport{OK: false, Checks: checks}
 	}
 	add("database", "pass", "reachable")
+
+	if prober, ok := db.(pgBackupDB); ok && kr != nil {
+		if n, err := prober.checkSealedSamples(ctx, kr); err != nil {
+			add("secret_decrypt", "fail", err.Error())
+		} else if n > 0 {
+			add("secret_decrypt", "pass", fmt.Sprintf("decrypted samples from %d columns", n))
+		}
+	}
 
 	if pending, err := db.PendingMigrations(ctx); err != nil {
 		add("migrations", "fail", fmt.Sprintf("checking migrations: %v", err))
@@ -398,7 +432,7 @@ func backupCLI(ctx context.Context, cfg config, args []string, pool *pgxpool.Poo
 	if err != nil {
 		return err
 	}
-	rep := verifyBackup(ctx, pgBackupDB{pool: pool}, blobs, cfg.secretKey, sample)
+	rep := verifyBackupWithKeyring(ctx, pgBackupDB{pool: pool}, blobs, cfg.secretKey, cfg.secretKeys, sample)
 	if err := printBackupReport(stdout, rep, asJSON); err != nil {
 		return err
 	}

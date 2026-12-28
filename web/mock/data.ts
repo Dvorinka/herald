@@ -3,6 +3,7 @@
 // Never imported by src/, never shipped.
 import { createHash } from "node:crypto";
 
+import { measureSmsBody } from "../src/lib/sms-segments.ts";
 import type { components } from "../src/api/schema";
 import type { ContactProperties } from "../src/lib/contacts";
 import type { PushMessage, PushSender, PushSubscription } from "../src/lib/push";
@@ -199,6 +200,7 @@ function makeEmail(id: string, status: S["EmailStatus"], created: number, to: st
     scheduled_at: status === "scheduled" ? iso(T0 + 3 * HOUR) : null,
     sent_at: ["queued", "scheduled", "suppressed", "failed"].includes(status) ? null : iso(created + 1200),
     provider: "ses",
+    message_id: `<${id}@mail.acme.test>`,
     provider_message_id: status === "queued" || status === "scheduled" ? null : `0102018c${created.toString(16)}-ses`,
     headers: [
       { name: "From", value: from },
@@ -343,6 +345,8 @@ export function addEmail(store: ProjectStore, body: S["SendEmailRequest"], mode:
     e.provider_message_id = null;
   }
   e.from = body.from;
+  e.message_id = body.message_id ?? `<${e.id}@${body.from.split("@").at(-1)?.replace(">", "").toLowerCase()}>`;
+  for (const header of e.headers ?? []) if (header.name === "Message-ID") header.value = e.message_id;
   e.to = body.to;
   e.html = body.html ?? null;
   e.text = body.text ?? null;
@@ -547,8 +551,24 @@ export function stats(store: ProjectStore, range: S["StatsRange"], domain?: stri
     totals.failed += b.failed;
     totals.suppressed += b.suppressed;
   }
+  const start = starts[0] ?? today;
+  const messages = store.smsMessages.filter((m) => Date.parse(m.created_at) >= start);
+  const sent = messages.filter((m) => m.sent_at);
+  const calls = store.voiceCalls.filter((c) => c.mode === "live" && Date.parse(c.created_at) >= start);
   return {
     range,
+    sms: {
+      sent: sent.length, delivered: sent.filter((m) => m.status === "delivered").length,
+      failed: messages.filter((m) => m.status === "failed").length,
+      segments: sent.reduce((n, m) => n + measureSmsBody(m.body).segments, 0),
+      today_sent: store.smsMessages.filter((m) => Date.parse(m.created_at) >= today).length, daily_cap: 5000,
+    },
+    voice: {
+      dialed: calls.filter((c) => c.started_at).length, completed: calls.filter((c) => c.status === "completed").length,
+      failed: calls.filter((c) => ["busy", "failed", "no_answer"].includes(c.status)).length,
+      today_dialed: store.voiceCalls.filter((c) => c.mode === "live" && c.started_at && Date.parse(c.started_at) >= today).length, daily_cap: 500,
+    },
+    limits: { allowed_destination_prefixes: [], org_monthly_limit: null, org_monthly_used: 0 },
     totals,
     received,
     thresholds: { bounce_rate: store.thresholds.bounce_rate, complaint_rate: store.thresholds.complaint_rate },

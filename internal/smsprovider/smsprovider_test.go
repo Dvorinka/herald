@@ -144,15 +144,21 @@ const snsPublishOK = `<PublishResponse xmlns="https://sns.amazonaws.com/doc/2010
 
 func snsFixedNow() time.Time { return time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC) }
 
-// snsAttr returns the StringValue of the named SNS message attribute.
-func snsAttr(form url.Values, name string) (string, bool) {
+// snsAttr returns the StringValue and DataType of the named SNS message attribute,
+// requiring AWS Query API entry indexing (MessageAttributes.entry.N.*).
+func snsAttrEntry(form url.Values, name string) (value, dataType string, ok bool) {
 	for k, v := range form {
-		if strings.HasSuffix(k, ".Name") && len(v) > 0 && v[0] == name {
+		if strings.HasPrefix(k, "MessageAttributes.entry.") && strings.HasSuffix(k, ".Name") && len(v) > 0 && v[0] == name {
 			prefix := strings.TrimSuffix(k, ".Name")
-			return form.Get(prefix + ".Value.StringValue"), true
+			return form.Get(prefix + ".Value.StringValue"), form.Get(prefix + ".Value.DataType"), true
 		}
 	}
-	return "", false
+	return "", "", false
+}
+
+func snsAttr(form url.Values, name string) (string, bool) {
+	v, _, ok := snsAttrEntry(form, name)
+	return v, ok
 }
 
 func TestSNSSendSenderIDAndSigV4(t *testing.T) {
@@ -172,12 +178,12 @@ func TestSNSSendSenderIDAndSigV4(t *testing.T) {
 	defer srv.Close()
 	p, err := NewSNS(SNSConfig{
 		Region: "eu-west-1", AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "secret",
-		SessionToken: "tok", BaseURL: srv.URL, From: "INVICO", Now: snsFixedNow,
+		SessionToken: "tok", BaseURL: srv.URL, From: "ACME", Now: snsFixedNow,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := p.Send(context.Background(), Message{ID: "sms_1", To: "+420777123456", From: "INVICO", Body: "hello there"})
+	id, err := p.Send(context.Background(), Message{ID: "sms_1", To: "+420777123456", From: "ACME", Body: "hello there"})
 	if err != nil || id != "msg-123" {
 		t.Fatalf("Send = %q, %v", id, err)
 	}
@@ -185,7 +191,7 @@ func TestSNSSendSenderIDAndSigV4(t *testing.T) {
 		gotForm.Get("PhoneNumber") != "+420777123456" || gotForm.Get("Message") != "hello there" {
 		t.Fatalf("form = %v", gotForm)
 	}
-	if v, ok := snsAttr(gotForm, "AWS.SNS.SMS.SenderID"); !ok || v != "INVICO" {
+	if v, ok := snsAttr(gotForm, "AWS.SNS.SMS.SenderID"); !ok || v != "ACME" {
 		t.Fatalf("SenderID attr = %q ok=%v form=%v", v, ok, gotForm)
 	}
 	if _, ok := snsAttr(gotForm, "AWS.MM.SMS.OriginationNumber"); ok {
@@ -235,8 +241,8 @@ func TestSNSSendE164OriginationNoSenderID(t *testing.T) {
 	if v, _ := snsAttr(gotForm, "AWS.SNS.SMS.SMSType"); v != "Promotional" {
 		t.Fatalf("SMSType = %q want Promotional", v)
 	}
-	if v, ok := snsAttr(gotForm, "AWS.SNS.SMS.MaxPrice"); !ok || v != "0.25" {
-		t.Fatalf("MaxPrice attr = %q ok=%v", v, ok)
+	if v, dt, ok := snsAttrEntry(gotForm, "AWS.SNS.SMS.MaxPrice"); !ok || v != "0.25" || dt != "Number" {
+		t.Fatalf("MaxPrice attr = %q dataType=%q ok=%v (want 0.25 Number)", v, dt, ok)
 	}
 }
 
@@ -249,28 +255,32 @@ func TestSNSErrorClassification(t *testing.T) {
 		name      string
 		status    int
 		code      string
+		msg       string
 		transient bool
 		recipient bool
 	}{
-		{"invalid parameter value", 400, "InvalidParameterValue", false, true},
-		{"invalid parameter", 400, "InvalidParameter", false, true},
-		{"kms opted out", 403, "KMSOptedOut", false, false},
-		{"invalid security", 403, "InvalidSecurity", false, false},
-		{"signature mismatch", 403, "SignatureDoesNotMatch", false, false},
-		{"access denied", 403, "AccessDeniedException", false, false},
-		{"throttling", 400, "ThrottlingException", true, false},
-		{"request timeout", 408, "RequestTimeout", true, false},
-		{"service unavailable", 503, "ServiceUnavailable", true, false},
-		{"internal error", 500, "InternalError", true, false},
+		{"invalid phone number", 400, "InvalidPhoneNumber", "phone number is invalid", false, true},
+		{"invalid parameter value phone", 400, "InvalidParameterValue", "Invalid parameter: PhoneNumber Reason: not E.164", false, true},
+		{"invalid parameter value senderid", 400, "InvalidParameterValue", "Invalid parameter: SenderID is not registered", false, false},
+		{"invalid parameter maxprice", 400, "InvalidParameter", "Invalid parameter: MaxPrice must be positive", false, false},
+		{"invalid parameter generic", 400, "InvalidParameter", "detail for InvalidParameter", false, false},
+		{"kms opted out", 403, "KMSOptedOut", "detail", false, false},
+		{"invalid security", 403, "InvalidSecurity", "detail", false, false},
+		{"signature mismatch", 403, "SignatureDoesNotMatch", "detail", false, false},
+		{"access denied", 403, "AccessDeniedException", "detail", false, false},
+		{"throttling", 400, "ThrottlingException", "detail", true, false},
+		{"request timeout", 408, "RequestTimeout", "detail", true, false},
+		{"service unavailable", 503, "ServiceUnavailable", "detail", true, false},
+		{"internal error", 500, "InternalError", "detail", true, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(tc.status)
-				_, _ = w.Write([]byte(snsErrorXML(tc.code, "detail for "+tc.code)))
+				_, _ = w.Write([]byte(snsErrorXML(tc.code, tc.msg)))
 			}))
 			defer srv.Close()
-			p, _ := NewSNS(SNSConfig{Region: "eu-west-1", AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "s", BaseURL: srv.URL, From: "INVICO"})
+			p, _ := NewSNS(SNSConfig{Region: "eu-west-1", AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "s", BaseURL: srv.URL, From: "ACME"})
 			_, err := p.Send(context.Background(), Message{ID: "sms_1", To: "+420777123456", Body: "x"})
 			if err == nil {
 				t.Fatal("want error")

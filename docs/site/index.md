@@ -39,7 +39,7 @@ reference generated from the machine-readable contract in
 - [CLI](../cli.md) - profiles, `<noun> <verb>` commands, JSON output and `mcp install`.
 - [API coverage map](../api-coverage.md) - every operation mapped to CLI, MCP or an explicit exclusion.
 - [External dependencies](../dependencies.md) - every service outside the binary, what leaves, what happens when it is down, and how to turn it off or replace it.
-- [Changelog](../../CHANGELOG.md) - release history from v0.1.0 through v1.6.0.
+- [Changelog](../../CHANGELOG.md) - release history and upgrade guidance.
 - [Threat model](../threat-model.md) — assets, adversaries, and the controls
   actually implemented today, with accepted risks stated plainly.
 - [Load testing](../load-testing.md) — the section 7.4 targets, how they are

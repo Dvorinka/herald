@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -43,7 +44,15 @@ func (c *Client) GetInbound(ctx context.Context, id string) (InboundSummary, err
 // GetInboundRaw returns the stored RFC 822 message byte-identical
 // (GET /v1/inbound/{id}/raw).
 func (c *Client) GetInboundRaw(ctx context.Context, id string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/v1/inbound/"+url.PathEscape(id)+"/raw", nil)
+	return c.getBytes(ctx, "/v1/inbound/"+url.PathEscape(id)+"/raw")
+}
+
+func (c *Client) GetEmailAttachment(ctx context.Context, id string, index int) ([]byte, error) {
+	return c.getBytes(ctx, "/v1/emails/"+url.PathEscape(id)+"/attachments/"+strconv.Itoa(index))
+}
+
+func (c *Client) getBytes(ctx context.Context, path string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -78,6 +87,69 @@ func (c *Client) GetInboundRaw(ctx context.Context, id string) ([]byte, error) {
 func (c *Client) ReprocessInbound(ctx context.Context, id string) (InboundSummary, error) {
 	var out InboundSummary
 	err := c.do(ctx, http.MethodPost, "/v1/inbound/"+url.PathEscape(id)+"/reprocess", nil, nil, &out)
+	return out, err
+}
+
+type InboundSource struct {
+	ID             string     `json:"id"`
+	Name           string     `json:"name"`
+	Type           string     `json:"type"`
+	DomainID       *string    `json:"domain_id"`
+	Enabled        bool       `json:"enabled"`
+	Host           *string    `json:"host"`
+	Port           *int       `json:"port"`
+	Username       *string    `json:"username"`
+	CredentialsSet bool       `json:"credentials_set"`
+	TokenPrefix    *string    `json:"token_prefix"`
+	Cursor         string     `json:"cursor"`
+	LastUsedAt     *time.Time `json:"last_used_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
+type InboundSourceList struct {
+	Data []InboundSource `json:"data"`
+}
+type CreateInboundSourceResponse struct {
+	InboundSource
+	Token *string `json:"token"`
+}
+type InboundSourceTokenResponse struct {
+	Token       string `json:"token"`
+	TokenPrefix string `json:"token_prefix"`
+}
+
+func (c *Client) ListInboundSources(ctx context.Context) (InboundSourceList, error) {
+	var out InboundSourceList
+	err := c.do(ctx, http.MethodGet, "/v1/inbound-sources", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) GetInboundSource(ctx context.Context, id string) (InboundSource, error) {
+	var out InboundSource
+	err := c.do(ctx, http.MethodGet, "/v1/inbound-sources/"+url.PathEscape(id), nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) CreateInboundSource(ctx context.Context, req map[string]any) (CreateInboundSourceResponse, error) {
+	var out CreateInboundSourceResponse
+	err := c.do(ctx, http.MethodPost, "/v1/inbound-sources", req, nil, &out)
+	return out, err
+}
+
+func (c *Client) UpdateInboundSource(ctx context.Context, id string, req map[string]any) (InboundSource, error) {
+	var out InboundSource
+	err := c.do(ctx, http.MethodPatch, "/v1/inbound-sources/"+url.PathEscape(id), req, nil, &out)
+	return out, err
+}
+
+func (c *Client) DeleteInboundSource(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/inbound-sources/"+url.PathEscape(id), nil, nil, nil)
+}
+
+func (c *Client) RotateInboundSourceToken(ctx context.Context, id string) (InboundSourceTokenResponse, error) {
+	var out InboundSourceTokenResponse
+	err := c.do(ctx, http.MethodPost, "/v1/inbound-sources/"+url.PathEscape(id)+"/rotate-token", nil, nil, &out)
 	return out, err
 }
 
@@ -412,7 +484,84 @@ func (c *Client) GetBroadcast(ctx context.Context, id string) (Broadcast, error)
 
 // --- Stats, search, audit, providers ---
 
+type RetentionSettings struct {
+	InboundDays       int  `json:"inbound_days"`
+	OutboundDays      int  `json:"outbound_days"`
+	ExpireAttachments bool `json:"expire_attachments"`
+}
+
+type RetentionSettingsUpdate struct {
+	InboundDays       *int  `json:"inbound_days,omitempty"`
+	OutboundDays      *int  `json:"outbound_days,omitempty"`
+	ExpireAttachments *bool `json:"expire_attachments,omitempty"`
+}
+
+type AlertThresholds struct {
+	BounceRate      float64  `json:"bounce_rate"`
+	ComplaintRate   float64  `json:"complaint_rate"`
+	AlertEmails     []string `json:"alert_emails"`
+	AlertWebhookURL string   `json:"alert_webhook_url"`
+}
+
+type AlertThresholdsUpdate struct {
+	BounceRate      *float64  `json:"bounce_rate,omitempty"`
+	ComplaintRate   *float64  `json:"complaint_rate,omitempty"`
+	AlertEmails     *[]string `json:"alert_emails,omitempty"`
+	AlertWebhookURL *string   `json:"alert_webhook_url,omitempty"`
+}
+
+func (c *Client) GetRetentionSettings(ctx context.Context) (RetentionSettings, error) {
+	var out RetentionSettings
+	err := c.do(ctx, http.MethodGet, "/v1/settings/retention", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) UpdateRetentionSettings(ctx context.Context, req RetentionSettingsUpdate) (RetentionSettings, error) {
+	var out RetentionSettings
+	err := c.do(ctx, http.MethodPatch, "/v1/settings/retention", req, nil, &out)
+	return out, err
+}
+
+func (c *Client) GetAlertThresholds(ctx context.Context) (AlertThresholds, error) {
+	var out AlertThresholds
+	err := c.do(ctx, http.MethodGet, "/v1/settings/alert-thresholds", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) UpdateAlertThresholds(ctx context.Context, req AlertThresholdsUpdate) (AlertThresholds, error) {
+	var out AlertThresholds
+	err := c.do(ctx, http.MethodPatch, "/v1/settings/alert-thresholds", req, nil, &out)
+	return out, err
+}
+
+type SMSStats struct {
+	Sent      int64 `json:"sent"`
+	Delivered int64 `json:"delivered"`
+	Failed    int64 `json:"failed"`
+	Segments  int64 `json:"segments"`
+	TodaySent int64 `json:"today_sent"`
+	DailyCap  int64 `json:"daily_cap"`
+}
+
+type VoiceStats struct {
+	Dialed      int64 `json:"dialed"`
+	Completed   int64 `json:"completed"`
+	Failed      int64 `json:"failed"`
+	TodayDialed int64 `json:"today_dialed"`
+	DailyCap    int64 `json:"daily_cap"`
+}
+
+type StatsLimits struct {
+	AllowedDestinationPrefixes []string `json:"allowed_destination_prefixes"`
+	OrgMonthlyLimit            *int64   `json:"org_monthly_limit"`
+	OrgMonthlyUsed             int64    `json:"org_monthly_used"`
+}
+
 type Stats struct {
+	SMS    *SMSStats    `json:"sms"`
+	Voice  *VoiceStats  `json:"voice"`
+	Limits *StatsLimits `json:"limits"`
+
 	Range  string          `json:"range"`
 	Totals json.RawMessage `json:"totals"`
 }
@@ -988,9 +1137,10 @@ type BatchSendResponse struct {
 }
 
 type BatchEmailResult struct {
-	ID     string `json:"id"`
-	Status string `json:"status"`
-	Error  *struct {
+	ID        string `json:"id"`
+	Status    string `json:"status"`
+	MessageID string `json:"message_id,omitempty"`
+	Error     *struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
 	} `json:"error"`

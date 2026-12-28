@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -106,12 +107,23 @@ func validProviderSecurity(s string) bool {
 	return s == "starttls" || s == "tls" || s == "none"
 }
 
+func validProviderBaseURL(host *string) bool {
+	if host == nil || *host == "" {
+		return true
+	}
+	if strings.ContainsAny(*host, " \t\r\n") {
+		return false
+	}
+	u, err := url.Parse(*host)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == ""
+}
+
 // providerJSON never includes credentials: they are write-only. credentials_set
 // reports whether any secret is stored, computed by decrypting the blob
 // (a blob this instance cannot read reports false rather than failing reads).
 func (h *handlers) providerJSON(p store.Provider) gin.H {
 	set := false
-	if plain, err := secret.Open(h.secretKey, p.CredentialsEncrypted); err == nil {
+	if plain, err := secret.OpenWith(h.secretKeyring, h.secretKey, p.CredentialsEncrypted); err == nil {
 		if creds, err := store.UnmarshalProviderCredentials(plain); err == nil {
 			set = creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Username != "" || creds.Password != "" || creds.ServerToken != "" || creds.WebhookPassword != "" || creds.APIKey != "" || creds.SigningKey != "" || creds.APIToken != "" || creds.WebhookPublicKey != "" || creds.AccessToken != "" || creds.AccessKey != ""
 		}
@@ -126,11 +138,11 @@ func (h *handlers) sealCredentials(creds store.ProviderCredentials) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	return secret.Seal(h.secretKey, plain)
+	return secret.SealWith(h.secretKeyring, h.secretKey, plain)
 }
 
 func (h *handlers) openCredentials(p store.Provider) (store.ProviderCredentials, error) {
-	plain, err := secret.Open(h.secretKey, p.CredentialsEncrypted)
+	plain, err := secret.OpenWith(h.secretKeyring, h.secretKey, p.CredentialsEncrypted)
 	if err != nil {
 		return store.ProviderCredentials{}, err
 	}
@@ -157,7 +169,7 @@ func (h *handlers) createProvider(c *gin.Context) {
 		access, okAccess := rawPtr(req.AccessKeyID, 512)
 		secretKey, okSecret := rawPtr(req.SecretAccessKey, 512)
 		host, okHost := trimmedPtr(req.Host, 253)
-		if !okRegion || !okAccess || !okSecret || !okHost || region == nil || *region == "" || access == nil || strings.TrimSpace(*access) == "" || secretKey == nil || strings.TrimSpace(*secretKey) == "" || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+		if !okRegion || !okAccess || !okSecret || !okHost || region == nil || !validAWSRegion(*region) || access == nil || strings.TrimSpace(*access) == "" || secretKey == nil || strings.TrimSpace(*secretKey) == "" || !validProviderBaseURL(host) {
 			fail(c, http.StatusBadRequest, "invalid_request", "An ses or sesv2 provider needs region, access_key_id and secret_access_key; host is an optional sesv2 API base URL override.")
 			return
 		}
@@ -173,7 +185,7 @@ func (h *handlers) createProvider(c *gin.Context) {
 		whPass, okPass := rawPtr(req.WebhookPassword, 512)
 		host, okHost := trimmedPtr(req.Host, 253)
 		whUserVal, whPassVal := strPtrValue(whUser), strPtrValue(whPass)
-		if !okToken || !okStream || !okUser || !okPass || !okHost || token == nil || strings.TrimSpace(*token) == "" || (whUserVal == "") != (whPassVal == "") || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+		if !okToken || !okStream || !okUser || !okPass || !okHost || token == nil || strings.TrimSpace(*token) == "" || (whUserVal == "") != (whPassVal == "") || !validProviderBaseURL(host) {
 			fail(c, http.StatusBadRequest, "invalid_request", "A postmark provider needs server_token; webhook_username and webhook_password must be sent together.")
 			return
 		}
@@ -189,7 +201,7 @@ func (h *handlers) createProvider(c *gin.Context) {
 		signing, okSigning := rawPtr(req.SigningKey, 512)
 		domain, okDomain := trimmedPtr(req.Domain, 253)
 		host, okHost := trimmedPtr(req.Host, 253)
-		if !okKey || !okSigning || !okDomain || !okHost || key == nil || strings.TrimSpace(*key) == "" || (domain != nil && strings.ContainsAny(*domain, " \t\r\n/")) || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+		if !okKey || !okSigning || !okDomain || !okHost || key == nil || strings.TrimSpace(*key) == "" || (domain != nil && strings.ContainsAny(*domain, " \t\r\n/")) || !validProviderBaseURL(host) {
 			fail(c, http.StatusBadRequest, "invalid_request", "A mailgun provider needs api_key; signing_key is optional and domain must be a domain name.")
 			return
 		}
@@ -205,7 +217,7 @@ func (h *handlers) createProvider(c *gin.Context) {
 		whPass, okPass := rawPtr(req.WebhookPassword, 512)
 		host, okHost := trimmedPtr(req.Host, 253)
 		whUserVal, whPassVal := strPtrValue(whUser), strPtrValue(whPass)
-		if !okKey || !okUser || !okPass || !okHost || key == nil || strings.TrimSpace(*key) == "" || (whUserVal == "") != (whPassVal == "") || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+		if !okKey || !okUser || !okPass || !okHost || key == nil || strings.TrimSpace(*key) == "" || (whUserVal == "") != (whPassVal == "") || !validProviderBaseURL(host) {
 			fail(c, http.StatusBadRequest, "invalid_request", "A brevo provider needs api_key; webhook_username and webhook_password must be sent together.")
 			return
 		}
@@ -224,7 +236,7 @@ func (h *handlers) createProvider(c *gin.Context) {
 		whPass, okPass := rawPtr(req.WebhookPassword, 512)
 		host, okHost := trimmedPtr(req.Host, 253)
 		whUserVal, whPassVal := strPtrValue(whUser), strPtrValue(whPass)
-		if !okKey || !okProj || !okRegion || !okUser || !okPass || !okHost || key == nil || strings.TrimSpace(*key) == "" || proj == nil || *proj == "" || strings.ContainsAny(*proj, " \t\r\n/") || (region != nil && strings.ContainsAny(*region, " \t\r\n/")) || (whUserVal == "") != (whPassVal == "") || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+		if !okKey || !okProj || !okRegion || !okUser || !okPass || !okHost || key == nil || strings.TrimSpace(*key) == "" || proj == nil || *proj == "" || strings.ContainsAny(*proj, " \t\r\n/") || (region != nil && strings.ContainsAny(*region, " \t\r\n/")) || (whUserVal == "") != (whPassVal == "") || !validProviderBaseURL(host) {
 			fail(c, http.StatusBadRequest, "invalid_request", "A scaleway provider needs api_key (the IAM secret key) and project_id; webhook_username and webhook_password must be sent together.")
 			return
 		}
@@ -244,7 +256,7 @@ func (h *handlers) createProvider(c *gin.Context) {
 		whPass, okPass := rawPtr(req.WebhookPassword, 512)
 		host, okHost := trimmedPtr(req.Host, 253)
 		whUserVal, whPassVal := strPtrValue(whUser), strPtrValue(whPass)
-		if !okKey || !okUser || !okPass || !okHost || key == nil || strings.TrimSpace(*key) == "" || (whUserVal == "") != (whPassVal == "") || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+		if !okKey || !okUser || !okPass || !okHost || key == nil || strings.TrimSpace(*key) == "" || (whUserVal == "") != (whPassVal == "") || !validProviderBaseURL(host) {
 			fail(c, http.StatusBadRequest, "invalid_request", "A sparkpost provider needs api_key; webhook_username and webhook_password must be sent together.")
 			return
 		}
@@ -259,7 +271,7 @@ func (h *handlers) createProvider(c *gin.Context) {
 		token, okToken := rawPtr(req.AccessToken, 4096)
 		user, okUser := trimmedPtr(req.UserID, 253)
 		host, okHost := trimmedPtr(req.Host, 253)
-		if !okToken || !okUser || !okHost || token == nil || strings.TrimSpace(*token) == "" || (user != nil && strings.ContainsAny(*user, " \t\r\n")) || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+		if !okToken || !okUser || !okHost || token == nil || strings.TrimSpace(*token) == "" || (user != nil && strings.ContainsAny(*user, " \t\r\n")) || !validProviderBaseURL(host) {
 			fail(c, http.StatusBadRequest, "invalid_request", "A gmail or msgraph provider needs access_token; user_id (the mailbox) and host (an API base-URL override) are optional.")
 			return
 		}
@@ -270,7 +282,7 @@ func (h *handlers) createProvider(c *gin.Context) {
 	} else if typ == "mailersend" {
 		key, okKey := rawPtr(req.APIKey, 512)
 		host, okHost := trimmedPtr(req.Host, 253)
-		if !okKey || !okHost || key == nil || strings.TrimSpace(*key) == "" || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+		if !okKey || !okHost || key == nil || strings.TrimSpace(*key) == "" || !validProviderBaseURL(host) {
 			fail(c, http.StatusBadRequest, "invalid_request", "A mailersend provider needs api_key; host is an optional API base-URL override.")
 			return
 		}
@@ -282,34 +294,12 @@ func (h *handlers) createProvider(c *gin.Context) {
 		key, okKey := rawPtr(req.AccessKey, 512)
 		sender, okSender := trimmedPtr(req.SenderAddress, 320)
 		host, okHost := trimmedPtr(req.Host, 253)
-		if !okKey || !okSender || !okHost || key == nil || strings.TrimSpace(*key) == "" || (sender != nil && strings.ContainsAny(*sender, " \t\r\n")) || host == nil || *host == "" || strings.ContainsAny(*host, " \t\r\n") {
+		if !okKey || !okSender || !okHost || key == nil || strings.TrimSpace(*key) == "" || (sender != nil && strings.ContainsAny(*sender, " \t\r\n")) || host == nil || *host == "" || !validProviderBaseURL(host) {
 			fail(c, http.StatusBadRequest, "invalid_request", "An acs provider needs access_key and host (the Azure Communication Services resource endpoint, e.g. https://<resource>.communication.azure.com); sender_address is optional.")
 			return
 		}
 		p.Host = host
 		creds = store.ProviderCredentials{AccessKey: *key, SenderAddress: strPtrValue(sender)}
-	} else if typ == "scaleway" {
-		key, okKey := rawPtr(req.APIKey, 512)
-		proj, okProj := trimmedPtr(req.ProjectID, 128)
-		region, okRegion := trimmedPtr(req.Region, 64)
-		whUser, okUser := rawPtr(req.WebhookUsername, 512)
-		whPass, okPass := rawPtr(req.WebhookPassword, 512)
-		host, okHost := trimmedPtr(req.Host, 253)
-		whUserVal, whPassVal := strPtrValue(whUser), strPtrValue(whPass)
-		if !okKey || !okProj || !okRegion || !okUser || !okPass || !okHost || key == nil || strings.TrimSpace(*key) == "" || proj == nil || *proj == "" || strings.ContainsAny(*proj, " \t\r\n/") || (region != nil && strings.ContainsAny(*region, " \t\r\n/")) || (whUserVal == "") != (whPassVal == "") || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
-			fail(c, http.StatusBadRequest, "invalid_request", "A scaleway provider needs api_key (the IAM secret key) and project_id; webhook_username and webhook_password must be sent together.")
-			return
-		}
-		if host != nil && *host != "" {
-			p.Host = host
-		}
-		if region != nil && *region != "" {
-			p.Region = region
-		}
-		creds = store.ProviderCredentials{
-			APIKey: *key, ProjectID: *proj,
-			WebhookUsername: whUserVal, WebhookPassword: whPassVal,
-		}
 	} else if typ == "mailjet" {
 		key, okKey := rawPtr(req.APIKey, 512)
 		secret, okSecret := rawPtr(req.SigningKey, 512)
@@ -317,7 +307,7 @@ func (h *handlers) createProvider(c *gin.Context) {
 		whPass, okPass := rawPtr(req.WebhookPassword, 512)
 		host, okHost := trimmedPtr(req.Host, 253)
 		whUserVal, whPassVal := strPtrValue(whUser), strPtrValue(whPass)
-		if !okKey || !okSecret || !okUser || !okPass || !okHost || key == nil || strings.TrimSpace(*key) == "" || secret == nil || strings.TrimSpace(*secret) == "" || (whUserVal == "") != (whPassVal == "") || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+		if !okKey || !okSecret || !okUser || !okPass || !okHost || key == nil || strings.TrimSpace(*key) == "" || secret == nil || strings.TrimSpace(*secret) == "" || (whUserVal == "") != (whPassVal == "") || !validProviderBaseURL(host) {
 			fail(c, http.StatusBadRequest, "invalid_request", "A mailjet provider needs api_key (public key) and signing_key (secret key); webhook_username and webhook_password must be sent together.")
 			return
 		}
@@ -349,7 +339,7 @@ func (h *handlers) createProvider(c *gin.Context) {
 		whPass, okPass := rawPtr(req.WebhookPassword, 512)
 		host, okHost := trimmedPtr(req.Host, 253)
 		whUserVal, whPassVal := strPtrValue(whUser), strPtrValue(whPass)
-		if !okToken || !okAccount || !okUser || !okPass || !okHost || token == nil || strings.TrimSpace(*token) == "" || account == nil || *account == "" || strings.ContainsAny(*account, " \t\r\n/") || (whUserVal == "") != (whPassVal == "") || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+		if !okToken || !okAccount || !okUser || !okPass || !okHost || token == nil || strings.TrimSpace(*token) == "" || account == nil || *account == "" || strings.ContainsAny(*account, " \t\r\n/") || (whUserVal == "") != (whPassVal == "") || !validProviderBaseURL(host) {
 			fail(c, http.StatusBadRequest, "invalid_request", "A cloudflare provider needs api_token and account_id; webhook_username and webhook_password must be sent together.")
 			return
 		}
@@ -360,25 +350,11 @@ func (h *handlers) createProvider(c *gin.Context) {
 			APIToken: *token, AccountID: *account,
 			WebhookUsername: whUserVal, WebhookPassword: whPassVal,
 		}
-	} else if typ == "direct" {
-		// Direct delivery needs no credentials or host: herald
-		// resolves each recipient domain's MX itself. The optional
-		// helo row field is its EHLO name (the instance fallback is
-		// HERALD_DIRECT_HELO).
-		helo, okHelo := trimmedPtr(req.HELO, 255)
-		if !okHelo || (helo != nil && strings.ContainsAny(*helo, " \t\r\n")) {
-			fail(c, http.StatusBadRequest, "invalid_request", "A direct provider takes no credentials; helo is an optional EHLO hostname without spaces.")
-			return
-		}
-		if helo != nil && *helo != "" {
-			p.HELO = helo
-		}
-		creds = store.ProviderCredentials{}
 	} else if typ == "resend" {
 		key, okKey := rawPtr(req.APIKey, 512)
 		signing, okSigning := rawPtr(req.SigningKey, 512)
 		host, okHost := trimmedPtr(req.Host, 253)
-		if !okKey || !okSigning || !okHost || key == nil || strings.TrimSpace(*key) == "" || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+		if !okKey || !okSigning || !okHost || key == nil || strings.TrimSpace(*key) == "" || !validProviderBaseURL(host) {
 			fail(c, http.StatusBadRequest, "invalid_request", "A resend provider needs api_key; signing_key is optional.")
 			return
 		}
@@ -392,7 +368,7 @@ func (h *handlers) createProvider(c *gin.Context) {
 		key, okKey := rawPtr(req.APIKey, 512)
 		pub, okPub := rawPtr(req.PublicKey, 1024)
 		host, okHost := trimmedPtr(req.Host, 253)
-		if !okKey || !okPub || !okHost || key == nil || strings.TrimSpace(*key) == "" || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+		if !okKey || !okPub || !okHost || key == nil || strings.TrimSpace(*key) == "" || !validProviderBaseURL(host) {
 			fail(c, http.StatusBadRequest, "invalid_request", "A sendgrid provider needs api_key; public_key is optional and host must be an API base URL without spaces.")
 			return
 		}
@@ -516,7 +492,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 			}
 			p.Region = region
 		}
-		if p.Region == nil || *p.Region == "" {
+		if p.Region == nil || !validAWSRegion(*p.Region) {
 			invalid("An ses or sesv2 provider needs a region.")
 			return
 		}
@@ -542,7 +518,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 		}
 		if p.Type == "sesv2" && req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
-			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+			if !ok || !validProviderBaseURL(host) {
 				invalid("host must be a SESv2 API base URL without spaces.")
 				return
 			}
@@ -595,7 +571,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 		}
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
-			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+			if !ok || !validProviderBaseURL(host) {
 				invalid("host must be a Postmark API base URL without spaces.")
 				return
 			}
@@ -636,7 +612,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 		}
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
-			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+			if !ok || !validProviderBaseURL(host) {
 				invalid("host must be a Mailgun API base URL without spaces.")
 				return
 			}
@@ -681,7 +657,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 		}
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
-			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+			if !ok || !validProviderBaseURL(host) {
 				invalid("host must be a Brevo API base URL without spaces.")
 				return
 			}
@@ -746,7 +722,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 		}
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
-			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+			if !ok || !validProviderBaseURL(host) {
 				invalid("host must be a Scaleway TEM API base URL without spaces.")
 				return
 			}
@@ -791,7 +767,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 		}
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
-			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+			if !ok || !validProviderBaseURL(host) {
 				invalid("host must be a SparkPost API base URL without spaces.")
 				return
 			}
@@ -824,7 +800,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 		}
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
-			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+			if !ok || !validProviderBaseURL(host) {
 				invalid("host must be an API base URL without spaces.")
 				return
 			}
@@ -849,7 +825,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 		}
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
-			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+			if !ok || !validProviderBaseURL(host) {
 				invalid("host must be a MailerSend API base URL without spaces.")
 				return
 			}
@@ -878,7 +854,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 		}
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
-			if !ok || *host == "" || strings.ContainsAny(*host, " \t\r\n") {
+			if !ok || *host == "" || !validProviderBaseURL(host) {
 				invalid("An acs provider needs host (the Azure Communication Services resource endpoint).")
 				return
 			}
@@ -943,7 +919,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 		}
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
-			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+			if !ok || !validProviderBaseURL(host) {
 				invalid("host must be a Scaleway TEM API base URL without spaces.")
 				return
 			}
@@ -996,7 +972,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 		}
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
-			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+			if !ok || !validProviderBaseURL(host) {
 				invalid("host must be a Mailjet API base URL without spaces.")
 				return
 			}
@@ -1062,7 +1038,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 		}
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
-			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+			if !ok || !validProviderBaseURL(host) {
 				invalid("host must be a Cloudflare API base URL without spaces.")
 				return
 			}
@@ -1108,7 +1084,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 		}
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
-			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+			if !ok || !validProviderBaseURL(host) {
 				invalid("host must be a Resend API base URL without spaces.")
 				return
 			}
@@ -1141,7 +1117,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 		}
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
-			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+			if !ok || !validProviderBaseURL(host) {
 				invalid("host must be a SendGrid API base URL without spaces.")
 				return
 			}

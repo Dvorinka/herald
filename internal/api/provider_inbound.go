@@ -181,7 +181,11 @@ func (h *handlers) mailgunInbound(c *gin.Context) {
 	}
 	field := func(name string) string { return string(fields[name]) }
 
-	creds := h.storedCredentials(src)
+	creds, err := h.storedCredentials(src)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the stored source credentials.")
+		return
+	}
 	if creds.SigningKey != "" {
 		timestamp, token, signature := field("timestamp"), field("token"), field("signature")
 		if signature == "" {
@@ -331,7 +335,11 @@ func (h *handlers) postmarkInbound(c *gin.Context) {
 	if !ok {
 		return
 	}
-	creds := h.storedCredentials(src)
+	creds, err := h.storedCredentials(src)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the stored source credentials.")
+		return
+	}
 	if creds.WebhookUsername != "" {
 		user, pass, hasAuth := c.Request.BasicAuth()
 		if !hasAuth || subtle.ConstantTimeCompare([]byte(user), []byte(creds.WebhookUsername)) != 1 || subtle.ConstantTimeCompare([]byte(pass), []byte(creds.WebhookPassword)) != 1 {

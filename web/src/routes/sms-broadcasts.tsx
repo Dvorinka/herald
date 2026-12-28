@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { formatDateTime } from "@/lib/format";
 import { t, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 import {
@@ -131,7 +132,7 @@ export default function SmsBroadcasts() {
         }
       />
       {!canAdmin && <p className="text-sm text-fg-subtle">{t("Managing SMS broadcasts needs the sms:admin scope (admins and owners).")}</p>}
-      {error && <p className="text-sm text-gules" data-testid="sms-broadcast-error">{error}</p>}
+      {error && <p className="text-sm text-gules-text" data-testid="sms-broadcast-error">{error}</p>}
 
       {canAdmin && (
         <form className="card grid gap-4 p-5" onSubmit={(e) => void submit(e)} data-testid="sms-broadcast-form">
@@ -196,7 +197,7 @@ export default function SmsBroadcasts() {
                   <td className="num">{b.counts.total}</td>
                   <td className="num">{b.counts.queued}</td>
                   <td className="num">{b.counts.suppressed}</td>
-                  <td>{b.scheduled_at ? new Date(b.scheduled_at).toLocaleString() : "-"}</td>
+                  <td>{b.scheduled_at ? formatDateTime(b.scheduled_at) : "-"}</td>
                   <td className="flex gap-1">
                     <Button type="button" variant="ghost" size="sm" onClick={() => void act(b, "view")}>{t("View")}</Button>
                     {canSend && (b.status === "draft" || b.status === "scheduled") && (

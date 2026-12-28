@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { formatDateTime } from "@/lib/format";
 import { t, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 import {
@@ -126,7 +127,7 @@ export default function SmsTemplates() {
         }
       />
       {!canAdmin && <p className="text-sm text-fg-subtle">{t("Managing SMS templates needs the sms:admin scope (admins and owners).")}</p>}
-      {error && <p className="text-sm text-gules" data-testid="sms-template-error">{error}</p>}
+      {error && <p className="text-sm text-gules-text" data-testid="sms-template-error">{error}</p>}
 
       {canAdmin && (
         <form className="card grid gap-4 p-5" onSubmit={(e) => void save(e)} data-testid="sms-template-form">
@@ -177,7 +178,7 @@ export default function SmsTemplates() {
                   <td>{tpl.name}</td>
                   <td className="num">v{tpl.version}</td>
                   <td className="font-mono text-xs">{tpl.body}</td>
-                  <td>{new Date(tpl.updated_at).toLocaleString()}</td>
+                  <td>{formatDateTime(tpl.updated_at)}</td>
                   <td className="flex gap-1">
                     {canAdmin && <Button type="button" variant="ghost" size="sm" onClick={() => startEdit(tpl)}>{t("Edit")}</Button>}
                     <Button type="button" variant="ghost" size="sm" onClick={() => void loadVersions(tpl)}>{t("Versions")}</Button>

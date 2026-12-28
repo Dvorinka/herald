@@ -22,9 +22,6 @@ ignore:
   - PLUGIN_CLIENT_CERT
   # Read through loadConfig's getenv parameter rather than os.Getenv directly.
   - HERALD_ADDR
-  - HERALD_RATE_LIMIT_KEY_PER_MINUTE
-  - HERALD_RATE_LIMIT_PROJECT_PER_MINUTE
-  - HERALD_SES_SNS_TOPIC_ARN
   - HERALD_SOFT_BOUNCE_THRESHOLD
   # Playwright-only port overrides; test harness inputs, not operator env.
   - HERALD_E2E_PORT
@@ -53,9 +50,6 @@ ignore:
   - HERALD_OIDC_ISSUER
   - HERALD_OTLP_ENDPOINT
   - HERALD_OTLP_SAMPLE_RATIO
-  - HERALD_PUBLIC_URL
-  - HERALD_RETENTION_INBOUND_DAYS
-  - HERALD_RETENTION_OUTBOUND_DAYS
   - HERALD_SUBMISSION_ADDR
   - HERALD_SUBMISSION_DOMAIN
   - HERALD_SUBMISSION_TLS_ADDR
@@ -82,3 +76,14 @@ ignore:
   - just --list
   # docsync does not parse default parameter values in recipe signatures.
   - just init
+  # Container-side names mapped from VOICE_BRIDGE_* in the voice overlay.
+  - ARI_URL
+  - ARI_USERNAME
+  - ARI_PASSWORD
+  - ARI_ENDPOINT_PREFIX
+  - BRIDGE_APP
+  - BRIDGE_AUTH_TOKEN
+  - BRIDGE_CALLBACK_SECRET
+  # The CLI writes profiles outside the checkout. ntfy.sh is a hostname.
+  - profiles.json
+  - ntfy.sh

@@ -7,7 +7,7 @@ import { useVerifyDomain } from "@/api/queries/domains";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Mark } from "@/components/brand/marks";
 import { Button } from "@/components/ui/button";
-import { diffTail, zoneFile } from "@/lib/dns";
+import { diffTail, mergedSpfValue, zoneFile } from "@/lib/dns";
 import { formatRelative } from "@/lib/format";
 import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { useNow } from "@/lib/now";
@@ -23,7 +23,9 @@ export function DnsRecords({ records }: { records: Rec[] }) {
   const some = records.some((r) => r.state === "found");
   return (
     <ol className="recs" aria-label={t("DNS records")} data-testid="dns-records">
-      {records.map((r) => (
+      {records.map((r) => {
+        const merged = r.state === "mismatch" && r.found ? mergedSpfValue(r.found, r.value) : null;
+        return (
         <li key={`${r.type}-${r.host}`} className={some && r.required && r.state !== "found" ? "missing" : ""}>
           <span className="mk"><Mark status={markFor(r)} label={labelFor(r)} /></span>
           <div className="min-w-0">
@@ -44,13 +46,26 @@ export function DnsRecords({ records }: { records: Rec[] }) {
                   <dd>{r.found}</dd>
                   <dt>{t("Expected")}</dt>
                   <dd>{diffTail(r.found, r.value)[0]}<ins>{diffTail(r.found, r.value)[1]}</ins></dd>
+                  {merged && (
+                    <>
+                      <dt>{t("Merged SPF")}</dt>
+                      <dd>
+                        <div className="flex items-center gap-2">
+                          <code className="min-w-0 flex-1 break-all">{merged}</code>
+                          <CopyButton value={merged} label={t("Copy merged SPF value")} />
+                        </div>
+                      </dd>
+                    </>
+                  )}
                 </dl>
+                {merged && <div className="note">{t("Keep your existing mailbox includes and add Herald's mechanism to one SPF record (DNS allows only one v=spf1 record per host).")}</div>}
                 {!r.required && <div className="note">{t("Sending works without it. Fix it to get the full benefit.")}</div>}
               </>
             )}
           </div>
         </li>
-      ))}
+        );
+      })}
     </ol>
   );
 }

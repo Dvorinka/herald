@@ -157,7 +157,7 @@ export const routes: Route[] = [
   ["POST", /^\/v1\/inbound-sources\/([\w-]+)\/rotate-token$/, ([, id = ""], req) => {
     const s = storeFor(req);
     const src = find(s.inboundSources, id, "inbound source");
-    if (src.type !== "push" && src.type !== "ses" && src.type !== "mailgun" && src.type !== "postmark") throw new HttpError(400, "invalid_request", "Only a push, ses, mailgun or postmark source has a token to rotate.");
+    if (src.type !== "push" && src.type !== "ses" && src.type !== "mailgun" && src.type !== "postmark" && src.type !== "sendgrid" && src.type !== "webhook") throw new HttpError(400, "invalid_request", "Only a push, ses, mailgun, postmark, sendgrid or webhook source has a token to rotate.");
     const { token, prefix } = newSourceToken();
     src.token_prefix = prefix;
     src.updated_at = iso(Date.now());

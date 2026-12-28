@@ -129,6 +129,12 @@ func (h *handlers) createProject(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", "slug must be lowercase letters, digits and hyphens, and name is required.")
 		return
 	}
+	if userOf(c).ID == "" {
+		if !apikey.CanGrant(keyOf(c).Scopes, scopes) {
+			fail(c, http.StatusForbidden, "forbidden", "Your API key cannot grant scopes it does not hold.")
+			return
+		}
+	}
 	// A dashboard session creator becomes the new project's owner; an API
 	// key creator (userOf empty) gets no membership, as before.
 	p, k, plain, err := h.store.CreateProjectWithOwner(c.Request.Context(), req.Slug, strings.TrimSpace(req.Name), scopes, userOf(c).ID, actorOf(c))
@@ -324,8 +330,8 @@ func (h *handlers) deleteProject(c *gin.Context) {
 
 func (h *handlers) registerProjectRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/projects", need(apikey.ProjectsAdmin), h.listProjects)
-	v1.POST("/projects", need(apikey.ProjectsAdmin), h.createProject)
+	v1.POST("/projects", need(apikey.ProjectsAdmin), needLiveKey(), h.createProject)
 	v1.GET("/projects/:slug", need(apikey.ProjectsAdmin), h.getProject)
-	v1.PATCH("/projects/:slug", need(apikey.ProjectsAdmin), h.updateProject)
-	v1.DELETE("/projects/:slug", need(apikey.ProjectsAdmin), h.deleteProject)
+	v1.PATCH("/projects/:slug", need(apikey.ProjectsAdmin), needLiveKey(), h.updateProject)
+	v1.DELETE("/projects/:slug", need(apikey.ProjectsAdmin), needLiveKey(), h.deleteProject)
 }

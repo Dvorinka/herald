@@ -38,7 +38,7 @@ func Provider(d store.Domain, instanceProvider string) string {
 // their service, so none gets a herald DKIM record here.
 func Records(d store.Domain, instanceProvider string) []Record {
 	spf := "v=spf1 mx ~all"
-	providerManagedDKIM := Provider(d, instanceProvider) == "ses" || Provider(d, instanceProvider) == "postmark" || Provider(d, instanceProvider) == "mailgun" || Provider(d, instanceProvider) == "brevo" || Provider(d, instanceProvider) == "scaleway" || Provider(d, instanceProvider) == "cloudflare" || Provider(d, instanceProvider) == "resend" || Provider(d, instanceProvider) == "sendgrid" || Provider(d, instanceProvider) == "mailjet" || Provider(d, instanceProvider) == "sparkpost" || Provider(d, instanceProvider) == "gmail" || Provider(d, instanceProvider) == "msgraph" || Provider(d, instanceProvider) == "acs" || Provider(d, instanceProvider) == "mailersend"
+	providerManagedDKIM := Provider(d, instanceProvider) == "ses" || Provider(d, instanceProvider) == "sesv2" || Provider(d, instanceProvider) == "postmark" || Provider(d, instanceProvider) == "mailgun" || Provider(d, instanceProvider) == "brevo" || Provider(d, instanceProvider) == "scaleway" || Provider(d, instanceProvider) == "cloudflare" || Provider(d, instanceProvider) == "resend" || Provider(d, instanceProvider) == "sendgrid" || Provider(d, instanceProvider) == "mailjet" || Provider(d, instanceProvider) == "sparkpost" || Provider(d, instanceProvider) == "gmail" || Provider(d, instanceProvider) == "msgraph" || Provider(d, instanceProvider) == "acs" || Provider(d, instanceProvider) == "mailersend"
 	switch Provider(d, instanceProvider) {
 	case "ses", "sesv2":
 		spf = "v=spf1 include:amazonses.com ~all"
@@ -128,13 +128,17 @@ func ValueMatches(expected, actual string) bool {
 		return false
 	}
 	for _, mech := range exp[1:] {
-		if strings.HasSuffix(mech, "all") {
+		if strings.TrimLeft(mech, "+-?~") == "all" {
 			continue
 		}
+		want := strings.TrimPrefix(mech, "+")
 		found := false
 		for _, have := range act[1:] {
-			if have == mech {
-				found = true
+			if strings.TrimLeft(have, "+-?~") == "all" {
+				break
+			}
+			if strings.TrimLeft(have, "+-?~") == want {
+				found = strings.TrimPrefix(have, "+") == want
 				break
 			}
 		}
@@ -143,6 +147,35 @@ func ValueMatches(expected, actual string) bool {
 		}
 	}
 	return true
+}
+
+// MatchValues checks the entire TXT answer. Multiple SPF policies are a
+// permanent SPF error even if one of them would match on its own.
+func MatchValues(expected string, values []string) (bool, string) {
+	if strings.HasPrefix(expected, "v=spf1 ") {
+		var policies []string
+		for _, value := range values {
+			fields := strings.Fields(value)
+			if len(fields) > 0 && strings.EqualFold(fields[0], "v=spf1") {
+				policies = append(policies, value)
+			}
+		}
+		if len(policies) == 1 && ValueMatches(expected, policies[0]) {
+			return true, ""
+		}
+		return false, strings.Join(policies, "\n")
+	}
+	prefix, _, _ := strings.Cut(expected, ";")
+	var mismatch string
+	for _, value := range values {
+		if value == expected {
+			return true, ""
+		}
+		if strings.HasPrefix(value, prefix) {
+			mismatch = value
+		}
+	}
+	return false, mismatch
 }
 
 // CheckRequired resolves every required record and reports how many match
@@ -165,11 +198,8 @@ func CheckRequired(ctx context.Context, d store.Domain, instanceProvider string,
 			}
 			continue
 		}
-		for _, value := range values {
-			if ValueMatches(r.Value, value) {
-				found++
-				break
-			}
+		if matched, _ := MatchValues(r.Value, values); matched {
+			found++
 		}
 	}
 	return found, required, lookupFailed

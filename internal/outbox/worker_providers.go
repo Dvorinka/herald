@@ -231,7 +231,7 @@ func (w *Worker) buildProvider(row store.Provider) (provider.Provider, error) {
 }
 
 func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, error) {
-	plain, err := secret.Open(w.secretKey, row.CredentialsEncrypted)
+	plain, err := secret.OpenWith(w.secretKeyring, w.secretKey, row.CredentialsEncrypted)
 	if err != nil {
 		return nil, fmt.Errorf("%w: provider credentials cannot be read with this instance key", errProviderUnusable)
 	}
@@ -280,7 +280,7 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 			baseURL = strings.TrimSpace(*row.Host)
 		}
 		p, err := provider.NewPostmark(provider.PostmarkConfig{
-			ServerToken: creds.ServerToken, MessageStream: creds.MessageStream, BaseURL: baseURL,
+			ServerToken: creds.ServerToken, MessageStream: creds.MessageStream, BaseURL: baseURL, HTTPClient: w.httpClient,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
@@ -292,7 +292,7 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 			baseURL = strings.TrimSpace(*row.Host)
 		}
 		p, err := provider.NewMailgun(provider.MailgunConfig{
-			APIKey: creds.APIKey, Domain: creds.Domain, BaseURL: baseURL,
+			APIKey: creds.APIKey, Domain: creds.Domain, BaseURL: baseURL, HTTPClient: w.httpClient,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
@@ -308,7 +308,7 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 			baseURL = strings.TrimSpace(*row.Host)
 		}
 		p, err := provider.NewSESv2(provider.SESv2Config{
-			Region: region, AccessKeyID: creds.AccessKeyID, SecretAccessKey: creds.SecretAccessKey, BaseURL: baseURL,
+			Region: region, AccessKeyID: creds.AccessKeyID, SecretAccessKey: creds.SecretAccessKey, BaseURL: baseURL, HTTPClient: w.httpClient,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
@@ -320,7 +320,7 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 			baseURL = strings.TrimSpace(*row.Host)
 		}
 		p, err := provider.NewBrevo(provider.BrevoConfig{
-			APIKey: creds.APIKey, BaseURL: baseURL,
+			APIKey: creds.APIKey, BaseURL: baseURL, HTTPClient: w.httpClient,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
@@ -336,7 +336,7 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 			region = strings.TrimSpace(*row.Region)
 		}
 		p, err := provider.NewScaleway(provider.ScalewayConfig{
-			APIKey: creds.APIKey, ProjectID: creds.ProjectID, Region: region, BaseURL: baseURL,
+			APIKey: creds.APIKey, ProjectID: creds.ProjectID, Region: region, BaseURL: baseURL, HTTPClient: w.httpClient,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
@@ -358,7 +358,7 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 			baseURL = strings.TrimSpace(*row.Host)
 		}
 		p, err := provider.NewCloudflare(provider.CloudflareConfig{
-			APIToken: creds.APIToken, AccountID: creds.AccountID, BaseURL: baseURL,
+			APIToken: creds.APIToken, AccountID: creds.AccountID, BaseURL: baseURL, HTTPClient: w.httpClient,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
@@ -370,7 +370,7 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 			baseURL = strings.TrimSpace(*row.Host)
 		}
 		p, err := provider.NewResend(provider.ResendConfig{
-			APIKey: creds.APIKey, BaseURL: baseURL,
+			APIKey: creds.APIKey, BaseURL: baseURL, HTTPClient: w.httpClient,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
@@ -382,7 +382,7 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 			baseURL = strings.TrimSpace(*row.Host)
 		}
 		p, err := provider.NewSendGrid(provider.SendGridConfig{
-			APIKey: creds.APIKey, BaseURL: baseURL,
+			APIKey: creds.APIKey, BaseURL: baseURL, HTTPClient: w.httpClient,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
@@ -394,7 +394,7 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 			baseURL = strings.TrimSpace(*row.Host)
 		}
 		p, err := provider.NewMailjet(provider.MailjetConfig{
-			APIKey: creds.APIKey, SecretKey: creds.SigningKey, BaseURL: baseURL,
+			APIKey: creds.APIKey, SecretKey: creds.SigningKey, BaseURL: baseURL, HTTPClient: w.httpClient,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
@@ -406,7 +406,7 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 			baseURL = strings.TrimSpace(*row.Host)
 		}
 		p, err := provider.NewSparkPost(provider.SparkPostConfig{
-			APIKey: creds.APIKey, BaseURL: baseURL,
+			APIKey: creds.APIKey, BaseURL: baseURL, HTTPClient: w.httpClient,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
@@ -418,7 +418,7 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 			baseURL = strings.TrimSpace(*row.Host)
 		}
 		p, err := provider.NewGmail(provider.GmailConfig{
-			AccessToken: creds.AccessToken, User: creds.UserID, BaseURL: baseURL,
+			AccessToken: creds.AccessToken, User: creds.UserID, BaseURL: baseURL, HTTPClient: w.httpClient,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
@@ -430,7 +430,7 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 			baseURL = strings.TrimSpace(*row.Host)
 		}
 		p, err := provider.NewMSGraph(provider.MSGraphConfig{
-			AccessToken: creds.AccessToken, User: creds.UserID, BaseURL: baseURL,
+			AccessToken: creds.AccessToken, User: creds.UserID, BaseURL: baseURL, HTTPClient: w.httpClient,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
@@ -442,7 +442,7 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 			baseURL = strings.TrimSpace(*row.Host)
 		}
 		p, err := provider.NewMailerSend(provider.MailerSendConfig{
-			APIKey: creds.APIKey, BaseURL: baseURL,
+			APIKey: creds.APIKey, BaseURL: baseURL, HTTPClient: w.httpClient,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
@@ -454,7 +454,7 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 			baseURL = strings.TrimSpace(*row.Host)
 		}
 		p, err := provider.NewACS(provider.ACSConfig{
-			AccessKey: creds.AccessKey, SenderAddress: creds.SenderAddress, BaseURL: baseURL,
+			AccessKey: creds.AccessKey, SenderAddress: creds.SenderAddress, BaseURL: baseURL, HTTPClient: w.httpClient,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
@@ -471,11 +471,11 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 // immediately on the next send. A nil cache builds uncached, as before.
 func (w *Worker) dkimSigner(d *store.Domain) (crypto.Signer, error) {
 	if w.dkimCache == nil {
-		return parseDKIMSigner(w.secretKey, d.DKIMPrivateEncrypted)
+		return parseDKIMSignerWith(w.secretKeyring, w.secretKey, d.DKIMPrivateEncrypted)
 	}
 	key := dkimCacheKeyFor(d.ID, d.DKIMSelector, d.DKIMPrivateEncrypted)
 	return w.dkimCache.getOrParse(key, func() (crypto.Signer, error) {
-		return parseDKIMSigner(w.secretKey, d.DKIMPrivateEncrypted)
+		return parseDKIMSignerWith(w.secretKeyring, w.secretKey, d.DKIMPrivateEncrypted)
 	})
 }
 

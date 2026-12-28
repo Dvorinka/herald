@@ -180,7 +180,7 @@ func (h *handlers) createWebhookEndpoint(c *gin.Context) {
 		return
 	}
 	sec := newWebhookSecret()
-	sealed, err := secret.Seal(h.secretKey, []byte(sec))
+	sealed, err := secret.SealWith(h.secretKeyring, h.secretKey, []byte(sec))
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Webhook secrets cannot be encrypted with this configuration.")
 		return
@@ -293,7 +293,7 @@ func (h *handlers) deleteWebhookEndpoint(c *gin.Context) {
 
 func (h *handlers) rotateWebhookEndpointSecret(c *gin.Context) {
 	sec := newWebhookSecret()
-	sealed, err := secret.Seal(h.secretKey, []byte(sec))
+	sealed, err := secret.SealWith(h.secretKeyring, h.secretKey, []byte(sec))
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Webhook secrets cannot be encrypted with this configuration.")
 		return

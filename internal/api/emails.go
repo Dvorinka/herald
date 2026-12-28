@@ -671,6 +671,9 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 	if errors.Is(err, store.ErrIdempotencyConflict) {
 		return store.Email{}, false, &requestError{status: http.StatusConflict, code: "idempotency_conflict", msg: "That Idempotency-Key was already used with a different payload."}
 	}
+	if errors.Is(err, store.ErrMessageIDExists) {
+		return store.Email{}, false, &requestError{status: http.StatusConflict, code: "message_id_exists", msg: "That message_id is already used by another email in this project."}
+	}
 	if err != nil {
 		h.log.ErrorContext(ctx, "create email", "error", err)
 		return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not queue the email. Try again shortly."}
@@ -915,10 +918,11 @@ func (h *handlers) cancelEmail(c *gin.Context) {
 }
 
 // attachmentDisposition renders a safe Content-Disposition header for a
-// download. ASCII names keep the historical quoted form; non-ASCII names use
-// RFC 2231 encoding so UTF-8 filenames survive without header injection.
+// download. ASCII names keep the historical quoted form with quotes, newlines
+// and backslashes stripped; non-ASCII names include an ASCII fallback filename
+// alongside RFC 2231 / RFC 5987 encoding (RFC 6266 section 4.3).
 func attachmentDisposition(filename string) string {
-	name := strings.NewReplacer("\r", "", "\n", "", `"`, "").Replace(filename)
+	name := strings.NewReplacer("\r", "", "\n", "", `"`, "", `\`, "").Replace(filename)
 	ascii := true
 	for i := 0; i < len(name); i++ {
 		if name[i] < 32 || name[i] > 126 {
@@ -932,10 +936,25 @@ func attachmentDisposition(filename string) string {
 		}
 		return `attachment; filename="` + name + `"`
 	}
+	var fb strings.Builder
+	for _, r := range name {
+		if r >= 32 && r <= 126 {
+			fb.WriteRune(r)
+		} else {
+			fb.WriteByte('_')
+		}
+	}
+	fallback := strings.TrimSpace(fb.String())
+	if fallback == "" {
+		fallback = "download"
+	}
 	if v := mime.FormatMediaType("attachment", map[string]string{"filename": name}); v != "" {
+		if strings.Contains(v, "filename*=") && !strings.Contains(v, "filename=") {
+			return strings.Replace(v, "attachment; ", `attachment; filename="`+fallback+`"; `, 1)
+		}
 		return v
 	}
-	return `attachment; filename="download"`
+	return `attachment; filename="` + fallback + `"`
 }
 
 // getEmailAttachment serves one stored outbound attachment by its
@@ -955,6 +974,10 @@ func (h *handlers) getEmailAttachment(c *gin.Context) {
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "get email attachment", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the attachment. Try again shortly.")
+		return
+	}
+	if len(a.Content) == 0 && a.SizeBytes > 0 {
+		fail(c, http.StatusGone, "attachment_purged", "This attachment was removed by the project retention policy.")
 		return
 	}
 	c.Header("Content-Disposition", attachmentDisposition(a.Filename))
@@ -1029,6 +1052,10 @@ func (h *handlers) resendEmail(c *gin.Context) {
 		req.TopicID = *src.TopicID
 	}
 	for _, a := range src.Attachments {
+		if len(a.Content) == 0 && a.SizeBytes > 0 {
+			fail(c, http.StatusConflict, "email_body_swept", "An attachment was removed by the retention policy.")
+			return
+		}
 		req.Attachments = append(req.Attachments, sendAttachment{
 			Filename: a.Filename, ContentType: a.ContentType,
 			Content: base64.StdEncoding.EncodeToString(a.Content),

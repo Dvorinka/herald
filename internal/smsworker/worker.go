@@ -29,15 +29,16 @@ import (
 const Lease = 2 * time.Minute
 
 type Worker struct {
-	store       *store.Store
-	secretKey   secret.Key
-	log         *slog.Logger
-	interval    time.Duration
-	batch       int
-	concurrency int
-	lease       time.Duration
-	httpClient  *http.Client
-	dailyCap    int
+	store         *store.Store
+	secretKey     secret.Key
+	secretKeyring *secret.Keyring
+	log           *slog.Logger
+	interval      time.Duration
+	batch         int
+	concurrency   int
+	lease         time.Duration
+	httpClient    *http.Client
+	dailyCap      int
 	// newSender builds the adapter for a row; tests inject a fake.
 	newSender func(store.SMSSender, store.SMSCredentials) (smsprovider.Sender, error)
 }
@@ -78,6 +79,11 @@ func WithConcurrency(n int) Option {
 // private/loopback targets unless explicitly allowlisted.
 func WithHTTPClient(c *http.Client) Option {
 	return func(w *Worker) { w.httpClient = c }
+}
+
+// WithKeyring enables versioned keyring decryption for rotated SMS credentials.
+func WithKeyring(kr *secret.Keyring) Option {
+	return func(w *Worker) { w.secretKeyring = kr }
 }
 
 // WithDailyCap bounds provider handoffs per project per UTC day; zero
@@ -217,7 +223,7 @@ func (w *Worker) deliver(ctx context.Context, m store.SMSMessage) error {
 	if quiet, until := snd.QuietUntil(time.Now()); quiet {
 		return w.store.DeferSMS(ctx, m.ID, until)
 	}
-	plain, err := secret.Open(w.secretKey, snd.CredentialsEncrypted)
+	plain, err := secret.OpenWith(w.secretKeyring, w.secretKey, snd.CredentialsEncrypted)
 	if err != nil {
 		return w.store.RecordSMSOutcome(ctx, store.SMSOutcome{
 			MessageID: m.ID, Permanent: true, ErrorDetail: "sms sender credentials cannot be read",

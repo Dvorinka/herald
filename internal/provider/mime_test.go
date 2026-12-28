@@ -116,7 +116,7 @@ func TestBuildMIMEUTF8AttachmentFilename(t *testing.T) {
 
 func TestBuildMIMEHonorsStoredMessageID(t *testing.T) {
 	text := "Hello"
-	custom := "<inv-2026-0042-ab12cd@invico.org>"
+	custom := "<inv-2026-0042-ab12cd@example.org>"
 	raw, err := BuildMIME(store.Email{ID: "em_1", MessageID: custom, Sender: "sender@example.com", Subject: "Hi", Text: &text}, []string{"customer@example.com"}, nil)
 	if err != nil {
 		t.Fatal(err)

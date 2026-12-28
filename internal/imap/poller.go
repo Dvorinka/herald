@@ -44,9 +44,10 @@ const (
 // unseen so the next poll retries it. The poller never logs mailbox
 // passwords, OAuth tokens or message bodies.
 type Poller struct {
-	Store  *store.Store
-	Secret secret.Key
-	Log    *slog.Logger
+	Store   *store.Store
+	Secret  secret.Key
+	Keyring *secret.Keyring
+	Log     *slog.Logger
 
 	Interval               time.Duration // 0: DefaultInterval
 	MaxPerPoll             int           // 0: DefaultMaxPerPoll
@@ -653,7 +654,7 @@ func (p *Poller) openSource(ctx context.Context, src store.InboundSource, stats 
 		skip("host and username are required", nil)
 		return nil, "", ackPolicy{}, false
 	}
-	plain, err := secret.Open(p.Secret, src.CredentialsEncrypted)
+	plain, err := secret.OpenWith(p.Keyring, p.Secret, src.CredentialsEncrypted)
 	if err != nil {
 		skip("stored credentials cannot be decrypted with this instance key", err)
 		return nil, "", ackPolicy{}, false
@@ -719,7 +720,7 @@ func (p *Poller) persistRotatedRefresh(ctx context.Context, src store.InboundSou
 		p.log().WarnContext(ctx, "imap source: marshal rotated OAuth2 credentials", "source", src.ID, "error", err)
 		return
 	}
-	sealed, err := secret.Seal(p.Secret, plain)
+	sealed, err := secret.SealWith(p.Keyring, p.Secret, plain)
 	if err != nil {
 		p.log().WarnContext(ctx, "imap source: seal rotated OAuth2 credentials", "source", src.ID, "error", err)
 		return

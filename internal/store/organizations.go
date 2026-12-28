@@ -290,34 +290,47 @@ func (s *Store) SetOrganizationMonthlyLimit(ctx context.Context, orgID string, l
 // runs before the email insert (separately), so concurrent sends
 // can overshoot slightly — documented soft enforcement.
 func (s *Store) OrgQuotaExceeded(ctx context.Context, projectID string) (bool, error) {
+	usage, err := s.OrganizationUsage(ctx, projectID)
+	return usage.Limit != nil && usage.Used >= *usage.Limit, err
+}
+
+// OrganizationUsage is shared by the send gates and the spending view.
+func (s *Store) OrganizationUsage(ctx context.Context, projectID string) (OrgMonthlyUsage, error) {
+	return organizationUsage(ctx, s.db, projectID)
+}
+
+func organizationUsage(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, projectID string) (OrgMonthlyUsage, error) {
+	var usage OrgMonthlyUsage
 	// Read the limit first. The default is 0 (unlimited), which is the
 	// common case: skipping the COUNT(*) subquery entirely on every
 	// send-accept is the single largest accept-path win when no quota is
 	// configured. The count only runs when a limit is actually set.
 	var limit int
-	err := s.db.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 		SELECT o.monthly_message_limit
 		FROM projects p
 		JOIN organizations o ON o.id = p.organization_id
 		WHERE p.id = $1`, projectID).Scan(&limit)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return usage, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read organization quota limit: %w", err)
+		return usage, fmt.Errorf("read organization quota limit: %w", err)
 	}
 	if limit <= 0 {
-		return false, nil
+		return usage, nil
 	}
 	var count int
-	err = s.db.QueryRow(ctx, `
+	err = db.QueryRow(ctx, `
 		SELECT count(*) FROM emails e
 		JOIN projects p2 ON p2.id = e.project_id
 		JOIN projects p ON p.id = $1
 		WHERE p2.organization_id = p.organization_id AND e.mode = 'live'
-		  AND e.created_at >= date_trunc('month', now())`, projectID).Scan(&count)
+		  AND e.created_at >= date_trunc('month', now(), 'UTC')`, projectID).Scan(&count)
 	if err != nil {
-		return false, fmt.Errorf("count organization monthly emails: %w", err)
+		return usage, fmt.Errorf("count organization monthly emails: %w", err)
 	}
-	return count >= limit, nil
+	return OrgMonthlyUsage{Limit: &limit, Used: count}, nil
 }

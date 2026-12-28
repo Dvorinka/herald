@@ -65,7 +65,7 @@ func fetchResendDomains(ctx context.Context, baseURL, apiKey string, client *htt
 
 // importResendDomains creates herald domains for each valid Resend domain.
 // Existing domains are reported and skipped; invalid names are reported.
-func importResendDomains(ctx context.Context, c domainCreator, projectID, provider string, key secret.Key, domains []resendDomain, dryRun bool, stdout io.Writer) (created, skipped, invalid int, err error) {
+func importResendDomains(ctx context.Context, c domainCreator, projectID, provider string, kr *secret.Keyring, domains []resendDomain, dryRun bool, stdout io.Writer) (created, skipped, invalid int, err error) {
 	for _, d := range domains {
 		name := strings.ToLower(strings.TrimSpace(d.Name))
 		if !resendDomainName.MatchString(name) {
@@ -80,7 +80,7 @@ func importResendDomains(ctx context.Context, c domainCreator, projectID, provid
 		}
 		var sealed []byte
 		var pub *string
-		if provider != "ses" {
+		if provider != "ses" && provider != "sesv2" {
 			priv, gerr := rsa.GenerateKey(rand.Reader, 2048)
 			if gerr != nil {
 				return created, skipped, invalid, gerr
@@ -90,7 +90,7 @@ func importResendDomains(ctx context.Context, c domainCreator, projectID, provid
 			if gerr != nil {
 				return created, skipped, invalid, gerr
 			}
-			sealed, gerr = secret.Seal(key, privPEM)
+			sealed, gerr = secret.SealWith(kr, kr.PrimaryKey(), privPEM)
 			if gerr != nil {
 				return created, skipped, invalid, gerr
 			}
@@ -144,11 +144,11 @@ func importResend(ctx context.Context, args []string, cfg config, st *store.Stor
 	if err != nil {
 		return err
 	}
-	key, err := secret.ParseKey(cfg.secretKey)
+	kr, err := secret.ParseKeyring(cfg.secretKey, cfg.secretKeys)
 	if err != nil && !dryRun {
 		return err
 	}
-	created, skipped, invalid, err := importResendDomains(ctx, st, project.ID, cfg.provider, key, domains, dryRun, stdout)
+	created, skipped, invalid, err := importResendDomains(ctx, st, project.ID, cfg.provider, kr, domains, dryRun, stdout)
 	if err != nil {
 		return err
 	}

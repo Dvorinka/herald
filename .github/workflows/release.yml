@@ -47,6 +47,11 @@ jobs:
       DOCKERHUB_PUSH: ${{ secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Check release tag and select image aliases
+        id: channel
+        run: sh scripts/release-latest.sh "$GITHUB_REF" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
@@ -66,20 +71,32 @@ jobs:
         with:
           images: |
             ghcr.io/${{ github.repository }}
+          flavor: latest=false
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ steps.channel.outputs.latest }}
       - uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         id: meta-dockerhub
         if: env.DOCKERHUB_PUSH == 'true'
         with:
           images: |
             docker.io/tdv0rak/herald
+          flavor: latest=false
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ steps.channel.outputs.latest }}
+      - name: Verify version-only tags before publishing
+        if: steps.channel.outputs.latest == 'false'
+        env:
+          GHCR_TAGS: ${{ steps.meta-ghcr.outputs.tags }}
+          HUB_TAGS: ${{ steps.meta-dockerhub.outputs.tags }}
+        run: |
+          if grep -Eq ':latest$' <<< "$GHCR_TAGS"$'\n'"$HUB_TAGS"; then
+            echo "Unexpected latest tag in a version-only release" >&2
+            exit 1
+          fi
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         if: env.DOCKERHUB_PUSH == 'true'
         with:

@@ -52,7 +52,7 @@ func TestFetchResendDomains(t *testing.T) {
 
 func TestImportResendDomains(t *testing.T) {
 	keyBytes := make([]byte, 32)
-	key, err := secret.ParseKey(base64.StdEncoding.EncodeToString(keyBytes))
+	key, err := secret.ParseKeyring("", "current="+base64.StdEncoding.EncodeToString(keyBytes))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestImportResendDomains(t *testing.T) {
 	if fc.pub == nil || len(fc.sealed) == 0 {
 		t.Fatal("smtp domains must get a DKIM keypair")
 	}
-	if _, err := secret.Open(key, fc.sealed); err != nil {
+	if _, err := key.Open(fc.sealed); err != nil {
 		t.Fatalf("sealed key does not open: %v", err)
 	}
 }
@@ -83,7 +83,7 @@ func TestImportResendDomains(t *testing.T) {
 func TestImportResendDomainsDryRunSkipsCreate(t *testing.T) {
 	fc := &fakeCreator{}
 	var out strings.Builder
-	created, _, _, err := importResendDomains(context.Background(), fc, "prj_1", "smtp", secret.Key{}, []resendDomain{{Name: "a.com"}}, true, &out)
+	created, _, _, err := importResendDomains(context.Background(), fc, "prj_1", "smtp", nil, []resendDomain{{Name: "a.com"}}, true, &out)
 	if err != nil || created != 1 || len(fc.created) != 0 {
 		t.Fatalf("created=%d calls=%v err=%v", created, fc.created, err)
 	}

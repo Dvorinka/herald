@@ -161,7 +161,7 @@ export default function Connect() {
           <h2 id="connect-activity-heading">{t("Agent activity")}</h2>
           <span className="meta">{agentKeys.length > 0 ? (agentKeys.length === 1 ? t("1 key used by agents") : t("{count} keys used by agents", { count: formatNumber(agentKeys.length) })) : t("No agent yet")}</span>
         </div>
-        <div className={"notice" + (latest ? " t-vert" : "")}>
+        <div className={"notice" + (latest ? " t-vert" : " t-argent")}>
           <div className="title">{latest ? t("Latest agent connection") : t("No agent has connected yet")}</div>
           <div className="text">
             {latest ? (

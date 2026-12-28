@@ -25,6 +25,8 @@ var (
 	ErrInvalidCursor = errors.New("invalid cursor")
 	// ErrIdempotencyConflict means an idempotency key was reused with a different body.
 	ErrIdempotencyConflict = errors.New("idempotency conflict")
+	// ErrMessageIDExists means a caller-supplied Message-ID is already used in this project.
+	ErrMessageIDExists = errors.New("message id already exists")
 	// ErrBlobUnavailable means a row points at object storage but this process
 	// has no blob store configured to read or write it.
 	ErrBlobUnavailable = errors.New("object storage not configured")
@@ -72,4 +74,9 @@ func New(db *pgxpool.Pool, opts ...Option) *Store {
 func isUniqueViolation(err error) bool {
 	var pg *pgconn.PgError
 	return errors.As(err, &pg) && pg.Code == "23505"
+}
+
+func isUniqueConstraint(err error, constraint string) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == constraint
 }

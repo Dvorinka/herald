@@ -46,7 +46,8 @@ func ValidCustomHeader(name, value string) bool {
 	case "list-unsubscribe":
 		return validListUnsubscribe(value)
 	case "list-unsubscribe-post":
-		return value == "List-Unsubscribe=One" || value == "List-Unsubscribe=One-Click"
+		trimmed := strings.TrimSpace(value)
+		return trimmed == "List-Unsubscribe=One" || trimmed == "List-Unsubscribe=One-Click"
 	}
 	return true
 }

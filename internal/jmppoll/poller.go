@@ -36,9 +36,10 @@ const defaultLeaseTTL = 90 * time.Second
 // Poller drains jmap inbound sources on a ticker. The zero value is
 // usable via New; fields with zero values take the defaults noted.
 type Poller struct {
-	Store  *store.Store
-	Secret secret.Key
-	Log    *slog.Logger
+	Store   *store.Store
+	Secret  secret.Key
+	Keyring *secret.Keyring
+	Log     *slog.Logger
 
 	// HTTPClient rides the operator SSRF guard when set (wired in
 	// cmd/herald); nil uses jmap's default client.
@@ -223,7 +224,7 @@ func (p *Poller) syncSource(ctx context.Context, src store.InboundSource) (int, 
 	if src.Host == nil || *src.Host == "" {
 		return 0, fmt.Errorf("jmap source has no host")
 	}
-	plain, err := secret.Open(p.Secret, src.CredentialsEncrypted)
+	plain, err := secret.OpenWith(p.Keyring, p.Secret, src.CredentialsEncrypted)
 	if err != nil {
 		return 0, fmt.Errorf("jmap source credentials cannot be read with this instance key: %w", err)
 	}

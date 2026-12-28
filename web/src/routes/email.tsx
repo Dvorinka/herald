@@ -20,6 +20,7 @@ import { smtpFailureReason, type FailureReason } from "@/lib/email-reason";
 import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { useDetailKeys } from "@/lib/keyboard";
 import { useFirstTime } from "@/lib/motion";
+import { modeSuffix, useMode } from "@/lib/mode";
 import { useProject } from "@/lib/project";
 import { statusOf, type Tincture } from "@/lib/status";
 
@@ -248,6 +249,8 @@ function AttachmentDownloads({ e }: { e: Email }) {
 
 function SendAgain({ e }: { e: Email }) {
   useLocale();
+  const mode = useMode();
+  const suffix = modeSuffix(mode);
   const [open, setOpen] = useState(false);
   const send = useResendEmail();
   const navigate = useNavigate();
@@ -257,7 +260,7 @@ function SendAgain({ e }: { e: Email }) {
       const res = await send.mutateAsync(e.id);
       setOpen(false);
       toast.success(t("Sent again"), { description: res.id });
-      void navigate(`/p/${project}/emails/${res.id}`);
+      void navigate(`/p/${project}/emails/${res.id}${suffix}`);
     } catch (err) {
       toast.error(t("Not sent"), { description: err instanceof ApiError ? err.message : t("The request failed.") });
     }
@@ -358,6 +361,8 @@ export default function EmailDetail() {
   useLocale();
   const { id = "" } = useParams();
   const project = useProject();
+  const mode = useMode();
+  const suffix = modeSuffix(mode);
   const navigate = useNavigate();
   const email = useEmail(id);
   const events = useEvents(id);
@@ -375,8 +380,8 @@ export default function EmailDetail() {
       const pages = res.data?.pages ?? [];
       return { ids: pages.flatMap((p) => p.data.map((x) => x.id)), hasNextPage: pages.at(-1)?.next_cursor != null };
     },
-    onBack: () => void navigate(`/p/${project}/emails?sel=${id}`),
-    navigateTo: (next) => void navigate(`/p/${project}/emails/${next}`),
+    onBack: () => void navigate(`/p/${project}/emails?${mode === "test" ? "mode=test&" : ""}sel=${id}`),
+    navigateTo: (next) => void navigate(`/p/${project}/emails/${next}${suffix}`),
   });
   const play = useFirstTime(`journey-${id}`);
   const [tab, setTab] = useState<"timeline" | "preview" | "headers" | "recipients" | "json">("timeline");

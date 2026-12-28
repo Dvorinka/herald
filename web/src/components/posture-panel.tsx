@@ -117,7 +117,7 @@ export function PosturePanel() {
           ))}
         </div>
         <div className="flex flex-wrap items-center gap-8 p-6">
-          <Seal of={Math.max(1, summary.total_active)} done={summary.self_hosted} tincture={sealTincture} size={156}>
+          <Seal of={Math.max(1, summary.total_active)} done={summary.self_hosted} tincture={sealTincture} size={156} label={t("{done} of {total} active subsystems self-hosted", { done: formatNumber(summary.self_hosted), total: formatNumber(summary.total_active) })}>
             <div className="figure num" data-testid="posture-score">{formatNumber(summary.sovereignty_pct)}%</div>
             <div className="of">{t("{done} of {total}", { done: formatNumber(summary.self_hosted), total: formatNumber(summary.total_active) })}</div>
           </Seal>

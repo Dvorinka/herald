@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/testdb"
@@ -245,6 +246,7 @@ func TestResendWebhookDeliveredByEmailIDAndUnknown(t *testing.T) {
 
 func TestResendProviderTestConnection(t *testing.T) {
 	d := deps(testdb.New(t))
+	d.WebhookGuard, _ = netguard.New("127.0.0.1/8,::1/128")
 	key := projectAndKey(t, d)
 	r := New(d)
 

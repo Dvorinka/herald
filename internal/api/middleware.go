@@ -550,11 +550,26 @@ func resolveSessionProject(c *gin.Context, st *store.Store, sess store.Session, 
 func roleScopes(role string) []string {
 	switch role {
 	case "developer":
-		return []string{string(apikey.Send), string(apikey.Read), string(apikey.Inbound), string(apikey.SMSRead), string(apikey.SMSSend), string(apikey.PushRead), string(apikey.PushSend), string(apikey.PushWrite)}
+		return []string{
+			string(apikey.Send), string(apikey.Read), string(apikey.Inbound),
+			string(apikey.SMSRead), string(apikey.SMSSend),
+			string(apikey.PushRead), string(apikey.PushSend), string(apikey.PushWrite),
+			string(apikey.VerificationsRead), string(apikey.VerificationsWrite),
+			string(apikey.VoiceRead), string(apikey.VoiceSend),
+		}
 	case "admin", "owner":
-		return []string{string(apikey.Send), string(apikey.Read), string(apikey.Inbound), string(apikey.Admin), string(apikey.SMSRead), string(apikey.SMSSend), string(apikey.SMSAdmin), string(apikey.PushRead), string(apikey.PushSend), string(apikey.PushWrite)}
+		return []string{
+			string(apikey.Send), string(apikey.Read), string(apikey.Inbound), string(apikey.Admin),
+			string(apikey.SMSRead), string(apikey.SMSSend), string(apikey.SMSAdmin),
+			string(apikey.PushRead), string(apikey.PushSend), string(apikey.PushWrite),
+			string(apikey.VerificationsRead), string(apikey.VerificationsWrite),
+			string(apikey.VoiceRead), string(apikey.VoiceSend), string(apikey.VoiceAdmin),
+		}
 	default: // viewer, and anything a future role forgets
-		return []string{string(apikey.Read)}
+		return []string{
+			string(apikey.Read), string(apikey.SMSRead), string(apikey.PushRead),
+			string(apikey.VerificationsRead), string(apikey.VoiceRead),
+		}
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,18 +39,18 @@ type Event struct {
 }
 
 type Service struct {
-	store         *store.Store
-	log           *slog.Logger
-	softThreshold int
-	secretKey     secret.Key
-	bounceDomain  string
+	store            *store.Store
+	log              *slog.Logger
+	softThreshold    int
+	verificationKeys []secret.Key
+	bounceDomain     string
 }
 
 func NewService(st *store.Store, log *slog.Logger, softThreshold int, secretKey secret.Key, bounceDomain string) *Service {
 	if softThreshold <= 0 {
 		softThreshold = 3
 	}
-	return &Service{store: st, log: log, softThreshold: softThreshold, secretKey: secretKey, bounceDomain: bounceDomain}
+	return &Service{store: st, log: log, softThreshold: softThreshold, verificationKeys: []secret.Key{secretKey}, bounceDomain: bounceDomain}
 }
 
 func (s *Service) findEmail(ctx context.Context, ev Event) (store.Email, error) {
@@ -70,9 +71,18 @@ func (s *Service) findEmail(ctx context.Context, ev Event) (store.Email, error) 
 		if !errors.Is(err, store.ErrNotFound) {
 			return store.Email{}, err
 		}
+		if ev.Provider == "ses" {
+			e, err = s.store.EmailByProviderMessageID(ctx, "sesv2", ev.ProviderMessageID)
+			if err == nil {
+				return e, nil
+			}
+			if !errors.Is(err, store.ErrNotFound) {
+				return store.Email{}, err
+			}
+		}
 	}
 	if ev.MessageID != "" {
-		return s.store.EmailByMessageID(ctx, ev.MessageID)
+		return s.store.EmailByMessageIDForRecipient(ctx, "", ev.MessageID, ev.Recipient)
 	}
 	return store.Email{}, store.ErrNotFound
 }
@@ -151,6 +161,9 @@ func (s *Service) Apply(ctx context.Context, ev Event) error {
 	if err != nil {
 		return err
 	}
+	if ev.Provider == "ses" && (e.Mode == "test" || ev.Recipient == "" || !recipientOnEmail(e, ev.Recipient)) {
+		return nil
+	}
 	return s.apply(ctx, e, ev)
 }
 
@@ -181,6 +194,11 @@ func (s *Service) HandleSNS(ctx context.Context, client *http.Client, topicARN s
 		}
 		for _, ev := range events {
 			ev.Provider = "ses"
+			if ev.Data == nil {
+				ev.Data = map[string]any{}
+			}
+			ev.Data["sns_message_id"] = env.MessageID
+			ev.Data["provider_message_id"] = ev.ProviderMessageID
 			if err := s.Apply(ctx, ev); err != nil {
 				return "", err
 			}
@@ -230,6 +248,11 @@ func (s *Service) ProcessARF(ctx context.Context, projectID string, raw []byte) 
 	return nil
 }
 
+func (s *Service) WithKeyring(kr *secret.Keyring) *Service {
+	s.verificationKeys = kr.VerificationKeys(s.verificationKeys[0])
+	return s
+}
+
 func (s *Service) ProcessDSN(ctx context.Context, projectID string, envelopeRecipients []string, raw []byte) error {
 	if s.bounceDomain == "" {
 		return nil
@@ -239,7 +262,7 @@ func (s *Service) ProcessDSN(ctx context.Context, projectID string, envelopeReci
 		return nil
 	}
 	for _, b := range bounces {
-		if b.EmailID == "" || b.Recipient == "" {
+		if (b.EmailID == "" && b.OriginalMID == "") || b.Recipient == "" {
 			continue
 		}
 		var kind, class, detail string
@@ -259,17 +282,24 @@ func (s *Service) ProcessDSN(ctx context.Context, projectID string, envelopeReci
 		}
 		ev := Event{
 			Kind: kind, Class: Class(class), Recipient: b.Recipient,
-			EmailID: b.EmailID, Detail: detail,
+			EmailID: b.EmailID, MessageID: strings.TrimSpace(b.OriginalMID), Detail: detail,
 			Data: map[string]any{"dsn_status": b.Status, "diagnostic": b.Diagnostic, "remote_mta": b.RemoteMTA, "original_message_id": b.OriginalMID},
 		}
-		e, err := s.findEmail(ctx, ev)
+		mid := "<" + strings.Trim(ev.MessageID, "<>") + ">"
+		e, err := s.store.EmailByMessageIDForRecipient(ctx, projectID, mid, ev.Recipient)
+		if errors.Is(err, store.ErrNotFound) && b.EmailID != "" {
+			// Older relays may rewrite the domain. VERP proof is still mandatory.
+			e, err = s.store.EmailByID(ctx, b.EmailID)
+		}
 		if errors.Is(err, store.ErrNotFound) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		if e.ProjectID != projectID || !recipientOnEmail(e, b.Recipient) || !bounce.Proven(s.secretKey, e.ProjectID, e.ID, b.Recipient, s.bounceDomain, envelopeRecipients) {
+		if e.Mode == "test" || e.ProjectID != projectID || !recipientOnEmail(e, b.Recipient) || !slices.ContainsFunc(s.verificationKeys, func(key secret.Key) bool {
+			return bounce.Proven(key, e.ProjectID, e.ID, b.Recipient, s.bounceDomain, envelopeRecipients)
+		}) {
 			continue
 		}
 		if err := s.apply(ctx, e, ev); err != nil {

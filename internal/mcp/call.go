@@ -897,6 +897,7 @@ func untrustedOperation(op *surface.Operation) bool {
 var sensitiveKeys = map[string]bool{
 	"key": true, "api_key": true, "apikey": true, "token": true, "secret": true,
 	"signing_secret": true, "client_secret": true, "secret_access_key": true,
+	"alert_webhook_url": true, "signing_key": true, "access_key": true, "vapid_private_key": true,
 	"private_key": true, "password": true, "credentials": true, "credentials_encrypted": true,
 	"raw_api_key": true, "device_token": true, "auth_token": true, "access_token": true,
 	"refresh_token": true, "recovery_codes": true, "totp_secret": true, "operator_token": true,

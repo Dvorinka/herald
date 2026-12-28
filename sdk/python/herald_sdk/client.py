@@ -97,7 +97,8 @@ class HeraldClient:
             with opener(req, timeout=self.timeout) as resp:
                 payload = resp.read()
         except urllib.error.HTTPError as exc:
-            payload = exc.read()
+            with exc:
+                payload = exc.read()
             code, message, request_id = "unknown", payload.decode("utf-8", "replace").strip(), ""
             try:
                 err = json.loads(payload).get("error", {})
@@ -150,6 +151,27 @@ class HeraldClient:
 
     def test_inbound_route(self, req: dict) -> dict:
         return self._request("POST", "/v1/inbound-routes/test", req)
+
+    def list_inbound_sources(self) -> dict:
+        return self._request("GET", "/v1/inbound-sources")
+
+    def get_inbound_source(self, source_id: str) -> dict:
+        return self._request("GET", f"/v1/inbound-sources/{urllib.parse.quote(source_id, safe='')}")
+
+    def create_inbound_source(self, req: dict) -> dict:
+        return self._request("POST", "/v1/inbound-sources", req)
+
+    def update_inbound_source(self, source_id: str, req: dict) -> dict:
+        return self._request("PATCH", f"/v1/inbound-sources/{urllib.parse.quote(source_id, safe='')}", req)
+
+    def delete_inbound_source(self, source_id: str) -> dict:
+        return self._request("DELETE", f"/v1/inbound-sources/{urllib.parse.quote(source_id, safe='')}")
+
+    def rotate_inbound_source_token(self, source_id: str) -> dict:
+        return self._request("POST", f"/v1/inbound-sources/{urllib.parse.quote(source_id, safe='')}/rotate-token")
+
+    def get_email_attachment(self, email_id: str, index: int) -> bytes:
+        return self._request("GET", f"/v1/emails/{urllib.parse.quote(email_id, safe='')}/attachments/{index}", raw=True)
 
     # -- inbound addresses ------------------------------------------------
     def list_inbound_addresses(self) -> dict:
@@ -239,6 +261,18 @@ class HeraldClient:
         return self._request("GET", f"/v1/broadcasts/{urllib.parse.quote(broadcast_id, safe='')}")
 
     # -- stats / search / audit / providers -------------------------------
+    def get_retention_settings(self) -> dict:
+        return self._request("GET", "/v1/settings/retention")
+
+    def update_retention_settings(self, req: dict) -> dict:
+        return self._request("PATCH", "/v1/settings/retention", req)
+
+    def get_alert_thresholds(self) -> dict:
+        return self._request("GET", "/v1/settings/alert-thresholds")
+
+    def update_alert_thresholds(self, req: dict) -> dict:
+        return self._request("PATCH", "/v1/settings/alert-thresholds", req)
+
     def get_stats(self, params: dict | None = None) -> dict:
         return self._request("GET", "/v1/stats", params=params)
 
@@ -280,22 +314,22 @@ class HeraldClient:
         return self._request("POST", "/v1/sms/templates", {"name": name, "body": body})
 
     def get_sms_template(self, template_id: str) -> dict:
-        return self._request("GET", f"/v1/sms/templates/{template_id}")
+        return self._request("GET", f"/v1/sms/templates/{urllib.parse.quote(template_id, safe='')}")
 
     def update_sms_template(self, template_id: str, patch: dict) -> dict:
-        return self._request("PATCH", f"/v1/sms/templates/{template_id}", patch)
+        return self._request("PATCH", f"/v1/sms/templates/{urllib.parse.quote(template_id, safe='')}", patch)
 
     def delete_sms_template(self, template_id: str) -> None:
-        self._request("DELETE", f"/v1/sms/templates/{template_id}")
+        self._request("DELETE", f"/v1/sms/templates/{urllib.parse.quote(template_id, safe='')}")
 
     def list_sms_template_versions(self, template_id: str) -> dict:
-        return self._request("GET", f"/v1/sms/templates/{template_id}/versions")
+        return self._request("GET", f"/v1/sms/templates/{urllib.parse.quote(template_id, safe='')}/versions")
 
     def preview_sms_template(self, template_id: str, variables: dict | None = None, version: int = 0) -> dict:
         body: dict = {"variables": variables or {}}
         if version:
             body["version"] = version
-        return self._request("POST", f"/v1/sms/templates/{template_id}/preview", body)
+        return self._request("POST", f"/v1/sms/templates/{urllib.parse.quote(template_id, safe='')}/preview", body)
 
     def list_sms_broadcasts(self) -> dict:
         return self._request("GET", "/v1/sms/broadcasts")
@@ -304,16 +338,16 @@ class HeraldClient:
         return self._request("POST", "/v1/sms/broadcasts", req)
 
     def get_sms_broadcast(self, broadcast_id: str) -> dict:
-        return self._request("GET", f"/v1/sms/broadcasts/{broadcast_id}")
+        return self._request("GET", f"/v1/sms/broadcasts/{urllib.parse.quote(broadcast_id, safe='')}")
 
     def send_sms_broadcast(self, broadcast_id: str) -> dict:
-        return self._request("POST", f"/v1/sms/broadcasts/{broadcast_id}/send", {})
+        return self._request("POST", f"/v1/sms/broadcasts/{urllib.parse.quote(broadcast_id, safe='')}/send", {})
 
     def cancel_sms_broadcast(self, broadcast_id: str) -> dict:
-        return self._request("POST", f"/v1/sms/broadcasts/{broadcast_id}/cancel", {})
+        return self._request("POST", f"/v1/sms/broadcasts/{urllib.parse.quote(broadcast_id, safe='')}/cancel", {})
 
     def delete_sms_broadcast(self, broadcast_id: str) -> None:
-        self._request("DELETE", f"/v1/sms/broadcasts/{broadcast_id}")
+        self._request("DELETE", f"/v1/sms/broadcasts/{urllib.parse.quote(broadcast_id, safe='')}")
 
     def get_instance_posture(self) -> dict:
         return self._request("GET", "/v1/instance/posture")
@@ -336,13 +370,13 @@ class HeraldClient:
         return self._request("GET", "/v1/verifications", params=params)
 
     def get_verification(self, verification_id: str) -> dict:
-        return self._request("GET", f"/v1/verifications/{verification_id}")
+        return self._request("GET", f"/v1/verifications/{urllib.parse.quote(verification_id, safe='')}")
 
     def check_verification(self, verification_id: str, code: str) -> dict:
-        return self._request("POST", f"/v1/verifications/{verification_id}/check", {"code": code})
+        return self._request("POST", f"/v1/verifications/{urllib.parse.quote(verification_id, safe='')}/check", {"code": code})
 
     def cancel_verification(self, verification_id: str) -> dict:
-        return self._request("POST", f"/v1/verifications/{verification_id}/cancel", {})
+        return self._request("POST", f"/v1/verifications/{urllib.parse.quote(verification_id, safe='')}/cancel", {})
 
     # --- Voice calls ---
 

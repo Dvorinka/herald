@@ -69,7 +69,7 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 				return
 			}
 			if duplicate {
-				results[i] = gin.H{"id": e.ID, "status": e.Status}
+				results[i] = gin.H{"id": e.ID, "status": e.Status, "message_id": e.MessageID}
 				continue
 			}
 		}
@@ -186,7 +186,21 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 			in.Dropped = dropped
 		}
 	}
-	created, err := h.store.CreateEmailsBatch(c.Request.Context(), inputs)
+	var usage store.OrgMonthlyUsage
+	if len(inputs) > 0 && keyOf(c).Mode != "test" {
+		var qerr error
+		usage, qerr = h.store.OrganizationUsage(c.Request.Context(), projectID)
+		if qerr != nil {
+			h.log.ErrorContext(c.Request.Context(), "check organization quota", "error", qerr)
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the organization quota. Try again shortly.")
+			return
+		}
+	}
+	created, err := h.store.CreateEmailsBatch(c.Request.Context(), inputs, usage)
+	if errors.Is(err, store.ErrOrgQuotaExceeded) {
+		fail(c, http.StatusTooManyRequests, "org_quota_exceeded", "This batch would exceed the organization's monthly message limit.")
+		return
+	}
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "create email batch", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not queue the emails. Try again shortly.")
@@ -195,10 +209,14 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 	for j, cr := range created {
 		i := pending[j]
 		if cr.Err != nil {
+			if errors.Is(cr.Err, store.ErrMessageIDExists) {
+				results[i] = batchError("message_id_exists", "That message_id is already used by another email in this project.")
+				continue
+			}
 			results[i] = batchError("idempotency_conflict", "That idempotency_key was already used with a different payload.")
 			continue
 		}
-		results[i] = gin.H{"id": cr.Email.ID, "status": cr.Email.Status}
+		results[i] = gin.H{"id": cr.Email.ID, "status": cr.Email.Status, "message_id": cr.Email.MessageID}
 	}
 	c.JSON(http.StatusAccepted, gin.H{"data": results})
 }

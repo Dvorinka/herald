@@ -401,6 +401,7 @@ export default function Overview() {
         </form>
         <Seg
           label={t("Group by")}
+          wrap
           value={groupBy}
           onChange={setGroupBy}
           options={[

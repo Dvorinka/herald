@@ -125,16 +125,16 @@ export default function SmsMessages() {
           {t("Messages herald accepts appear here with their sender, attempts and outcome.")}
         </Empty>
       ) : (
-        <div className="card card-flush overflow-hidden">
-          <table className="table table-stack" aria-label={t("SMS messages")} data-testid="sms-messages-table">
+        <div className="card card-flush overflow-x-auto">
+          <table className="table table-stack sms-table" aria-label={t("SMS messages")} data-testid="sms-messages-table">
             <thead>
               <tr>
-                <th>{t("Status")}</th>
-                <th>{t("To")}</th>
-                <th>{t("Message")}</th>
-                <th>{t("Sender")}</th>
-                <th className="num">{t("Attempts")}</th>
-                <th>{t("Created")}</th>
+                <th scope="col">{t("Status")}</th>
+                <th scope="col">{t("To")}</th>
+                <th scope="col">{t("Message")}</th>
+                <th scope="col" data-sm="hide">{t("Sender")}</th>
+                <th scope="col" className="num" data-sm="hide">{t("Attempts")}</th>
+                <th scope="col" data-sm="end">{t("Created")}</th>
               </tr>
             </thead>
             <tbody>
@@ -156,9 +156,9 @@ export default function SmsMessages() {
                       {m.last_error && <span className="s">{m.last_error}</span>}
                     </span>
                   </td>
-                  <td>{senderName(senderRows, m.sender_id)}</td>
-                  <td className="num">{m.attempts}</td>
-                  <td title={m.created_at}>{formatRelative(m.created_at)}</td>
+                  <td data-sm="hide">{senderName(senderRows, m.sender_id)}</td>
+                  <td className="num" data-sm="hide">{m.attempts}</td>
+                  <td data-sm="end" title={m.created_at}>{formatRelative(m.created_at)}</td>
                 </tr>
               ))}
             </tbody>

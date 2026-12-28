@@ -3,6 +3,7 @@ import { toast } from "sonner";
 
 import type { Schemas } from "@/api/client";
 import { useCreateProvider, useDeleteProvider, useUpdateProvider } from "@/api/queries/providers";
+import { CopyButton } from "@/components/brand/copy-button";
 import { Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -339,7 +340,7 @@ export function ProviderDialog({ provider, open, onClose }: { provider: Provider
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="provider-dialog">
+      <DialogContent className="max-h-[85vh] overflow-y-auto gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="provider-dialog">
         <DialogHeader>
           <DialogTitle className="text-lg font-semibold">{editing ? t("Edit {name}", { name: provider?.name ?? "" }) : t("Add a provider")}</DialogTitle>
           <DialogDescription>
@@ -455,8 +456,8 @@ export function ProviderDialog({ provider, open, onClose }: { provider: Provider
               <Field id="provider-api-key" label={t("API key")} help={credHelp}>
                 <Input id="provider-api-key" type="password" required={!editing} autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="provider-api-key" />
               </Field>
-              <Field id="provider-host" label={t("API base URL (optional)")} help={t("Blank uses api.brevo.com.")}>
-                <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.sparkpost.com/api/v1" data-testid="provider-host" />
+              <Field id="provider-host" label={t("API base URL (optional)")} help={t("Blank uses api.brevo.com/v3.")}>
+                <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.brevo.com/v3" data-testid="provider-host" />
               </Field>
               <Field id="provider-webhook-username" label={t("Webhook username (optional)")} help={editing ? credHelp : t("Set both fields to require HTTP Basic Auth on the Brevo event webhook.")}>
                 <Input id="provider-webhook-username" autoComplete="off" value={form.webhookUsername} onChange={(e) => set({ webhookUsername: e.target.value })} data-testid="provider-webhook-username" />
@@ -489,7 +490,7 @@ export function ProviderDialog({ provider, open, onClose }: { provider: Provider
                 <Input id="provider-api-key" type="password" required={!editing} autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="provider-api-key" />
               </Field>
               <Field id="provider-host" label={t("API base URL (optional)")} help={t("Blank uses api.sparkpost.com/api/v1.")}>
-                <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.sparkpost.com/v3" data-testid="provider-host" />
+                <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.sparkpost.com/api/v1" data-testid="provider-host" />
               </Field>
               <Field id="provider-webhook-username" label={t("Webhook username (optional)")} help={editing ? credHelp : t("Set both fields to require HTTP Basic Auth on the SparkPost event webhook.")}>
                 <Input id="provider-webhook-username" autoComplete="off" value={form.webhookUsername} onChange={(e) => set({ webhookUsername: e.target.value })} data-testid="provider-webhook-username" />
@@ -605,6 +606,24 @@ export function ProviderDialog({ provider, open, onClose }: { provider: Provider
               </Field>
             </>
           )}
+          {form.type === "ses" || form.type === "sesv2" ? (
+            <div className="field rounded-md border border-border bg-bg-subtle p-3">
+              <span className="field-label">{t("Feedback SNS webhook URL")}</span>
+              <div className="flex items-center gap-2">
+                <code className="block min-w-0 flex-1 truncate font-mono text-xs">{`${typeof window !== "undefined" ? window.location.origin : ""}/feedback/ses`}</code>
+                <CopyButton value={`${typeof window !== "undefined" ? window.location.origin : ""}/feedback/ses`} label={t("Copy feedback URL")} />
+              </div>
+              <p className="field-help">{t("Set HERALD_SES_SNS_TOPIC_ARN on the server, then subscribe this HTTPS URL to that topic for SES delivery events.")}</p>
+            </div>
+          ) : provider && ["postmark", "mailgun", "sendgrid", "brevo", "resend", "mailjet", "sparkpost", "cloudflare", "scaleway"].includes(provider.type) ? (
+            <div className="field rounded-md border border-border bg-bg-subtle p-3">
+              <span className="field-label">{t("Delivery feedback webhook URL")}</span>
+              <div className="flex items-center gap-2">
+                <code className="block min-w-0 flex-1 truncate font-mono text-xs">{`${typeof window !== "undefined" ? window.location.origin : ""}/v1/providers/${provider.type}/webhook/${provider.id}`}</code>
+                <CopyButton value={`${typeof window !== "undefined" ? window.location.origin : ""}/v1/providers/${provider.type}/webhook/${provider.id}`} label={t("Copy webhook URL")} />
+              </div>
+            </div>
+          ) : null}
           {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
         </form>
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">

@@ -22,15 +22,16 @@ import (
 const Lease = 2 * time.Minute
 
 type Worker struct {
-	store       *store.Store
-	secretKey   secret.Key
-	log         *slog.Logger
-	interval    time.Duration
-	batch       int
-	concurrency int
-	lease       time.Duration
-	httpClient  *http.Client
-	vapid       pushprovider.Config
+	store         *store.Store
+	secretKey     secret.Key
+	secretKeyring *secret.Keyring
+	log           *slog.Logger
+	interval      time.Duration
+	batch         int
+	concurrency   int
+	lease         time.Duration
+	httpClient    *http.Client
+	vapid         pushprovider.Config
 	// newSender builds the WebPush sender; tests inject a fake client via WithHTTPClient or a fake sender.
 	newSender func() (pushprovider.Sender, error)
 	// Endpoint overrides for FCM/APNs adapters (tests point these at
@@ -68,6 +69,10 @@ func WithConcurrency(n int) Option {
 		}
 	}
 }
+
+// WithKeyring enables versioned keyring decryption for rotated push credentials.
+func WithKeyring(kr *secret.Keyring) Option { return func(w *Worker) { w.secretKeyring = kr } }
+
 func WithHTTPClient(c *http.Client) Option { return func(w *Worker) { w.httpClient = c } }
 
 // WithFCMEndpoints overrides the FCM send URL and OAuth token URL
@@ -168,7 +173,7 @@ func (w *Worker) deliver(ctx context.Context, m store.PushMessage) error {
 	if senderID != nil {
 		return w.deliverDevice(ctx, m, sub, *senderID)
 	}
-	plain, err := secret.Open(w.secretKey, sub.KeysEncrypted)
+	plain, err := secret.OpenWith(w.secretKeyring, w.secretKey, sub.KeysEncrypted)
 	if err != nil {
 		return w.store.RecordPushOutcome(ctx, store.PushOutcome{MessageID: m.ID, Permanent: true, ErrorDetail: "push subscription keys cannot be read"})
 	}
@@ -303,7 +308,7 @@ func (w *Worker) openCreds(snd store.PushSender) (store.PushCredentials, error) 
 	if len(snd.CredentialsEncrypted) == 0 {
 		return store.PushCredentials{}, nil
 	}
-	plain, err := secret.Open(w.secretKey, snd.CredentialsEncrypted)
+	plain, err := secret.OpenWith(w.secretKeyring, w.secretKey, snd.CredentialsEncrypted)
 	if err != nil {
 		return store.PushCredentials{}, err
 	}

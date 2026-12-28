@@ -79,3 +79,10 @@ export function addressOf(s: string): string {
   const m = /<([^>]+)>/.exec(s);
   return (m?.[1] ?? s).trim();
 }
+
+/** Avoids double "vv1.8.0" or "vdev" on tagged/dev binary versions. */
+export function formatVersion(v: string): string {
+  const base = v.split("-")[0] ?? v;
+  if (base === "dev" || base.startsWith("v")) return base;
+  return `v${base}`;
+}

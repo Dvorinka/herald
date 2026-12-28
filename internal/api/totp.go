@@ -110,7 +110,7 @@ func newRecoveryCodes() ([]string, [][]byte, error) {
 // a time-step code is consumed so it cannot be replayed, and a recovery
 // code is spent on first use.
 func (h *handlers) verifyEnabledTotp(ctx context.Context, userID string, st store.TotpState, code string) (bool, error) {
-	encoded, err := secret.Open(h.secretKey, st.SecretEnc)
+	encoded, err := secret.OpenWith(h.secretKeyring, h.secretKey, st.SecretEnc)
 	if err != nil {
 		return false, err
 	}
@@ -166,7 +166,7 @@ func (h *handlers) enrollTotp(c *gin.Context) {
 		return
 	}
 	encoded := totpEncoding.EncodeToString(raw)
-	sealed, err := secret.Seal(h.secretKey, []byte(encoded))
+	sealed, err := secret.SealWith(h.secretKeyring, h.secretKey, []byte(encoded))
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "TOTP secrets cannot be encrypted with this configuration.")
 		return
@@ -202,7 +202,7 @@ func (h *handlers) confirmTotp(c *gin.Context) {
 		fail(c, http.StatusConflict, "totp_not_enrolling", "Start enrollment before confirming a code.")
 		return
 	}
-	encoded, err := secret.Open(h.secretKey, st.PendingEnc)
+	encoded, err := secret.OpenWith(h.secretKeyring, h.secretKey, st.PendingEnc)
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the pending enrollment. Try again shortly.")
 		return

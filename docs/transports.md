@@ -182,6 +182,26 @@ answering `200`. A failed S3 fetch answers `503` so SNS retries; the SES
 setup-test notification is answered and ignored. Unknown or disabled tokens
 answer `404`.
 
+For a dedicated SES receipt rule, restrict the AWS principal to reading
+the expected object prefix. In Providers > Inbound choose SES, enter the
+bucket region, and set both `credentials.topic_arn` and
+`credentials.bucket_name` before subscribing the HTTPS callback. These
+optional fields pin the signing topic and receipt bucket. A different topic
+cannot confirm the subscription. A different bucket is rejected before
+the S3 request. An unreadable credential bundle returns 503. Leave
+unchanged credentials out of a PATCH when rotating a key. Creating or
+rotating a token shows it once in the dashboard, CLI or REST response.
+MCP redacts secrets. Keep the tokenized callback out of access logs.
+After subscribing, deliver a test message and compare its stored raw MIME
+with the object. If a notification exceeds the configured size limit (413),
+review the size policy before retrying.
+
+For outbound feedback, the SES adapter first checks the
+`herald-email-id` tag, then the provider id (SES and SESv2), then an exact
+Message-ID and recipient. Ambiguous matches across live projects are ignored.
+Publish one SPF policy per host. Place the required positive include before
+any `all` mechanism and preserve the existing fallback policy.
+
 The SendGrid adapter shipped in v0.4 as its own `sendgrid` source type
 (not `provider`): create one with an optional ECDSA public key
 (`credentials.public_key`, base64 DER or PEM, sealed at rest) and a

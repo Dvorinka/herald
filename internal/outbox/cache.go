@@ -198,7 +198,11 @@ func (c *dkimSignerCache) len() int {
 // the worker's signing path always has; the cache exists so this runs once
 // per sealed blob instead of once per email.
 func parseDKIMSigner(key secret.Key, encrypted []byte) (crypto.Signer, error) {
-	keyPEM, err := secret.Open(key, encrypted)
+	return parseDKIMSignerWith(nil, key, encrypted)
+}
+
+func parseDKIMSignerWith(kr *secret.Keyring, key secret.Key, encrypted []byte) (crypto.Signer, error) {
+	keyPEM, err := secret.OpenWith(kr, key, encrypted)
 	if err != nil {
 		return nil, fmt.Errorf("open dkim key: %w", err)
 	}

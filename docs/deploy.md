@@ -175,6 +175,18 @@ The first deploy of a service that mounts a managed volume needs a
 one-time human passkey approval in Ployz (the volume-data gate); later
 image-only deploys of `herald` do not re-ask.
 
+### Release without advancing the latest image
+
+For environments that automatically deploy `latest`, create an annotated
+release tag whose subject includes the exact marker `[version-only]`.
+For example, after checking out the reviewed merge commit, use
+`git tag -a v1.9.0 -m 'Release v1.9.0 [version-only]'`. Inspect the tag
+before pushing it. The release workflow publishes the version and
+major.minor image tags, binaries and SBOMs while leaving the container
+`latest` alias untouched. Consumers tracking the minor tag or GitHub's
+latest release can still update. Ordinary release tags advance the
+container alias as before.
+
 **Image visibility gotcha:** release images land on GHCR, and the
 `herald` GHCR package is currently **private**, so Ployz cannot pull
 `ghcr.io/dvorinka/herald:...` anonymously (deployments fail with

@@ -469,7 +469,7 @@ func (h *handlers) reprocessInbound(c *gin.Context) {
 }
 
 func (h *handlers) processDSN(ctx context.Context, projectID string, recipients []string, raw []byte) {
-	svc := feedback.NewService(h.store, h.log, h.softBounceThreshold, h.secretKey, h.bounceDomain)
+	svc := feedback.NewService(h.store, h.log, h.softBounceThreshold, h.secretKey, h.bounceDomain).WithKeyring(h.secretKeyring)
 	if err := svc.ProcessDSN(ctx, projectID, recipients, raw); err != nil {
 		h.log.WarnContext(ctx, "dsn feedback failed", "error", err)
 	}

@@ -37,12 +37,19 @@ type SNSEnvelope struct {
 }
 
 // sesEvent is the SES notification payload inside SNSEnvelope.Message.
+// Both Configuration Set event publishing (eventType) and classic SES
+// identity notifications (notificationType) are accepted.
 type sesEvent struct {
-	EventType string `json:"eventType"`
-	Mail      struct {
-		MessageID     string              `json:"messageId"`
-		Destination   []string            `json:"destination"`
-		Tags          map[string][]string `json:"tags"`
+	EventType        string `json:"eventType"`
+	NotificationType string `json:"notificationType"`
+	Mail             struct {
+		MessageID   string              `json:"messageId"`
+		Destination []string            `json:"destination"`
+		Tags        map[string][]string `json:"tags"`
+		Headers     []struct {
+			Name  string `json:"name"`
+			Value string `json:"value"`
+		} `json:"headers"`
 		CommonHeaders struct {
 			MessageID string   `json:"messageId"`
 			To        []string `json:"to"`
@@ -78,6 +85,17 @@ type sesEvent struct {
 		ReportingMTA         string   `json:"reportingMTA"`
 		RemoteMtaIP          string   `json:"remoteMtaIp"`
 	} `json:"delivery"`
+	DeliveryDelay *struct {
+		Timestamp         string `json:"timestamp"`
+		DelayType         string `json:"delayType"`
+		ExpirationTime    string `json:"expirationTime"`
+		ReportingMTA      string `json:"reportingMTA"`
+		DelayedRecipients []struct {
+			EmailAddress   string `json:"emailAddress"`
+			Status         string `json:"status"`
+			DiagnosticCode string `json:"diagnosticCode"`
+		} `json:"delayedRecipients"`
+	} `json:"deliveryDelay"`
 }
 
 // snsSignedFields are the envelope fields SNS signs, in canonical order.
@@ -285,15 +303,20 @@ func parseSESEvent(raw string) ([]Event, bool, error) {
 		return nil, false, fmt.Errorf("SES event is not JSON: %w", err)
 	}
 	rfcID := strings.TrimSpace(ev.Mail.CommonHeaders.MessageID)
+	if rfcID == "" {
+		for _, hdr := range ev.Mail.Headers {
+			if strings.EqualFold(hdr.Name, "Message-ID") && strings.TrimSpace(hdr.Value) != "" {
+				rfcID = strings.TrimSpace(hdr.Value)
+				break
+			}
+		}
+	}
 	if rfcID != "" && !strings.HasPrefix(rfcID, "<") {
 		rfcID = "<" + strings.Trim(rfcID, "<>") + ">"
 	}
 	emailID := ""
 	if ids := ev.Mail.Tags["herald-email-id"]; len(ids) > 0 {
 		emailID = strings.TrimSpace(ids[0])
-	}
-	if emailID == "" && rfcID != "" {
-		emailID = emailIDFromMessageID(rfcID)
 	}
 	providerPID := ev.Mail.MessageID
 	newEvent := func(kind string, class Class, recipients []string, detail string, data map[string]any) []Event {
@@ -306,7 +329,34 @@ func parseSESEvent(raw string) ([]Event, bool, error) {
 		}
 		return out
 	}
-	switch ev.EventType {
+	eventType := ev.EventType
+	if eventType == "" {
+		eventType = ev.NotificationType
+	}
+	switch eventType {
+	case "DeliveryDelay":
+		if ev.DeliveryDelay == nil {
+			return nil, false, nil
+		}
+		var out []Event
+		for _, r := range ev.DeliveryDelay.DelayedRecipients {
+			d := map[string]any{
+				"delay_type": ev.DeliveryDelay.DelayType,
+				"timestamp":  ev.DeliveryDelay.Timestamp,
+			}
+			if r.Status != "" {
+				d["smtp_status"] = r.Status
+			}
+			if r.DiagnosticCode != "" {
+				d["diagnostic"] = r.DiagnosticCode
+			}
+			detail := "The provider reported a delivery delay"
+			if ev.DeliveryDelay.DelayType != "" {
+				detail = "The provider reported a delivery delay (" + ev.DeliveryDelay.DelayType + ")"
+			}
+			out = append(out, newEvent("delayed", "", []string{r.EmailAddress}, detail, d)...)
+		}
+		return out, true, nil
 	case "Delivery":
 		if ev.Delivery == nil {
 			return nil, false, nil

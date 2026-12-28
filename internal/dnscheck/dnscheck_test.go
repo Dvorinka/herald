@@ -53,4 +53,36 @@ func TestValueMatchesAllowsCombinedSPF(t *testing.T) {
 	if got := ValueMatches("v=spf1 mx ~all", "v=spf1 mx include:_spf.example.net ~all"); !got {
 		t.Error("combined SPF with mx mechanism not accepted")
 	}
+	if !ValueMatches(expected, "v=spf1 +include:amazonses.com ~all") {
+		t.Error("+include qualifier should satisfy include mechanism")
+	}
+	if ValueMatches(expected, "v=spf1 -include:amazonses.com ~all") {
+		t.Error("-include qualifier must not satisfy include mechanism")
+	}
+}
+
+func TestSESv2SkipsHeraldDKIM(t *testing.T) {
+	prov := "sesv2"
+	pub := "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A"
+	d := store.Domain{Name: "mail.example.test", Provider: &prov, DKIMSelector: "h1", DKIMPublicKey: &pub}
+	for _, r := range Records(d, "smtp") {
+		if strings.Contains(r.Purpose, "DKIM") {
+			t.Fatalf("sesv2 must not require Herald DKIM record, got %+v", r)
+		}
+	}
+}
+
+func TestSPFAnswerSet(t *testing.T) {
+	const want = "v=spf1 include:amazonses.com ~all"
+	for _, values := range [][]string{{want, "V=SPF1 mx -all"}, {"v=spf1 -all include:amazonses.com"}, {"v=spf1 -include:amazonses.com include:amazonses.com"}} {
+		if ok, found := MatchValues(want, values); ok || found == "" {
+			t.Errorf("accepted or hid invalid policies %q", values)
+		}
+	}
+	if ok, _ := MatchValues(want, []string{"other", want}); !ok {
+		t.Error("unrelated TXT rejected")
+	}
+	if ok, found := MatchValues("v=DMARC1; p=reject", []string{want}); ok || found != "" {
+		t.Error("unrelated SPF treated as a DMARC policy")
+	}
 }

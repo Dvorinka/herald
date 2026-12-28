@@ -64,7 +64,7 @@ func (s *Store) SendPreflight(ctx context.Context, projectID, senderDomain strin
 						JOIN projects p3 ON p3.id = $1
 						WHERE p2.organization_id = p3.organization_id
 						  AND e.mode = 'live'
-						  AND e.created_at >= date_trunc('month', now())
+						  AND e.created_at >= date_trunc('month', now(), 'UTC')
 					) >= o.monthly_message_limit
 					ELSE false
 				END

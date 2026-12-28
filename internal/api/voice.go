@@ -192,7 +192,7 @@ func (h *handlers) sealVoiceCreds(raw *voiceprovider.Credentials) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
-	return secret.Seal(h.secretKey, data)
+	return secret.SealWith(h.secretKeyring, h.secretKey, data)
 }
 
 func (h *handlers) openVoiceCreds(blob []byte) (voiceprovider.Credentials, error) {
@@ -200,7 +200,7 @@ func (h *handlers) openVoiceCreds(blob []byte) (voiceprovider.Credentials, error
 	if len(blob) == 0 {
 		return creds, nil
 	}
-	plain, err := secret.Open(h.secretKey, blob)
+	plain, err := secret.OpenWith(h.secretKeyring, h.secretKey, blob)
 	if err != nil {
 		return creds, err
 	}

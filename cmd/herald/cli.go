@@ -84,7 +84,7 @@ func configCheck(getenv func(string) string, stdout io.Writer) error {
 	if err != nil {
 		problems = append(problems, err.Error())
 	}
-	if _, err := secret.ParseKey(cfg.secretKey); err != nil {
+	if _, err := secret.ParseKeyring(cfg.secretKey, cfg.secretKeys); err != nil {
 		problems = append(problems, err.Error())
 	}
 	switch cfg.provider {

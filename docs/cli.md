@@ -181,7 +181,7 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald inbound-sources delete` | DELETE | `/v1/inbound-sources/{id}` | Delete an inbound source |
 | `herald inbound-sources get` | GET | `/v1/inbound-sources/{id}` | One inbound source, without its secrets |
 | `herald inbound-sources list` | GET | `/v1/inbound-sources` | Inbound sources in this project, without their secrets |
-| `herald inbound-sources rotate-token` | POST | `/v1/inbound-sources/{id}/rotate-token` | Replace a push, ses, mailgun, postmark or sendgrid source's token |
+| `herald inbound-sources rotate-token` | POST | `/v1/inbound-sources/{id}/rotate-token` | Replace a push, ses, mailgun, postmark, sendgrid or webhook source's token |
 | `herald inbound-sources update` | PATCH | `/v1/inbound-sources/{id}` | Update an inbound source |
 | `herald instance audit-export` | GET | `/v1/instance/audit-log/export` | Export the whole durable hash-chained audit trail, oldest first (operator only) |
 | `herald instance health` | GET | `/v1/instance/health` | Workers, queue depth and version of this herald instance |

@@ -7,7 +7,7 @@ import (
 
 func TestValid(t *testing.T) {
 	valid := []string{
-		"<inv-2026-0042-ab12cd@invico.org>",
+		"<inv-2026-0042-ab12cd@example.org>",
 		"<em_abc123@sender.example>",
 		"<a.b+tag@sub.example.test>",
 	}
@@ -18,14 +18,18 @@ func TestValid(t *testing.T) {
 	}
 	invalid := []string{
 		"",
-		"inv-1@invico.org",
-		"<inv-1@invico.org",
-		"<inv 1@invico.org>",
+		"inv-1@example.org",
+		"<inv-1@example.org",
+		"<inv 1@example.org>",
 		"<inv-1@>",
-		"<@invico.org>",
-		"<inv-1@invico.org>\r\nBcc: x@y.z",
-		"<inv-1@invico.org> extra",
-		"<" + strings.Repeat("a", 520) + "@invico.org>",
+		"<@example.org>",
+		"<inv-1@example.org>\r\nBcc: x@y.z",
+		"<inv-1@example.org> extra",
+		"<a..b@example.org>",
+		"<.a@example.org>",
+		"<a.@example.org>",
+		"<a@example..org>",
+		"<" + strings.Repeat("a", 520) + "@example.org>",
 	}
 	for _, id := range invalid {
 		if Valid(id) {

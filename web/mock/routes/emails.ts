@@ -44,6 +44,8 @@ export const routes: Route[] = [
       .filter((e) => {
         if (!q) return true;
         const extra = s.extraRecipients.get(e.id);
+        const mid = url.searchParams.get("q")?.trim();
+        if (mid && e.message_id && (e.message_id === mid || e.message_id === `<${mid}>`)) return true;
         return [e.id, e.from, e.subject, e.provider_message_id ?? "", ...e.to, ...(extra?.cc ?? []), ...(extra?.bcc ?? []), ...Object.values(e.tags)].some((x) => x.toLowerCase().includes(q));
       })
     const statusCounts: Record<string, number> = {};
@@ -101,12 +103,15 @@ export const routes: Route[] = [
       if (prior.body !== fingerprint) throw new HttpError(409, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.");
       const email = s.emails.find((e) => e.id === prior.response.id);
       const status = email ? settle(s, email).status : prior.response.status;
-      return [200, { id: prior.response.id, status, mode: email?.mode ?? prior.response.mode } satisfies S["SendEmailResponse"]];
+      return [200, { ...prior.response, status, mode: email?.mode ?? prior.response.mode } satisfies S["SendEmailResponse"]];
     }
     if (prior && typeof key === "string") s.idempotency.delete(key);
+    if (body.message_id && s.emails.some((e) => e.message_id === body.message_id)) {
+      throw new HttpError(409, "message_id_exists", "This Message-ID is already in use.");
+    }
     if (body.template_id) applyTemplate(s, body);
     const e = addEmail(s, body, mode);
-    const out: S["SendEmailResponse"] = { id: e.id, status: e.status, mode: e.mode };
+    const out: S["SendEmailResponse"] = { id: e.id, status: e.status, mode: e.mode, message_id: e.message_id };
     if (typeof key === "string" && key !== "") s.idempotency.set(key, { body: fingerprint, response: out, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
     return [202, out];
   }],

@@ -731,7 +731,7 @@ export interface paths {
         put?: never;
         /**
          * Queue an email
-         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Since v0.2 a send may instead name `template_id` (with optional `template_version` and `variables`): the template provides the bodies and, unless `subject` overrides it, the subject. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). With a test-mode key (`hk_test_...`, v0.2) the email is still validated, suppression-checked, persisted and evented (`email.test`), but it is never handed to a provider: the response status is `test` and the email appears only in the sandbox (`GET /v1/emails?mode=test`). With a live key, a send whose `from` domain is registered in this project with sending disabled (`sending: false`, v0.2) is refused with `422 domain_sending_disabled` and no email is created; senders on unregistered domains are unaffected. An attachment sent by `url` is fetched once at acceptance (10 second timeout, at most 5 redirects, http/https only, SSRF-guarded like webhook URLs); the fetched bytes are stored with the email, so later sends and idempotent replays never refetch. A blocked or invalid `url` fails with `400 invalid_attachment_url`; an origin error, timeout or non-2xx response fails with `502 attachment_fetch_failed` and creates no email. `DKIM-Signature`). Set a caller-owned Message-ID with the top-level `message_id` field; a malformed value is `400 invalid_message_id`. `List-Unsubscribe` (RFC 2369: a comma-separated list of `<absolute-uri>` values) and `List-Unsubscribe-Post` (RFC 8058: `List-Unsubscribe=One-Click`; the legacy `List-Unsubscribe=One` is accepted too) pass through verbatim to the provider handoff when well-formed and are rejected with `400 invalid_header` otherwise; herald never generates them.
+         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Since v0.2 a send may instead name `template_id` (with optional `template_version` and `variables`): the template provides the bodies and, unless `subject` overrides it, the subject. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). With a test-mode key (`hk_test_...`, v0.2) the email is still validated, suppression-checked, persisted and evented (`email.test`), but it is never handed to a provider: the response status is `test` and the email appears only in the sandbox (`GET /v1/emails?mode=test`). With a live key, a send whose `from` domain is registered in this project with sending disabled (`sending: false`, v0.2) is refused with `422 domain_sending_disabled` and no email is created; senders on unregistered domains are unaffected. An attachment sent by `url` is fetched once at acceptance (10 second timeout, at most 5 redirects, http/https only, SSRF-guarded like webhook URLs); the fetched bytes are stored with the email, so later sends and idempotent replays never refetch. A blocked or invalid `url` fails with `400 invalid_attachment_url`; an origin error, timeout or non-2xx response fails with `502 attachment_fetch_failed` and creates no email. Custom headers cannot override reserved transport headers (such as `From`, `To`, `Subject`, `Date`, `Message-ID`, or `DKIM-Signature`). Set a caller-owned Message-ID with the top-level `message_id` field; a malformed value is `400 invalid_message_id`. A duplicate `message_id` within the same project (without a matching `Idempotency-Key`) returns `409 message_id_exists`. Raw-MIME transports (`ses`, `sesv2`, `smtp`, `direct`, `gmail`, `msgraph`) submit the Message-ID to the provider. Providers such as SES can replace it before delivery. Use tags or the Herald id for tracking. `List-Unsubscribe` (RFC 2369: a comma-separated list of `<absolute-uri>` values) and `List-Unsubscribe-Post` (RFC 8058: `List-Unsubscribe=One-Click`; the legacy `List-Unsubscribe=One` is accepted too) pass through verbatim to the provider handoff when well-formed and are rejected with `400 invalid_header` otherwise; herald never generates them.
          */
         post: operations["sendEmail"];
         delete?: never;
@@ -751,7 +751,7 @@ export interface paths {
         put?: never;
         /**
          * Queue up to 100 emails in one transaction
-         * @description Each item is an independent email with the same rules as `POST /v1/emails`: validation, per-recipient suppression before handoff, and scheduling, including per-item `template_id` rendering and `topic_id` unsubscribe filtering. Valid items are created in one transaction; an item that fails validation, idempotency, the sender-domain sending gate (`422 domain_sending_disabled` per item, as in single sends) or suppression checks never blocks its neighbours. Results are returned in request order: a created (or idempotent-duplicate) item carries `id` and `status`; a rejected item carries `error` with the same `code`/`message` shape as the single-send error envelope. Per-item idempotency uses the item's `idempotency_key` field with the same canonical-payload comparison as the `Idempotency-Key` header on single sends.
+         * @description Each item is an independent email with the same rules as `POST /v1/emails`: validation, per-recipient suppression before handoff, and scheduling, including per-item `template_id` rendering and `topic_id` unsubscribe filtering. Valid items are created in one transaction; an item that fails validation, idempotency, the sender-domain sending gate (`422 domain_sending_disabled` per item, as in single sends) or suppression checks never blocks its neighbours. Results are returned in request order: a created or replayed item carries `id`, `status` and `message_id`. A duplicate Message-ID is a per-item `message_id_exists` error, and a rejected item carries `error` with the same `code`/`message` shape as the single-send error envelope. Per-item idempotency uses the item's `idempotency_key` field with the same canonical-payload comparison as the `Idempotency-Key` header on single sends.
          */
         post: operations["sendEmailsBatch"];
         delete?: never;
@@ -1007,13 +1007,13 @@ export interface paths {
         };
         /**
          * Inbound sources in this project, without their secrets
-         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. A `ses` source's token names the SNS endpoint `/v1/inbound/ses/{token}` an SES receipt rule (S3 action + SNS topic) publishes to. A `mailgun` source's token names the Routes endpoint `/v1/inbound/mailgun/{token}` and its sealed signing key verifies each post. A `postmark` source's token names the inbound webhook endpoint `/v1/inbound/postmark/{token}`, optionally behind its sealed HTTP Basic Auth pair. A `sendgrid` source's token names the Inbound Parse endpoint `/v1/inbound/sendgrid/{token}` SendGrid posts multipart mail to. An `imap` source is polled by the worker (or held open with IDLE when the server advertises it; `INBOX`, unseen mail flagged `\Seen` after it is stored), signing in with a mailbox password or with OAuth2 XOAUTH2 when refresh-token credentials are stored. `smtp` and `provider` rows hold the encrypted configuration their transports consume (MX listener, provider adapters).
+         * @description Requires the `inbound:read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. A `ses` source's token names the SNS endpoint `/v1/inbound/ses/{token}` an SES receipt rule (S3 action + SNS topic) publishes to. A `mailgun` source's token names the Routes endpoint `/v1/inbound/mailgun/{token}` and its sealed signing key verifies each post. A `postmark` source's token names the inbound webhook endpoint `/v1/inbound/postmark/{token}`, optionally behind its sealed HTTP Basic Auth pair. A `sendgrid` source's token names the Inbound Parse endpoint `/v1/inbound/sendgrid/{token}` SendGrid posts multipart mail to. An `imap` source is polled by the worker (or held open with IDLE when the server advertises it; `INBOX`, unseen mail flagged `\Seen` after it is stored), signing in with a mailbox password or with OAuth2 XOAUTH2 when refresh-token credentials are stored. `smtp` and `provider` rows hold the encrypted configuration their transports consume (MX listener, provider adapters).
          */
         get: operations["listInboundSources"];
         put?: never;
         /**
          * Create an inbound source
-         * @description Requires the `admin` scope. An `imap` source needs `host`, `username` and either `credentials.password` (the mailbox or app password) or the OAuth2 trio `credentials.oauth_client_id`, `credentials.oauth_client_secret` and `credentials.oauth_refresh_token` (with optional `credentials.oauth_provider`, `google` or `microsoft`, inferred from the host when omitted); `port` defaults to 993. Herald polls the INBOX over TLS — or holds it open with IDLE when the server advertises it, falling back to the poll interval — stores unseen mail, then flags it `\Seen` as the acknowledgement. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. A `mailgun` source needs `credentials.signing_key` (the Mailgun Routes signing key; every post is signature-checked). A `postmark` source takes an optional `credentials.webhook_username`/`credentials.webhook_password` pair (both or neither) for HTTP Basic Auth on its inbound webhook. A `jmap` source needs `host` as an https base URL and either `credentials.access_token` or a `username` with `credentials.password`, with optional `credentials.mailbox_id` and `credentials.account_id`; herald delta-syncs its mailbox (Email/changes, bootstrapped through Email/query) and advances the source cursor only after every pulled message is stored. For a `push`, `ses`, `mailgun`, `postmark` or `sendgrid` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+         * @description Requires the `inbound:admin` scope. An `imap` source needs `host`, `username` and either `credentials.password` (the mailbox or app password) or the OAuth2 trio `credentials.oauth_client_id`, `credentials.oauth_client_secret` and `credentials.oauth_refresh_token` (with optional `credentials.oauth_provider`, `google` or `microsoft`, inferred from the host when omitted); `port` defaults to 993. Herald polls the INBOX over TLS — or holds it open with IDLE when the server advertises it, falling back to the poll interval — stores unseen mail, then flags it `\Seen` as the acknowledgement. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Set `credentials.topic_arn` and `credentials.bucket_name` to restrict the SNS topic and receipt bucket. Any `domain_id` must name a domain in this project. A `mailgun` source needs `credentials.signing_key` (the Mailgun Routes signing key; every post is signature-checked). A `postmark` source takes an optional `credentials.webhook_username`/`credentials.webhook_password` pair (both or neither) for HTTP Basic Auth on its inbound webhook. A `jmap` source needs `host` as an https base URL and either `credentials.access_token` or a `username` with `credentials.password`, with optional `credentials.mailbox_id` and `credentials.account_id`; herald delta-syncs its mailbox (Email/changes, bootstrapped through Email/query) and advances the source cursor only after every pulled message is stored. For a `push`, `ses`, `mailgun`, `postmark`, `sendgrid` or `webhook` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
          */
         post: operations["createInboundSource"];
         delete?: never;
@@ -1051,21 +1051,21 @@ export interface paths {
         };
         /**
          * One inbound source, without its secrets
-         * @description Requires the `read` scope. Unknown and foreign-project ids are `404`.
+         * @description Requires the `inbound:read` scope. Unknown and foreign-project ids are `404`.
          */
         get: operations["getInboundSource"];
         put?: never;
         post?: never;
         /**
          * Delete an inbound source
-         * @description Requires the `admin` scope. Deleting a push source revokes its token immediately; already-stored messages are kept. Unknown and foreign-project ids are `404`.
+         * @description Requires the `inbound:admin` scope. Deleting a push source revokes its token immediately; already-stored messages are kept. Unknown and foreign-project ids are `404`.
          */
         delete: operations["deleteInboundSource"];
         options?: never;
         head?: never;
         /**
          * Update an inbound source
-         * @description Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets, except that an `imap` source's `password` and OAuth2 fields, a `ses` source's fields and a `mailgun`/`postmark` source's fields merge onto the stored blob (omitted fields keep their values); sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
+         * @description Requires the `inbound:admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets, except that an `imap` source's `password` and OAuth2 fields, a `ses` source's fields and a `mailgun`/`postmark` source's fields merge onto the stored blob (omitted fields keep their values); sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
          */
         patch: operations["updateInboundSource"];
         trace?: never;
@@ -1080,8 +1080,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Replace a push, ses, mailgun, postmark or sendgrid source's token
-         * @description Requires the `admin` scope. Push, ses, mailgun, postmark and sendgrid sources only. The old token stops working at once; the new one is shown only in this response.
+         * Replace a push, ses, mailgun, postmark, sendgrid or webhook source's token
+         * @description Requires the `inbound:admin` scope. Push, ses, mailgun, postmark, sendgrid and webhook sources only. The old token stops working at once; the new one is shown only in this response.
          */
         post: operations["rotateInboundSourceToken"];
         delete?: never;
@@ -5030,7 +5030,7 @@ export interface paths {
         };
         /**
          * This project's retention windows
-         * @description Requires the `admin` scope. Defaults are 90 days for raw inbound and 30 days for outbound bodies; a nightly sweeper nulls bodies older than these windows and keeps metadata and events. `0` expires bodies on the next sweep.
+         * @description Requires the `settings:admin` scope. Defaults are 90 days for raw inbound and 30 days for outbound bodies; a nightly sweeper nulls bodies older than these windows and keeps metadata and events. `0` expires bodies on the next sweep. Outbound attachments are retained unless `expire_attachments` is enabled.
          */
         get: operations["getRetentionSettings"];
         put?: never;
@@ -5040,7 +5040,7 @@ export interface paths {
         head?: never;
         /**
          * Change this project's retention windows
-         * @description Requires the `admin` scope. At least one field is required; each value is an integer day count from 0 to 36500.
+         * @description Requires the `settings:admin` scope. At least one field is required; days must be integers from 0 to 36500. Enabling `expire_attachments` applies the outbound window to existing attachments on the next sweep.
          */
         patch: operations["updateRetentionSettings"];
         trace?: never;
@@ -5074,12 +5074,16 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         RetentionSettings: {
+            /** @description Expire outbound attachment bytes with the body. Disabled by default. */
+            expire_attachments?: boolean;
             /** @description Days to keep raw inbound MIME before the sweeper nulls it */
             inbound_days: number;
             /** @description Days to keep outbound html/text bodies before the sweeper nulls them */
             outbound_days: number;
         };
         RetentionSettingsUpdate: {
+            /** @description Expire outbound attachment bytes with the body. Disabled by default. */
+            expire_attachments?: boolean;
             inbound_days?: number;
             outbound_days?: number;
         };
@@ -5443,6 +5447,29 @@ export interface components {
                 /** Format: date-time */
                 start: string;
             })[];
+            /** @description Project-wide SMS volume (requires `sms:read`) in the selected range alongside today's UTC usage and active daily cap. */
+            sms?: {
+                sent?: number;
+                delivered?: number;
+                failed?: number;
+                segments?: number;
+                today_sent?: number;
+                daily_cap?: number;
+            };
+            /** @description Project-wide voice volume (requires `voice:read`) in the selected range alongside today's UTC usage and active daily cap. */
+            voice?: {
+                dialed?: number;
+                completed?: number;
+                failed?: number;
+                today_dialed?: number;
+                daily_cap?: number;
+            };
+            /** @description Active spending and destination guardrails for this project and its organization (admin only). */
+            limits?: {
+                allowed_destination_prefixes?: string[];
+                org_monthly_limit?: number | null;
+                org_monthly_used?: number;
+            };
         };
         StatsRollups: {
             /** Format: date */
@@ -5760,7 +5787,7 @@ export interface components {
             html?: string;
             text?: string;
             reply_to?: string;
-            /** @description Optional RFC 5322 Message-ID in angle brackets, for example `<inv-2026-0042-ab12cd@invico.org>`. Written verbatim as the `Message-ID` header; omitted derives `<em_...@sender-domain>`. Used for inbound reply threading and provider feedback correlation. */
+            /** @description Optional RFC 5322 Message-ID in angle brackets, for example `<inv-2026-0042-ab12cd@example.org>`. Written verbatim as the `Message-ID` header; omitted derives `<em_...@sender-domain>`. Used for inbound reply threading and provider feedback correlation. */
             message_id?: string;
             headers?: components["schemas"]["Headers"];
             tags?: components["schemas"]["Tags"];
@@ -5774,7 +5801,7 @@ export interface components {
             topic_id?: string;
             /** @description A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail. */
             template_id?: string;
-            /** @description Template version to render. Omitted means the template's current version; the resolved version is stored on the email." */
+            /** @description Template version to render. Omitted means the template's current version; the resolved version is stored on the email. */
             template_version?: number;
             variables?: components["schemas"]["TemplateVariables"];
         };
@@ -5854,6 +5881,8 @@ export interface components {
         BatchEmailResult: {
             id?: string;
             status?: components["schemas"]["EmailStatus"];
+            /** @description Resolved RFC 5322 Message-ID header for the queued or replayed email. */
+            message_id?: string;
             error?: components["schemas"]["BatchItemError"];
         };
         BatchSendResponse: {
@@ -6275,6 +6304,10 @@ export interface components {
             secret_access_key?: string;
             /** @description AWS region of the receipt bucket for a `ses` source; default `us-east-1` */
             region?: string;
+            /** @description ses only. Optional SNS TopicArn pin; when set, notifications from any other topic are rejected with 403 before subscription confirmation or S3 reads. */
+            topic_arn?: string;
+            /** @description ses only. Optional S3 receipt bucket allowlist; when set, notifications referencing any other bucket are rejected with 403. */
+            bucket_name?: string;
             /** @description Mailgun webhook signing key for a `mailgun` source; required at creation */
             signing_key?: string;
             /** @description SendGrid only. Optional ECDSA P-256 public key (base64 DER or PEM) verifying the Inbound Parse signature (`X-Twilio-Email-Event-Webhook-Signature`/`-Timestamp` over timestamp+body); when stored herald requires a valid signature */
@@ -10571,8 +10604,17 @@ export interface operations {
                     "application/json": components["schemas"]["SendEmailResponse"];
                 };
             };
-            /** @description The Idempotency-Key was already used with a different effective payload (`idempotency_conflict`). */
+            /** @description A different payload used the key (`idempotency_conflict`) or the project already uses this Message-ID (`message_id_exists`). */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The organization monthly limit is exhausted (`org_quota_exceeded`). */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10610,6 +10652,15 @@ export interface operations {
             };
             /** @description The batch envelope is invalid (`invalid_json`, or `invalid_request` when `emails` is empty or holds more than 100 items). Per-item problems are reported per item in the `202` response, not here. */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description New items would exceed the organization monthly limit (`org_quota_exceeded`). The batch is rolled back. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10669,6 +10720,15 @@ export interface operations {
                 };
                 content: {
                     "application/octet-stream": string;
+                };
+            };
+            /** @description The retention policy removed the bytes (`attachment_purged`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             default: components["responses"]["Error"];
@@ -11086,7 +11146,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Created; a push, ses, mailgun, postmark or sendgrid source's `token` is shown only in this response */
+            /** @description Created; a push, ses, mailgun, postmark, sendgrid or webhook source's `token` is shown only in this response */
             201: {
                 headers: {
                     [name: string]: unknown;

@@ -127,6 +127,7 @@ function CreateSenderDialog({
           <div className="field">
             <span className="field-label">{t("Kind")}</span>
             <Seg
+              wrap
               label={t("Sender kind")}
               value={kind}
               onChange={setKind}
@@ -234,9 +235,9 @@ function CreateSenderDialog({
                 <Input id="sms-sns-session-token" type="password" value={sessionToken} onChange={(e) => setSessionToken(e.target.value)} data-testid="sms-sns-session-token" />
               </div>
               <div className="field">
-                <Label htmlFor="sms-sns-from">{t("From number")}</Label>
+                <Label htmlFor="sms-sns-from">{t("From number or Sender ID")}</Label>
                 <Input id="sms-sns-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} placeholder="ACME" data-testid="sms-sns-from" />
-                <p className="field-help">{t("E.164 number, or an alphanumeric Sender ID of 1–11 characters (letters, digits and spaces, e.g. ACME). An alphanumeric Sender ID cannot receive replies.")}</p>
+                <p className="field-help">{t("E.164 origination number (e.g. +15551234567, sent as AWS.MM.SMS.OriginationNumber) or alphanumeric Sender ID of 1-11 chars starting with a letter (sent as AWS.SNS.SMS.SenderID; cannot receive replies). IAM needs sns:Publish (plus sns:ListTopics for connection test).")}</p>
               </div>
               <div className="field">
                 <Label htmlFor="sms-sns-sms-type">{t("SMS type")}</Label>
@@ -553,16 +554,24 @@ export default function SmsSenders() {
           {t("Add a Twilio account, a Vonage account, an AWS SNS sender, an HTTP gateway, or an Android phone to send text messages.")}
         </Empty>
       ) : (
-        <div className="card card-flush overflow-hidden">
-          <table className="table table-stack" aria-label={t("SMS senders")} data-testid="sms-senders-table">
+        <div className="card card-flush overflow-x-auto">
+          <table className="table table-stack sender-table" aria-label={t("SMS senders")} data-testid="sms-senders-table">
+            <colgroup>
+              <col style={{ width: 170 }} />
+              <col style={{ width: 96 }} />
+              <col style={{ width: 140 }} />
+              <col style={{ width: 140 }} />
+              <col style={{ width: 180 }} />
+              <col style={{ width: 270 }} />
+            </colgroup>
             <thead>
               <tr>
-                <th>{t("Name")}</th>
-                <th>{t("Kind")}</th>
-                <th>{t("From")}</th>
-                <th>{t("State")}</th>
-                <th>{t("Device")}</th>
-                <th>{t("Actions")}</th>
+                <th scope="col">{t("Name")}</th>
+                <th scope="col">{t("Kind")}</th>
+                <th scope="col" data-sm="hide">{t("From")}</th>
+                <th scope="col" data-sm="hide">{t("State")}</th>
+                <th scope="col" data-sm="hide">{t("Device")}</th>
+                <th scope="col" className="num" data-sm="end">{t("Actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -578,12 +587,14 @@ export default function SmsSenders() {
                       </span>
                     </td>
                     <td><KindBadge kind={s.kind} /></td>
-                    <td className="font-mono text-sm">{s.from_number ?? "—"}</td>
-                    <td>
-                      <Status status={s.enabled ? "enabled" : "disabled"}>{s.enabled ? t("Enabled") : t("Disabled")}</Status>
-                      {s.credentials_set && <span className="s ms-2 text-fg-subtle">{t("Credentials set")}</span>}
+                    <td className="font-mono text-sm" data-sm="hide">{s.from_number ?? "—"}</td>
+                    <td data-sm="hide">
+                      <span className="two">
+                        <Status status={s.enabled ? "enabled" : "disabled"}>{s.enabled ? t("Enabled") : t("Disabled")}</Status>
+                        {s.credentials_set && <span className="s text-fg-subtle">{t("Credentials set")}</span>}
+                      </span>
                     </td>
-                    <td>
+                    <td data-sm="hide">
                       {s.kind === "android" ? (
                         <span className="two">
                           <span>{smsDeviceOnline(s) ? t("Online") : t("Offline")}</span>
@@ -597,8 +608,8 @@ export default function SmsSenders() {
                         <span className="text-fg-subtle">—</span>
                       )}
                     </td>
-                    <td>
-                      <div className="flex flex-wrap gap-1">
+                    <td className="num provider-actions" data-sm="end">
+                      <div className="flex flex-wrap justify-start gap-1 md:justify-end">
                         {(s.kind === "twilio" || s.kind === "http" || s.kind === "sns" || s.kind === "vonage" || s.kind === "plivo" || s.kind === "telnyx") && (
                           <Button
                             variant="ghost" size="sm" disabled={!canAdmin || busyId === s.id}

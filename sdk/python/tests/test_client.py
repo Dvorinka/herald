@@ -49,6 +49,7 @@ class Handler(BaseHTTPRequestHandler):
 
     do_GET = _handle
     do_POST = _handle
+    do_PATCH = _handle
     do_DELETE = _handle
 
     def log_message(self, *args):
@@ -72,6 +73,7 @@ class ClientTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.server.shutdown()
+        cls.server.server_close()
 
     def setUp(self):
         Handler.seen = []
@@ -110,6 +112,10 @@ class ClientTests(unittest.TestCase):
             (lambda: self.client.preview_template("t_1", {"variables": {"n": "x"}}), "POST", "/v1/templates/t_1/preview"),
             (lambda: self.client.list_contacts(), "GET", "/v1/contacts"),
             (lambda: self.client.list_broadcasts(), "GET", "/v1/broadcasts"),
+            (lambda: self.client.get_retention_settings(), "GET", "/v1/settings/retention"),
+            (lambda: self.client.update_retention_settings({}), "PATCH", "/v1/settings/retention"),
+            (lambda: self.client.get_alert_thresholds(), "GET", "/v1/settings/alert-thresholds"),
+            (lambda: self.client.update_alert_thresholds({}), "PATCH", "/v1/settings/alert-thresholds"),
             (lambda: self.client.get_stats({"range": "24h"}), "GET", "/v1/stats?range=24h"),
             (lambda: self.client.search("acme"), "GET", "/v1/search?q=acme"),
             (lambda: self.client.get_audit_log(), "GET", "/v1/audit-log"),
@@ -119,6 +125,13 @@ class ClientTests(unittest.TestCase):
             (lambda: self.client.list_push_messages(), "GET", "/v1/push/messages"),
             (lambda: self.client.list_inbound_routes(), "GET", "/v1/inbound-routes"),
             (lambda: self.client.test_inbound_route({"recipients": ["a@b.co"]}), "POST", "/v1/inbound-routes/test"),
+            (lambda: self.client.list_inbound_sources(), "GET", "/v1/inbound-sources"),
+            (lambda: self.client.get_inbound_source("src_1"), "GET", "/v1/inbound-sources/src_1"),
+            (lambda: self.client.create_inbound_source({}), "POST", "/v1/inbound-sources"),
+            (lambda: self.client.update_inbound_source("src_1", {}), "PATCH", "/v1/inbound-sources/src_1"),
+            (lambda: self.client.delete_inbound_source("src_1"), "DELETE", "/v1/inbound-sources/src_1"),
+            (lambda: self.client.rotate_inbound_source_token("src_1"), "POST", "/v1/inbound-sources/src_1/rotate-token"),
+            (lambda: self.client.get_email_attachment("em_1", 0), "GET", "/v1/emails/em_1/attachments/0"),
             (lambda: self.client.list_inbound_addresses(), "GET", "/v1/inbound-addresses"),
             (lambda: self.client.get_inbound_address("in_a_1"), "GET", "/v1/inbound-addresses/in_a_1"),
             (lambda: self.client.create_inbound_address({"domain": "in.acme.test", "expires_in": 3600}), "POST", "/v1/inbound-addresses"),

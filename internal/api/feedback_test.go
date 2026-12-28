@@ -146,7 +146,7 @@ func snsNotification(t *testing.T, signer *snsTestSigner, message string) map[st
 }
 
 func sesEvent(emailID, eventType string, extra string) string {
-	return `{"eventType":"` + eventType + `","mail":{"messageId":"ses-1","commonHeaders":{"messageId":"<` + emailID + `@mail.example.com>"}}` + extra + `}`
+	return `{"eventType":"` + eventType + `","mail":{"messageId":"ses-1","commonHeaders":{"messageId":"<` + emailID + `@example.com>"}}` + extra + `}`
 }
 
 func sentEmailID(t *testing.T, d Deps, key, to string) string {
@@ -196,9 +196,15 @@ func TestSesFeedbackDelivery(t *testing.T) {
 	markSent(t, d, id)
 
 	msg := sesEvent(id, "Delivery", `,"delivery":{"recipients":["delivered@example.com"],"smtpResponse":"250 ok"}`)
-	rec := postSNS(t, r, snsNotification(t, signer, msg))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("delivery notification: %d %s", rec.Code, rec.Body)
+	env := snsNotification(t, signer, msg)
+	for range 2 {
+		if rec := postSNS(t, r, env); rec.Code != http.StatusOK {
+			t.Fatalf("delivery notification: %d %s", rec.Code, rec.Body)
+		}
+	}
+	var count int
+	if err := d.DB.QueryRow(context.Background(), `SELECT count(*) FROM events WHERE subject_id=$1 AND type='email.delivered' AND data->>'provider_message_id'='ses-1'`, id).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("delivery events = %d, want 1, err=%v", count, err)
 	}
 	if got := emailRowStatus(t, d, id); got != "delivered" {
 		t.Fatalf("status = %q, want delivered", got)
@@ -374,6 +380,13 @@ func TestDSNViaInboundBouncesEmail(t *testing.T) {
 	id := sentEmailID(t, d, key, "dsn@example.com")
 	markSent(t, d, id)
 	proof := bounce.Address(secret.Key{}, emailProjectID(t, d, id), id, "dsn@example.com", d.BounceDomain)
+	d.SecretKey = secret.Key{1}
+	kr, err := secret.ParseKeyring(base64.StdEncoding.EncodeToString(make([]byte, 32)), "current="+base64.StdEncoding.EncodeToString(d.SecretKey[:]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.SecretKeyring = kr
+	r = New(d)
 
 	postInboundDSN(t, r, key, proof, testDSN(id, "dsn@example.com"))
 	if got := emailRowStatus(t, d, id); got != "bounced" {

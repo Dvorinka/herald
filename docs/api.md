@@ -259,13 +259,13 @@ The signed-in user's own password and sessions are managed the same way
 
 ```json
 {
-  "from": "Invoices <billing@invico.org>",
+  "from": "Invoices <billing@example.org>",
   "to": ["customer@example.com"],
   "subject": "Invoice INV-2026-014",
   "html": "<p>...</p>",
   "text": "...",
-  "reply_to": "faktury@invico.org",
-  "message_id": "<inv-2026-0042-ab12cd@invico.org>",
+  "reply_to": "faktury@example.org",
+  "message_id": "<inv-2026-0042-ab12cd@example.org>",
   "headers": { "In-Reply-To": "<...>" },
   "tags": { "invoice": "INV-2026-014" },
   "scheduled_at": null,
@@ -313,10 +313,15 @@ A `url` attachment is fetched once, at acceptance:
 `202 Accepted` → `{ "id": "em_...", "status": "queued", "mode": "live", "message_id": "<em_...@example.com>" }`
 
 `message_id` is optional in the request and must be a canonical RFC 5322
-Message-ID in angle brackets (at most 512 characters). It is written verbatim
-as the `Message-ID` header; omit it to let herald derive one from the email id
-and sender domain. Supplying the same `Idempotency-Key` with a different
-`message_id` is an `idempotency_conflict`.
+Message-ID in angle brackets (at most 512 characters). If omitted, herald
+derives one from the email id and sender domain. Raw MIME includes this
+header at handoff. Providers such as SES can rewrite it before delivery.
+The send response and email detail expose the resolved `message_id`. Search
+with `q` using the exact value, with or without angle brackets. Reusing the
+same idempotency key with a different `message_id` returns
+`409 idempotency_conflict`. A separate send reusing the same Message-ID
+in the project returns `409 message_id_exists`. Delivery events include
+the original email's `tags` for correlation. Keep sensitive data out of tags.
 
 When every recipient is already suppressed the email is still durably recorded,
 but its initial status is `suppressed` and it never enters the outbox.
@@ -350,8 +355,14 @@ effective payload returns `409 idempotency_conflict`.
 
 ### `POST /v1/emails/batch`
 
-Up to 100 emails in one transaction, each item following the single-send
-rules above:
+Up to 100 emails share one transaction. Each item accepts the single-send
+fields including `message_id`. A duplicate Message-ID is a per-item
+`message_id_exists` error. If new live rows exceed the remaining monthly
+organization allowance the whole batch rolls back with
+`429 org_quota_exceeded`. Replays and rejected items consume no slots.
+The limit is a soft guardrail. Concurrent requests can see the same remaining
+allowance. Broadcasts pause at the limit and can resume after the UTC month
+changes or an administrator raises the limit.
 
 ```json
 {
@@ -364,7 +375,7 @@ rules above:
 
 `202 Accepted` → `{ "data": [ … ] }` with one result per requested email, in
 request order. A created (or idempotent-duplicate) item is
-`{ "id": "em_…", "status": "queued" }`; a fully suppressed item reports
+`{ "id": "em_…", "status": "queued", "message_id": "<em_…@example.org>" }`. A fully suppressed item reports
 status `suppressed`, exactly as in single sends. A rejected item is
 `{ "error": { "code": "…", "message": "…" } }` carrying the single-send
 error code (`invalid_subject`, `idempotency_conflict`,
@@ -582,7 +593,9 @@ from the detail read's `attachments` list (each entry carries its own
 `index`), with the stored content type and a `Content-Disposition` naming
 the file — the outbound mirror of the inbound attachment download below.
 An unknown or foreign email, or an out-of-range or malformed index, is a
-`404`. The listed `size_bytes` is exactly what this endpoint returns.
+`404`. If attachment expiration is enabled, expired files return
+`410 attachment_purged`. The original filename and size stay in the detail
+response. Printable UTF-8 filenames use RFC 2231 encoding in MIME.
 
 ### `GET /v1/inbound/:id/raw`
 
@@ -841,6 +854,16 @@ running. K jobs queued, oldest S s."
 ## Stats
 
 ### `GET /v1/stats?range=24h|7d|30d&domain=&tag=&group_by=domain|tag|provider|template|topic`
+
+The Costs view uses the optional `sms` and `voice` sections, which require
+`sms:read` and `voice:read` respectively. Email filters do not narrow
+these project-wide counts. SMS volume estimates GSM-7 or UCS-2 segments
+for messages handed off, while daily cap usage counts requests, including
+suppressed attempts. Voice usage counts live calls started. Both daily
+counters reset at UTC midnight. The admin-only `limits` section reports
+allowed destination prefixes and organization monthly live email usage
+when a limit is configured. The dashboard's editable rates estimate email
+costs locally. Use provider billing for actual spend.
 
 Project-scoped sending outcomes aggregated from the immutable event log for the
 dashboard overview. `24h` returns 24 UTC hourly buckets ending with the current
@@ -1243,7 +1266,7 @@ event.
 ## Domains
 
 - `GET /v1/domains` — verified state per domain
-- `POST /v1/domains` — `{ "name": "invico.org" }`; optional `provider` must match the instance's single v0.1 outbound provider; `region` names the SES region for setup instructions
+- `POST /v1/domains` — `{ "name": "example.org" }`; optional `provider` must match the instance's single v0.1 outbound provider; `region` names the SES region for setup instructions
 - `POST /v1/domains` with `provider_id` (v0.2) — select a provider row in this project instead of the instance provider; its type becomes the domain's provider. An unknown id is `400 invalid_provider_id`; a `provider` string disagreeing with the row's type is `422 provider_mismatch`
 - `PATCH /v1/domains/:id` (v0.2, admin) — partial update; at least one field must be present and omitted fields keep their values. `{ "provider_id": "pv_..." }` selects a provider row, `{ "provider_id": null }` clears back to the instance provider (omitted keeps the selection). Selecting an `smtp` provider for a domain with no herald DKIM key generates one; any selection change resets the domain to `pending` until DNS is re-checked. `{ "sending": false }` stops the domain sending live mail: a live-key send whose `from` domain is registered with sending disabled is refused `422 domain_sending_disabled` with no email created, and mail already queued or scheduled fails permanently at provider handoff with a `domain_sending_disabled` failure detail; test-mode sends are exempt (sandbox only, never delivered) and unregistered sender domains are unaffected. `{ "receiving": false }` stops pushed inbound for the domain: a push whose envelope recipients are all on receiving-disabled domains is refused `403 domain_receiving_disabled` before anything is stored, so the pusher keeps the message and can retry after re-enabling; any recipient outside a disabled domain stores normally. The domain `name` cannot be changed
 - `GET /v1/domains/:id/records` — the DNS values herald can know locally, plus setup instructions for provider-managed records
@@ -1826,9 +1849,16 @@ bodies for a plain send, template re-render for a template send - with
 
 ## Retention settings
 
-`GET`/`PATCH /v1/settings/retention` (`admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. With object storage on, expired inbound raw additionally deletes the stored object and clears its pointer, so retention bounds storage as well as bytes in Postgres. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. The detail reads report the windows and what is still stored: `GET /v1/emails/:id` carries `body_retention_days`/`body_present` and `GET /v1/inbound/:id` carries `raw_retention_days`/`raw_present`, so clients can tell a swept body from one that was never there. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.
+Outbound attachment expiration is **off by default**. In Settings > Retention
+or with `PATCH /v1/settings/retention` set `{"expire_attachments":true}`
+to apply `outbound_days` to file bytes as well. This includes existing files.
+The next sweep permanently removes eligible bytes and keeps the metadata.
+Back up the database and bucket before enabling it. Setting the flag to
+false stops future file expiration. It cannot restore deleted bytes.
 
-`GET`/`PATCH /v1/settings/alert-thresholds` (`admin` scope) read and change a project's dashboard alert levels as fractions (0.02 = 2%): `bounce_rate` (default 0.02) and `complaint_rate` (default 0.001), each greater than 0 and at most 1, at least one field per PATCH. `GET /v1/stats` reports the configured levels as `thresholds` and the overview gauges compare against them. The same object carries the v0.5 alert delivery targets — `alert_emails` (at most 20 plain addresses; stored lowercased, deduplicated; `[]` clears) and `alert_webhook_url` (an http(s) URL that must resolve only to public addresses, like a webhook endpoint URL; `""` clears). A background evaluator (every 5 minutes, in `serve` and `worker`) compares the trailing-24h `bounced / sent` and `complained / sent` rates — the same definitions as the overview gauges — against the levels; on a breach it mails every `alert_emails` address (from `alerts@` on the project's first sending domain, or the instance bounce domain) and POSTs a JSON notice (`kind`, `project_id`, `rate`, `threshold`, `fired_at`, plus a Slack-compatible `text`) to `alert_webhook_url`. One notice fires per breach episode (`alert_states` dedup): it does not repeat while the rate stays over its level, delivery failures are logged and not retried, and clearing sends no recovery notice.
+`GET`/`PATCH /v1/settings/retention` (`settings:admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. With object storage on, expired inbound raw additionally deletes the stored object and clears its pointer, so retention bounds storage as well as bytes in Postgres. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. The detail reads report the windows and what is still stored: `GET /v1/emails/:id` carries `body_retention_days`/`body_present` and `GET /v1/inbound/:id` carries `raw_retention_days`/`raw_present`, so clients can tell a swept body from one that was never there. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.
+
+`GET`/`PATCH /v1/settings/alert-thresholds` (`settings:admin` scope) read and change a project's dashboard alert levels as fractions (0.02 = 2%): `bounce_rate` (default 0.02) and `complaint_rate` (default 0.001), each greater than 0 and at most 1, at least one field per PATCH. `GET /v1/stats` reports the configured levels as `thresholds` and the overview gauges compare against them. The same object carries the v0.5 alert delivery targets — `alert_emails` (at most 20 plain addresses; stored lowercased, deduplicated; `[]` clears) and `alert_webhook_url` (an http(s) URL that must resolve only to public addresses, like a webhook endpoint URL; `""` clears). A background evaluator (every 5 minutes, in `serve` and `worker`) compares the trailing-24h `bounced / sent` and `complained / sent` rates — the same definitions as the overview gauges — against the levels; on a breach it mails every `alert_emails` address (from `alerts@` on the project's first sending domain, or the instance bounce domain) and POSTs a JSON notice (`kind`, `project_id`, `rate`, `threshold`, `fired_at`, plus a Slack-compatible `text`) to `alert_webhook_url`. One notice fires per breach episode (`alert_states` dedup): it does not repeat while the rate stays over its level, delivery failures are logged and not retried, and clearing sends no recovery notice.
 
 ## Cross-channel verifications (OTP, v1.7)
 

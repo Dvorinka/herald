@@ -4,12 +4,14 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/blobstore"
 	"github.com/Dvorinka/herald/internal/feedback"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
@@ -33,6 +35,8 @@ type inboundSourceCredentialsRequest struct {
 	AccessKeyID     *string `json:"access_key_id"`
 	SecretAccessKey *string `json:"secret_access_key"`
 	Region          *string `json:"region"`
+	TopicARN        *string `json:"topic_arn"`
+	BucketName      *string `json:"bucket_name"`
 	// SendGrid Inbound Parse signature verification key (sendgrid only).
 	PublicKey *string `json:"public_key"`
 	// Mailgun signing key (mailgun sources only).
@@ -127,6 +131,8 @@ func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCred
 	access, okAccess := srcSecret(r.AccessKeyID, 512)
 	secretKey, okSecret := srcSecret(r.SecretAccessKey, 512)
 	region, okRegion := srcSecret(r.Region, 512)
+	topicARN, okTopicARN := srcSecret(r.TopicARN, 512)
+	bucketName, okBucketName := srcSecret(r.BucketName, 63)
 	signingKey, okSigningKey := srcSecret(r.SigningKey, 512)
 	webhookUser, okWebhookUser := srcSecret(r.WebhookUsername, 512)
 	webhookPass, okWebhookPass := srcSecret(r.WebhookPassword, 512)
@@ -135,7 +141,7 @@ func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCred
 	accessToken, okAccessToken := srcSecret(r.AccessToken, 4096)
 	mailboxID, okMailboxID := srcSecret(r.MailboxID, 253)
 	accountID, okAccountID := srcSecret(r.AccountID, 253)
-	if !okPassword || !okOAuthID || !okOAuthSecret || !okOAuthRefresh || !okOAuthProvider || !okFolder || !okMoveToFolder || !okAPIKey || !okSigning || !okAccess || !okSecret || !okRegion || !okSigningKey || !okWebhookUser || !okWebhookPass || !okPublicKey || !okMapperJSON || !okAccessToken || !okMailboxID || !okAccountID {
+	if !okPassword || !okOAuthID || !okOAuthSecret || !okOAuthRefresh || !okOAuthProvider || !okFolder || !okMoveToFolder || !okAPIKey || !okSigning || !okAccess || !okSecret || !okRegion || !okTopicARN || !okBucketName || !okSigningKey || !okWebhookUser || !okWebhookPass || !okPublicKey || !okMapperJSON || !okAccessToken || !okMailboxID || !okAccountID {
 		return store.InboundSourceCredentials{}, false
 	}
 	creds := store.InboundSourceCredentials{}
@@ -177,6 +183,12 @@ func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCred
 	}
 	if region != nil {
 		creds.Region = *region
+	}
+	if topicARN != nil {
+		creds.TopicARN = strings.TrimSpace(*topicARN)
+	}
+	if bucketName != nil {
+		creds.BucketName = strings.TrimSpace(*bucketName)
 	}
 	if signingKey != nil {
 		creds.SigningKey = *signingKey
@@ -241,6 +253,8 @@ func validPostmarkPair(c store.InboundSourceCredentials) bool {
 	return (c.WebhookUsername == "") == (c.WebhookPassword == "")
 }
 
+var snsTopicARN = regexp.MustCompile(`^arn:aws(-[a-z-]+)?:sns:[a-z0-9-]+:[0-9]{12}:[a-zA-Z0-9_-]+(\.fifo)?$`)
+
 // sesCredentials merges a ses credential update onto the stored blob:
 // fields the request omits keep their current values, so rotating only
 // the secret access key does not blank the access key id or region.
@@ -258,11 +272,21 @@ func (r *inboundSourceCredentialsRequest) sesCredentials(current store.InboundSo
 	if r.Region != nil {
 		current.Region = sent.Region
 	}
+	if r.TopicARN != nil {
+		current.TopicARN = sent.TopicARN
+	}
+	if r.BucketName != nil {
+		current.BucketName = sent.BucketName
+	}
 	if strings.ContainsAny(current.Region, " \t\r\n") {
 		return store.InboundSourceCredentials{}, false
 	}
 	if current.Region == "" {
 		current.Region = "us-east-1"
+	}
+	if !validAWSRegion(current.Region) || (current.TopicARN != "" && !snsTopicARN.MatchString(current.TopicARN)) ||
+		(current.BucketName != "" && !blobstore.ValidBucketName(current.BucketName)) {
+		return store.InboundSourceCredentials{}, false
 	}
 	return current, true
 }
@@ -431,18 +455,17 @@ func (r *inboundSourceCredentialsRequest) gmailCredentials(current store.Inbound
 	return r.graphCredentials(current)
 }
 
-// storedCredentials decodes a source's sealed blob; a blob this instance
-// cannot read decodes as empty (the operator re-sends the secrets).
-func (h *handlers) storedCredentials(src store.InboundSource) store.InboundSourceCredentials {
-	plain, err := secret.Open(h.secretKey, src.CredentialsEncrypted)
-	if err != nil {
-		return store.InboundSourceCredentials{}
+// A missing optional credential and an unreadable sealed credential must
+// stay distinct. Authentication and partial updates both depend on this.
+func (h *handlers) storedCredentials(src store.InboundSource) (store.InboundSourceCredentials, error) {
+	if len(src.CredentialsEncrypted) == 0 {
+		return store.InboundSourceCredentials{}, nil
 	}
-	creds, err := store.UnmarshalInboundSourceCredentials(plain)
+	plain, err := secret.OpenWith(h.secretKeyring, h.secretKey, src.CredentialsEncrypted)
 	if err != nil {
-		return store.InboundSourceCredentials{}
+		return store.InboundSourceCredentials{}, err
 	}
-	return creds
+	return store.UnmarshalInboundSourceCredentials(plain)
 }
 
 // inboundSourceJSON never includes credentials or token hashes: secrets
@@ -451,12 +474,13 @@ func (h *handlers) storedCredentials(src store.InboundSource) store.InboundSourc
 // reports false rather than failing reads).
 func (h *handlers) inboundSourceJSON(src store.InboundSource) gin.H {
 	set := false
-	if plain, err := secret.Open(h.secretKey, src.CredentialsEncrypted); err == nil {
+	if plain, err := secret.OpenWith(h.secretKeyring, h.secretKey, src.CredentialsEncrypted); err == nil {
 		if creds, err := store.UnmarshalInboundSourceCredentials(plain); err == nil {
 			set = creds.Password != "" || creds.OAuthClientID != "" || creds.OAuthClientSecret != "" ||
 				creds.OAuthRefreshToken != "" || creds.OAuthProvider != "" ||
 				creds.APIKey != "" || creds.SigningSecret != "" ||
 				creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Region != "" ||
+				creds.TopicARN != "" || creds.BucketName != "" || creds.MapperJSON != "" ||
 				creds.SigningKey != "" || creds.WebhookUsername != "" || creds.WebhookPassword != "" || creds.WebhookPublicKey != "" ||
 				creds.AccessToken != "" || creds.MailboxID != "" || creds.AccountID != ""
 		}
@@ -472,7 +496,7 @@ func (h *handlers) sealInboundCredentials(creds store.InboundSourceCredentials) 
 	if err != nil {
 		return nil, err
 	}
-	return secret.Seal(h.secretKey, plain)
+	return secret.SealWith(h.secretKeyring, h.secretKey, plain)
 }
 
 func (h *handlers) createInboundSource(c *gin.Context) {
@@ -889,49 +913,53 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 			if src.Type == store.InboundSourcePush {
 				return invalid("A push source authenticates with its generated token; credentials do not apply.")
 			}
+			stored, err := h.storedCredentials(src)
+			if err != nil {
+				return store.InboundSource{}, false, &inboundPatchError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not read the stored source credentials."}
+			}
 			var creds store.InboundSourceCredentials
 			var ok bool
 			if src.Type == store.InboundSourceWebhook {
-				creds, ok = req.Credentials.webhookCredentials(h.storedCredentials(src))
+				creds, ok = req.Credentials.webhookCredentials(stored)
 				if !ok || !validWebhookCredentials(creds) {
 					return invalid("A webhook source needs a valid credentials.mapper_json mapping (raw, or from+to paths).")
 				}
 			} else if src.Type == store.InboundSourceGmail {
-				creds, ok = req.Credentials.gmailCredentials(h.storedCredentials(src))
+				creds, ok = req.Credentials.gmailCredentials(stored)
 				if !ok || !validGraphCredentials(creds) {
 					return invalid("A gmail source needs a non-empty credentials.access_token (at most 4096 characters).")
 				}
 			} else if src.Type == store.InboundSourceGraph {
-				creds, ok = req.Credentials.graphCredentials(h.storedCredentials(src))
+				creds, ok = req.Credentials.graphCredentials(stored)
 				if !ok || !validGraphCredentials(creds) {
 					return invalid("A graph source needs a non-empty credentials.access_token (at most 4096 characters).")
 				}
 			} else if src.Type == store.InboundSourceJMAP {
-				creds, ok = req.Credentials.jmapCredentials(h.storedCredentials(src))
+				creds, ok = req.Credentials.jmapCredentials(stored)
 				if !ok || !validJMAPCredentials(creds, src.Username) {
 					return invalid("A jmap source needs a non-empty credentials.access_token, or credentials.password together with a username (token at most 4096 characters, password at most 512).")
 				}
 			} else if src.Type == store.InboundSourceSES {
 				// Merge onto the stored blob: omitted AWS fields keep their
 				// current values, so rotating one key does not blank the rest.
-				creds, ok = req.Credentials.sesCredentials(h.storedCredentials(src))
+				creds, ok = req.Credentials.sesCredentials(stored)
 				if !ok || creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
 					return invalid("A ses source needs a non-empty access_key_id and secret_access_key (each at most 512 characters, region without spaces).")
 				}
 			} else if src.Type == store.InboundSourceMailgun {
-				creds, ok = req.Credentials.mailgunCredentials(h.storedCredentials(src))
+				creds, ok = req.Credentials.mailgunCredentials(stored)
 				if !ok || creds.SigningKey == "" {
 					return invalid("A mailgun source needs a non-empty signing_key (at most 512 characters).")
 				}
 			} else if src.Type == store.InboundSourcePostmark {
-				creds, ok = req.Credentials.postmarkCredentials(h.storedCredentials(src))
+				creds, ok = req.Credentials.postmarkCredentials(stored)
 				if !ok || !validPostmarkPair(creds) {
 					return invalid("A postmark source's webhook_username and webhook_password must be sent together (each at most 512 characters), or both empty for no Basic Auth.")
 				}
 			} else if src.Type == store.InboundSourceSendGrid {
 				// Merge onto the stored blob: an omitted public_key keeps
 				// the stored key; an explicit empty value clears it.
-				creds, ok = req.Credentials.sendgridCredentials(h.storedCredentials(src))
+				creds, ok = req.Credentials.sendgridCredentials(stored)
 				if !ok {
 					return invalid("A sendgrid source's public_key must be an ECDSA P-256 public key (base64 DER or PEM) of at most 1024 characters.")
 				}
@@ -939,7 +967,7 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 				// Merge onto the stored blob: omitted fields keep their
 				// current values, so a host-only PATCH does not blank the
 				// password or the OAuth2 credentials.
-				creds, ok = req.Credentials.imapCredentials(h.storedCredentials(src))
+				creds, ok = req.Credentials.imapCredentials(stored)
 				if !ok || !validIMAPFolders(creds) {
 					return invalid("An imap source's folder and move_to_folder must not contain line breaks and must differ (each at most 512 characters).")
 				}
@@ -1009,7 +1037,7 @@ func (h *handlers) rotateInboundSourceToken(c *gin.Context) {
 		return
 	}
 	if !tokenBearing(src.Type) {
-		fail(c, http.StatusBadRequest, "invalid_request", "Only a push, ses, mailgun, postmark or sendgrid source has a token to rotate.")
+		fail(c, http.StatusBadRequest, "invalid_request", "Only a push, ses, mailgun, postmark, sendgrid or webhook source has a token to rotate.")
 		return
 	}
 	token, prefix, hash := apikey.NewSourceToken()

@@ -104,7 +104,11 @@ func (s *Store) createEmailFastTx(ctx context.Context, tx pgx.Tx, in CreateEmail
 		eventType = "email.suppressed"
 		detail = "Every recipient is on the suppression list; the provider was never called"
 	}
-	eventData, err := json.Marshal(map[string]any{"detail": detail})
+	firstData := map[string]any{"detail": detail}
+	if len(e.Tags) > 0 {
+		firstData["tags"] = e.Tags
+	}
+	eventData, err := json.Marshal(firstData)
 	if err != nil {
 		return Email{}, false, fmt.Errorf("event data: %w", err)
 	}
@@ -138,6 +142,9 @@ func (s *Store) createEmailFastTx(ctx context.Context, tx pgx.Tx, in CreateEmail
 	br := tx.SendBatch(ctx, batch)
 	if err := br.QueryRow().Scan(&e.CreatedAt, &e.UpdatedAt, &e.NextAttemptAt); err != nil {
 		_ = br.Close()
+		if isUniqueConstraint(err, "emails_project_message_id") {
+			return Email{}, false, ErrMessageIDExists
+		}
 		return Email{}, false, fmt.Errorf("insert email: %w", err)
 	}
 	if len(addresses) > 0 {

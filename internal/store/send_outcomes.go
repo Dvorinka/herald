@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -176,13 +177,17 @@ func (s *Store) CommitSendOutcomes(ctx context.Context, outcomes []SendOutcome) 
 	for i := range applied {
 		ap := &applied[i]
 		for _, sr := range ap.affected {
+			data := map[string]any{
+				"detail":    sr.Address + " is on the suppression list and was dropped before provider handoff",
+				"recipient": sr.Address,
+				"reason":    sr.Reason,
+			}
+			if len(ap.tags) > 0 {
+				data["tags"] = ap.tags
+			}
 			items = append(items, batchEventItem{
 				ProjectID: ap.projectID, Type: "email.suppressed", SubjectType: "email", SubjectID: ap.oc.EmailID,
-				Data: map[string]any{
-					"detail":    sr.Address + " is on the suppression list and was dropped before provider handoff",
-					"recipient": sr.Address,
-					"reason":    sr.Reason,
-				},
+				Data: data,
 			})
 			ap.eventCount++
 		}
@@ -192,9 +197,13 @@ func (s *Store) CommitSendOutcomes(ctx context.Context, outcomes []SendOutcome) 
 			})
 			ap.eventCount++
 		}
+		termData := map[string]any{"detail": ap.oc.Detail, "response": ap.oc.Response, "provider": ap.oc.Provider}
+		if len(ap.tags) > 0 {
+			termData["tags"] = ap.tags
+		}
 		items = append(items, batchEventItem{
 			ProjectID: ap.projectID, Type: "email." + ap.oc.Status, SubjectType: "email", SubjectID: ap.oc.EmailID,
-			Data: map[string]any{"detail": ap.oc.Detail, "response": ap.oc.Response, "provider": ap.oc.Provider},
+			Data: termData,
 		})
 		ap.eventCount++
 		ap.terminalIndex = len(items) - 1
@@ -258,6 +267,7 @@ func (s *Store) CommitSendOutcomes(ctx context.Context, outcomes []SendOutcome) 
 type appliedOutcome struct {
 	oc            SendOutcome
 	projectID     string
+	tags          map[string]string
 	affected      []SuppressedRecipientWrite
 	eventCount    int
 	terminalIndex int
@@ -269,6 +279,7 @@ type appliedOutcome struct {
 // already resolved elsewhere, or a stale claim generation.
 func applyOutcomeTx(ctx context.Context, tx pgx.Tx, oc SendOutcome) (*appliedOutcome, error) {
 	var projectID string
+	var tagsRaw []byte
 	var upErr error
 	// fence builds "AND attempts = $N" for the trailing attempts argument.
 	fence := func(n int) string {
@@ -287,24 +298,28 @@ func applyOutcomeTx(ctx context.Context, tx pgx.Tx, oc SendOutcome) (*appliedOut
 	case oc.NextAttempt != nil:
 		upErr = tx.QueryRow(ctx, `
 			UPDATE emails SET status = $2, last_error = $3, next_attempt_at = $4, updated_at = now()
-			WHERE id = $1 AND status = 'sending'`+fence(5)+` RETURNING project_id`, fenceArgs(oc.EmailID, oc.Status, oc.Response, *oc.NextAttempt)...,
-		).Scan(&projectID)
+			WHERE id = $1 AND status = 'sending'`+fence(5)+` RETURNING project_id, tags`, fenceArgs(oc.EmailID, oc.Status, oc.Response, *oc.NextAttempt)...,
+		).Scan(&projectID, &tagsRaw)
 	case oc.Status == "sent":
 		upErr = tx.QueryRow(ctx, `
 			UPDATE emails SET status = $2, provider = $3, provider_message_id = $4, sent_at = now(), updated_at = now(), last_error = NULL
-			WHERE id = $1 AND status = 'sending'`+fence(5)+` RETURNING project_id`, fenceArgs(oc.EmailID, oc.Status, oc.Provider, oc.ProviderMessageID)...,
-		).Scan(&projectID)
+			WHERE id = $1 AND status = 'sending'`+fence(5)+` RETURNING project_id, tags`, fenceArgs(oc.EmailID, oc.Status, oc.Provider, oc.ProviderMessageID)...,
+		).Scan(&projectID, &tagsRaw)
 	default:
 		upErr = tx.QueryRow(ctx, `
 			UPDATE emails SET status = $2, last_error = $3, updated_at = now()
-			WHERE id = $1 AND status = 'sending'`+fence(4)+` RETURNING project_id`, fenceArgs(oc.EmailID, oc.Status, oc.Response)...,
-		).Scan(&projectID)
+			WHERE id = $1 AND status = 'sending'`+fence(4)+` RETURNING project_id, tags`, fenceArgs(oc.EmailID, oc.Status, oc.Response)...,
+		).Scan(&projectID, &tagsRaw)
 	}
 	if errors.Is(upErr, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if upErr != nil {
 		return nil, fmt.Errorf("transition email: %w", upErr)
+	}
+	var tags map[string]string
+	if len(tagsRaw) > 0 {
+		_ = json.Unmarshal(tagsRaw, &tags)
 	}
 	// Recipient suppressions next, so a sent flip in phase 3 cannot resurrect
 	// them (it only moves still-queued recipients).
@@ -320,7 +335,7 @@ func applyOutcomeTx(ctx context.Context, tx pgx.Tx, oc SendOutcome) (*appliedOut
 			affected = append(affected, sr)
 		}
 	}
-	return &appliedOutcome{oc: oc, projectID: projectID, affected: affected}, nil
+	return &appliedOutcome{oc: oc, projectID: projectID, tags: tags, affected: affected}, nil
 }
 
 // bestEffort runs one mirror write under a savepoint and drops its

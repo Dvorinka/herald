@@ -215,7 +215,7 @@ export default function Providers() {
               <col style={{ width: 110 }} />
               <col style={{ width: 170 }} />
               <col style={{ width: 90 }} />
-              <col style={{ width: 260 }} />
+              <col style={{ width: 320 }} />
             </colgroup>
             <thead>
               <tr>

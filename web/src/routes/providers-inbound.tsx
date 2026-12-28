@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import type { Schemas } from "@/api/client";
 import { useCreateInboundSource, useDeleteInboundSource, useInboundSources, useRotateInboundSourceToken, useUpdateInboundSource } from "@/api/queries/providers";
+import { CopyButton } from "@/components/brand/copy-button";
 import { Empty, ErrorState, Loading, Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -38,23 +39,60 @@ export interface InboundSourceForm {
   mailboxId: string;
   accountId: string;
   mapperJSON: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  region: string;
+  topicArn: string;
+  bucketName: string;
+  signingKey: string;
+  webhookUsername: string;
+  webhookPassword: string;
+  publicKey: string;
 }
 
 export const emptyInboundSourceForm: InboundSourceForm = {
   name: "", type: "push", domainId: "", enabled: true,
   host: "", port: "", username: "", password: "", folder: "", moveToFolder: "", deleteAfter: false, apiKey: "", signingSecret: "", accessToken: "", mailboxId: "", accountId: "", mapperJSON: "",
+  accessKeyId: "", secretAccessKey: "", region: "eu-central-1", topicArn: "", bucketName: "", signingKey: "", webhookUsername: "", webhookPassword: "", publicKey: "",
 };
 
-/** One-line routing summary: a push source's token prefix, or host:port for the configured transports. */
+const TOKEN_BEARING = new Set<InboundSourceType>(["push", "ses", "mailgun", "postmark", "sendgrid", "webhook"]);
+
+export function inboundEndpointURL(type: InboundSourceType, sourceId: string, token: string): string {
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  switch (type) {
+    case "ses": return `${origin}/v1/inbound/ses/${token}`;
+    case "mailgun": return `${origin}/v1/inbound/mailgun/${token}`;
+    case "postmark": return `${origin}/v1/inbound/postmark/${token}`;
+    case "sendgrid": return `${origin}/v1/inbound/sendgrid/${token}`;
+    case "webhook": return `${origin}/v1/inbound/webhook/${token}`;
+    default: return `${origin}/v1/inbound-sources/${sourceId}/push`;
+  }
+}
+
+/** One-line routing summary: token prefix for token-bearing sources, or host:port for pulled transports. */
 export function inboundSummary(src: InboundSource): string {
-  if (src.type === "push") return src.token_prefix ? t("Push token {prefix}...", { prefix: src.token_prefix }) : t("Push token");
+  if (TOKEN_BEARING.has(src.type)) return src.token_prefix ? t("{type} token {prefix}...", { type: src.type === "push" ? "Push" : src.type.toUpperCase(), prefix: src.token_prefix }) : t("Token");
   if (!src.host) return t("No host set");
   return src.port ? `${src.host}:${src.port}` : src.host;
 }
 
 function inboundCreds(f: InboundSourceForm): Schemas["InboundSourceCredentials"] | undefined {
   const creds: Schemas["InboundSourceCredentials"] = {};
-  if (f.type === "provider") {
+  if (f.type === "ses") {
+    if (f.accessKeyId !== "") creds.access_key_id = f.accessKeyId;
+    if (f.secretAccessKey !== "") creds.secret_access_key = f.secretAccessKey;
+    if (f.region.trim() !== "") creds.region = f.region.trim();
+    if (f.topicArn.trim() !== "") creds.topic_arn = f.topicArn.trim();
+    if (f.bucketName.trim() !== "") creds.bucket_name = f.bucketName.trim();
+  } else if (f.type === "mailgun") {
+    if (f.signingKey !== "") creds.signing_key = f.signingKey;
+  } else if (f.type === "postmark") {
+    if (f.webhookUsername !== "") creds.webhook_username = f.webhookUsername;
+    if (f.webhookPassword !== "") creds.webhook_password = f.webhookPassword;
+  } else if (f.type === "sendgrid") {
+    if (f.publicKey.trim() !== "") creds.public_key = f.publicKey.trim();
+  } else if (f.type === "provider") {
     if (f.apiKey !== "") creds.api_key = f.apiKey;
     if (f.signingSecret !== "") creds.signing_secret = f.signingSecret;
   } else if (f.type === "webhook") {
@@ -80,15 +118,16 @@ function inboundCreds(f: InboundSourceForm): Schemas["InboundSourceCredentials"]
 /** Create payload: push sources carry no routing or credentials (herald generates their token). */
 export function createInboundSourceBody(f: InboundSourceForm): Schemas["CreateInboundSourceRequest"] {
   const port = portOf(f.port);
+  const isToken = TOKEN_BEARING.has(f.type);
   const creds = f.type === "push" ? undefined : inboundCreds(f);
   return {
     name: f.name.trim(),
     type: f.type,
     enabled: f.enabled,
     ...(f.domainId !== "" ? { domain_id: f.domainId } : {}),
-    ...(f.type !== "push" && f.host.trim() !== "" ? { host: f.host.trim() } : {}),
-    ...(f.type !== "push" && port !== undefined ? { port } : {}),
-    ...(f.type !== "push" && f.username.trim() !== "" ? { username: f.username.trim() } : {}),
+    ...(!isToken && f.host.trim() !== "" ? { host: f.host.trim() } : {}),
+    ...(!isToken && port !== undefined ? { port } : {}),
+    ...(!isToken && f.username.trim() !== "" ? { username: f.username.trim() } : {}),
     ...(creds ? { credentials: creds } : {}),
   };
 }
@@ -113,6 +152,7 @@ export function updateInboundSourceBody(src: InboundSource, f: InboundSourceForm
 export function formFromInboundSource(src: InboundSource): InboundSourceForm {
   return {
     ...emptyInboundSourceForm,
+    region: "", // Credentials are write-only. A rename must preserve the stored region.
     name: src.name,
     type: src.type,
     domainId: src.domain_id ?? "",
@@ -124,34 +164,48 @@ export function formFromInboundSource(src: InboundSource): InboundSourceForm {
 }
 
 
-function InboundTokenDialog({ token, title, sourceId, onClose }: { token: string; title: string; sourceId: string; onClose: () => void }) {
+function InboundTokenDialog({ token, title, sourceId, type, onClose }: { token: string; title: string; sourceId: string; type: InboundSourceType; onClose: () => void }) {
   useLocale();
+  const endpointURL = inboundEndpointURL(type, sourceId, token);
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="inbound-token-dialog">
+      <DialogContent className="max-h-[85vh] overflow-y-auto gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="inbound-token-dialog">
         <DialogHeader>
           <DialogTitle className="text-lg font-semibold">{title}</DialogTitle>
           <DialogDescription>
-            {t("Shown once. Store it in the pusher now - herald keeps only its hash, and this token is the only credential the push endpoint accepts for this source.")}
+            {t("Shown once. Store it now - herald keeps only its hash. Rotating revokes the previous token immediately.")}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3">
-          <code className="block rounded-md border border-border bg-bg-subtle px-3 py-2 font-mono text-sm break-all select-all" data-testid="inbound-token-value">{token}</code>
-          <p className="text-sm text-fg-muted">
-            {t("Push raw mail to ")}<code className="font-mono">POST /v1/inbound-sources/{sourceId}/push</code> {t("with")}{" "}
-            <code className="font-mono">Authorization: Bearer ins_...</code>.
-          </p>
+          <div className="field">
+            <span className="field-label">{t("Token")}</span>
+            <div className="flex items-center gap-2">
+              <code className="block min-w-0 flex-1 rounded-md border border-border bg-bg-subtle px-3 py-2 font-mono text-sm break-all select-all" data-testid="inbound-token-value">{token}</code>
+              <CopyButton value={token} label={t("Copy token")} />
+            </div>
+          </div>
+          <div className="field">
+            <span className="field-label">{t("Endpoint URL")}</span>
+            <div className="flex items-center gap-2">
+              <code className="block min-w-0 flex-1 rounded-md border border-border bg-bg-subtle px-3 py-2 font-mono text-xs break-all select-all" data-testid="inbound-endpoint-url">{endpointURL}</code>
+              <CopyButton value={endpointURL} label={t("Copy endpoint URL")} />
+            </div>
+          </div>
+          {type === "ses" ? (
+            <p className="text-sm text-fg-muted">
+              {t("In AWS SES, configure a Receipt Rule with an S3 action pointing to your bucket and notify an SNS topic. Subscribe this exact HTTPS URL to the SNS topic; herald verifies the SNS signature and auto-confirms the subscription.")}
+            </p>
+          ) : type === "push" ? (
+            <p className="text-sm text-fg-muted">
+              {t("Push raw mail to this URL with ")}<code className="font-mono">Authorization: Bearer ins_...</code>.
+            </p>
+          ) : (
+            <p className="text-sm text-fg-muted">
+              {t("Configure the upstream provider to POST inbound mail events directly to this URL.")}
+            </p>
+          )}
         </div>
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-          <Button
-            variant="secondary"
-            onClick={() => {
-              void navigator.clipboard.writeText(token);
-              toast.success(t("Token copied"));
-            }}
-          >
-            {t("Copy token")}
-          </Button>
           <Button onClick={onClose} data-testid="inbound-token-done">{t("Done")}</Button>
         </DialogFooter>
       </DialogContent>
@@ -209,12 +263,16 @@ function InboundSourceDialog({
     }
   };
 
-  const canSubmit = !pending && form.name.trim() !== "" && ((type !== "imap" && type !== "jmap") || form.host.trim() !== "") && (form.port.trim() === "" || portOf(form.port) !== undefined);
+  const canSubmit = !pending && form.name.trim() !== ""
+    && ((type !== "imap" && type !== "jmap") || form.host.trim() !== "")
+    && (form.port.trim() === "" || portOf(form.port) !== undefined)
+    && (editing || type !== "ses" || (form.accessKeyId.trim() !== "" && form.secretAccessKey.trim() !== ""))
+    && (editing || type !== "mailgun" || form.signingKey.trim() !== "");
   const credHelp = editing ? t("Leave blank to keep the stored credentials. Filling any field replaces the stored set.") : undefined;
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="inbound-source-dialog">
+      <DialogContent className="max-h-[85vh] overflow-y-auto gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="inbound-source-dialog">
         <DialogHeader>
           <DialogTitle className="text-lg font-semibold">{editing ? t("Edit {name}", { name: source?.name ?? "" }) : t("Add an inbound source")}</DialogTitle>
           <DialogDescription>
@@ -231,11 +289,16 @@ function InboundSourceDialog({
             <div className="field">
               <span className="field-label">{t("Type")}</span>
               <Seg
+                wrap
                 label={t("Inbound source type")}
                 value={form.type}
                 onChange={(next) => set({ type: next })}
                 options={[
                   { value: "push", label: "Push" },
+                  { value: "ses", label: "SES (S3+SNS)" },
+                  { value: "mailgun", label: "Mailgun" },
+                  { value: "postmark", label: "Postmark" },
+                  { value: "sendgrid", label: "SendGrid" },
                   { value: "smtp", label: "SMTP" },
                   { value: "provider", label: t("Provider") },
                   { value: "imap", label: "IMAP" },
@@ -247,7 +310,7 @@ function InboundSourceDialog({
               />
             </div>
           )}
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <Field id="inbound-source-domain" label={t("Domain (optional)")}>
               <select id="inbound-source-domain" className={selectClass} value={form.domainId} onChange={(e) => set({ domainId: e.target.value })} data-testid="inbound-source-domain">
                 <option value="">{t("Whole project")}</option>
@@ -267,12 +330,56 @@ function InboundSourceDialog({
             <p className="text-sm text-fg-muted">
               {t("Push sources post raw mail to herald's HTTP endpoint. Herald generates a token for this source and shows it once, when the source is created.")}
             </p>
+          ) : type === "ses" ? (
+            <>
+              <p className="text-sm text-fg-muted">
+                {t("Receives AWS SES receipt-rule notifications via SNS and fetches raw MIME objects from S3 before returning 200. Pin TopicArn and S3 bucket for least privilege.")}
+              </p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field id="inbound-source-aws-key" label={t("AWS access key ID")} help={credHelp}>
+                  <Input id="inbound-source-aws-key" required={!editing} autoComplete="off" value={form.accessKeyId} onChange={(e) => set({ accessKeyId: e.target.value })} data-testid="inbound-source-aws-key" />
+                </Field>
+                <Field id="inbound-source-aws-secret" label={t("AWS secret access key")} help={credHelp}>
+                  <Input id="inbound-source-aws-secret" required={!editing} type="password" autoComplete="new-password" value={form.secretAccessKey} onChange={(e) => set({ secretAccessKey: e.target.value })} data-testid="inbound-source-aws-secret" />
+                </Field>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field id="inbound-source-region" label={t("AWS region")} help={editing ? credHelp : undefined}>
+                  <Input id="inbound-source-region" value={form.region} onChange={(e) => set({ region: e.target.value })} placeholder="eu-central-1" data-testid="inbound-source-region" />
+                </Field>
+                <Field id="inbound-source-bucket" label={t("S3 bucket allowlist (optional)")}>
+                  <Input id="inbound-source-bucket" maxLength={63} value={form.bucketName} onChange={(e) => set({ bucketName: e.target.value })} placeholder="my-ses-inbound-bucket" data-testid="inbound-source-bucket" />
+                </Field>
+              </div>
+              <Field id="inbound-source-topic-arn" label={t("SNS topic ARN pin (optional)")} help={t("When set, notifications from any other SNS topic are rejected with 403.")}>
+                <Input id="inbound-source-topic-arn" maxLength={512} value={form.topicArn} onChange={(e) => set({ topicArn: e.target.value })} placeholder="arn:aws:sns:eu-central-1:123456789012:ses-inbound" data-testid="inbound-source-topic-arn" />
+              </Field>
+            </>
+          ) : type === "mailgun" ? (
+            <Field id="inbound-source-signing-key" label={t("Mailgun signing key")} help={credHelp ?? t("Verifies HMAC-SHA256 signatures on Mailgun Routes posts.")}>
+              <Input id="inbound-source-signing-key" type="password" autoComplete="new-password" value={form.signingKey} onChange={(e) => set({ signingKey: e.target.value })} data-testid="inbound-source-signing-key" />
+            </Field>
+          ) : type === "postmark" ? (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id="inbound-source-wh-user" label={t("Basic Auth user (optional)")} help={credHelp}>
+                <Input id="inbound-source-wh-user" autoComplete="off" value={form.webhookUsername} onChange={(e) => set({ webhookUsername: e.target.value })} data-testid="inbound-source-wh-user" />
+              </Field>
+              <Field id="inbound-source-wh-pass" label={t("Basic Auth password (optional)")} help={t("Send together with user, or leave both empty.")}>
+                <Input id="inbound-source-wh-pass" type="password" autoComplete="new-password" value={form.webhookPassword} onChange={(e) => set({ webhookPassword: e.target.value })} data-testid="inbound-source-wh-pass" />
+              </Field>
+            </div>
+          ) : type === "sendgrid" ? (
+            <div className="field">
+              <Label htmlFor="inbound-source-public-key">{t("ECDSA P-256 public key (optional)")}</Label>
+              <Textarea id="inbound-source-public-key" rows={3} className="font-mono text-xs" value={form.publicKey} onChange={(e) => set({ publicKey: e.target.value })} placeholder="MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..." data-testid="inbound-source-public-key" />
+              <p className="field-help">{credHelp ?? t("When set, herald verifies SendGrid Inbound Parse signatures.")}</p>
+            </div>
           ) : (
             <>
               <Field id="inbound-source-host" label={type === "imap" || type === "jmap" ? t("Host") : t("Host (optional)")} help={type === "imap" ? t("An IMAP source polls this mailbox host.") : type === "jmap" ? t("A JMAP source needs its server base URL over HTTPS.") : undefined}>
                 <Input id="inbound-source-host" required={type === "imap" || type === "jmap"} maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder={type === "jmap" ? "https://mail.example.com" : type === "graph" ? "https://graph.microsoft.com" : type === "gmail" ? "https://gmail.googleapis.com" : "imap.example.net"} data-testid="inbound-source-host" />
               </Field>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid gap-4 sm:grid-cols-2">
                 {type !== "jmap" && type !== "graph" && type !== "gmail" && (
                   <Field id="inbound-source-port" label={t("Port (optional)")}>
                     <Input id="inbound-source-port" inputMode="numeric" value={form.port} onChange={(e) => set({ port: e.target.value })} data-testid="inbound-source-port" />
@@ -284,7 +391,7 @@ function InboundSourceDialog({
               </div>
               {type === "imap" && (
                 <>
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid gap-4 sm:grid-cols-2">
                     <Field id="inbound-source-folder" label={t("Folder (optional)")} help={t("Blank polls the INBOX.")}>
                       <Input id="inbound-source-folder" maxLength={512} value={form.folder} onChange={(e) => set({ folder: e.target.value })} placeholder="INBOX" data-testid="inbound-source-folder" />
                     </Field>
@@ -316,7 +423,7 @@ function InboundSourceDialog({
                     </Field>
                   )}
                   {type === "jmap" && (
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid gap-4 sm:grid-cols-2">
                     <Field id="inbound-source-mailbox-id" label={t("Mailbox ID (optional)")} help={t("Blank syncs the whole account.")}>
                       <Input id="inbound-source-mailbox-id" maxLength={253} value={form.mailboxId} onChange={(e) => set({ mailboxId: e.target.value })} data-testid="inbound-source-mailbox-id" />
                     </Field>
@@ -411,17 +518,17 @@ export function InboundSourcesTab({
   const [creatingLocal, setCreatingLocal] = useState(false);
   const [editing, setEditing] = useState<InboundSource | null>(null);
   const [deleting, setDeleting] = useState<InboundSource | null>(null);
-  const [tokenDialog, setTokenDialog] = useState<{ token: string; title: string; sourceId: string } | null>(null);
+  const [tokenDialog, setTokenDialog] = useState<{ token: string; title: string; sourceId: string; type: InboundSourceType } | null>(null);
   const [dismissedId, setDismissedId] = useState<string | null>(null);
 
   const list = sources.data?.data ?? [];
   const domainName = (src: InboundSource) => domains.find((d) => d.id === src.domain_id)?.name;
-  const onToken = (token: string, src: InboundSource) => setTokenDialog({ token, title: t("{name} token", { name: src.name }), sourceId: src.id });
+  const onToken = (token: string, src: InboundSource) => setTokenDialog({ token, title: t("{name} token", { name: src.name }), sourceId: src.id, type: src.type });
 
   const onRotate = async (src: InboundSource) => {
     try {
       const r = await rotate.mutateAsync(src.id);
-      setTokenDialog({ token: r.token, title: t("{name} token rotated", { name: src.name }), sourceId: src.id });
+      setTokenDialog({ token: r.token, title: t("{name} token rotated", { name: src.name }), sourceId: src.id, type: src.type });
     } catch (err) {
       toast.error(t("Token rotation failed"), { description: errText(err) });
     }
@@ -465,7 +572,7 @@ export function InboundSourcesTab({
               <col style={{ width: 150 }} />
               <col style={{ width: 190 }} />
               <col style={{ width: 100 }} />
-              <col style={{ width: 250 }} />
+              <col style={{ width: 320 }} />
             </colgroup>
             <thead>
               <tr>
@@ -502,7 +609,7 @@ export function InboundSourcesTab({
                   <td data-sm="hide">{src.type === "push" ? <span className="subtle">{t("Token")}</span> : src.credentials_set ? <span className="tag">{t("Set")}</span> : <span className="subtle">{t("Not set")}</span>}</td>
                   <td className="num" data-sm="end">
                     <span className="flex justify-end gap-2">
-                      {src.type === "push" && (
+                      {TOKEN_BEARING.has(src.type) && (
                         <Button variant="secondary" size="sm" onClick={() => void onRotate(src)} aria-label={t("Rotate token for {name}", { name: src.name })} title={t("Rotate token - the old token stops working at once")} data-testid={`rotate-${src.id}`}><RotateCw />{t("Rotate")}</Button>
                       )}
                       <Button variant="secondary" size="sm" onClick={() => setEditing(src)} data-testid={`edit-${src.id}`}><Pencil />{t("Edit")}</Button>
@@ -524,7 +631,7 @@ export function InboundSourcesTab({
       {activeEditing && <InboundSourceDialog key={activeEditing.id} source={activeEditing} domains={domains} open onClose={closeEditing} onToken={onToken} />}
       <DeleteInboundSourceDialog source={deleting} onClose={() => setDeleting(null)} />
       {tokenDialog && (
-        <InboundTokenDialog token={tokenDialog.token} title={tokenDialog.title} sourceId={tokenDialog.sourceId} onClose={() => setTokenDialog(null)} />
+        <InboundTokenDialog token={tokenDialog.token} title={tokenDialog.title} sourceId={tokenDialog.sourceId} type={tokenDialog.type} onClose={() => setTokenDialog(null)} />
       )}
     </>
   );

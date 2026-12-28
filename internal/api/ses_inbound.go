@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -14,7 +15,6 @@ import (
 	"github.com/Dvorinka/herald/internal/blobstore"
 	"github.com/Dvorinka/herald/internal/feedback"
 	"github.com/Dvorinka/herald/internal/inbound"
-	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -89,10 +89,20 @@ func (h *handlers) sesInbound(c *gin.Context) {
 		fail(c, http.StatusUnauthorized, "unauthorized", "The SNS message could not be authenticated.")
 		return
 	}
+	creds, err := h.storedCredentials(src)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the stored source credentials.")
+		return
+	}
+	if creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
+		h.log.ErrorContext(ctx, "ses inbound source has no AWS credentials", "source", src.ID)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "The ses source has no AWS credentials configured.")
+		return
+	}
 	// When the source configures an expected topic ARN, a message from
 	// any other topic is rejected before anything else happens: no
 	// SubscribeURL confirmation and no S3 read.
-	if expected := h.sesConfiguredTopicARN(src); expected != "" && subtle.ConstantTimeCompare([]byte(env.TopicARN), []byte(expected)) != 1 {
+	if expected := strings.TrimSpace(creds.TopicARN); expected != "" && subtle.ConstantTimeCompare([]byte(env.TopicARN), []byte(expected)) != 1 {
 		h.log.WarnContext(ctx, "ses inbound topic mismatch", "source", src.ID, "type", env.Type)
 		fail(c, http.StatusForbidden, "forbidden", "The SNS message is not from the configured topic.")
 		return
@@ -127,7 +137,7 @@ func (h *handlers) sesInbound(c *gin.Context) {
 		return
 	}
 	action := n.Receipt.Action
-	if action.Type != "S3" || action.BucketName == "" || action.ObjectKey == "" {
+	if action.Type != "S3" || !blobstore.ValidBucketName(action.BucketName) || action.ObjectKey == "" {
 		h.log.WarnContext(ctx, "ses inbound notification without S3 action", "source", src.ID, "action_type", action.Type)
 		fail(c, http.StatusBadRequest, "invalid_notification", "The SES receipt action does not name an S3 object; configure the receipt rule with an S3 action.")
 		return
@@ -151,18 +161,25 @@ func (h *handlers) sesInbound(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_recipient", "Every recipient must be an email address.")
 		return
 	}
-	creds := h.storedCredentials(src)
-	if creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
-		h.log.ErrorContext(ctx, "ses inbound source has no AWS credentials", "source", src.ID)
-		fail(c, http.StatusServiceUnavailable, "unavailable", "The ses source has no AWS credentials configured.")
+	if creds.BucketName != "" && action.BucketName != creds.BucketName {
+		h.log.WarnContext(ctx, "ses inbound bucket mismatch", "source", src.ID, "bucket", action.BucketName)
+		fail(c, http.StatusForbidden, "forbidden", "The SES receipt bucket does not match the configured allowlist.")
 		return
 	}
+	var s3Client *http.Client
+	if h.sesS3Endpoint != "" {
+		s3Client = &http.Client{Timeout: 30 * time.Second}
+	} else {
+		s3Client = h.webhookGuard.HTTPClient(30 * time.Second)
+	}
 	bucketStore, err := blobstore.NewS3(blobstore.Config{
-		Endpoint:  h.sesS3Endpoint,
-		Region:    creds.Region,
-		Bucket:    action.BucketName,
-		AccessKey: creds.AccessKeyID,
-		SecretKey: creds.SecretAccessKey,
+		Endpoint:     h.sesS3Endpoint,
+		Region:       creds.Region,
+		Bucket:       action.BucketName,
+		AccessKey:    creds.AccessKeyID,
+		SecretKey:    creds.SecretAccessKey,
+		HTTP:         s3Client,
+		MaxReadBytes: h.inboundMaxBytes,
 	})
 	if err != nil {
 		h.log.ErrorContext(ctx, "ses inbound S3 client", "error", err, "source", src.ID)
@@ -170,6 +187,10 @@ func (h *handlers) sesInbound(c *gin.Context) {
 		return
 	}
 	raw, err := bucketStore.Get(ctx, action.ObjectKey)
+	if errors.Is(err, blobstore.ErrTooLarge) {
+		fail(c, http.StatusRequestEntityTooLarge, "message_too_large", "The inbound message is over the configured size limit.")
+		return
+	}
 	if err != nil {
 		h.log.ErrorContext(ctx, "ses inbound S3 fetch", "error", err, "source", src.ID, "bucket", action.BucketName, "key", action.ObjectKey)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "The receipt object could not be read; it was not acknowledged.")
@@ -210,23 +231,4 @@ func (h *handlers) sesInbound(c *gin.Context) {
 
 func (h *handlers) registerSESInboundRoute(r gin.IRouter) {
 	r.POST("/v1/inbound/ses/:token", h.sesInbound)
-}
-
-// sesConfiguredTopicARN reads the optional topic_arn pinned on an ses
-// source's sealed credentials. The pin is decoded from the sealed blob
-// here (rather than via storedCredentials) so the JSON field is honored
-// without widening the shared credentials struct. Empty means unpinned:
-// any authenticated SNS topic may post, as before.
-func (h *handlers) sesConfiguredTopicARN(src store.InboundSource) string {
-	plain, err := secret.Open(h.secretKey, src.CredentialsEncrypted)
-	if err != nil {
-		return ""
-	}
-	var raw struct {
-		TopicARN string `json:"topic_arn"`
-	}
-	if err := json.Unmarshal(plain, &raw); err != nil {
-		return ""
-	}
-	return strings.TrimSpace(raw.TopicARN)
 }

@@ -37,7 +37,7 @@ export function Gauge({ value, max, threshold, label, children }: { value: numbe
 }
 
 /** Seal: one segment per required item; done ones hatched, missing ones dashed. */
-export function Seal({ of, done, tincture = "vert", size = 200, children }: { of: number; done: number; tincture?: Tincture; size?: number; children?: ReactNode }) {
+export function Seal({ of, done, tincture = "vert", size = 200, label, children }: { of: number; done: number; tincture?: Tincture; size?: number; label?: string; children?: ReactNode }) {
   useLocale();
   const id = useId().replace(/:/g, "");
   const c = 110, R = 104, r = 78, gap = 4;
@@ -46,7 +46,7 @@ export function Seal({ of, done, tincture = "vert", size = 200, children }: { of
     return `${(c + rad * Math.cos(a)).toFixed(2)} ${(c + rad * Math.sin(a)).toFixed(2)}`;
   };
   return (
-    <div className={`seal t-${tincture}`} style={{ width: size }} role="img" aria-label={t("{done} of {of} required records found", { done: formatNumber(done), of: formatNumber(of) })} data-testid="seal">
+    <div className={`seal t-${tincture}${size <= 132 ? " seal-sm" : ""}`} style={{ width: size }} role="img" aria-label={label ?? t("{done} of {of} required records found", { done: formatNumber(done), of: formatNumber(of) })} data-testid="seal">
       <svg viewBox="0 0 220 220" aria-hidden="true">
         <defs>
           <pattern id={id} width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
