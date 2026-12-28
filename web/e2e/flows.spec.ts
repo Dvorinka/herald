@@ -2072,7 +2072,7 @@ test("create an android SMS sender, see its token once, and send an SMS through 
   await page.getByTestId("sms-to").fill("+420 777 111 222");
   await page.getByTestId("sms-body").fill(body);
   await expect(page.getByTestId("sms-segment-meter")).toContainText("GSM-7");
-  await chooseByText(page, page.getByTestId("sms-sender-select"), device);
+  await chooseByText(page, page.getByTestId("sms-sender-select"), `${device} (android)`);
   await page.getByTestId("send-sms-submit").click();
   // An android sender queues the job until the device polls it.
   const row = page.getByTestId("sms-row").filter({ hasText: body });
