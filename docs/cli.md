@@ -205,6 +205,7 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald inbound-sources test` | POST | `/v1/inbound-sources/{id}/test` | Probe an SES inbound source's S3 bucket access |
 | `herald inbound-sources update` | PATCH | `/v1/inbound-sources/{id}` | Update an inbound source |
 | `herald instance audit-export` | GET | `/v1/instance/audit-log/export` | Export the whole durable hash-chained audit trail, oldest first (operator only) |
+| `herald instance changelog` | GET | `/v1/instance/changelog` | Release history and changelog entries |
 | `herald instance health` | GET | `/v1/instance/health` | Workers, queue depth and version of this herald instance |
 | `herald instance posture` | GET | `/v1/instance/posture` | Self-hosted sovereignty posture and external service dependencies |
 | `herald keys create` | POST | `/v1/api-keys` | Create an API key |

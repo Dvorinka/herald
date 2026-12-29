@@ -22,10 +22,19 @@ jobs:
           cache: true
       - name: govulncheck gate
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        run: |
+          if sh scripts/release-notes.sh "${{ github.ref_name }}" CHANGELOG.md > release-notes.md; then
+            echo "args=--release-notes release-notes.md" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=No CHANGELOG section::No matching CHANGELOG.md section for ${{ github.ref_name }}; falling back to generated release notes."
+            echo "args=" >> "$GITHUB_OUTPUT"
+          fi
       - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6
         with:
           version: "~> v2"
-          args: release --clean
+          args: release --clean ${{ steps.notes.outputs.args }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Generate CycloneDX SBOM (source)

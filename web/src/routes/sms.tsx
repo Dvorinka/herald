@@ -3,6 +3,7 @@ import { Plus, Search } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
+import { Notice } from "@/components/brand/devices";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Recent } from "@/components/brand/recent";
 import { Button } from "@/components/ui/button";
@@ -11,7 +12,19 @@ import { formatRelative } from "@/lib/format";
 import { t, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 import { statusOf } from "@/lib/status";
-import { SMS_STATUSES, SendSmsDialog, SmsStatusWord, canSendSms, senderName, useProjectRole, useSmsMessages, useSmsSenders } from "./sms-shared";
+import {
+  CreateSenderDialog,
+  SMS_STATUSES,
+  SendSmsDialog,
+  SmsStatusWord,
+  SmsTokenDialog,
+  canAdminSms,
+  canSendSms,
+  senderName,
+  useProjectRole,
+  useSmsMessages,
+  useSmsSenders,
+} from "./sms-shared";
 
 export default function SmsMessages() {
   useLocale();
@@ -19,12 +32,15 @@ export default function SmsMessages() {
   const navigate = useNavigate();
   const role = useProjectRole();
   const canSend = canSendSms(role);
+  const canAdmin = canAdminSms(role);
   const [params, setParams] = useSearchParams();
   const status = params.get("status") ?? "";
   const senderId = params.get("sender_id") ?? "";
   const q = params.get("q") ?? params.get("to") ?? "";
   const [search, setSearch] = useState(q);
   const [sendOpen, setSendOpen] = useState(false);
+  const [createSenderOpen, setCreateSenderOpen] = useState(false);
+  const [tokenDialog, setTokenDialog] = useState<{ token: string; name: string } | null>(null);
   const senders = useSmsSenders();
   const messages = useSmsMessages({
     status: status || undefined,
@@ -33,6 +49,7 @@ export default function SmsMessages() {
   });
   const rows = messages.rows;
   const senderRows = senders.data?.data ?? [];
+  const enabledSenders = senderRows.filter((s) => s.enabled).length;
 
   const setFilter = (k: string, v: string) => {
     const next = new URLSearchParams(params);
@@ -50,6 +67,14 @@ export default function SmsMessages() {
         actions={
           <>
             <CurlButton method="POST" path="/v1/sms/messages" body={{ to: "+420 777 000 111", body: "hello" }} />
+            <Button variant="secondary" onClick={() => void navigate(`/p/${project}/sms/senders`)} data-testid="sms-manage-senders">
+              {t("Manage senders")}
+            </Button>
+            {canAdmin && (
+              <Button variant="secondary" onClick={() => setCreateSenderOpen(true)} data-testid="sms-add-sender">
+                <Plus className="size-4" /> {t("Add sender")}
+              </Button>
+            )}
             <Button disabled={!canSend} onClick={() => setSendOpen(true)} data-testid="open-send-sms">
               <Plus className="size-4" /> {t("Send SMS")}
             </Button>
@@ -60,6 +85,66 @@ export default function SmsMessages() {
         <p className="text-sm text-fg-subtle" data-testid="sms-send-scope-note">
           {t("Sending SMS needs the sms:send scope (or a non-viewer project role).")}
         </p>
+      )}
+
+      {senders.isSuccess && senderRows.length === 0 && (
+        <div data-testid="sms-setup-callout">
+          <Notice
+            tincture="azure"
+            status="pending"
+            title={t("No SMS sender configured yet")}
+            actions={
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  data-testid="sms-quick-setup"
+                  onClick={() => {
+                    if (canAdmin) setCreateSenderOpen(true);
+                    else void navigate(`/p/${project}/sms/senders`);
+                  }}
+                >
+                  <Plus className="size-4" /> {t("Set up SMS sender")}
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => void navigate(`/p/${project}/sms/senders`)}>
+                  {t("Manage senders")}
+                </Button>
+              </div>
+            }
+          >
+            {t("Connect Twilio, Vonage, Plivo, Telnyx, AWS SNS, an HTTP gateway, or an Android phone gateway to start sending and receiving text messages.")}
+          </Notice>
+        </div>
+      )}
+
+      {senders.isSuccess && senderRows.length > 0 && (
+        <div className="card flex flex-wrap items-center justify-between gap-3 py-3" data-testid="sms-senders-bar">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-fg-muted">
+              {t("{enabled} of {total} senders active", { enabled: enabledSenders, total: senderRows.length })}
+            </span>
+            {senderRows.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                className="chip"
+                aria-pressed={senderId === s.id}
+                onClick={() => setFilter("sender_id", senderId === s.id ? "" : s.id)}
+              >
+                {s.name}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {canAdmin && (
+              <Button size="sm" variant="secondary" onClick={() => setCreateSenderOpen(true)} data-testid="sms-bar-add-sender">
+                <Plus className="size-4" /> {t("Add another sender")}
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" onClick={() => void navigate(`/p/${project}/sms/senders`)}>
+              {t("Manage senders")}
+            </Button>
+          </div>
+        </div>
       )}
 
       <Recent label={t("Recent messages")} items={rows.map((r) => ({ id: r.id, status: r.status, title: `${r.to}: ${statusOf(r.status).label}`, to: `/p/${project}/sms/${r.id}` }))} />
@@ -120,10 +205,30 @@ export default function SmsMessages() {
         <Empty
           title={t("No SMS messages match")}
           action={
-            canSend ? (
-              <Button onClick={() => setSendOpen(true)} data-testid="open-send-sms-empty">
-                <Plus className="size-4" /> {t("Send SMS")}
-              </Button>
+            senderRows.length === 0 && canAdmin ? (
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={() => setCreateSenderOpen(true)} data-testid="sms-empty-setup">
+                  <Plus className="size-4" /> {t("Set up SMS sender")}
+                </Button>
+                {canSend && (
+                  <Button variant="secondary" onClick={() => setSendOpen(true)} data-testid="open-send-sms-empty">
+                    <Plus className="size-4" /> {t("Send SMS")}
+                  </Button>
+                )}
+              </div>
+            ) : (canSend || canAdmin) ? (
+              <div className="flex flex-wrap gap-2">
+                {canSend && (
+                  <Button onClick={() => setSendOpen(true)} data-testid="open-send-sms-empty">
+                    <Plus className="size-4" /> {t("Send SMS")}
+                  </Button>
+                )}
+                {canAdmin && (
+                  <Button variant="secondary" onClick={() => setCreateSenderOpen(true)} data-testid="sms-empty-add-sender">
+                    <Plus className="size-4" /> {t("Add sender")}
+                  </Button>
+                )}
+              </div>
             ) : undefined
           }
         >
@@ -187,6 +292,19 @@ export default function SmsMessages() {
       )}
 
       <SendSmsDialog open={sendOpen} onOpenChange={setSendOpen} senders={senderRows} />
+      <CreateSenderDialog
+        open={createSenderOpen}
+        onOpenChange={setCreateSenderOpen}
+        onCreated={(s) => {
+          if (s.kind === "android" && s.token) setTokenDialog({ token: s.token, name: s.name });
+        }}
+      />
+      <SmsTokenDialog
+        open={tokenDialog !== null}
+        onOpenChange={(next) => { if (!next) setTokenDialog(null); }}
+        token={tokenDialog?.token ?? ""}
+        senderNameLabel={tokenDialog?.name ?? ""}
+      />
     </div>
   );
 }

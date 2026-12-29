@@ -6,6 +6,37 @@ follows the additive-only compatibility policy in
 
 ## [Unreleased]
 
+### Added
+- Multiple sending addresses per project (`/v1/senders`) with default fallback
+  on `POST /v1/emails`, live domain verification status, dashboard management,
+  and quick-pick sender chips in the test-email dialog.
+- Configurable alert minimum sample size (`alert_min_sample_size`, default 50)
+  and automatic exclusion of `@simulator.amazonses.com` outbound traffic from
+  rate alerts, plus simulator tagging and safe cleanup in Suppressions.
+- Built-in SMTP MX posture metadata, `herald doctor mx`, hot-reloading TLS
+  certificates, `8BITMIME` support, and receiving-only domain MX verification
+  without requiring SES sending records.
+- Spend snapshot on Overview, projected 30-day total and effective email rate
+  hero cards, 30-day spend mix bar, and provider stack presets on Costs.
+- Clean-room client marks for Claude Code, Codex, Cursor, OpenCode, and VS Code
+  on the Connect page, with both Project scope and Account scope configs.
+- Quick-setup callout and always-visible Add/Manage sender controls on SMS.
+- In-dashboard changelog viewer (`GET /v1/instance/changelog`) opened from the
+  sidebar version badge, plus `scripts/release-notes.sh` to publish matching
+  `CHANGELOG.md` sections to GitHub Releases.
+
+### Changed
+- Inbound messages now include a direct Connect & route action; inbound address
+  creation supports permanent named and catch-all addresses alongside expiring
+  agent inboxes, and Route/Setup forms honor pre-filled query parameters.
+- Domain verification guidance highlights missing required records and explains
+  apex domains alongside verified sibling subdomains.
+
+### Fixed
+- Go, TypeScript, and Python SDK parity and webhook signature rotation response
+  handling; `POST /v1/emails` custom `message_id`, attachments, and inbound raw
+  MIME fidelity covered end-to-end.
+
 ## [v1.13.0] - 2026-12-30
 
 ### Added

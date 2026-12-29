@@ -111,6 +111,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `getInboundRaw` | GET | `/v1/inbound/{id}/raw` | `herald inbound raw` | `inbound` / `raw` | Bounded preview plus the herald://inbound/{id}/raw resource URI for the full RFC 822 message. |
 | `getInboundRoute` | GET | `/v1/inbound-routes/{id}` | `herald inbound-routes get` | `inbound_routes` / `get` |  |
 | `getInboundSource` | GET | `/v1/inbound-sources/{id}` | `herald inbound-sources get` | `inbound_sources` / `get` |  |
+| `getInstanceChangelog` | GET | `/v1/instance/changelog` | `herald instance changelog` | excluded: Release history viewer for the dashboard and CLI; keeps MCP tool catalog within budget. |  |
 | `getInstanceHealth` | GET | `/v1/instance/health` | `herald instance health` | `instance` / `health` |  |
 | `getInstancePosture` | GET | `/v1/instance/posture` | `herald instance posture` | `instance` / `posture` |  |
 | `getMe` | GET | `/v1/me` | excluded | excluded | Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing. |

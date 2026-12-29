@@ -141,3 +141,57 @@ func TestInstanceHealthReportsWorkersVersionAndDueQueue(t *testing.T) {
 		t.Fatalf("no workers status=%q version=%q, want down/dev", body.Status, body.Version)
 	}
 }
+
+func TestInstanceChangelogAuthAndReleases(t *testing.T) {
+	pool := testdb.New(t)
+	d := deps(pool)
+	d.Version = "1.12.0"
+	ctx := context.Background()
+	_, _, readKey, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Read})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, sendKey, err := d.Store.CreateProject(ctx, "initech", "Initech", []apikey.Scope{apikey.Send})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+
+	if rec := jsonRequest(t, r, "GET", "/v1/instance/changelog", "", nil, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no key status=%d, want 401", rec.Code)
+	}
+	if rec := jsonRequest(t, r, "GET", "/v1/instance/changelog", sendKey, nil, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("send-only key status=%d, want 403", rec.Code)
+	}
+	rec := jsonRequest(t, r, "GET", "/v1/instance/changelog", readKey, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s, want 200", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		CurrentVersion string `json:"current_version"`
+		ReleasesURL    string `json:"releases_url"`
+		Releases       []struct {
+			Version  string `json:"version"`
+			Sections []struct {
+				Heading string   `json:"heading"`
+				Items   []string `json:"items"`
+			} `json:"sections"`
+		} `json:"releases"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("changelog json: %v", err)
+	}
+	if body.CurrentVersion != "1.12.0" {
+		t.Fatalf("current_version=%q, want 1.12.0", body.CurrentVersion)
+	}
+	if body.ReleasesURL != "https://github.com/Dvorinka/herald/releases" {
+		t.Fatalf("releases_url=%q", body.ReleasesURL)
+	}
+	seen := map[string]int{}
+	for _, rel := range body.Releases {
+		seen[rel.Version] = len(rel.Sections)
+	}
+	if seen["v1.12.0"] == 0 || seen["v1.11.0"] == 0 {
+		t.Fatalf("expected v1.12.0 and v1.11.0 with sections, got %+v", seen)
+	}
+}

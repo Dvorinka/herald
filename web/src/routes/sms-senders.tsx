@@ -1,4 +1,3 @@
-import { Select } from "@/components/ui/select";
 import { MessageSquare, Pencil, PlugZap, Plus, RotateCw, Smartphone, Trash2, Webhook } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
@@ -7,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { CapCells } from "@/components/brand/devices";
 import { Status } from "@/components/brand/marks";
-import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
+import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { UnitCard } from "@/components/unit-card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -18,7 +17,6 @@ import { formatRelative } from "@/lib/format";
 import { t, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 import {
-  createSmsSender,
   deleteSmsSender,
   rotateSmsSenderToken,
   testSmsSender,
@@ -27,306 +25,9 @@ import {
   smsDeviceOnline,
   smsSignal,
   smsWebhookUrls,
-  type CreateSmsSenderForm,
   type SmsSender,
-  type SmsSenderKind,
 } from "@/lib/sms";
-import { SmsTokenDialog, canAdminSms, errorText, useProjectRole, useSmsSenders } from "./sms-shared";
-
-const KINDS: { value: SmsSenderKind; label: string }[] = [
-  { value: "twilio", label: "Twilio" },
-  { value: "vonage", label: "Vonage" },
-  { value: "plivo", label: "Plivo" },
-  { value: "telnyx", label: "Telnyx" },
-  { value: "sns", label: "AWS SNS" },
-  { value: "http", label: "HTTP gateway" },
-  { value: "android", label: "Android device" },
-];
-
-function CreateSenderDialog({
-  open,
-  onOpenChange,
-  onCreated,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onCreated: (s: SmsSender) => void;
-}) {
-  useLocale();
-  const project = useProject();
-  const qc = useQueryClient();
-  const [kind, setKind] = useState<SmsSenderKind>("twilio");
-  const [name, setName] = useState("");
-  const [fromNumber, setFromNumber] = useState("");
-  const [accountSid, setAccountSid] = useState("");
-  const [authToken, setAuthToken] = useState("");
-  const [endpoint, setEndpoint] = useState("");
-  const [authStyle, setAuthStyle] = useState("bearer");
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [region, setRegion] = useState("");
-  const [accessKeyId, setAccessKeyId] = useState("");
-  const [secretAccessKey, setSecretAccessKey] = useState("");
-  const [sessionToken, setSessionToken] = useState("");
-  const [smsType, setSmsType] = useState("transactional");
-  const [maxPrice, setMaxPrice] = useState("");
-  const [apiSecret, setApiSecret] = useState("");
-  const [callbackSecret, setCallbackSecret] = useState("");
-  const [webhookPublicKey, setWebhookPublicKey] = useState("");
-  const [minIntervalSeconds, setMinIntervalSeconds] = useState("");
-  const [quietHoursStart, setQuietHoursStart] = useState("");
-  const [quietHoursEnd, setQuietHoursEnd] = useState("");
-  const [quietHoursTimezone, setQuietHoursTimezone] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const reset = () => {
-    setKind("twilio");
-    setName(""); setFromNumber(""); setAccountSid(""); setAuthToken("");
-    setEndpoint(""); setAuthStyle("bearer"); setUsername(""); setPassword(""); setApiKey("");
-    setRegion(""); setAccessKeyId(""); setSecretAccessKey(""); setSessionToken(""); setSmsType("transactional"); setMaxPrice("");
-    setApiSecret(""); setCallbackSecret(""); setWebhookPublicKey("");
-    setMinIntervalSeconds(""); setQuietHoursStart(""); setQuietHoursEnd(""); setQuietHoursTimezone("");
-    setError(null);
-  };
-  const close = (next: boolean) => {
-    onOpenChange(next);
-    if (!next) reset();
-  };
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setBusy(true);
-    const form: CreateSmsSenderForm = {
-      kind, name, fromNumber, accountSid, authToken, endpoint, authStyle, username, password, apiKey,
-      region, accessKeyId, secretAccessKey, sessionToken, smsType, maxPrice, apiSecret, callbackSecret, webhookPublicKey,
-      minIntervalSeconds, quietHoursStart, quietHoursEnd, quietHoursTimezone,
-    };
-    try {
-      const created = await createSmsSender(project, form);
-      void qc.invalidateQueries({ queryKey: ["sms-senders", project] });
-      toast.success(t("SMS sender added"), { description: created.name });
-      close(false);
-      onCreated(created);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] gap-5 overflow-y-auto rounded-[20px] p-6 sm:max-w-lg" data-testid="create-sms-sender-dialog">
-        <DialogHeader>
-          <DialogTitle className="text-lg font-semibold">{t("Add SMS sender")}</DialogTitle>
-          <DialogDescription>{t("Credentials are stored by herald and never shown again.")}</DialogDescription>
-        </DialogHeader>
-        <form className="grid gap-4" onSubmit={(e) => void submit(e)}>
-          <div className="field">
-            <span className="field-label">{t("Kind")}</span>
-            <Seg
-              wrap
-              label={t("Sender kind")}
-              value={kind}
-              onChange={setKind}
-              options={KINDS.map((k) => ({ value: k.value, label: tText(k.label) }))}
-            />
-          </div>
-          <div className="field">
-            <Label htmlFor="sms-sender-name">{t("Name")}</Label>
-            <Input id="sms-sender-name" required value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === "android" ? "Pixel 8 (office)" : "Acme SMS"} data-testid="sms-sender-name" />
-          </div>
-          {kind === "twilio" && (
-            <>
-              <div className="field">
-                <Label htmlFor="sms-twilio-sid">{t("Account SID")}</Label>
-                <Input id="sms-twilio-sid" required value={accountSid} onChange={(e) => setAccountSid(e.target.value)} data-testid="sms-twilio-sid" />
-              </div>
-              <div className="field">
-                <Label htmlFor="sms-twilio-token">{t("Auth token")}</Label>
-                <Input id="sms-twilio-token" type="password" required value={authToken} onChange={(e) => setAuthToken(e.target.value)} data-testid="sms-twilio-token" />
-              </div>
-              <div className="field">
-                <Label htmlFor="sms-twilio-from">{t("From number")}</Label>
-                <Input id="sms-twilio-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} placeholder="+15551234567" data-testid="sms-twilio-from" />
-                <p className="field-help">{t("E.164 number, or an alphanumeric Sender ID of 1-11 characters (letters, digits and spaces, e.g. ACME). An alphanumeric Sender ID cannot receive replies.")}</p>
-              </div>
-            </>
-          )}
-          {kind === "vonage" && (
-            <>
-              <div className="field">
-                <Label htmlFor="sms-vonage-api-key">{t("API key")}</Label>
-                <Input id="sms-vonage-api-key" required value={apiKey} onChange={(e) => setApiKey(e.target.value)} data-testid="sms-vonage-api-key" />
-              </div>
-              <div className="field">
-                <Label htmlFor="sms-vonage-api-secret">{t("API secret")}</Label>
-                <Input id="sms-vonage-api-secret" type="password" required value={apiSecret} onChange={(e) => setApiSecret(e.target.value)} data-testid="sms-vonage-api-secret" />
-              </div>
-              <div className="field">
-                <Label htmlFor="sms-vonage-from">{t("From number")}</Label>
-                <Input id="sms-vonage-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} placeholder="ACME" data-testid="sms-vonage-from" />
-                <p className="field-help">{t("E.164 number, or an alphanumeric Sender ID of 1-11 characters (letters, digits and spaces, e.g. ACME). An alphanumeric Sender ID cannot receive replies.")}</p>
-              </div>
-              <div className="field">
-                <Label htmlFor="sms-vonage-callback-secret">{t("Delivery callback secret (optional)")}</Label>
-                <Input id="sms-vonage-callback-secret" type="password" value={callbackSecret} onChange={(e) => setCallbackSecret(e.target.value)} data-testid="sms-vonage-callback-secret" />
-                <p className="field-help">{t("Vonage delivery receipts are unsigned by default. Set a secret and append ?secret=… to the callback URL in Vonage; without one, the unguessable sender id in the path is the only credential.")}</p>
-              </div>
-            </>
-          )}
-          {kind === "plivo" && (
-            <>
-              <div className="field">
-                <Label htmlFor="sms-plivo-auth-id">{t("Auth ID")}</Label>
-                <Input id="sms-plivo-auth-id" required value={accountSid} onChange={(e) => setAccountSid(e.target.value)} data-testid="sms-plivo-auth-id" />
-              </div>
-              <div className="field">
-                <Label htmlFor="sms-plivo-token">{t("Auth token")}</Label>
-                <Input id="sms-plivo-token" type="password" required value={authToken} onChange={(e) => setAuthToken(e.target.value)} data-testid="sms-plivo-token" />
-              </div>
-              <div className="field">
-                <Label htmlFor="sms-plivo-from">{t("From number")}</Label>
-                <Input id="sms-plivo-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} placeholder="+15551234567" data-testid="sms-plivo-from" />
-                <p className="field-help">{t("An E.164 number provisioned in Plivo. Plivo cannot send from an alphanumeric Sender ID.")}</p>
-              </div>
-            </>
-          )}
-          {kind === "telnyx" && (
-            <>
-              <div className="field">
-                <Label htmlFor="sms-telnyx-api-key">{t("API key")}</Label>
-                <Input id="sms-telnyx-api-key" type="password" required value={apiKey} onChange={(e) => setApiKey(e.target.value)} data-testid="sms-telnyx-api-key" />
-              </div>
-              <div className="field">
-                <Label htmlFor="sms-telnyx-from">{t("From number")}</Label>
-                <Input id="sms-telnyx-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} placeholder="+15551234567" data-testid="sms-telnyx-from" />
-                <p className="field-help">{t("An E.164 number provisioned in Telnyx. Telnyx cannot send from an alphanumeric Sender ID.")}</p>
-              </div>
-              <div className="field">
-                <Label htmlFor="sms-telnyx-webhook-key">{t("Webhook Ed25519 public key (optional)")}</Label>
-                <Input id="sms-telnyx-webhook-key" value={webhookPublicKey} onChange={(e) => setWebhookPublicKey(e.target.value)} data-testid="sms-telnyx-webhook-key" />
-                <p className="field-help">{t("Base64 public key from Telnyx to verify Telnyx-Signature-Ed25519 on inbound and delivery callbacks.")}</p>
-              </div>
-              <div className="field">
-                <Label htmlFor="sms-telnyx-callback-secret">{t("Delivery callback secret (optional)")}</Label>
-                <Input id="sms-telnyx-callback-secret" type="password" value={callbackSecret} onChange={(e) => setCallbackSecret(e.target.value)} data-testid="sms-telnyx-callback-secret" />
-              </div>
-            </>
-          )}
-          {kind === "sns" && (
-            <>
-              <div className="field">
-                <Label htmlFor="sms-sns-region">{t("Region")}</Label>
-                <Input id="sms-sns-region" required value={region} onChange={(e) => setRegion(e.target.value)} placeholder="eu-west-1" data-testid="sms-sns-region" />
-              </div>
-              <div className="field">
-                <Label htmlFor="sms-sns-access-key">{t("Access key ID")}</Label>
-                <Input id="sms-sns-access-key" required value={accessKeyId} onChange={(e) => setAccessKeyId(e.target.value)} data-testid="sms-sns-access-key" />
-              </div>
-              <div className="field">
-                <Label htmlFor="sms-sns-secret-key">{t("Secret access key")}</Label>
-                <Input id="sms-sns-secret-key" type="password" required value={secretAccessKey} onChange={(e) => setSecretAccessKey(e.target.value)} data-testid="sms-sns-secret-key" />
-              </div>
-              <div className="field">
-                <Label htmlFor="sms-sns-session-token">{t("Session token (optional)")}</Label>
-                <Input id="sms-sns-session-token" type="password" value={sessionToken} onChange={(e) => setSessionToken(e.target.value)} data-testid="sms-sns-session-token" />
-              </div>
-              <div className="field">
-                <Label htmlFor="sms-sns-from">{t("From number or Sender ID")}</Label>
-                <Input id="sms-sns-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} placeholder="ACME" data-testid="sms-sns-from" />
-                <p className="field-help">{t("E.164 origination number (e.g. +15551234567, sent as AWS.MM.SMS.OriginationNumber) or alphanumeric Sender ID of 1-11 chars starting with a letter (sent as AWS.SNS.SMS.SenderID; cannot receive replies). IAM needs sns:Publish (plus sns:ListTopics for connection test).")}</p>
-              </div>
-              <div className="field">
-                <Label htmlFor="sms-sns-sms-type">{t("SMS type")}</Label>
-                <Select id="sms-sns-sms-type" className="h-9 rounded-md border border-border bg-bg px-3 text-sm" value={smsType} onChange={(e) => setSmsType(e.target.value)} data-testid="sms-sns-sms-type">
-                  <option value="transactional">{t("Transactional")}</option>
-                  <option value="promotional">{t("Promotional")}</option>
-                </Select>
-              </div>
-              <div className="field">
-                <Label htmlFor="sms-sns-max-price">{t("Max price (optional)")}</Label>
-                <Input id="sms-sns-max-price" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} placeholder="0.25" data-testid="sms-sns-max-price" />
-              </div>
-            </>
-          )}
-          {kind === "http" && (
-            <>
-              <div className="field">
-                <Label htmlFor="sms-http-endpoint">{t("Endpoint URL")}</Label>
-                <Input id="sms-http-endpoint" required value={endpoint} onChange={(e) => setEndpoint(e.target.value)} placeholder="https://gateway.example/sms" data-testid="sms-http-endpoint" />
-              </div>
-              <div className="field">
-                <Label htmlFor="sms-http-from">{t("From number")}</Label>
-                <Input id="sms-http-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} placeholder="+15551234567" data-testid="sms-http-from" />
-                <p className="field-help">{t("E.164 number or a short sender-id string (up to 32 characters); the gateway decides which values it accepts.")}</p>
-              </div>
-              <div className="field">
-                <Label htmlFor="sms-http-auth-style">{t("Auth style")}</Label>
-                <Select id="sms-http-auth-style" className="h-9 rounded-md border border-border bg-bg px-3 text-sm" value={authStyle} onChange={(e) => setAuthStyle(e.target.value)} data-testid="sms-http-auth-style">
-                  <option value="bearer">{t("Bearer token")}</option>
-                  <option value="basic">{t("Basic auth")}</option>
-                </Select>
-              </div>
-              {authStyle === "bearer" && (
-                <div className="field">
-                  <Label htmlFor="sms-http-token">{t("Bearer token")}</Label>
-                  <Input id="sms-http-token" type="password" required value={apiKey} onChange={(e) => setApiKey(e.target.value)} data-testid="sms-http-token" />
-                </div>
-              )}
-              {authStyle === "basic" && (
-                <>
-                  <div className="field">
-                    <Label htmlFor="sms-http-username">{t("Username")}</Label>
-                    <Input id="sms-http-username" required value={username} onChange={(e) => setUsername(e.target.value)} data-testid="sms-http-username" />
-                  </div>
-                  <div className="field">
-                    <Label htmlFor="sms-http-password">{t("Password")}</Label>
-                    <Input id="sms-http-password" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} data-testid="sms-http-password" />
-                  </div>
-                </>
-              )}
-              <div className="field">
-                <Label htmlFor="sms-http-callback-secret">{t("Delivery callback secret (optional)")}</Label>
-                <Input id="sms-http-callback-secret" type="password" value={callbackSecret} onChange={(e) => setCallbackSecret(e.target.value)} data-testid="sms-http-callback-secret" />
-              </div>
-            </>
-          )}
-          {kind === "android" && (
-            <p className="field-help">
-              {t("herald creates a device token. Install the herald SMS agent app on the phone and paste the token there; the phone's own number becomes the sender.")}
-            </p>
-          )}
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="field">
-              <Label htmlFor="sms-min-interval">{t("Throughput pacing (min seconds between sends)")}</Label>
-              <Input id="sms-min-interval" type="number" min={0} value={minIntervalSeconds} onChange={(e) => setMinIntervalSeconds(e.target.value)} placeholder={kind === "android" ? "6" : "0"} data-testid="sms-min-interval" />
-            </div>
-            <div className="field">
-              <Label htmlFor="sms-quiet-tz">{t("Quiet hours timezone (IANA)")}</Label>
-              <Input id="sms-quiet-tz" value={quietHoursTimezone} onChange={(e) => setQuietHoursTimezone(e.target.value)} placeholder="UTC" data-testid="sms-quiet-tz" />
-            </div>
-            <div className="field">
-              <Label htmlFor="sms-quiet-start">{t("Quiet hours start (HH:MM)")}</Label>
-              <Input id="sms-quiet-start" value={quietHoursStart} onChange={(e) => setQuietHoursStart(e.target.value)} placeholder="22:00" data-testid="sms-quiet-start" />
-            </div>
-            <div className="field">
-              <Label htmlFor="sms-quiet-end">{t("Quiet hours end (HH:MM)")}</Label>
-              <Input id="sms-quiet-end" value={quietHoursEnd} onChange={(e) => setQuietHoursEnd(e.target.value)} placeholder="06:00" data-testid="sms-quiet-end" />
-            </div>
-          </div>
-          {error && <p className="text-sm text-gules-text" role="alert" data-testid="create-sms-sender-error">{error}</p>}
-          <DialogFooter>
-            <Button type="button" variant="secondary" onClick={() => close(false)}>{t("Cancel")}</Button>
-            <Button type="submit" disabled={busy} data-testid="create-sms-sender-submit">
-              {busy ? t("Adding…") : t("Add sender")}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
+import { CreateSenderDialog, SMS_SENDER_KINDS, SmsTokenDialog, canAdminSms, errorText, useProjectRole, useSmsSenders } from "./sms-shared";
 
 function EditSenderDialog({
   sender,
@@ -559,7 +260,7 @@ export default function SmsSenders() {
             const phone = s.kind === "android";
             return (
               <UnitCard
-                key={s.id} testId="sms-sender-row" icon={phone ? <Smartphone /> : <MessageSquare />} name={s.name} kind={tText(KINDS.find((k) => k.value === s.kind)?.label ?? s.kind)} figure={s.from_number ?? (phone ? t("Uses its own SIM") : t("No fixed number"))} id={s.id} off={!s.enabled}
+                key={s.id} testId="sms-sender-row" icon={phone ? <Smartphone /> : <MessageSquare />} name={s.name} kind={tText(SMS_SENDER_KINDS.find((k) => k.value === s.kind)?.label ?? s.kind)} figure={s.from_number ?? (phone ? t("Uses its own SIM") : t("No fixed number"))} id={s.id} off={!s.enabled}
                 state={
                   <SwitchButton
                     checked={s.enabled} disabled={!canAdmin || busyId === s.id}
