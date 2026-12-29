@@ -282,15 +282,15 @@ func invalidInvite(c *gin.Context) {
 // session mutation.
 func (h *handlers) acceptInvite(c *gin.Context) {
 	var req acceptInviteRequest
+	if !h.allowAttemptSurface(c, "invite:"+c.ClientIP(), loginIPLimit, "invite") {
+		return
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid JSON.")
 		return
 	}
 	if req.Token == "" || utf8.RuneCountInString(req.Token) > 256 {
 		fail(c, http.StatusBadRequest, "invalid_request", "An invite token is required.")
-		return
-	}
-	if !h.allowAttempt(c, "invite:"+c.ClientIP(), loginIPLimit) {
 		return
 	}
 	sum := sha256.Sum256([]byte(req.Token))
@@ -312,8 +312,14 @@ func (h *handlers) acceptInvite(c *gin.Context) {
 	// cookie falls through to account creation; a live session must pass
 	// CSRF and own the invited email, or the accept fails closed.
 	if _, cookieErr := c.Cookie(sessionCookieName); cookieErr == nil {
-		if sess, u, serr := sessionFromCookie(c, h.store); serr == nil {
-			if !checkCSRF(c, sess) {
+		sess, u, serr := sessionFromCookie(c, h.store)
+		if serr != nil && !errors.Is(serr, store.ErrNotFound) {
+			h.log.ErrorContext(c.Request.Context(), "accept invite session check", "error", serr, "request_id", c.GetString(ctxRequestID))
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check your session. Try again shortly.")
+			return
+		}
+		if serr == nil {
+			if !checkCSRFWithMetrics(c, sess, h.metrics) {
 				return
 			}
 			if !strings.EqualFold(u.Email, inv.Email) {
@@ -385,5 +391,5 @@ func (h *handlers) registerMemberRoutes(r *gin.Engine, v1 *gin.RouterGroup) {
 	v1.DELETE("/invites/:id", session, admin, h.revokeInvite)
 	// Accept is unauthenticated: the invite token is the credential, and
 	// the handler optionally joins a signed-in session for the same email.
-	r.POST("/v1/invites/accept", h.acceptInvite)
+	r.POST("/v1/invites/accept", noStore(), bodySizeLimit(2<<20, 2<<20), h.acceptInvite)
 }

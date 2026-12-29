@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Dvorinka/herald/internal/api"
 	"github.com/Dvorinka/herald/internal/secret"
 )
 
@@ -120,6 +121,18 @@ func configCheck(getenv func(string) string, stdout io.Writer) error {
 			fmt.Fprintf(os.Stderr, "  - %s\n", p)
 		}
 		return fmt.Errorf("config check failed with %d problem(s)", len(problems))
+	}
+	for _, w := range api.CheckExtendedSecurityPosture(api.SecurityPostureInput{
+		PublicURL:             cfg.publicURL,
+		SecureCookies:         cfg.secureCookies,
+		TrustedProxies:        cfg.trustedProxies,
+		StrictCallbackAuth:    cfg.strictCallbackAuth,
+		RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute,
+		CallbackRateLimitPM:   cfg.callbackRateLimitPerMinute,
+		OIDCEnabled:           oidcConfigFrom(cfg).Enabled(),
+		KeyRotationConfigured: strings.TrimSpace(cfg.secretKeys) != "",
+	}) {
+		fmt.Fprintf(stdout, "warning: %s\n", w)
 	}
 	fmt.Fprintf(stdout, "config ok: addr=%s provider=%s log_level=%s\n", cfg.addr, cfg.provider, cfg.logLevel)
 	return nil

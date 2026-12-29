@@ -1002,6 +1002,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/audit-log/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Verify integrity of the durable hash-chained audit trail
+         * @description Walks the durable `audit_records` chain oldest-first, verifying every `prev_hash` link and recomputing every `record_hash`. Requires the `admin` scope (`audit:admin`). Returns `ok: true` with `checked_records` when intact, or `ok: false` with the failing record detail when tampering or corruption is detected.
+         */
+        get: operations["verifyAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/instance/audit-log/export": {
         parameters: {
             query?: never;
@@ -5593,6 +5613,25 @@ export interface components {
             airgap?: boolean;
             /** @description Bounded (up to 64 per scope) external hostnames contacted through netguard for this project plus shared instance-level helpers only. Never contains other tenants' hosts, URLs, queries or IP literals. */
             observed_external_hosts?: components["schemas"]["EgressHost"][];
+            /** @description Non-secret operator security posture warnings detected at startup. */
+            security_warnings?: string[];
+            security_controls?: components["schemas"]["SecurityControls"];
+        };
+        /** @description Non-secret booleans summarizing active instance security controls. */
+        SecurityControls: {
+            strict_callback_auth?: boolean;
+            secure_cookies?: boolean;
+            trusted_proxies_configured?: boolean;
+            rate_limits_enabled?: boolean;
+            callback_rate_limit_enabled?: boolean;
+            oidc_enabled?: boolean;
+            key_rotation_configured?: boolean;
+            operator_audit_token_configured?: boolean;
+        };
+        AuditVerifyResult: {
+            ok: boolean;
+            checked_records: number;
+            error?: string;
         };
         EgressHost: {
             /** @description Lowercase external hostname (never an IP literal or URL). */
@@ -11533,6 +11572,30 @@ export interface operations {
                 content: {
                     "application/x-ndjson": components["schemas"]["AuditRecord"];
                     "text/csv": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    verifyAuditLog: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Verification result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditVerifyResult"];
                 };
             };
             default: components["responses"]["Error"];

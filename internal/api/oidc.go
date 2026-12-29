@@ -69,8 +69,13 @@ func (h *handlers) oidcRedirectURI(c *gin.Context) string {
 // paths, never back into the auth pages. The callback lands here after
 // sign-in, so an attacker-chosen next must not become an open redirect.
 func safeNextPath(raw string) string {
-	if raw == "" || len(raw) > 2048 || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.HasPrefix(raw, "/\\") {
+	if raw == "" || len(raw) > 2048 || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.ContainsRune(raw, '\\') {
 		return "/"
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < 0x20 || raw[i] == 0x7f {
+			return "/"
+		}
 	}
 	path := raw
 	if i := strings.Index(raw, "?"); i >= 0 {

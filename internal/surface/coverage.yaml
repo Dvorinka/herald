@@ -1000,6 +1000,9 @@ operations:
   updateWebhookEndpoint:
     cli: webhooks update
     mcp: webhooks/update
+  verifyAuditLog:
+    cli: audit verify
+    mcp: audit/verify
   verifyDomain:
     cli: domains verify
     mcp: domains/verify

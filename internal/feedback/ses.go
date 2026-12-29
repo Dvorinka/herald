@@ -17,8 +17,59 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
+
+const (
+	snsCertCacheTTL = time.Hour
+	snsCertCacheMax = 64
+)
+
+type cachedSNSCert struct {
+	cert      *x509.Certificate
+	expiresAt time.Time
+}
+
+var (
+	snsCertCacheMu sync.Mutex
+	snsCertCache   = map[string]cachedSNSCert{}
+)
+
+func getCachedSNSCert(certURL string) (*x509.Certificate, bool) {
+	now := time.Now()
+	snsCertCacheMu.Lock()
+	defer snsCertCacheMu.Unlock()
+	e, ok := snsCertCache[certURL]
+	if !ok {
+		return nil, false
+	}
+	if now.After(e.expiresAt) || now.Before(e.cert.NotBefore) || now.After(e.cert.NotAfter) {
+		delete(snsCertCache, certURL)
+		return nil, false
+	}
+	return e.cert, true
+}
+
+func putCachedSNSCert(certURL string, cert *x509.Certificate) {
+	now := time.Now()
+	snsCertCacheMu.Lock()
+	defer snsCertCacheMu.Unlock()
+	if len(snsCertCache) >= snsCertCacheMax {
+		for k, v := range snsCertCache {
+			if now.After(v.expiresAt) {
+				delete(snsCertCache, k)
+			}
+		}
+		if len(snsCertCache) >= snsCertCacheMax {
+			for k := range snsCertCache {
+				delete(snsCertCache, k)
+				break
+			}
+		}
+	}
+	snsCertCache[certURL] = cachedSNSCert{cert: cert, expiresAt: now.Add(snsCertCacheTTL)}
+}
 
 // SNSEnvelope is the subset of an Amazon SNS message herald acts on:
 // SubscriptionConfirmation (auto-confirmed) and Notification (SES events).
@@ -136,7 +187,7 @@ func snsStringToSign(env SNSEnvelope) string {
 // virtual-hosted buckets, whose contents are not AWS signing certificates.
 func snsHost(raw string) bool {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" {
+	if err != nil || u.Scheme != "https" || u.User != nil {
 		return false
 	}
 	host := strings.ToLower(u.Hostname())
@@ -183,35 +234,55 @@ func ConfirmSubscription(ctx context.Context, client *http.Client, raw string) e
 	return confirmSubscription(ctx, client, raw)
 }
 
+func useSNSCertCache(client *http.Client) bool {
+	if client == nil || client.Transport == nil {
+		return true
+	}
+	_, ok := client.Transport.(*http.Transport)
+	return ok
+}
+
 // verifySNSSignature checks the SNS signature against the certificate at
 // SigningCertURL. Version 1 is RSA-SHA1, version 2 RSA-SHA256.
 func verifySNSSignature(ctx context.Context, client *http.Client, env SNSEnvelope) error {
 	if !signingCertURL(env.SigningCertURL) {
 		return errors.New("signing certificate URL is not an SNS PEM URL")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, env.SigningCertURL, nil)
-	if err != nil {
-		return err
+	cacheable := useSNSCertCache(client)
+	var cert *x509.Certificate
+	var cached bool
+	if cacheable {
+		cert, cached = getCachedSNSCert(env.SigningCertURL)
 	}
-	resp, err := noRedirectClient(client).Do(req)
-	if err != nil {
-		return fmt.Errorf("fetch signing certificate: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("signing certificate fetch: %s", resp.Status)
-	}
-	pemBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return err
-	}
-	block, _ := pem.Decode(pemBytes)
-	if block == nil {
-		return errors.New("signing certificate is not PEM")
-	}
-	cert, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		return fmt.Errorf("parse signing certificate: %w", err)
+	if !cached {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, env.SigningCertURL, nil)
+		if err != nil {
+			return err
+		}
+		resp, err := noRedirectClient(client).Do(req)
+		if err != nil {
+			return fmt.Errorf("fetch signing certificate: %w", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("signing certificate fetch: %s", resp.Status)
+		}
+		pemBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			return err
+		}
+		block, _ := pem.Decode(pemBytes)
+		if block == nil {
+			return errors.New("signing certificate is not PEM")
+		}
+		var perr error
+		cert, perr = x509.ParseCertificate(block.Bytes)
+		if perr != nil {
+			return fmt.Errorf("parse signing certificate: %w", perr)
+		}
+		if cacheable {
+			putCachedSNSCert(env.SigningCertURL, cert)
+		}
 	}
 	now := time.Now()
 	if now.Before(cert.NotBefore) || now.After(cert.NotAfter) {
@@ -220,6 +291,9 @@ func verifySNSSignature(ctx context.Context, client *http.Client, env SNSEnvelop
 	key, ok := cert.PublicKey.(*rsa.PublicKey)
 	if !ok {
 		return errors.New("signing certificate is not RSA")
+	}
+	if key.N.BitLen() < 2048 {
+		return errors.New("signing certificate RSA key must be at least 2048 bits")
 	}
 	sig, err := base64.StdEncoding.DecodeString(env.Signature)
 	if err != nil {
@@ -253,7 +327,7 @@ func confirmSubscription(ctx context.Context, client *http.Client, raw string) e
 	if err != nil {
 		return err
 	}
-	resp, err := client.Do(req)
+	resp, err := noRedirectClient(client).Do(req)
 	if err != nil {
 		return fmt.Errorf("confirm subscription: %w", err)
 	}

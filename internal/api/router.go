@@ -114,6 +114,10 @@ type Deps struct {
 	// project may create/queue per UTC day; zero disables the cap.
 	SMSDailyCap   int
 	VoiceDailyCap int
+	// StrictCallbackAuth fails closed (401 callback_auth_required) on any
+	// provider webhook/inbound/SMS callback whose row has no signing key,
+	// public key, Basic Auth pair, or callback secret configured.
+	StrictCallbackAuth bool
 }
 
 type handlers struct {
@@ -145,6 +149,9 @@ type handlers struct {
 	allowedDestPrefixes []string
 	smsDailyCap         int
 	voiceDailyCap       int
+	strictCallbackAuth  bool
+	sessionLimit        store.RateLimit
+	metrics             *Metrics
 }
 
 const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
@@ -161,7 +168,7 @@ func New(d Deps) *gin.Engine {
 		m = newMetrics()
 	}
 	m.setStore(d.Store)
-	mw := []gin.HandlerFunc{requestID()}
+	mw := []gin.HandlerFunc{requestID(), securityHeaders(d.SecureCookies)}
 	if d.TracerProvider != nil {
 		mw = append(mw, traceMiddleware(d.TracerProvider))
 	}
@@ -192,15 +199,16 @@ func New(d Deps) *gin.Engine {
 
 	// The public API. Every route here is in api/openapi.yaml and backed by
 	// the store; TestRoutesAreInTheSpec keeps the contract honest.
-	authMW := authenticate(d.Log, d.Store, store.RateLimit{
+	authMW := authenticateWithMetrics(d.Log, d.Store, store.RateLimit{
 		KeyPerMinute:     d.RateLimitKeyPerMinute,
 		ProjectPerMinute: d.RateLimitProjectPerMinute,
-	})
-	v1 := r.Group("/v1", authMW, agentAuditWrites(d.Log, d.Store))
+	}, fail, true, m)
 	inboundMaxBytes := d.InboundMaxBytes
 	if inboundMaxBytes <= 0 {
 		inboundMaxBytes = defaultInboundMaxBytes
 	}
+	largeBodyCap := max(inboundMaxBytes, int64(50<<20))
+	v1 := r.Group("/v1", noStore(), bodySizeLimit(2<<20, largeBodyCap), authMW, agentAuditWrites(d.Log, d.Store))
 	webhookGuard := d.WebhookGuard
 	if webhookGuard == nil {
 		webhookGuard = netguard.NewDefault()
@@ -217,7 +225,7 @@ func New(d Deps) *gin.Engine {
 	if attachmentGuard == nil {
 		attachmentGuard = webhookGuard
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, secretKeyring: d.SecretKeyring, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupCNAME: lookupCNAME, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC, vapid: d.VAPID, pushHTTPClient: d.PushHTTPClient, posture: d.Posture, allowedDestPrefixes: d.AllowedDestinationPrefixes, smsDailyCap: d.SMSDailyCap, voiceDailyCap: d.VoiceDailyCap}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, secretKeyring: d.SecretKeyring, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupCNAME: lookupCNAME, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC, vapid: d.VAPID, pushHTTPClient: d.PushHTTPClient, posture: d.Posture, allowedDestPrefixes: d.AllowedDestinationPrefixes, smsDailyCap: d.SMSDailyCap, voiceDailyCap: d.VoiceDailyCap, strictCallbackAuth: d.StrictCallbackAuth, sessionLimit: store.RateLimit{KeyPerMinute: d.RateLimitKeyPerMinute}, metrics: m}
 	if d.OIDC.Enabled() {
 		h.oidcClient = oidc.New(d.OIDC)
 	}
@@ -248,7 +256,7 @@ func New(d Deps) *gin.Engine {
 	h.registerAPIKeyRoutes(v1)
 	// Unauthenticated machine callbacks (provider feedback/inbound,
 	// SMS inbound/status, token push) share one per-IP limiter.
-	cb := r.Group("/", callbackRateLimit(d.Log, d.Store, d.CallbackRateLimitPerMinute))
+	cb := r.Group("/", callbackRateLimitWithMetrics(d.Log, d.Store, d.CallbackRateLimitPerMinute, m))
 	h.registerInboundSourceRoutes(v1, cb)
 	h.registerSESInboundRoute(cb)
 	h.registerSendGridInboundRoute(cb)
@@ -324,10 +332,10 @@ func New(d Deps) *gin.Engine {
 	// The Resend compatibility surface speaks Resend's request/response
 	// shapes over the same store paths. Same apiKey auth, same scopes —
 	// dashboard sessions are not accepted here.
-	resend := r.Group("/resend", authenticateWith(d.Log, d.Store, store.RateLimit{
+	resend := r.Group("/resend", noStore(), bodySizeLimit(2<<20, largeBodyCap), authenticateWithMetrics(d.Log, d.Store, store.RateLimit{
 		KeyPerMinute:     d.RateLimitKeyPerMinute,
 		ProjectPerMinute: d.RateLimitProjectPerMinute,
-	}, resendFail, false), agentAuditWrites(d.Log, d.Store))
+	}, resendFail, false, m), agentAuditWrites(d.Log, d.Store))
 	h.registerResendRoutes(resend)
 
 	return r

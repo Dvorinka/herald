@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/id"
+	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -62,12 +64,36 @@ func generateOTPCode(length int) (string, error) {
 	return b.String(), nil
 }
 
-func (h *handlers) verificationDigest(salt []byte, code string) []byte {
-	mac := hmac.New(sha256.New, h.secretKey[:])
+func verificationDigestWithKey(key secret.Key, salt []byte, code string) []byte {
+	mac := hmac.New(sha256.New, key[:])
 	mac.Write(salt)
 	mac.Write([]byte(":"))
 	mac.Write([]byte(code))
 	return mac.Sum(nil)
+}
+
+func (h *handlers) verificationDigest(salt []byte, code string) []byte {
+	var k secret.Key
+	if h.secretKeyring != nil {
+		k = h.secretKeyring.DeriveSubkey("verification")
+	} else {
+		k = secret.DeriveSubkey(h.secretKey, "verification")
+	}
+	return verificationDigestWithKey(k, salt, code)
+}
+
+func (h *handlers) verificationMatches(salt, hash []byte, code string) bool {
+	matched := false
+	for _, key := range h.secretKeyring.VerificationKeys(h.secretKey) {
+		sub := secret.DeriveSubkey(key, "verification")
+		if subtle.ConstantTimeCompare(verificationDigestWithKey(sub, salt, code), hash) == 1 {
+			matched = true
+		}
+		if subtle.ConstantTimeCompare(verificationDigestWithKey(key, salt, code), hash) == 1 {
+			matched = true
+		}
+	}
+	return matched
 }
 
 func verificationJSON(v store.Verification, testCode string) gin.H {
@@ -158,7 +184,12 @@ func (h *handlers) createVerification(c *gin.Context) {
 		return
 	}
 	if channel == "email" {
-		recipient = strings.ToLower(recipient)
+		norm, ok := normalizeEmail(recipient)
+		if !ok {
+			fail(c, http.StatusBadRequest, "invalid_request", "to must be a valid email address.")
+			return
+		}
+		recipient = norm
 	} else {
 		norm, ok := normalizeE164(recipient)
 		if !ok {
@@ -499,8 +530,8 @@ func (h *handlers) checkVerification(c *gin.Context) {
 	if mode == "" {
 		mode = string(apikey.Live)
 	}
-	v, valid, err := h.store.CheckVerification(c.Request.Context(), key.ProjectID, mode, c.Param("id"), func(salt []byte) []byte {
-		return h.verificationDigest(salt, code)
+	v, valid, err := h.store.CheckVerificationAny(c.Request.Context(), key.ProjectID, mode, c.Param("id"), func(salt, hash []byte) bool {
+		return h.verificationMatches(salt, hash, code)
 	}, actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no verification with that id in this project.")

@@ -193,11 +193,16 @@ func (h *handlers) vonageSMSInbound(c *gin.Context) {
 			}
 		}
 	}
-	if cfgSecret := store.ParseSMSConfig(snd.ConfigJSON).CallbackSecret; cfgSecret != "" {
+	if cfgSecret := h.smsCallbackSecret(snd); cfgSecret != "" {
 		if !secretMatches(cfgSecret, params.Get("secret")) {
+			h.metrics.RecordAuthFailure("invalid_callback_auth")
 			fail(c, http.StatusUnauthorized, "unauthorized", "The Vonage callback secret is missing or wrong.")
 			return
 		}
+	} else if h.strictCallbackAuth {
+		h.metrics.RecordAuthFailure("invalid_callback_auth")
+		fail(c, http.StatusUnauthorized, "callback_auth_required", "Strict callback authentication requires a callback secret on this Vonage SMS sender.")
+		return
 	}
 	fromRaw := params.Get("msisdn")
 	if fromRaw == "" {
@@ -382,6 +387,12 @@ func (h *handlers) telnyxVerifiedEvent(c *gin.Context, what string) (store.SMSSe
 		return snd, env, false
 	}
 	cfg := store.ParseSMSConfig(snd.ConfigJSON)
+	cbSecret := h.smsCallbackSecret(snd)
+	if h.strictCallbackAuth && cfg.WebhookPublicKey == "" && cbSecret == "" {
+		h.metrics.RecordAuthFailure("invalid_callback_auth")
+		fail(c, http.StatusUnauthorized, "callback_auth_required", "Strict callback authentication requires a webhook public key or callback secret on this Telnyx SMS sender.")
+		return snd, env, false
+	}
 	if cfg.WebhookPublicKey != "" {
 		if err := smsprovider.VerifyTelnyxWebhook(
 			cfg.WebhookPublicKey,
@@ -390,11 +401,13 @@ func (h *handlers) telnyxVerifiedEvent(c *gin.Context, what string) (store.SMSSe
 			raw,
 			5*time.Minute,
 		); err != nil {
+			h.metrics.RecordAuthFailure("invalid_callback_auth")
 			fail(c, http.StatusUnauthorized, "unauthorized", "The Telnyx webhook signature is missing or wrong.")
 			return snd, env, false
 		}
 	}
-	if cfg.CallbackSecret != "" && !secretMatches(cfg.CallbackSecret, bearerOrQuerySecret(c)) {
+	if cbSecret != "" && !secretMatches(cbSecret, bearerOrQuerySecret(c)) {
+		h.metrics.RecordAuthFailure("invalid_callback_auth")
 		fail(c, http.StatusUnauthorized, "unauthorized", "The Telnyx callback secret is missing or wrong.")
 		return snd, env, false
 	}
@@ -519,11 +532,16 @@ func (h *handlers) httpSMSInbound(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if cfgSecret := store.ParseSMSConfig(snd.ConfigJSON).CallbackSecret; cfgSecret != "" {
+	if cfgSecret := h.smsCallbackSecret(snd); cfgSecret != "" {
 		if !secretMatches(cfgSecret, bearerOrQuerySecret(c)) {
+			h.metrics.RecordAuthFailure("invalid_callback_auth")
 			fail(c, http.StatusUnauthorized, "unauthorized", "The HTTP gateway callback secret is missing or wrong.")
 			return
 		}
+	} else if h.strictCallbackAuth {
+		h.metrics.RecordAuthFailure("invalid_callback_auth")
+		fail(c, http.StatusUnauthorized, "callback_auth_required", "Strict callback authentication requires a callback secret on this HTTP SMS sender.")
+		return
 	}
 	var req httpSMSInboundPayload
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -591,11 +609,16 @@ func (h *handlers) httpSMSStatus(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if cfgSecret := store.ParseSMSConfig(snd.ConfigJSON).CallbackSecret; cfgSecret != "" {
+	if cfgSecret := h.smsCallbackSecret(snd); cfgSecret != "" {
 		if !secretMatches(cfgSecret, bearerOrQuerySecret(c)) {
+			h.metrics.RecordAuthFailure("invalid_callback_auth")
 			fail(c, http.StatusUnauthorized, "unauthorized", "The HTTP gateway callback secret is missing or wrong.")
 			return
 		}
+	} else if h.strictCallbackAuth {
+		h.metrics.RecordAuthFailure("invalid_callback_auth")
+		fail(c, http.StatusUnauthorized, "callback_auth_required", "Strict callback authentication requires a callback secret on this HTTP SMS sender.")
+		return
 	}
 	var req httpSMSStatusPayload
 	if err := c.ShouldBindJSON(&req); err != nil {

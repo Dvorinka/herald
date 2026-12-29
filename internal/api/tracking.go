@@ -114,9 +114,13 @@ func (h *handlers) getTracking(c *gin.Context) {
 // tracking_domain are independent, omitted fields keep their values, and
 // an explicit null tracking_domain clears the custom domain.
 func (h *handlers) patchTracking(c *gin.Context) {
-	data, err := io.ReadAll(c.Request.Body)
+	data, err := io.ReadAll(io.LimitReader(c.Request.Body, (1<<20)+1))
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid tracking JSON.")
+		return
+	}
+	if len(data) > 1<<20 {
+		fail(c, http.StatusRequestEntityTooLarge, "request_too_large", "The request body exceeds the 1 MiB limit.")
 		return
 	}
 	var probe map[string]json.RawMessage
@@ -226,8 +230,26 @@ func (h *handlers) verifyTrackingDomain(c *gin.Context) {
 	c.JSON(http.StatusOK, h.trackingJSON(ts))
 }
 
+func safeRedirectURL(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < 0x20 || raw[i] == 0x7f {
+			return false
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	return u.Scheme == "http" || u.Scheme == "https"
+}
+
 // trackOpen serves the 1px pixel and records email.opened.
 func (h *handlers) trackOpen(c *gin.Context) {
+	c.Header("Cache-Control", "no-store, private")
+	c.Header("Referrer-Policy", "no-referrer")
 	token := strings.TrimSuffix(c.Param("token"), ".gif")
 	claims, err := h.parseToken(token)
 	if err != nil || claims.Purpose != optintoken.PurposeOpen {
@@ -243,8 +265,10 @@ func (h *handlers) trackOpen(c *gin.Context) {
 
 // trackClick records email.clicked and redirects to the signed target URL.
 func (h *handlers) trackClick(c *gin.Context) {
+	c.Header("Cache-Control", "no-store, private")
+	c.Header("Referrer-Policy", "no-referrer")
 	claims, err := h.parseToken(c.Param("token"))
-	if err != nil || claims.Purpose != optintoken.PurposeClick || claims.URL == "" {
+	if err != nil || claims.Purpose != optintoken.PurposeClick || !safeRedirectURL(claims.URL) {
 		c.Data(http.StatusBadRequest, "text/plain; charset=utf-8", []byte("This link is no longer valid."))
 		return
 	}

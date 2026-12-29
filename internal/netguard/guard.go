@@ -13,8 +13,17 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 )
+
+var blockedTotal atomic.Int64
+
+// BlockedCount returns the cumulative number of outbound destinations or
+// redirects rejected by netguard in this process (for Prometheus metrics).
+func BlockedCount() int64 {
+	return blockedTotal.Load()
+}
 
 const lookupTimeout = 3 * time.Second
 
@@ -98,6 +107,13 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("198.51.100.0/24"),
 	netip.MustParsePrefix("203.0.113.0/24"),
 	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("192.88.99.0/24"),  // 6to4 relay anycast (RFC 7526)
+	netip.MustParsePrefix("::/96"),           // deprecated IPv4-compatible IPv6
+	netip.MustParsePrefix("::ffff:0:0:0/96"), // IPv4-translated (RFC 2765)
+	netip.MustParsePrefix("64:ff9b:1::/48"),  // NAT64 local-use (RFC 8215)
+	netip.MustParsePrefix("100::/64"),        // IPv6 discard (RFC 6666)
+	netip.MustParsePrefix("fec0::/10"),       // deprecated site-local IPv6
+	netip.MustParsePrefix("2001:2::/48"),     // benchmarking (RFC 5180)
 	netip.MustParsePrefix("2001:db8::/32"),
 }
 
@@ -175,6 +191,7 @@ func (g *Guard) resolveAndValidate(ctx context.Context, host string) ([]netip.Ad
 		}
 	}
 	if hasBlocked {
+		blockedTotal.Add(1)
 		// Reject the whole destination when any answer is private/
 		// local/non-public and not explicitly allowlisted: a mix of
 		// public and private answers (DNS rebinding / round-robin)
@@ -184,19 +201,42 @@ func (g *Guard) resolveAndValidate(ctx context.Context, host string) ([]netip.Ad
 	return normalized, nil
 }
 
+// ValidateHost resolves host and rejects any private, local or non-public
+// address unless explicitly allowlisted.
+func (g *Guard) ValidateHost(ctx context.Context, host string) error {
+	_, err := g.resolveAndValidate(ctx, host)
+	return err
+}
+
 func (g *Guard) ValidateURL(ctx context.Context, rawURL string) error {
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Hostname() == "" {
 		return errors.New("webhook URL must be http or https with a host")
 	}
+	if u.User != nil {
+		blockedTotal.Add(1)
+		return errors.New("webhook URL must not contain credentials")
+	}
 	_, err = g.resolveAndValidate(ctx, u.Hostname())
 	return err
 }
 
+const defaultMaxRedirects = 10
+
 func (g *Guard) HTTPClient(timeout time.Duration) *http.Client {
+	return g.HTTPClientWithMaxRedirects(timeout, defaultMaxRedirects)
+}
+
+// HTTPClientWithMaxRedirects is HTTPClient with an explicit redirect hop cap,
+// keeping HTTPS-downgrade protection, userinfo blocking, cross-origin header
+// stripping, and DNS/IP validation on every hop.
+func (g *Guard) HTTPClientWithMaxRedirects(timeout time.Duration, maxRedirects int) *http.Client {
+	if maxRedirects <= 0 {
+		maxRedirects = defaultMaxRedirects
+	}
 	return &http.Client{
 		Timeout:       timeout,
-		CheckRedirect: g.checkRedirect,
+		CheckRedirect: g.checkRedirectMax(maxRedirects),
 		Transport: &http.Transport{
 			Proxy:                 nil,
 			DialContext:           g.dialContext,
@@ -221,31 +261,79 @@ func (g *Guard) HTTPClientNoRedirects(timeout time.Duration) *http.Client {
 	return c
 }
 
-// checkRedirect validates every redirect hop: at most 10, http/https
-// only, no URL userinfo credentials, no https→http downgrade, and the
-// target host must pass the same DNS/IP policy (the transport's
-// DialContext revalidates again at connect time).
+var sensitiveRedirectHeaders = []string{
+	"Authorization",
+	"Proxy-Authorization",
+	"Cookie",
+	"X-Api-Key",
+	"X-Auth-Token",
+	"X-Herald-Operator-Token",
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	if !strings.EqualFold(a.Scheme, b.Scheme) || !strings.EqualFold(a.Hostname(), b.Hostname()) {
+		return false
+	}
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if strings.EqualFold(u.Scheme, "https") {
+			return "443"
+		}
+		if strings.EqualFold(u.Scheme, "http") {
+			return "80"
+		}
+		return ""
+	}
+	return port(a) == port(b)
+}
+
 func (g *Guard) checkRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) >= 10 {
-		return errors.New("netguard: too many redirects")
+	return g.checkRedirectMax(defaultMaxRedirects)(req, via)
+}
+
+// checkRedirectMax validates every redirect hop: at most maxRedirects,
+// http/https only, no URL userinfo credentials, no https->http downgrade,
+// sensitive header stripping on cross-origin hops, and the target host must
+// pass the same DNS/IP policy (the transport's DialContext revalidates again
+// at connect time).
+func (g *Guard) checkRedirectMax(maxRedirects int) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= maxRedirects {
+			return errors.New("netguard: too many redirects")
+		}
+		if req.URL == nil {
+			return errors.New("netguard: redirect has no URL")
+		}
+		if req.URL.User != nil {
+			blockedTotal.Add(1)
+			return errors.New("netguard: redirect URL must not contain credentials")
+		}
+		if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+			blockedTotal.Add(1)
+			return errors.New("netguard: redirect URL must be http or https")
+		}
+		if len(via) > 0 && via[0].URL != nil && via[0].URL.Scheme == "https" && req.URL.Scheme == "http" {
+			blockedTotal.Add(1)
+			return errors.New("netguard: redirect must not downgrade https to http")
+		}
+		if req.URL.Hostname() == "" {
+			return errors.New("netguard: redirect URL host is empty")
+		}
+		if _, err := g.resolveAndValidate(req.Context(), req.URL.Hostname()); err != nil {
+			return err
+		}
+		if len(via) > 0 && !sameOrigin(via[len(via)-1].URL, req.URL) {
+			for _, hdr := range sensitiveRedirectHeaders {
+				req.Header.Del(hdr)
+			}
+		}
+		return nil
 	}
-	if req.URL == nil {
-		return errors.New("netguard: redirect has no URL")
-	}
-	if req.URL.User != nil {
-		return errors.New("netguard: redirect URL must not contain credentials")
-	}
-	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-		return errors.New("netguard: redirect URL must be http or https")
-	}
-	if len(via) > 0 && via[0].URL != nil && via[0].URL.Scheme == "https" && req.URL.Scheme == "http" {
-		return errors.New("netguard: redirect must not downgrade https to http")
-	}
-	if req.URL.Hostname() == "" {
-		return errors.New("netguard: redirect URL host is empty")
-	}
-	_, err := g.resolveAndValidate(req.Context(), req.URL.Hostname())
-	return err
 }
 
 // DialContext is the exported guarded dialer for non-HTTP TCP
@@ -253,7 +341,13 @@ func (g *Guard) checkRedirect(req *http.Request, via []*http.Request) error {
 // a non-public answer (unless explicitly allowlisted), and dials a
 // validated IP directly.
 func (g *Guard) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	return g.dialContext(ctx, network, addr)
+	return g.dialContextWithLocal(ctx, network, addr, nil)
+}
+
+// DialContextWithLocalAddr is DialContext bound to localAddr when non-nil
+// (used by direct delivery IP-pool binding while still enforcing netguard).
+func (g *Guard) DialContextWithLocalAddr(ctx context.Context, network, addr string, localAddr net.Addr) (net.Conn, error) {
+	return g.dialContextWithLocal(ctx, network, addr, localAddr)
 }
 
 // DialTLSContext dials addr through the guard and wraps the
@@ -297,6 +391,10 @@ func (g *Guard) DialTLSContext(ctx context.Context, network, addr string, tlsCon
 }
 
 func (g *Guard) dialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return g.dialContextWithLocal(ctx, network, addr, nil)
+}
+
+func (g *Guard) dialContextWithLocal(ctx context.Context, network, addr string, localAddr net.Addr) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
@@ -305,7 +403,7 @@ func (g *Guard) dialContext(ctx context.Context, network, addr string) (net.Conn
 	if err != nil {
 		return nil, err
 	}
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	dialer := &net.Dialer{Timeout: 5 * time.Second, LocalAddr: localAddr}
 	var last error
 	for _, ip := range ips {
 		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))

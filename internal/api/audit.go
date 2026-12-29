@@ -115,6 +115,21 @@ func (h *handlers) listAuditLog(c *gin.Context) {
 func (h *handlers) registerAuditRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/audit-log", need(apikey.AuditAdmin), h.listAuditLog)
 	v1.GET("/audit-log/export", need(apikey.AuditAdmin), h.exportAuditLog)
+	v1.GET("/audit-log/verify", need(apikey.AuditAdmin), h.verifyAuditLog)
+}
+
+func (h *handlers) verifyAuditLog(c *gin.Context) {
+	checked, err := h.store.VerifyAuditChain(c.Request.Context())
+	if err != nil {
+		if strings.Contains(err.Error(), "prev_hash") || strings.Contains(err.Error(), "hash mismatch") || strings.Contains(err.Error(), "out of order") {
+			c.JSON(http.StatusOK, gin.H{"ok": false, "checked_records": checked, "error": err.Error()})
+			return
+		}
+		h.log.ErrorContext(c.Request.Context(), "verify audit chain", "error", err, "request_id", c.GetString(ctxRequestID))
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not verify the audit log. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "checked_records": checked})
 }
 
 // csvSafeField neutralizes spreadsheet formula injection: a field whose
@@ -249,10 +264,14 @@ func (h *handlers) exportInstanceAuditLog(c *gin.Context) {
 		fail(c, http.StatusNotFound, "not_found", "This route does not exist on this instance.")
 		return
 	}
+	if !h.allowAttemptSurface(c, "operator_audit:"+c.ClientIP(), loginIPLimit, "operator_audit") {
+		return
+	}
 	provided := c.GetHeader("X-Herald-Operator-Token")
 	expSum := sha256.Sum256([]byte(expected))
 	provSum := sha256.Sum256([]byte(provided))
 	if subtle.ConstantTimeCompare(expSum[:], provSum[:]) != 1 {
+		h.metrics.RecordAuthFailure("invalid_operator_token")
 		fail(c, http.StatusForbidden, "invalid_operator_token", "This operator token is not valid.")
 		return
 	}

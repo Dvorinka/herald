@@ -18,6 +18,18 @@ import (
 // PostureConfig holds non-secret deployment posture metadata supplied by
 // cmd/herald so GET /v1/instance/posture reports external dependencies
 // accurately without ever inspecting or returning credentials.
+// SecurityControls reports non-secret booleans for active instance controls.
+type SecurityControls struct {
+	StrictCallbackAuth           bool `json:"strict_callback_auth"`
+	SecureCookies                bool `json:"secure_cookies"`
+	TrustedProxiesConfigured     bool `json:"trusted_proxies_configured"`
+	RateLimitsEnabled            bool `json:"rate_limits_enabled"`
+	CallbackRateLimitEnabled     bool `json:"callback_rate_limit_enabled"`
+	OIDCEnabled                  bool `json:"oidc_enabled"`
+	KeyRotationConfigured        bool `json:"key_rotation_configured"`
+	OperatorAuditTokenConfigured bool `json:"operator_audit_token_configured"`
+}
+
 type PostureConfig struct {
 	StorageBackend   string // "postgres" | "s3"
 	S3EndpointHost   string // sanitized hostname only; empty means AWS S3
@@ -29,7 +41,9 @@ type PostureConfig struct {
 	DNSBLDomainZones []string // nil = defaults, empty non-nil = disabled
 	DNSBLIPZones     []string // nil = defaults, empty non-nil = disabled
 	VAPIDEnabled     bool
-	Airgap           bool // HERALD_AIRGAP=true: DNSBL off, doctor direct offline
+	Airgap           bool              // HERALD_AIRGAP=true: DNSBL off, doctor direct offline
+	SecurityWarnings []string          // non-secret warnings from CheckExtendedSecurityPosture
+	SecurityControls *SecurityControls // non-secret toggles summarizing active security controls
 }
 
 type postureSubsystem struct {
@@ -594,10 +608,19 @@ func (h *handlers) getInstancePosture(c *gin.Context) {
 		sum.SovereigntyPct = 100
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	warnings := pc.SecurityWarnings
+	if warnings == nil {
+		warnings = []string{}
+	}
+	body := gin.H{
 		"summary":                 sum,
 		"subsystems":              subsystems,
 		"airgap":                  pc.Airgap,
 		"observed_external_hosts": egress.ForPosture(projectID),
-	})
+		"security_warnings":       warnings,
+	}
+	if pc.SecurityControls != nil {
+		body["security_controls"] = pc.SecurityControls
+	}
+	c.JSON(http.StatusOK, body)
 }

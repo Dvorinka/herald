@@ -71,13 +71,24 @@ func (h *handlers) sendgridInbound(c *gin.Context) {
 	// when the source stores a webhook_username/webhook_password pair
 	// the post must carry matching credentials (constant-time compared)
 	// before any body is read or stored.
+	hasAuth := false
 	if creds.WebhookUsername != "" {
+		hasAuth = true
 		user, pass, ok := c.Request.BasicAuth()
 		if !ok || subtle.ConstantTimeCompare([]byte(user), []byte(creds.WebhookUsername)) != 1 || subtle.ConstantTimeCompare([]byte(pass), []byte(creds.WebhookPassword)) != 1 {
+			h.metrics.RecordAuthFailure("invalid_callback_auth")
 			c.Header("WWW-Authenticate", `Basic realm="herald-sendgrid-inbound"`)
 			fail(c, http.StatusUnauthorized, "unauthorized", "The SendGrid Inbound Parse credentials are missing or wrong.")
 			return
 		}
+	}
+	if strings.TrimSpace(creds.WebhookPublicKey) != "" {
+		hasAuth = true
+	}
+	if h.strictCallbackAuth && !hasAuth {
+		h.metrics.RecordAuthFailure("invalid_callback_auth")
+		fail(c, http.StatusUnauthorized, "callback_auth_required", "Strict callback authentication requires Basic Auth or a public key on this SendGrid inbound source.")
+		return
 	}
 	// The multipart body may carry the raw message plus separate
 	// attachment copies, so allow slack over the raw-message limit;
@@ -96,6 +107,7 @@ func (h *handlers) sendgridInbound(c *gin.Context) {
 		ts := c.GetHeader("X-Twilio-Email-Event-Webhook-Timestamp")
 		sig := c.GetHeader("X-Twilio-Email-Event-Webhook-Signature")
 		if err := feedback.VerifySendGridSignature(rawBody, ts, sig, creds.WebhookPublicKey); err != nil {
+			h.metrics.RecordAuthFailure("invalid_callback_auth")
 			h.log.WarnContext(ctx, "sendgrid inbound rejected", "error", err, "source", src.ID)
 			fail(c, http.StatusUnauthorized, "unauthorized", "The SendGrid Inbound Parse signature is missing or wrong.")
 			return
@@ -314,7 +326,7 @@ func reassembleSendGridFields(fields map[string]string, attachments []sendGridAt
 		b.WriteString("\r\n")
 	}
 	for _, att := range attachments {
-		filename := strings.NewReplacer("\r", "", "\n", "", "\"", "").Replace(att.filename)
+		filename := strings.NewReplacer("\r", "", "\n", "", "\"", "", "\\", "").Replace(att.filename)
 		b.WriteString("--herald-sg-mix\r\n")
 		b.WriteString("Content-Type: " + att.contentType + "; name=\"" + filename + "\"\r\n")
 		b.WriteString("Content-Transfer-Encoding: base64\r\n")

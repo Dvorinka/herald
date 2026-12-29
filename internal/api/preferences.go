@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/optintoken"
 	"github.com/Dvorinka/herald/internal/render"
+	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -95,12 +97,21 @@ func (h *handlers) updatePreferences(c *gin.Context) {
 }
 
 func (h *handlers) tokenKey() []byte {
-	k := h.secretKey
+	var k secret.Key
+	if h.secretKeyring != nil {
+		k = h.secretKeyring.DeriveSubkey("optintoken")
+	} else {
+		k = secret.DeriveSubkey(h.secretKey, "optintoken")
+	}
 	return k[:]
 }
 
 func (h *handlers) parseToken(token string) (optintoken.Claims, error) {
 	for _, key := range h.secretKeyring.VerificationKeys(h.secretKey) {
+		sub := secret.DeriveSubkey(key, "optintoken")
+		if claims, err := optintoken.Parse(sub[:], token); err == nil {
+			return claims, nil
+		}
 		if claims, err := optintoken.Parse(key[:], token); err == nil {
 			return claims, nil
 		}
@@ -116,7 +127,9 @@ func (h *handlers) registerPublicRoutes(r *gin.Engine) {
 	r.GET("/preferences/:token", h.showPreferences)
 	r.POST("/preferences/:token", h.savePreferences)
 	r.GET("/unsubscribe/:token", func(c *gin.Context) {
-		c.Redirect(http.StatusSeeOther, "/preferences/"+c.Param("token"))
+		c.Header("Referrer-Policy", "no-referrer")
+		c.Header("Cache-Control", "no-store, private")
+		c.Redirect(http.StatusSeeOther, "/preferences/"+url.PathEscape(c.Param("token")))
 	})
 	r.POST("/unsubscribe/:token", h.oneClickUnsubscribe)
 	r.GET("/t/o/:token", h.trackOpen)
@@ -178,6 +191,8 @@ func (h *handlers) projectBranding(ctx context.Context, projectID string) *store
 }
 
 func (h *handlers) publicClaims(c *gin.Context, purpose string) (optintoken.Claims, bool) {
+	c.Header("Referrer-Policy", "no-referrer")
+	c.Header("Cache-Control", "no-store, private")
 	claims, err := h.parseToken(c.Param("token"))
 	if err != nil || claims.Purpose != purpose {
 		c.Data(http.StatusBadRequest, "text/html; charset=utf-8",
@@ -328,8 +343,8 @@ func (h *handlers) showPreferences(c *gin.Context) {
 	}
 	if settings.LegalName != "" || settings.PostalAddress != "" || settings.PrivacyURL != "" {
 		b.WriteString("<footer>" + esc(strings.TrimSpace(settings.LegalName+"\n"+settings.PostalAddress)))
-		if settings.PrivacyURL != "" {
-			b.WriteString("\n<a href=\"" + esc(settings.PrivacyURL) + "\" rel=\"noopener\">" + w.privacy + "</a>")
+		if safeRedirectURL(settings.PrivacyURL) {
+			b.WriteString("\n<a href=\"" + esc(settings.PrivacyURL) + "\" rel=\"noopener noreferrer\">" + w.privacy + "</a>")
 		}
 		b.WriteString("</footer>")
 	}
@@ -414,7 +429,7 @@ func (h *handlers) savePreferences(c *gin.Context) {
 			}
 		}
 	}
-	c.Redirect(http.StatusSeeOther, "/preferences/"+c.Param("token")+"?saved=1")
+	c.Redirect(http.StatusSeeOther, "/preferences/"+url.PathEscape(c.Param("token"))+"?saved=1")
 }
 
 // oneClickUnsubscribe is the RFC 8058 endpoint: a POST with

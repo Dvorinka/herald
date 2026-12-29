@@ -4,10 +4,10 @@
 
 Every operation in [api/openapi.yaml](../api/openapi.yaml) has a decision: a CLI command, an MCP task tool and action, or an explicit reason it is deliberately excluded from agent surfaces. [internal/surface/coverage.yaml](../internal/surface/coverage.yaml) is the source of truth; `TestAPICoverageComplete` and `go run ./scripts/surface_docs --check` fail CI when a new API operation lacks a decision.
 
-- API operations: **341**
-- Non-excluded operations: **274**
-- CLI decisions: **274** (mapping to **224** unique CLI commands)
-- MCP decisions: **261** (mapping to **213** unique tool/action pairs)
+- API operations: **342**
+- Non-excluded operations: **275**
+- CLI decisions: **275** (mapping to **225** unique CLI commands)
+- MCP decisions: **262** (mapping to **214** unique tool/action pairs)
 - MCP-excluded operations: **13**
 - Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **67**
 
@@ -351,6 +351,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `updateUsageLimits` | PATCH | `/v1/settings/usage-limits` | `herald settings limits update` | `settings` / `limits_update` |  |
 | `updateVoiceSender` | PATCH | `/v1/voice/senders/{id}` | `herald voice senders update` | `voice` / `senders_update` |  |
 | `updateWebhookEndpoint` | PATCH | `/v1/webhook-endpoints/{id}` | `herald webhooks update` | `webhooks` / `update` |  |
+| `verifyAuditLog` | GET | `/v1/audit-log/verify` | `herald audit verify` | `audit` / `verify` |  |
 | `verifyDomain` | POST | `/v1/domains/{id}/verify` | `herald domains verify` | `domains` / `verify` |  |
 | `verifyTrackingDomain` | POST | `/v1/settings/tracking/verify` | `herald settings tracking verify` | `settings` / `tracking_verify` |  |
 | `vonageSMSInboundWebhook` | POST | `/v1/sms-gateway/vonage/{sender_id}` | excluded | excluded | Provider/Android device webhook and polling protocol; not an agent API operation. |

@@ -48,6 +48,8 @@ func (h *handlers) revokeMySession(c *gin.Context) {
 	if sessionID == sessionOf(c).ID {
 		clearSessionCookie(c, h.useSecureCookies(c))
 	}
+	u := userOf(c)
+	h.appendAuthAudit(c, u.ID, u.Name, "auth.session.revoked", map[string]any{"session_id": sessionID})
 	c.Status(http.StatusNoContent)
 }
 
@@ -57,6 +59,8 @@ func (h *handlers) revokeOtherSessions(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not revoke your other sessions. Try again shortly.")
 		return
 	}
+	u := userOf(c)
+	h.appendAuthAudit(c, u.ID, u.Name, "auth.sessions.revoked_others", map[string]any{"revoked": revoked})
 	c.JSON(http.StatusOK, gin.H{"revoked": revoked})
 }
 
@@ -66,13 +70,17 @@ type passwordChangeRequest struct {
 }
 
 func (h *handlers) changePassword(c *gin.Context) {
+	u := userOf(c)
+	if !h.allowAttemptSurface(c, "account:"+u.ID, loginEmailLimit, "account") {
+		return
+	}
 	var req passwordChangeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid JSON.")
 		return
 	}
-	u := userOf(c)
 	if !checkPassword(req.CurrentPassword, u.PasswordHash) {
+		h.metrics.RecordAuthFailure("invalid_login")
 		fail(c, http.StatusUnauthorized, "invalid_current_password", "That current password is not right.")
 		return
 	}
@@ -90,5 +98,6 @@ func (h *handlers) changePassword(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not change your password. Try again shortly.")
 		return
 	}
+	h.appendAuthAudit(c, u.ID, u.Name, "auth.password.changed", map[string]any{})
 	c.Status(http.StatusNoContent)
 }

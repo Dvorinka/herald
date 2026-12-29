@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/testdb"
 )
 
@@ -65,6 +66,11 @@ func decodeSender(t *testing.T, rec *httptest.ResponseRecorder) pushSenderResp {
 func TestPushSendersCRUDAndDeviceSubs(t *testing.T) {
 	// No VAPID on this instance: WebPush sends must refuse, FCM sends queue.
 	d := deps(testdb.New(t))
+	allowLocal, err := netguard.New("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.WebhookGuard = allowLocal
 	key := projectAndKey(t, d)
 	r := New(d)
 	rsaPEM := pushRSAKeyPEM(t)
@@ -269,5 +275,35 @@ func TestPushSenderScopes(t *testing.T) {
 	}, nil)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("create sender with read key: %d %s want 403", rec.Code, rec.Body)
+	}
+}
+
+func TestPushSenderSSRFBlocked(t *testing.T) {
+	d := deps(testdb.New(t)) // default guard: blocks private/loopback/metadata/userinfo
+	key := projectAndKey(t, d)
+	r := New(d)
+	rsaPEM := pushRSAKeyPEM(t)
+
+	for _, bad := range []string{"http://127.0.0.1:8080", "http://169.254.169.254/latest/meta-data", "http://user:pass@8.8.8.8"} {
+		rec := jsonRequest(t, r, "POST", "/v1/push/senders", key, map[string]any{
+			"name": "bad-ntfy", "kind": "ntfy", "config": map[string]any{"server_url": bad},
+		}, nil)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "egress policy") {
+			t.Fatalf("ntfy %s: got %d %s, want 400 egress policy", bad, rec.Code, rec.Body)
+		}
+		rec = jsonRequest(t, r, "POST", "/v1/push/senders", key, map[string]any{
+			"name": "bad-gotify", "kind": "gotify", "config": map[string]any{"server_url": bad},
+			"credentials": map[string]any{"token": "tok"},
+		}, nil)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "egress policy") {
+			t.Fatalf("gotify %s: got %d %s, want 400 egress policy", bad, rec.Code, rec.Body)
+		}
+		rec = jsonRequest(t, r, "POST", "/v1/push/senders", key, map[string]any{
+			"name": "bad-fcm", "kind": "fcm", "config": map[string]any{"project_id": "proj"},
+			"credentials": map[string]any{"client_email": "svc@example.com", "private_key": rsaPEM, "token_uri": bad},
+		}, nil)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "egress policy") {
+			t.Fatalf("fcm token_uri %s: got %d %s, want 400 egress policy", bad, rec.Code, rec.Body)
+		}
 	}
 }

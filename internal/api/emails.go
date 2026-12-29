@@ -163,13 +163,7 @@ func (h *handlers) fetchAttachmentURLs(ctx context.Context, in []pendingAttachme
 	if guard == nil {
 		guard = netguard.NewDefault()
 	}
-	client := guard.HTTPClient(attachmentFetchTimeout)
-	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) >= maxAttachmentRedirects {
-			return errors.New("too many redirects")
-		}
-		return nil
-	}
+	client := guard.HTTPClientWithMaxRedirects(attachmentFetchTimeout, maxAttachmentRedirects)
 	total := 0
 	for _, p := range in {
 		total += len(p.att.Content)
@@ -991,6 +985,8 @@ func (h *handlers) getEmailAttachment(c *gin.Context) {
 		fail(c, http.StatusGone, "attachment_purged", "This attachment was removed by the project retention policy.")
 		return
 	}
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
 	c.Header("Content-Disposition", attachmentDisposition(a.Filename))
 	c.Data(http.StatusOK, a.ContentType, a.Content)
 }

@@ -91,7 +91,8 @@ type config struct {
 	vapidPrivateKey string // HERALD_VAPID_PRIVATE_KEY: WebPush VAPID private key (PEM or raw base64url), never logged; must be set together with the public key (keys must be stable - never generated)
 	vapidSubject    string // HERALD_VAPID_SUBJECT: mailto:/https `sub` claim; default HERALD_PUBLIC_URL, else mailto:herald@localhost
 
-	airgap bool // HERALD_AIRGAP=true: disables DNSBL lookups and public-IP discovery
+	airgap             bool // HERALD_AIRGAP=true: disables DNSBL lookups and public-IP discovery
+	strictCallbackAuth bool // HERALD_STRICT_CALLBACK_AUTH=true: reject unsigned/unauthenticated provider callbacks
 
 	allowedDestPrefixes []string // HERALD_ALLOWED_DESTINATION_PREFIXES: E.164 prefixes allowed for live SMS/voice/OTP; empty allows all
 	smsDailyCap         int      // HERALD_SMS_DAILY_CAP: per-project live SMS rows per UTC day, default 5000, 0 disables
@@ -224,6 +225,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		{"HERALD_SMTP_MX_ACME", &c.mxACME},
 		{"HERALD_SMTP_MX_VERIFY_AUTH", &c.mxVerifyAuth},
 		{"HERALD_AIRGAP", &c.airgap},
+		{"HERALD_STRICT_CALLBACK_AUTH", &c.strictCallbackAuth},
 	} {
 		if v := strings.TrimSpace(getenv(tc.env)); v != "" {
 			b, err := strconv.ParseBool(v)

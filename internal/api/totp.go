@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -180,16 +181,19 @@ func (h *handlers) enrollTotp(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"secret":      encoded,
-		"otpauth_url": fmt.Sprintf("otpauth://totp/herald:%s?secret=%s&issuer=herald&digits=6&period=30", u.Email, encoded),
+		"otpauth_url": fmt.Sprintf("otpauth://totp/herald:%s?secret=%s&issuer=herald&digits=6&period=30", url.PathEscape(u.Email), encoded),
 	})
 }
 
 func (h *handlers) confirmTotp(c *gin.Context) {
+	u := userOf(c)
+	if !h.allowAttemptSurface(c, "account:"+u.ID, loginEmailLimit, "account") {
+		return
+	}
 	code, ok := h.bindTotpCode(c)
 	if !ok {
 		return
 	}
-	u := userOf(c)
 	st, okState := h.totpState(c, u.ID)
 	if !okState {
 		return
@@ -228,6 +232,7 @@ func (h *handlers) confirmTotp(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not enable authenticator sign-in. Try again shortly.")
 		return
 	}
+	h.appendAuthAudit(c, u.ID, u.Name, "auth.totp.enabled", map[string]any{})
 	c.JSON(http.StatusOK, gin.H{"recovery_codes": codes})
 }
 
@@ -256,6 +261,10 @@ func (h *handlers) verifyTotpForSession(c *gin.Context, code string) bool {
 }
 
 func (h *handlers) disableTotp(c *gin.Context) {
+	u := userOf(c)
+	if !h.allowAttemptSurface(c, "account:"+u.ID, loginEmailLimit, "account") {
+		return
+	}
 	code, ok := h.bindTotpCode(c)
 	if !ok {
 		return
@@ -263,14 +272,19 @@ func (h *handlers) disableTotp(c *gin.Context) {
 	if !h.verifyTotpForSession(c, code) {
 		return
 	}
-	if err := h.store.DisableTotp(c.Request.Context(), userOf(c).ID); err != nil {
+	if err := h.store.DisableTotp(c.Request.Context(), u.ID); err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not turn off authenticator sign-in. Try again shortly.")
 		return
 	}
+	h.appendAuthAudit(c, u.ID, u.Name, "auth.totp.disabled", map[string]any{})
 	c.Status(http.StatusNoContent)
 }
 
 func (h *handlers) regenerateTotpRecoveryCodes(c *gin.Context) {
+	u := userOf(c)
+	if !h.allowAttemptSurface(c, "account:"+u.ID, loginEmailLimit, "account") {
+		return
+	}
 	code, ok := h.bindTotpCode(c)
 	if !ok {
 		return
@@ -283,9 +297,10 @@ func (h *handlers) regenerateTotpRecoveryCodes(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "internal_error", "Could not create recovery codes.")
 		return
 	}
-	if err := h.store.ReplaceRecoveryCodes(c.Request.Context(), userOf(c).ID, hashes); err != nil {
+	if err := h.store.ReplaceRecoveryCodes(c.Request.Context(), u.ID, hashes); err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not replace recovery codes. Try again shortly.")
 		return
 	}
+	h.appendAuthAudit(c, u.ID, u.Name, "auth.totp.recovery_codes_regenerated", map[string]any{})
 	c.JSON(http.StatusOK, gin.H{"recovery_codes": codes})
 }

@@ -22,6 +22,7 @@ const (
 	defaultMaxMessageBytes = 40 << 20
 	defaultMaxLineLength   = 1000
 	defaultTimeout         = 5 * time.Minute
+	defaultMaxConnections  = 512
 )
 
 // Server is a clean-room SMTP server.
@@ -32,6 +33,7 @@ type Server struct {
 	MaxMessageBytes   int64
 	MaxRecipients     int
 	MaxLineLength     int
+	MaxConnections    int
 	ReadTimeout       time.Duration
 	WriteTimeout      time.Duration
 	ErrorLog          Logger
@@ -91,6 +93,17 @@ func (s *Server) Serve(l net.Listener) error {
 		s.mu.Lock()
 		if s.closed {
 			s.mu.Unlock()
+			_ = raw.Close()
+			continue
+		}
+		maxConns := s.MaxConnections
+		if maxConns <= 0 {
+			maxConns = defaultMaxConnections
+		}
+		if len(s.conns) >= maxConns {
+			s.mu.Unlock()
+			_ = raw.SetWriteDeadline(time.Now().Add(2 * time.Second))
+			_, _ = io.WriteString(raw, "421 4.7.0 Too many connections; try again later\r\n")
 			_ = raw.Close()
 			continue
 		}
@@ -321,10 +334,16 @@ func (cs *connState) setWriteDeadline() {
 // readLine reads one CRLF/LF-terminated line up to limit bytes, continuing to
 // drain the full line when it is too long. tooLong is true in that case.
 func (cs *connState) readLine(limit int) (string, bool, error) {
-	return readLineLimited(cs, cs.br, limit)
+	line, tooLong, _, err := readLineLimitedCRLF(cs, cs.br, limit)
+	return line, tooLong, err
 }
 
 func readLineLimited(cs *connState, br *bufio.Reader, limit int) (string, bool, error) {
+	line, tooLong, _, err := readLineLimitedCRLF(cs, br, limit)
+	return line, tooLong, err
+}
+
+func readLineLimitedCRLF(cs *connState, br *bufio.Reader, limit int) (string, bool, bool, error) {
 	if limit <= 0 {
 		limit = defaultMaxLineLength
 	}
@@ -333,9 +352,17 @@ func readLineLimited(cs *connState, br *bufio.Reader, limit int) (string, bool, 
 	}
 	var buf []byte
 	tooLong := false
+	var prev, last byte
 	for {
 		frag, err := br.ReadSlice('\n')
 		if len(frag) > 0 {
+			if len(frag) >= 2 {
+				prev = frag[len(frag)-2]
+				last = frag[len(frag)-1]
+			} else {
+				prev = last
+				last = frag[0]
+			}
 			if len(buf)+len(frag) <= limit {
 				buf = append(buf, frag...)
 			} else {
@@ -345,10 +372,11 @@ func readLineLimited(cs *connState, br *bufio.Reader, limit int) (string, bool, 
 		if err == bufio.ErrBufferFull {
 			continue
 		}
+		endsCRLF := prev == '\r' && last == '\n'
 		if err != nil {
-			return string(buf), tooLong, err
+			return string(buf), tooLong, endsCRLF, err
 		}
-		return string(buf), tooLong, nil
+		return string(buf), tooLong, endsCRLF, nil
 	}
 }
 
@@ -404,9 +432,18 @@ func (cs *connState) ensureSession(helo string) error {
 	return nil
 }
 
+func hasControlChar(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
 func (cs *connState) handleHello(arg string, extended bool) error {
-	if arg == "" {
-		return cs.writeReply(501, EnhancedCode{5, 5, 2}, "Domain name required")
+	if arg == "" || hasControlChar(arg) {
+		return cs.writeReply(501, EnhancedCode{5, 5, 2}, "Invalid domain name")
 	}
 	if err := cs.ensureSession(arg); err != nil {
 		return cs.sendErrorReply(err)
@@ -720,21 +757,27 @@ func (cs *connState) handleData() error {
 	}
 	var body bytes.Buffer
 	tooLarge := false
+	prevCRLF := true
 	for {
-		line, tooLong, err := cs.readLine(lineLimit)
+		line, tooLong, endsCRLF, err := readLineLimitedCRLF(cs, cs.br, lineLimit)
 		if err != nil {
 			return err
 		}
 		if tooLong {
 			tooLarge = true
+			prevCRLF = endsCRLF
 			continue
 		}
-		if line == ".\r\n" || line == ".\n" || line == "." {
+		// Strict RFC 5321 DATA termination: only <CR><LF>.<CR><LF> (or a
+		// leading .<CR><LF>) ends DATA. Bare LF sequences must not trigger
+		// EOD (prevents SMTP smuggling, CVE-2023-51764 class).
+		if prevCRLF && line == ".\r\n" {
 			break
 		}
-		if strings.HasPrefix(line, "..") {
+		if prevCRLF && strings.HasPrefix(line, "..") {
 			line = line[1:]
 		}
+		prevCRLF = endsCRLF
 		if !tooLarge {
 			if int64(body.Len()+len(line)) > maxMsg {
 				tooLarge = true

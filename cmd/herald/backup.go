@@ -14,6 +14,7 @@ import (
 
 	"github.com/Dvorinka/herald/internal/blobstore"
 	"github.com/Dvorinka/herald/internal/secret"
+	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/migrations"
 )
 
@@ -108,6 +109,8 @@ type backupDB interface {
 	ObjectPointers(ctx context.Context, sample int) (inbound, attachments []string, err error)
 	// ByteaStats counts bytea-mode rows and samples their lengths.
 	ByteaStats(ctx context.Context, sample int) (byteaStats, error)
+	// VerifyAuditChain checks the hash-chained durable audit trail.
+	VerifyAuditChain(ctx context.Context) (int, error)
 }
 
 type pgBackupDB struct{ pool *pgxpool.Pool }
@@ -188,6 +191,10 @@ func (d pgBackupDB) ByteaStats(ctx context.Context, sample int) (byteaStats, err
 	return st, err
 }
 
+func (d pgBackupDB) VerifyAuditChain(ctx context.Context) (int, error) {
+	return store.New(d.pool).VerifyAuditChain(ctx)
+}
+
 // blobHeadStore is the optional HEAD surface verify prefers over Get, so a
 // sample check does not download bodies. blobstore's S3 store implements it.
 type blobHeadStore interface {
@@ -263,6 +270,7 @@ func verifyBackupWithKeyring(ctx context.Context, db backupDB, blobs blobstore.S
 		add("migrations", "fail", "skipped: database unreachable")
 		add("schema", "fail", "skipped: database unreachable")
 		add("storage", "fail", "skipped: database unreachable")
+		add("audit_chain", "fail", "skipped: database unreachable")
 		return backupReport{OK: false, Checks: checks}
 	}
 	add("database", "pass", "reachable")
@@ -331,6 +339,12 @@ func verifyBackupWithKeyring(ctx context.Context, db backupDB, blobs blobstore.S
 			add("storage", "pass", fmt.Sprintf("postgres bytea mode: %d inbound raw rows and %d attachment rows hold bytes; sampled rows are non-empty",
 				st.InboundCount, st.AttachmentCount))
 		}
+	}
+
+	if checked, err := db.VerifyAuditChain(ctx); err != nil {
+		add("audit_chain", "fail", fmt.Sprintf("audit chain verification failed after %d records: %v", checked, err))
+	} else {
+		add("audit_chain", "pass", fmt.Sprintf("hash chain intact (%d records verified)", checked))
 	}
 
 	rep := backupReport{Checks: checks}

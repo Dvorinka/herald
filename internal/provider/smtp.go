@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bufio"
 	"context"
 	"crypto/hmac"
 	"crypto/md5"
@@ -9,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net"
 	"net/textproto"
 	"strconv"
@@ -39,8 +41,20 @@ type SMTPConfig struct {
 	// 60s in NewSMTP.
 	IdleTimeout time.Duration
 
+	// DialContext dials the SMTP relay. Nil uses a net.Dialer with a 10s
+	// timeout; tenant-configured providers supply netguard.Guard.DialContext.
+	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+
 	rootCAs *x509.CertPool
 }
+
+const (
+	// maxSMTPReplyLineBytes caps a single SMTP reply line read from a remote
+	// peer so a malicious server cannot force unbounded allocations.
+	maxSMTPReplyLineBytes = 16 << 10
+	// maxSMTPReplyLines caps continuation lines per SMTP reply.
+	maxSMTPReplyLines = 64
+)
 
 // defaultSMTPIdleTimeout bounds pooled-connection reuse when
 // SMTPConfig.IdleTimeout is unset.
@@ -209,8 +223,12 @@ type smtpConn struct {
 
 func (s *SMTP) connect(ctx context.Context) (*smtpConn, error) {
 	addr := net.JoinHostPort(s.cfg.Host, fmt.Sprint(s.cfg.Port))
-	d := net.Dialer{Timeout: 10 * time.Second}
-	raw, err := d.DialContext(ctx, "tcp", addr)
+	dial := s.cfg.DialContext
+	if dial == nil {
+		d := net.Dialer{Timeout: 10 * time.Second}
+		dial = d.DialContext
+	}
+	raw, err := dial(ctx, "tcp", addr)
 	if err != nil {
 		return nil, Transient(fmt.Errorf("connect smtp: %w", err))
 	}
@@ -268,8 +286,74 @@ func (c *smtpConn) close() {
 	_ = c.conn.Close()
 }
 
+func readBoundedSMTPLine(br *bufio.Reader, max int) (string, error) {
+	var buf []byte
+	for {
+		frag, err := br.ReadSlice('\n')
+		if len(buf)+len(frag) > max {
+			return "", fmt.Errorf("smtp reply line exceeds %d bytes", max)
+		}
+		buf = append(buf, frag...)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			if err == io.EOF && len(buf) > 0 {
+				break
+			}
+			return "", err
+		}
+		break
+	}
+	s := string(buf)
+	s = strings.TrimSuffix(s, "\n")
+	s = strings.TrimSuffix(s, "\r")
+	return s, nil
+}
+
+func readBoundedSMTPResponse(br *bufio.Reader, want int) (int, string, error) {
+	var texts []string
+	var expectCode int
+	for i := 0; i < maxSMTPReplyLines; i++ {
+		line, err := readBoundedSMTPLine(br, maxSMTPReplyLineBytes)
+		if err != nil {
+			return 0, "", err
+		}
+		if len(line) < 3 {
+			return 0, "", fmt.Errorf("smtp malformed reply %q", line)
+		}
+		code, convErr := strconv.Atoi(line[:3])
+		if convErr != nil {
+			return 0, "", fmt.Errorf("smtp malformed reply %q", line)
+		}
+		if i == 0 {
+			expectCode = code
+		} else if code != expectCode {
+			return 0, "", fmt.Errorf("smtp mismatched continuation code %d (want %d)", code, expectCode)
+		}
+		sep, text := byte(' '), ""
+		if len(line) > 3 {
+			sep = line[3]
+			text = line[4:]
+			if sep != '-' && sep != ' ' {
+				text = line[3:]
+				sep = ' '
+			}
+		}
+		texts = append(texts, text)
+		if sep != '-' {
+			msg := strings.Join(texts, "\n")
+			if want != 0 && code != want {
+				return code, msg, fmt.Errorf("%d %s", code, msg)
+			}
+			return code, msg, nil
+		}
+	}
+	return 0, "", fmt.Errorf("smtp reply exceeds %d lines", maxSMTPReplyLines)
+}
+
 func (c *smtpConn) expect(want int) error {
-	code, msg, err := c.tp.ReadResponse(want)
+	code, msg, err := readBoundedSMTPResponse(c.tp.R, want)
 	if err != nil {
 		if code == 0 {
 			return Transient(fmt.Errorf("smtp read: %w", err))
@@ -294,7 +378,7 @@ func (c *smtpConn) ehlo() error {
 	}
 	c.authMechs = map[string]bool{}
 	c.pipelining = false
-	for {
+	for i := 0; i < maxSMTPReplyLines; i++ {
 		code, sep, text, err := c.readReplyLine()
 		if err != nil {
 			return err
@@ -317,12 +401,13 @@ func (c *smtpConn) ehlo() error {
 			return nil
 		}
 	}
+	return Transient(fmt.Errorf("smtp read: EHLO reply exceeds %d lines", maxSMTPReplyLines))
 }
 
 // readReplyLine reads one (possibly continuation) reply line and returns
 // its code, separator ('-' for more lines, ' ' at the end) and text.
 func (c *smtpConn) readReplyLine() (int, byte, string, error) {
-	line, err := c.tp.ReadLine()
+	line, err := readBoundedSMTPLine(c.tp.R, maxSMTPReplyLineBytes)
 	if err != nil {
 		return 0, 0, "", Transient(fmt.Errorf("smtp read: %w", err))
 	}
@@ -349,7 +434,7 @@ func (c *smtpConn) readReplyLine() (int, byte, string, error) {
 // readReply reads one full SMTP reply, joining continuation lines.
 func (c *smtpConn) readReply() (int, string, error) {
 	var texts []string
-	for {
+	for i := 0; i < maxSMTPReplyLines; i++ {
 		code, sep, text, err := c.readReplyLine()
 		if err != nil {
 			return 0, "", err
@@ -359,6 +444,7 @@ func (c *smtpConn) readReply() (int, string, error) {
 			return code, strings.Join(texts, " "), nil
 		}
 	}
+	return 0, "", Transient(fmt.Errorf("smtp read: reply exceeds %d lines", maxSMTPReplyLines))
 }
 
 // authenticate runs the SASL mechanism selected by SMTPConfig.AuthMethod
@@ -496,7 +582,7 @@ func (c *smtpConn) data(raw []byte) (string, error) {
 	if err := w.Close(); err != nil {
 		return "", Transient(fmt.Errorf("smtp finish message: %w", err))
 	}
-	code, msg, err := c.tp.ReadResponse(250)
+	code, msg, err := readBoundedSMTPResponse(c.tp.R, 250)
 	if err != nil {
 		if code == 0 {
 			return "", Transient(fmt.Errorf("smtp read acceptance: %w", err))

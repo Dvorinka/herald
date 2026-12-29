@@ -2061,6 +2061,28 @@ paths:
               schema: { type: string, format: binary }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/audit-log/verify:
+    get:
+      tags: [events]
+      operationId: verifyAuditLog
+      summary: Verify integrity of the durable hash-chained audit trail
+      description: >-
+        Walks the durable `audit_records` chain oldest-first, verifying every
+        `prev_hash` link and recomputing every `record_hash`. Requires the
+        `admin` scope (`audit:admin`). Returns `ok: true` with
+        `checked_records` when intact, or `ok: false` with the failing
+        record detail when tampering or corruption is detected.
+      x-herald-since: v1.13
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: Verification result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditVerifyResult" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/instance/audit-log/export:
     get:
       tags: [events]
@@ -9984,6 +10006,33 @@ components:
             netguard for this project plus shared instance-level helpers only.
             Never contains other tenants' hosts, URLs, queries or IP literals.
           items: { $ref: "#/components/schemas/EgressHost" }
+        security_warnings:
+          type: array
+          description: Non-secret operator security posture warnings detected at startup.
+          items: { type: string }
+        security_controls:
+          $ref: "#/components/schemas/SecurityControls"
+
+    SecurityControls:
+      type: object
+      description: Non-secret booleans summarizing active instance security controls.
+      properties:
+        strict_callback_auth: { type: boolean }
+        secure_cookies: { type: boolean }
+        trusted_proxies_configured: { type: boolean }
+        rate_limits_enabled: { type: boolean }
+        callback_rate_limit_enabled: { type: boolean }
+        oidc_enabled: { type: boolean }
+        key_rotation_configured: { type: boolean }
+        operator_audit_token_configured: { type: boolean }
+
+    AuditVerifyResult:
+      type: object
+      required: [ok, checked_records]
+      properties:
+        ok: { type: boolean }
+        checked_records: { type: integer, minimum: 0 }
+        error: { type: string }
 
     EgressHost:
       type: object

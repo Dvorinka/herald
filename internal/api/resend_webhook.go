@@ -47,9 +47,14 @@ func (h *handlers) resendWebhook(c *gin.Context) {
 	}
 	if creds.SigningKey != "" {
 		if err := feedback.VerifySvixSignature(c.Request.Header, raw, creds.SigningKey, time.Now()); err != nil {
+			h.metrics.RecordAuthFailure("invalid_callback_auth")
 			fail(c, http.StatusUnauthorized, "unauthorized", "The Resend webhook signature is missing, stale or wrong.")
 			return
 		}
+	} else if h.strictCallbackAuth {
+		h.metrics.RecordAuthFailure("invalid_callback_auth")
+		fail(c, http.StatusUnauthorized, "callback_auth_required", "Strict callback authentication requires a signing key on this Resend provider.")
+		return
 	}
 	svc := feedback.NewService(h.store, h.log, h.softBounceThreshold, h.secretKey, h.bounceDomain)
 	if _, err := svc.HandleResend(c.Request.Context(), p.ProjectID, c.GetHeader("svix-id"), raw); err != nil {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -23,9 +24,12 @@ func postmarkBaseURL(p store.Provider) string {
 
 // providerTransport builds the outbound transport for a stored row the
 // same way the outbox worker does (internal/outbox buildProvider).
-// httpClient must be netguard-guarded so tenant-supplied base URL overrides
-// cannot reach internal or link-local endpoints.
-func providerTransport(p store.Provider, creds store.ProviderCredentials, httpClient *http.Client) (provider.Tester, error) {
+// httpClient and guard must be netguard-guarded so tenant-supplied base URL
+// overrides, SMTP hosts, and MX records cannot reach internal or link-local endpoints.
+func providerTransport(p store.Provider, creds store.ProviderCredentials, httpClient *http.Client, guard *netguard.Guard) (provider.Tester, error) {
+	if guard == nil {
+		guard = netguard.NewDefault()
+	}
 	switch p.Type {
 	case "ses":
 		region := ""
@@ -60,6 +64,7 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials, httpCl
 		}
 		return provider.NewSMTP("smtp", provider.SMTPConfig{
 			Host: host, Port: port, Username: creds.Username, Password: creds.Password, Security: security, HELO: helo,
+			DialContext: guard.DialContext,
 		})
 	case "postmark":
 		return provider.NewPostmark(provider.PostmarkConfig{
@@ -86,7 +91,7 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials, httpCl
 		if p.HELO != nil && *p.HELO != "" {
 			helo = *p.HELO
 		}
-		return provider.NewDirect(provider.DirectConfig{HELO: helo})
+		return provider.NewDirect(provider.DirectConfig{HELO: helo, Guard: guard})
 	case "cloudflare":
 		return provider.NewCloudflare(provider.CloudflareConfig{
 			APIToken: creds.APIToken, AccountID: creds.AccountID, BaseURL: postmarkBaseURL(p), HTTPClient: httpClient,
@@ -153,7 +158,7 @@ func (h *handlers) testProviderConnection(c *gin.Context) {
 		result(false, "Provider credentials cannot be read with this instance key.")
 		return
 	}
-	transport, err := providerTransport(p, creds, h.webhookGuard.HTTPClient(30*time.Second))
+	transport, err := providerTransport(p, creds, h.webhookGuard.HTTPClient(30*time.Second), h.webhookGuard)
 	if err != nil {
 		result(false, err.Error())
 		return

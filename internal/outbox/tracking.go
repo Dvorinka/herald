@@ -12,6 +12,7 @@ import (
 
 	"github.com/Dvorinka/herald/internal/htmllink"
 	"github.com/Dvorinka/herald/internal/optintoken"
+	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -58,7 +59,12 @@ func (w *Worker) applyTracking(ctx context.Context, e store.Email) store.Email {
 	if base == "" {
 		return e
 	}
-	key := w.secretKey
+	var key secret.Key
+	if w.secretKeyring != nil {
+		key = w.secretKeyring.DeriveSubkey("optintoken")
+	} else {
+		key = secret.DeriveSubkey(w.secretKey, "optintoken")
+	}
 	keyBytes := key[:]
 	publicBase := strings.TrimRight(w.publicURL, "/")
 	rewrite := func(rawHref string) string {

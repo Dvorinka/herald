@@ -171,9 +171,13 @@ func (h *handlers) getProject(c *gin.Context) {
 // omitted (leave unchanged), explicit null (clear the default) and a value
 // stay distinct, mirroring decodeUpdateDomain.
 func decodeUpdateProject(c *gin.Context) (updateProjectRequest, bool) {
-	data, err := io.ReadAll(c.Request.Body)
+	data, err := io.ReadAll(io.LimitReader(c.Request.Body, (1<<20)+1))
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid project JSON.")
+		return updateProjectRequest{}, false
+	}
+	if len(data) > 1<<20 {
+		fail(c, http.StatusRequestEntityTooLarge, "request_too_large", "The request body exceeds the 1 MiB limit.")
 		return updateProjectRequest{}, false
 	}
 	var probe map[string]json.RawMessage

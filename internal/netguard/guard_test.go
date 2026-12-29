@@ -229,3 +229,69 @@ func TestLookupSystemConvertsNetIP(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateURLRejectsAdditionalReservedRangesAndUserinfo(t *testing.T) {
+	before := BlockedCount()
+	g := guardWithLookup(t, "", lookupIPs("8.8.8.8"))
+	for _, raw := range []string{
+		"http://user:pass@8.8.8.8/hook",
+		"http://192.88.99.1/hook",
+		"http://[::127.0.0.1]/hook",
+		"http://[::ffff:0:127.0.0.1]/hook",
+		"http://[64:ff9b:1::1]/hook",
+		"http://[100::1]/hook",
+		"http://[fec0::1]/hook",
+		"http://[2001:2::1]/hook",
+	} {
+		if err := g.ValidateURL(context.Background(), raw); err == nil {
+			t.Errorf("%s accepted", raw)
+		}
+	}
+	if got := BlockedCount(); got <= before {
+		t.Fatalf("BlockedCount() = %d, want > %d", got, before)
+	}
+}
+
+func TestCheckRedirectStripsSensitiveHeadersCrossOrigin(t *testing.T) {
+	g := guardWithLookup(t, "", lookupIPs("8.8.8.8"))
+	prev, err := http.NewRequest(http.MethodGet, "https://a.example/start", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkReq := func(raw string) *http.Request {
+		req, err := http.NewRequest(http.MethodGet, raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, hdr := range sensitiveRedirectHeaders {
+			req.Header.Set(hdr, "secret-value")
+		}
+		return req
+	}
+
+	// Same origin keeps headers.
+	same := mkReq("https://a.example/next")
+	if err := g.checkRedirect(same, []*http.Request{prev}); err != nil {
+		t.Fatal(err)
+	}
+	if same.Header.Get("Authorization") != "secret-value" {
+		t.Fatal("same-origin redirect stripped Authorization header")
+	}
+
+	// Cross origin strips sensitive headers.
+	cross := mkReq("https://b.example/next")
+	if err := g.checkRedirect(cross, []*http.Request{prev}); err != nil {
+		t.Fatal(err)
+	}
+	for _, hdr := range sensitiveRedirectHeaders {
+		if got := cross.Header.Get(hdr); got != "" {
+			t.Fatalf("cross-origin redirect kept %s=%q", hdr, got)
+		}
+	}
+
+	// Explicit hop cap enforced by HTTPClientWithMaxRedirects.
+	c := g.HTTPClientWithMaxRedirects(2*time.Second, 2)
+	if err := c.CheckRedirect(mkReq("https://a.example/hop3"), []*http.Request{prev, prev}); err == nil {
+		t.Fatal("redirect hop limit 2 was not enforced")
+	}
+}

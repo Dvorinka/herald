@@ -121,6 +121,7 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald analytics stats` | GET | `/v1/stats` | Sending outcomes over a range, aggregated from events |
 | `herald audit export` | GET | `/v1/audit-log/export` | Export the durable hash-chained audit trail, oldest first |
 | `herald audit list` | GET | `/v1/audit-log` | Audit log — every admin action in this project, newest first |
+| `herald audit verify` | GET | `/v1/audit-log/verify` | Verify integrity of the durable hash-chained audit trail |
 | `herald broadcasts cancel` | POST | `/v1/broadcasts/{id}/cancel` | Cancel a broadcast before completion |
 | `herald broadcasts create` | POST | `/v1/broadcasts` | Create a broadcast (draft or scheduled) |
 | `herald broadcasts get` | GET | `/v1/broadcasts/{id}` | One broadcast with live stats |

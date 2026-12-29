@@ -44,7 +44,8 @@ func clickClaimsFrom(t *testing.T, key secret.Key, htmlOut, needle string) optin
 	if end >= 0 {
 		rest = rest[:end]
 	}
-	claims, err := optintoken.Parse(key[:], rest)
+	sub := secret.DeriveSubkey(key, "optintoken")
+	claims, err := optintoken.Parse(sub[:], rest)
 	if err != nil {
 		t.Fatalf("parse token %q: %v", rest, err)
 	}

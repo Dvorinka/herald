@@ -70,7 +70,7 @@ List or revoke API keys in this project. Creating keys over MCP is excluded beca
 Read this project's admin and agent audit log, newest first (GET /v1/audit-log). Export streams are CLI-only; MCP returns bounded pages.
 
 - Annotations: `readOnlyHint=yes`, `destructiveHint=no`
-- Actions: `list` (GET /v1/audit-log)
+- Actions: `list` (GET /v1/audit-log), `verify` (GET /v1/audit-log/verify)
 
 ### `broadcasts` - Broadcasts
 

@@ -475,11 +475,48 @@ also stated in [deploy.md](deploy.md).
     antivirus/spam verdicts come from sources, not herald. Tenant systems
     consuming inbound webhooks must scan and sanitize themselves.
 13. **Audit log is hash-chained in Postgres, not externally replicated.**
-    `audit_records` links rows by SHA-256 hash chain and survives project
-    deletion, with JSONL/CSV export endpoints for SIEM ingestion. A database
-    superuser who rewrites the whole chain remains out of scope until
-    exported off-host.
-14. **CI fuzzing and release attestation status.** Seven Go `Fuzz*` targets
+    `audit_records` links rows by SHA-256 hash chain (including auth lifecycle
+    events: `auth.bootstrap`, `auth.login.succeeded`, `auth.login.failed`,
+    `auth.logout`, `auth.password.changed`, `auth.totp.*`, `auth.session.*`)
+    and survives project deletion, with JSONL/CSV export endpoints for SIEM
+    ingestion and integrity verification via `GET /v1/audit-log/verify` and
+    `herald backup verify`. A database superuser who rewrites the whole chain
+    remains out of scope until exported off-host.
+14. **Hardening controls added in v1.13 security pass.**
+    - Outbound SSRF/egress guard (`internal/netguard`) covers webhooks,
+      attachment URLs (preserving HTTPS-downgrade, userinfo, and cross-origin
+      header-stripping checks on redirects), push sender probes and URLs,
+      tenant-configured SMTP relays, direct MX delivery (including before
+      proxying), and rspamd HTTP calls; reserved IPv6/IPv4 ranges are blocked
+      and rejections increment `herald_ssrf_blocked_total`.
+    - SMTP server enforces strict RFC 5321 `<CR><LF>.<CR><LF>` DATA
+      termination (preventing bare-LF SMTP smuggling), rejects control chars in
+      `EHLO`/`HELO`, caps global connections (512), caps SMTP client/relay
+      reply lines (16 KiB) and continuations (64), caps submission multipart
+      nesting depth (32), and throttles repeated submission AUTH failures.
+    - DKIM verification rejects deprecated `rsa-sha1`, rejects `l=0`, parses
+      `x=`/`l=` strictly with `strconv.ParseInt`, caps verified signatures at
+      10 per message, and caps message reads at 50 MiB.
+    - HTTP edge applies `X-Content-Type-Options: nosniff`,
+      `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, HSTS
+      when TLS/`HERALD_SECURE_COOKIES` is active, `Cache-Control: no-store` on
+      authenticated surfaces, strict dashboard CSP, `default-src 'none'; sandbox`
+      on untrusted downloads, `Referrer-Policy: no-referrer` on public token
+      pages, default 2 MiB JSON body limits, and 64 KiB `MaxHeaderBytes`.
+    - Opt-in tokens and OTP HMAC digests derive domain-separated subkeys via
+      `secret.DeriveSubkey` with keyring + legacy raw-key verification fallback;
+      SMS `callback_secret` values are sealed in `credentials_encrypted`.
+    - Opt-in `HERALD_STRICT_CALLBACK_AUTH=true` makes optional-auth provider
+      callbacks fail closed (`401 callback_auth_required`).
+    - OIDC enforces HTTPS discovery endpoints (loopback HTTP only when issuer
+      is loopback HTTP), `azp` claim validation, `kty == "RSA"`, odd `exp >= 3`,
+      RSA >= 2048 bits, and constant-time nonce checks.
+    - Security telemetry exports bounded Prometheus counters
+      `herald_auth_failures_total{reason}`,
+      `herald_rate_limit_rejections_total{surface}`, and
+      `herald_ssrf_blocked_total`; `GET /v1/instance/posture` exposes
+      non-secret `security_warnings` and `security_controls`.
+15. **CI fuzzing and release attestation status.** Seven Go `Fuzz*` targets
     run in CI (`FuzzParse`, `FuzzDedupeHash`, `FuzzParts`, `FuzzParseDSN`,
     `FuzzVerifyVERP`, `FuzzSignAndVerify`, `FuzzRender` in
     `.github/workflows/ci.yml`), HEXU scans run on push/PR/schedule

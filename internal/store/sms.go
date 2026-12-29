@@ -77,6 +77,7 @@ type SMSCredentials struct {
 	AccessKeyID     string `json:"access_key_id,omitempty"`
 	SecretAccessKey string `json:"secret_access_key,omitempty"`
 	SessionToken    string `json:"session_token,omitempty"`
+	CallbackSecret  string `json:"callback_secret,omitempty"`
 }
 
 func (c SMSCredentials) Marshal() ([]byte, error) { return json.Marshal(c) }

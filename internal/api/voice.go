@@ -718,6 +718,7 @@ func (h *handlers) getVoiceCallRecording(c *gin.Context) {
 		return
 	}
 	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
 	c.Header("Content-Disposition", `inline; filename="`+safeRecordingFilename(call.ID)+`"`)
 	c.Data(http.StatusOK, safeRecordingContentType(ct), data)
 }

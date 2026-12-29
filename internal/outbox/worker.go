@@ -19,6 +19,7 @@ import (
 
 	"github.com/Dvorinka/herald/internal/bounce"
 	"github.com/Dvorinka/herald/internal/egress"
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
@@ -40,6 +41,7 @@ type Worker struct {
 	secretKey     secret.Key
 	secretKeyring *secret.Keyring
 	httpClient    *http.Client
+	guard         *netguard.Guard
 	bounceDomain  string
 	publicURL     string
 	directHELO    string
@@ -120,6 +122,15 @@ func WithHTTPClient(c *http.Client) WorkerOption {
 	return func(w *Worker) {
 		if c != nil {
 			w.httpClient = c
+		}
+	}
+}
+
+// WithGuard sets the netguard egress guard used for DB-configured SMTP and direct providers.
+func WithGuard(g *netguard.Guard) WorkerOption {
+	return func(w *Worker) {
+		if g != nil {
+			w.guard = g
 		}
 	}
 }

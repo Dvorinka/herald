@@ -435,9 +435,13 @@ func (h *handlers) createDomain(c *gin.Context) {
 // least one of provider_id, provider_chain, sending, receiving or
 // mta_sts_mode must be present.
 func decodeUpdateDomain(c *gin.Context) (updateDomainRequest, bool) {
-	data, err := io.ReadAll(c.Request.Body)
+	data, err := io.ReadAll(io.LimitReader(c.Request.Body, (1<<20)+1))
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid domain JSON.")
+		return updateDomainRequest{}, false
+	}
+	if len(data) > 1<<20 {
+		fail(c, http.StatusRequestEntityTooLarge, "request_too_large", "The request body exceeds the 1 MiB limit.")
 		return updateDomainRequest{}, false
 	}
 	var probe map[string]json.RawMessage

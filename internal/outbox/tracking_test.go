@@ -52,7 +52,8 @@ func TestApplyTracking(t *testing.T) {
 	// The click token round-trips to the original URL.
 	seg := got[strings.Index(got, "/t/c/")+len("/t/c/"):]
 	seg = strings.FieldsFunc(seg, func(r rune) bool { return r == '"' || r == '\'' })[0]
-	claims, err := optintoken.Parse(key[:], seg)
+	sub := secret.DeriveSubkey(key, "optintoken")
+	claims, err := optintoken.Parse(sub[:], seg)
 	if err != nil || claims.Purpose != optintoken.PurposeClick || claims.URL != "https://example.com/a" || claims.EmailID != "em_x" {
 		t.Fatalf("click claims %+v %v", claims, err)
 	}
@@ -122,7 +123,8 @@ func TestApplyTrackingCustomDomain(t *testing.T) {
 	}
 	seg := got[strings.Index(got, "/t/c/")+len("/t/c/"):]
 	seg = strings.FieldsFunc(seg, func(r rune) bool { return r == '"' || r == '\'' })[0]
-	claims, err := optintoken.Parse(key[:], seg)
+	sub := secret.DeriveSubkey(key, "optintoken")
+	claims, err := optintoken.Parse(sub[:], seg)
 	if err != nil || claims.Purpose != optintoken.PurposeClick || claims.URL != "https://example.com/a" || claims.EmailID != "em_x" {
 		t.Fatalf("click claims %+v %v", claims, err)
 	}

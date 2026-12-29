@@ -393,6 +393,8 @@ func (h *handlers) getInboundRaw(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the raw message. Try again shortly.")
 		return
 	}
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
 	c.Data(http.StatusOK, "message/rfc822", raw)
 }
 
@@ -418,6 +420,8 @@ func (h *handlers) getInboundAttachment(c *gin.Context) {
 		fail(c, http.StatusNotFound, "not_found", "There is no attachment at that part path in this message.")
 		return
 	}
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
 	c.Header("Content-Disposition", attachmentDisposition(*part.Filename))
 	c.Data(http.StatusOK, part.ContentType, part.Body)
 }

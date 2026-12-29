@@ -163,6 +163,25 @@ type requestPlan struct {
 	Headers map[string]string
 }
 
+// validPathSegment rejects traversal segments, path separators, encoded
+// slashes, NUL, and control characters before a value enters an in-process URL.
+func validPathSegment(s string) bool {
+	if s == "" || s == "." || s == ".." {
+		return false
+	}
+	lower := strings.ToLower(s)
+	if strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b == '/' || b == '\\' || b < 0x20 || b == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 func buildPlan(op *surface.Operation, args map[string]any) (*requestPlan, error) {
 	p := &requestPlan{Method: op.Method, Path: op.Path, Query: url.Values{}, Headers: map[string]string{}}
 	pathValues := map[string]string{}
@@ -178,7 +197,11 @@ func buildPlan(op *surface.Operation, args map[string]any) (*requestPlan, error)
 		if !ok || isEmptyValue(v) {
 			return nil, fmt.Errorf("%s requires %s", op.ID, f.Name)
 		}
-		pathValues[f.RawName] = fmt.Sprint(v)
+		val := fmt.Sprint(v)
+		if !validPathSegment(val) {
+			return nil, fmt.Errorf("%s: invalid path parameter %s", op.ID, f.Name)
+		}
+		pathValues[f.RawName] = val
 	}
 	for raw, val := range pathValues {
 		p.Path = strings.ReplaceAll(p.Path, "{"+raw+"}", url.PathEscape(val))

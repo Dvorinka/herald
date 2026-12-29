@@ -22,6 +22,7 @@ export const routes: Route[] = [
     all.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
     return [200, page(all, url)];
   }],
+  ["GET", /^\/v1\/audit-log\/verify$/, () => [200, { ok: true, checked_records: 0 }]],
   ["GET", /^\/v1\/audit-log$/, (_m, req, url) => {
     const s = storeFor(req);
     const type = url.searchParams.get("type") ?? "";
