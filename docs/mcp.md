@@ -53,10 +53,10 @@ Advertised tools: **32** (20-40 target). All actions are listed below with their
 
 ### `analytics` - Stats and rollups
 
-Read sending outcomes and daily event rollups over a range.
+Stats, rollups, costs and manual cost entries.
 
-- Annotations: `readOnlyHint=yes`, `destructiveHint=no`
-- Actions: `rollups` (GET /v1/stats/rollups), `stats` (GET /v1/stats)
+- Annotations: `readOnlyHint=no`, `destructiveHint=yes`
+- Actions: `cost_add` (POST /v1/costs/entries), `cost_delete` (DELETE /v1/costs/entries/{id}), `cost_update` (PATCH /v1/costs/entries/{id}), `costs` (GET /v1/costs), `rollups` (GET /v1/stats/rollups), `stats` (GET /v1/stats)
 
 ### `api_keys` - API keys
 

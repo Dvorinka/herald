@@ -62,6 +62,7 @@ var coreTables = []string{
 	"direct_warmup_schedules", "direct_warmup_usage",
 	"verifications",
 	"voice_senders", "voice_calls", "voice_inbound_calls",
+	"cost_entries",
 }
 
 // backupCheck is one named PASS/FAIL line of a verify report.

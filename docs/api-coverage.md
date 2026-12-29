@@ -4,10 +4,10 @@
 
 Every operation in [api/openapi.yaml](../api/openapi.yaml) has a decision: a CLI command, an MCP task tool and action, or an explicit reason it is deliberately excluded from agent surfaces. [internal/surface/coverage.yaml](../internal/surface/coverage.yaml) is the source of truth; `TestAPICoverageComplete` and `go run ./scripts/surface_docs --check` fail CI when a new API operation lacks a decision.
 
-- API operations: **337**
-- Non-excluded operations: **270**
-- CLI decisions: **270** (mapping to **220** unique CLI commands)
-- MCP decisions: **257** (mapping to **209** unique tool/action pairs)
+- API operations: **341**
+- Non-excluded operations: **274**
+- CLI decisions: **274** (mapping to **224** unique CLI commands)
+- MCP decisions: **261** (mapping to **213** unique tool/action pairs)
 - MCP-excluded operations: **13**
 - Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **67**
 
@@ -35,6 +35,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `createApiKey` | POST | `/v1/api-keys` | `herald keys create` | excluded: Returns the one-time plaintext API key secret; create scoped keys in the Connect page or with `herald keys create`. |  |
 | `createBroadcast` | POST | `/v1/broadcasts` | `herald broadcasts create` | `broadcasts` / `create` |  |
 | `createContact` | POST | `/v1/contacts` | `herald contacts create` | `contacts` / `create` |  |
+| `createCostEntry` | POST | `/v1/costs/entries` | `herald analytics cost-entries create` | `analytics` / `cost_add` |  |
 | `createDirectWarmupSchedule` | POST | `/v1/direct-warmup-schedules` | `herald warmup create` | `warmup` / `create` |  |
 | `createDomain` | POST | `/v1/domains` | `herald domains create` | `domains` / `create` |  |
 | `createInboundAddress` | POST | `/v1/inbound-addresses` | `herald inbound-addresses create` | `inbound_addresses` / `create` |  |
@@ -60,6 +61,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `createWebhookEndpoint` | POST | `/v1/webhook-endpoints` | `herald webhooks create` | `webhooks` / `create` |  |
 | `deleteApiKey` | DELETE | `/v1/api-keys/{id}` | `herald keys revoke` | `api_keys` / `delete` |  |
 | `deleteContact` | DELETE | `/v1/contacts/{id}` | `herald contacts delete` | `contacts` / `delete` |  |
+| `deleteCostEntry` | DELETE | `/v1/costs/entries/{id}` | `herald analytics cost-entries delete` | `analytics` / `cost_delete` |  |
 | `deleteDirectWarmupSchedule` | DELETE | `/v1/direct-warmup-schedules/{id}` | `herald warmup delete` | `warmup` / `delete` |  |
 | `deleteDomain` | DELETE | `/v1/domains/{id}` | `herald domains delete` | `domains` / `delete` |  |
 | `deleteInboundAddress` | DELETE | `/v1/inbound-addresses/{id}` | `herald inbound-addresses delete` | `inbound_addresses` / `delete` |  |
@@ -92,6 +94,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `getCampaignSettings` | GET | `/v1/settings/campaigns` | `herald settings campaigns get` | `settings` / `campaigns_get` |  |
 | `getContact` | GET | `/v1/contacts/{id}` | `herald contacts get` | `contacts` / `get` |  |
 | `getContactTimeline` | GET | `/v1/contacts/{id}/timeline` | `herald contacts timeline` | `contacts` / `timeline` |  |
+| `getCosts` | GET | `/v1/costs` | `herald analytics costs` | `analytics` / `costs` |  |
 | `getDirectWarmupSchedule` | GET | `/v1/direct-warmup-schedules/{id}` | `herald warmup get` | `warmup` / `get` |  |
 | `getDmarcSummary` | GET | `/v1/dmarc/summary` | `herald deliverability dmarc-summary` | `deliverability` / `dmarc_summary` |  |
 | `getDomainMtaStsPolicy` | GET | `/v1/domains/{id}/mta-sts.txt` | `herald domains mta-sts` | `domains` / `mta_sts` |  |
@@ -327,6 +330,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `updateBroadcast` | PATCH | `/v1/broadcasts/{id}` | `herald broadcasts update` | `broadcasts` / `update` |  |
 | `updateCampaignSettings` | PATCH | `/v1/settings/campaigns` | `herald settings campaigns update` | `settings` / `campaigns_update` |  |
 | `updateContact` | PATCH | `/v1/contacts/{id}` | `herald contacts update` | `contacts` / `update` |  |
+| `updateCostEntry` | PATCH | `/v1/costs/entries/{id}` | `herald analytics cost-entries update` | `analytics` / `cost_update` |  |
 | `updateDirectWarmupSchedule` | PATCH | `/v1/direct-warmup-schedules/{id}` | `herald warmup update` | `warmup` / `update` |  |
 | `updateDomain` | PATCH | `/v1/domains/{id}` | `herald domains update` | `domains` / `update` |  |
 | `updateInboundRoute` | PATCH | `/v1/inbound-routes/{id}` | `herald inbound-routes update` | `inbound_routes` / `update` |  |

@@ -54,6 +54,9 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 
 | Command | Method | API path | Summary |
 |---|---|---|---|
+| `herald analytics cost-entries create` | POST | `/v1/costs/entries` | Add a manual monthly cost entry |
+| `herald analytics cost-entries delete` | DELETE | `/v1/costs/entries/{id}` | Delete a manual monthly cost entry |
+| `herald analytics cost-entries update` | PATCH | `/v1/costs/entries/{id}` | Update a manual monthly cost entry |
 | `herald projects rate-limits get` | GET | `/v1/projects/{slug}/rate-limits` | One project's rate-limit overrides |
 | `herald projects rate-limits set` | PUT | `/v1/projects/{slug}/rate-limits` | Replace a project's rate-limit overrides |
 | `herald push senders create` | POST | `/v1/push/senders` | Create an FCM or APNs push sender |
@@ -113,6 +116,7 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald voice senders get` | GET | `/v1/voice/senders/{id}` | Get one voice sender |
 | `herald voice senders list` | GET | `/v1/voice/senders` | List voice senders |
 | `herald voice senders update` | PATCH | `/v1/voice/senders/{id}` | Update a voice sender |
+| `herald analytics costs` | GET | `/v1/costs` | Automatic email and SMS usage plus manual monthly cost entries |
 | `herald analytics rollups` | GET | `/v1/stats/rollups` | Materialized daily event rollups |
 | `herald analytics stats` | GET | `/v1/stats` | Sending outcomes over a range, aggregated from events |
 | `herald audit export` | GET | `/v1/audit-log/export` | Export the durable hash-chained audit trail, oldest first |

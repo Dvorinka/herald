@@ -52,6 +52,9 @@ operations:
   createBroadcast:
     cli: broadcasts create
     mcp: broadcasts/create
+  createCostEntry:
+    cli: analytics cost-entries create
+    mcp: analytics/cost_add
   createContact:
     cli: contacts create
     mcp: contacts/create
@@ -128,6 +131,9 @@ operations:
   deleteContact:
     cli: contacts delete
     mcp: contacts/delete
+  deleteCostEntry:
+    cli: analytics cost-entries delete
+    mcp: analytics/cost_delete
   deleteDirectWarmupSchedule:
     cli: warmup delete
     mcp: warmup/delete
@@ -324,6 +330,9 @@ operations:
   getStats:
     cli: analytics stats
     mcp: analytics/stats
+  getCosts:
+    cli: analytics costs
+    mcp: analytics/costs
   getStatsRollups:
     cli: analytics rollups
     mcp: analytics/rollups
@@ -934,6 +943,9 @@ operations:
   updateContact:
     cli: contacts update
     mcp: contacts/update
+  updateCostEntry:
+    cli: analytics cost-entries update
+    mcp: analytics/cost_update
   updateDirectWarmupSchedule:
     cli: warmup update
     mcp: warmup/update

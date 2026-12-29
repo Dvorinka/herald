@@ -5,6 +5,7 @@ import { Link } from "react-router";
 
 import { ApiError, api, scoped, unwrap, type Schemas } from "@/api/client";
 import { useCosts, useStats } from "@/api/queries/stats";
+import { CapCells } from "@/components/brand/devices";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { Picker } from "@/components/pickers";
 import { Button } from "@/components/ui/button";
@@ -137,6 +138,9 @@ export default function Costs() {
   const smsInvalid = smsRows.filter((r) => !r.valid);
   const smsCost = smsRows.reduce((sum, r) => sum + r.cost, 0);
 
+  const sms = stats.data?.sms;
+  const voice = stats.data?.voice;
+  const limits = stats.data?.limits;
   const manualEntries = costs.data?.manual_entries ?? [];
   const manualMonthly = costs.data?.manual_monthly_total ?? 0;
   const providerCost = emailCost + smsCost;
@@ -144,6 +148,7 @@ export default function Costs() {
   const monthlyProvider = rangeDays === 30 ? providerCost : (providerCost * 30) / rangeDays;
   const combinedMonthly = manualMonthly + monthlyProvider;
 
+  const rangeLabel = tText(RANGE_WORDS[range]);
   const benchmarkRate = parseRatePerThousand(benchmark);
   const benchmarkCost = benchmarkRate === null ? 0 : estimateCost(totalMessages, benchmarkRate);
   const difference = benchmarkCost - emailCost;
@@ -281,6 +286,75 @@ export default function Costs() {
               </div>
             </div>
           </section>
+
+          {(sms || voice || limits) && (
+            <section className="section card" aria-labelledby="costs-guardrails-title" data-testid="costs-guardrails">
+              <div className="card-head">
+                <h2 id="costs-guardrails-title">{t("Multi-channel usage and spending guardrails")}</h2>
+                <span className="meta">{t("live instance limits")}</span>
+              </div>
+              <div className={limits?.project_monthly_limit != null ? "cols cols-4 mt-4 gap-4" : "cols cols-3 mt-4 gap-4"}>
+                {sms && (
+                  <div className="gate">
+                    <div className="gate-k">{t("SMS requests today (UTC)")}</div>
+                    <div className="figure">
+                      {formatNumber(sms.today_sent ?? 0)}{sms.daily_cap ? <small> / {formatNumber(sms.daily_cap)}</small> : null}
+                    </div>
+                    {sms.daily_cap ? <CapCells used={sms.today_sent ?? 0} cap={sms.daily_cap} /> : null}
+                    <div className="figure-l">
+                      {t("{sent} sent, {segments} est. segments in {range}", {
+                        sent: formatNumber(sms.sent ?? 0),
+                        segments: formatNumber(sms.segments ?? 0),
+                        range: rangeLabel,
+                      })}
+                    </div>
+                  </div>
+                )}
+                {voice && (
+                  <div className="gate">
+                    <div className="gate-k">{t("Calls started today (UTC)")}</div>
+                    <div className="figure">
+                      {formatNumber(voice.today_dialed ?? 0)}{voice.daily_cap ? <small> / {formatNumber(voice.daily_cap)}</small> : null}
+                    </div>
+                    {voice.daily_cap ? <CapCells used={voice.today_dialed ?? 0} cap={voice.daily_cap} /> : null}
+                    <div className="figure-l">
+                      {t("{dialed} dialed, {completed} completed in {range}", {
+                        dialed: formatNumber(voice.dialed ?? 0),
+                        completed: formatNumber(voice.completed ?? 0),
+                        range: rangeLabel,
+                      })}
+                    </div>
+                  </div>
+                )}
+                {limits && (
+                  <div className="gate">
+                    <div className="gate-k">{t("Organization monthly quota")}</div>
+                    <div className="figure">
+                      {limits.org_monthly_limit != null
+                        ? `${formatNumber(limits.org_monthly_used ?? 0)} / ${formatNumber(limits.org_monthly_limit)}`
+                        : t("Unlimited")}
+                    </div>
+                    {limits.org_monthly_limit != null && <CapCells used={limits.org_monthly_used ?? 0} cap={limits.org_monthly_limit} />}
+                    <div className="figure-l">
+                      {(limits.allowed_destination_prefixes?.length ?? 0) > 0
+                        ? t("Allowed E.164 prefixes: {prefixes}", { prefixes: limits.allowed_destination_prefixes?.join(", ") ?? "" })
+                        : t("All valid E.164 destinations allowed")}
+                    </div>
+                  </div>
+                )}
+                {limits && limits.project_monthly_limit != null && (
+                  <div className="gate" data-testid="costs-project-limit">
+                    <div className="gate-k">{t("Project monthly limit")}</div>
+                    <div className="figure">
+                      {formatNumber(limits.project_monthly_used ?? 0)} / {formatNumber(limits.project_monthly_limit)}
+                    </div>
+                    <CapCells used={limits.project_monthly_used ?? 0} cap={limits.project_monthly_limit} />
+                    <div className="figure-l">{t("Live emails created this UTC month against the project cap.")}</div>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
 
           <section className="section cols cols-3" aria-label={t("Monthly run rate")}>
             <div className="card" data-testid="costs-manual-total">
