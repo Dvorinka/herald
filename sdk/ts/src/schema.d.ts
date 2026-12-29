@@ -4282,7 +4282,7 @@ export interface paths {
         put?: never;
         /**
          * Send an email (Resend shape)
-         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — a `template` with only an alias — are rejected with `422 unsupported_option` rather than silently dropped. `reply_to` takes one address or a list; herald stores the joined RFC 5322 header value and returns the bare addresses on reads. `topic_id` names a herald subscription topic: recipients explicitly unsubscribed from it are dropped at acceptance (unknown topic is `400 invalid_request`). `attachments` map onto herald's send attachments: Resend's `content` is herald's base64 `content` and Resend's `path` is herald's fetched `url`, under herald's per-email limits.
+         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — a `template` with only an alias — are rejected with `422 unsupported_option` rather than silently dropped. `reply_to` takes one address or a list; herald stores the joined RFC 5322 header value and returns the bare addresses on reads. `topic_id` names a herald subscription topic: recipients explicitly unsubscribed from it are dropped at acceptance (unknown topic is `400 invalid_request`). `attachments` map onto herald's send attachments: Resend's `content` is herald's base64 `content` and Resend's `path` is herald's fetched `url`, under herald's per-email limits. `headers` may carry a caller-supplied `Message-ID` (matched case-insensitively): it is validated as a canonical RFC 5322 Message-ID in angle brackets, removed from the custom headers, and stored as the email's `message_id` (returned on email reads and written to the sent MIME header). A malformed value returns `400 invalid_message_id`; a duplicate within the project returns `409 message_id_exists`. When absent, herald derives the Message-ID from the email id and sender domain.
          */
         post: operations["resendSendEmail"];
         delete?: never;
@@ -4302,7 +4302,7 @@ export interface paths {
         put?: never;
         /**
          * Send up to 100 emails at once (Resend shape)
-         * @description Resend's `POST /emails/batch`: a JSON array of send requests, one response id per accepted message in the same order. Requires the `send` scope. Herald's own `POST /v1/emails/batch` is a separate v0.2 slice; until it lands this endpoint accepts each message through the same path as `POST /resend/emails`.
+         * @description Resend's `POST /emails/batch`: a JSON array of send requests, one response id per accepted message in the same order. Requires the `send` scope. Herald's own `POST /v1/emails/batch` is a separate v0.2 slice; until it lands this endpoint accepts each message through the same path as `POST /resend/emails`, including the custom `headers.Message-ID` handling (`400 invalid_message_id` on a malformed value, `409 message_id_exists` on a duplicate).
          */
         post: operations["resendSendBatch"];
         delete?: never;
@@ -5252,7 +5252,7 @@ export interface components {
         Tags: {
             [key: string]: string;
         };
-        /** @description Custom MIME headers. Names must be RFC 5322 field names and must not replace herald-controlled fields. `List-Unsubscribe` and `List-Unsubscribe-Post` pass through verbatim when well-formed (RFC 2369 / RFC 8058: `List-Unsubscribe=One-Click`, legacy `List-Unsubscribe=One` accepted) and are rejected otherwise. Message-ID is controlled by the top-level `message_id` field. */
+        /** @description Custom MIME headers. Names must be RFC 5322 field names and must not replace herald-controlled fields. `List-Unsubscribe` and `List-Unsubscribe-Post` pass through verbatim when well-formed (RFC 2369 / RFC 8058: `List-Unsubscribe=One-Click`, legacy `List-Unsubscribe=One` accepted) and are rejected otherwise. On `/v1/emails`, Message-ID is controlled by the top-level `message_id` field and a `Message-ID` header here is rejected with `400 invalid_header`. On `/resend/emails` and `/resend/emails/batch`, a `Message-ID` field (matched case-insensitively) is accepted, must be a canonical RFC 5322 Message-ID in angle brackets, and is moved into the email's `message_id`; a malformed value returns `400 invalid_message_id`. */
         Headers: {
             [key: string]: string;
         };
@@ -8364,7 +8364,7 @@ export interface components {
             /** @enum {string} */
             object: "email";
             id: string;
-            /** @description The RFC 5322 Message-ID header, when the provider reported one. */
+            /** @description The RFC 5322 Message-ID written on this email, angle brackets included (caller-supplied via headers.Message-ID, or herald-derived when absent). */
             message_id?: string | null;
             to: string[];
             from: string;
