@@ -1164,8 +1164,11 @@ Public contact pages (no API key or session; the signed token in the path is the
 credential, minted over the instance secret and expiring — confirmation 7 days,
 preference links in mail 90 days). All need `HERALD_PUBLIC_URL` set on the instance:
 
-- `GET /optin/confirm/:token` — confirms a double opt-in; sets the subscription to
-  `subscribed` and writes `contact.subscribed`
+- `GET /optin/confirm/:token` — confirms a double opt-in once while the
+  subscription is `pending`: sets it to `subscribed` and writes
+  `contact.subscribed`. The token is single-use and bound to that pending
+  transition, so replaying it after confirmation or after an unsubscribe is
+  rejected with the invalid-link page and changes nothing
 - `GET /preferences/:token` / `POST /preferences/:token` — the hosted preference center:
   one checkbox per topic for that contact; saving writes subscribed/unsubscribed rows
   per topic (with events on change only)

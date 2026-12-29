@@ -1779,7 +1779,7 @@ export interface paths {
         put?: never;
         /**
          * Start double opt-in for one contact and topic
-         * @description Marks the subscription `pending` and sends the contact a confirmation email rendered from the given template (variables: `email`, `topic`, `confirm_url`). Following the emailed link sets the subscription to `subscribed`. Requires `HERALD_PUBLIC_URL` on the instance to build the confirmation link (`422 public_url_not_configured` when unset). Re-requesting while pending re-sends; requesting when already subscribed answers `409 already_subscribed`. Public pages (confirmation, preference center, one-click unsubscribe) live outside `/v1` — see docs/api.md.
+         * @description Marks the subscription `pending` and sends the contact a confirmation email rendered from the given template (variables: `email`, `topic`, `confirm_url`). Following the emailed link once while the subscription is pending sets it to `subscribed`; the confirmation token is single-use and replaying it after confirmation or after an unsubscribe is rejected with the invalid-link page and changes nothing. Requires `HERALD_PUBLIC_URL` on the instance to build the confirmation link (`422 public_url_not_configured` when unset). Re-requesting while pending re-sends; requesting when already subscribed answers `409 already_subscribed`. Public pages (confirmation, preference center, one-click unsubscribe) live outside `/v1` — see docs/api.md.
          */
         post: operations["requestContactOptIn"];
         delete?: never;
