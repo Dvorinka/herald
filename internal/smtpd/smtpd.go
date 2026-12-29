@@ -64,6 +64,11 @@ type Options struct {
 	// kept separate from the storage acceptTimeout so a slow DNS or
 	// rspamd lookup never consumes the storage budget. Zero means 5s.
 	EnrichTimeout time.Duration
+
+	// OnAccept runs best-effort after a non-duplicate message is committed
+	// (for example DSN/ARF feedback processing). Errors are logged by the
+	// callback and never change the 250 SMTP reply.
+	OnAccept func(ctx context.Context, projectID string, recipients []string, raw []byte)
 }
 
 type backend struct {
@@ -82,6 +87,7 @@ type backend struct {
 	rspamdTimeout  time.Duration
 	rspamdClient   *http.Client
 	enrichTimeout  time.Duration
+	onAccept       func(ctx context.Context, projectID string, recipients []string, raw []byte)
 
 	mu    sync.Mutex
 	conns map[string]int
@@ -119,6 +125,7 @@ func New(st *store.Store, log *slog.Logger, opts Options) *smtp.Server {
 		look:       dnsLookup{txt: opts.LookupTXT, ip: opts.LookupIP, mx: opts.LookupMX},
 		rspamdURL:  opts.RspamdURL, rspamdPassword: opts.RspamdPassword,
 		rspamdTimeout: rspamdTimeout, rspamdClient: rspamdClient, enrichTimeout: enrichTimeout,
+		onAccept: opts.OnAccept,
 	}
 	s := smtp.NewServer(b)
 	s.Domain = opts.Domain
@@ -315,10 +322,13 @@ func (s *session) Data(r io.Reader) error {
 	var firstID string
 	for _, projectID := range order {
 		recipients := byProject[projectID]
-		m, _, err := inbound.Accept(ctx, s.b.st, projectID, "smtp", recipients, stored)
+		m, duplicate, err := inbound.AcceptPushed(ctx, s.b.st, projectID, "smtp", recipients, stored, "", s.ipKey)
 		if err != nil {
 			s.b.log.Error("mx accept inbound", "error", err)
 			return smtpError(451, [3]int{4, 3, 0}, "Temporary local problem; try again later.")
+		}
+		if !duplicate && s.b.onAccept != nil {
+			s.b.onAccept(ctx, projectID, recipients, stored)
 		}
 		if firstID == "" {
 			firstID = m.ID

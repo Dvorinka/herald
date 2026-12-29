@@ -44,7 +44,9 @@ import (
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/blobstore"
 	"github.com/Dvorinka/herald/internal/broadcast"
+	"github.com/Dvorinka/herald/internal/dnscheck"
 	"github.com/Dvorinka/herald/internal/domainhealth"
+	"github.com/Dvorinka/herald/internal/feedback"
 	"github.com/Dvorinka/herald/internal/gmailpoll"
 	"github.com/Dvorinka/herald/internal/graphpoll"
 	imapSource "github.com/Dvorinka/herald/internal/imap"
@@ -103,6 +105,7 @@ const usage = `usage:
   herald secrets rotate [--dry-run]           re-encrypt sealed values under the active HERALD_SECRET_KEYS key
   herald doctor [--json]          check server reachability and API-key auth
   herald doctor direct [--json] [--offline] [--domain D] [--helo H] [--ip IP]   preflight checks for direct delivery (docs/transports.md)
+  herald doctor mx [--json] [--domain D] [--mx-host H] [--addr host:port]       preflight checks for inbound SMTP MX (docs/transports.md)
   herald login [--url URL] [--profile NAME]   save a server profile (token from HERALD_API_KEY or stdin)
   herald profiles list|use NAME|remove NAME [--yes]   manage saved server profiles
   herald emails|domains|inbound|events|webhooks|templates|contacts|segments|topics|broadcasts|triggers|sms|push|verifications|voice|providers|warmup|suppressions|audit|instance|settings|analytics|deliverability|projects|keys|search <verb> ...   API commands (see herald <noun> <verb> --help)
@@ -541,6 +544,7 @@ type background struct {
 	directProxy      string
 	directBind       string
 	directBinds      []string
+	mxHost           string
 	dnsblDomainZones []string
 	dnsblIPZones     []string
 	inboundMaxBytes  int64
@@ -581,7 +585,11 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 	}
 	pushClient := guard.HTTPClient(15 * time.Second)
 	voiceClient := guard.HTTPClient(30 * time.Second)
-	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, keyring: kr, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, dnsblDomainZones: cfg.dnsblDomainZones, dnsblIPZones: cfg.dnsblIPZones, inboundMaxBytes: cfg.inboundMaxBytes, smsDailyCap: cfg.smsDailyCap, voiceDailyCap: cfg.voiceDailyCap, vapid: vapidConfigFrom(cfg), pushClient: pushClient, voiceClient: voiceClient}, nil
+	mxHost := ""
+	if cfg.mxAddr != "" {
+		mxHost = dnscheck.NormalizeMXHost(cfg.mxDomain)
+	}
+	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, keyring: kr, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, mxHost: mxHost, dnsblDomainZones: cfg.dnsblDomainZones, dnsblIPZones: cfg.dnsblIPZones, inboundMaxBytes: cfg.inboundMaxBytes, smsDailyCap: cfg.smsDailyCap, voiceDailyCap: cfg.voiceDailyCap, vapid: vapidConfigFrom(cfg), pushClient: pushClient, voiceClient: voiceClient}, nil
 }
 
 // backgroundLoops is how many background goroutines start runs:
@@ -602,7 +610,7 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 	if b.provider != nil {
 		instanceProvider = b.provider.Name()
 	}
-	go domainhealth.New(b.store, log, instanceProvider, nil, domainhealth.BlocklistResolver{}, domainhealth.WithBlocklistZones(b.dnsblDomainZones, b.dnsblIPZones)).Run(ctx)
+	go domainhealth.New(b.store, log, instanceProvider, nil, domainhealth.BlocklistResolver{}, domainhealth.WithBlocklistZones(b.dnsblDomainZones, b.dnsblIPZones), domainhealth.WithMXHost(b.mxHost)).Run(ctx)
 	poller := imapSource.New(b.store, b.secret, log)
 	poller.Keyring = b.keyring
 	poller.MaxMessageBytes = b.inboundMaxBytes
@@ -685,26 +693,40 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	}
 
 	var mxErrc chan error
+	mxTLSMode := "none"
 	if cfg.mxAddr != "" {
 		var mxTLS *tls.Config
 		if cfg.mxTLSCertFile != "" {
-			cert, err := tls.LoadX509KeyPair(cfg.mxTLSCertFile, cfg.mxTLSKeyFile)
+			var err error
+			mxTLS, err = newReloadingTLSConfig(cfg.mxTLSCertFile, cfg.mxTLSKeyFile, log)
 			if err != nil {
-				return fmt.Errorf("smtp mx tls: %w", err)
+				return err
 			}
-			mxTLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+			mxTLSMode = "file"
 		} else if cfg.mxACME {
+			log.Info("smtp mx acme enabled: TLS-ALPN-01 requires TCP port 443 to reach Herald for certificate issuance; on port-25-only hosts use HERALD_SMTP_MX_TLS_CERT_FILE/HERALD_SMTP_MX_TLS_KEY_FILE instead", "domain", cfg.mxDomain)
 			mgr, err := mxACME(cfg.mxDomain, cfg.mxACMECacheDir)
 			if err != nil {
 				return fmt.Errorf("smtp mx acme: %w", err)
 			}
 			mxTLS = mgr.TLSConfig()
+			mxTLSMode = "acme"
+		}
+		mxFeedback := feedback.NewService(b.store, log, cfg.softBounceThreshold, b.secret, cfg.bounceDomain).WithKeyring(b.keyring)
+		onAccept := func(ctx context.Context, projectID string, recipients []string, raw []byte) {
+			if err := mxFeedback.ProcessDSN(ctx, projectID, recipients, raw); err != nil {
+				log.WarnContext(ctx, "mx dsn feedback failed", "error", err)
+			}
+			if err := mxFeedback.ProcessARF(ctx, projectID, raw); err != nil {
+				log.WarnContext(ctx, "mx arf feedback failed", "error", err)
+			}
 		}
 		mxErrc = make(chan error, 1)
 		go func() {
 			mxErrc <- smtpd.Serve(ctx, b.store, log, smtpd.Options{
 				Addr: cfg.mxAddr, Domain: cfg.mxDomain, TLSConfig: mxTLS, MaxMessageBytes: cfg.inboundMaxBytes,
 				VerifyAuth: cfg.mxVerifyAuth, RspamdURL: cfg.mxRspamdURL, RspamdPassword: cfg.mxRspamdPassword,
+				OnAccept: onAccept,
 			})
 		}()
 	}
@@ -720,6 +742,9 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		OIDCIssuerHost:   hostOnly(cfg.oidcIssuer),
 		OTLPEndpointHost: hostOnly(cfg.otel.Endpoint),
 		MXEnabled:        cfg.mxAddr != "",
+		MXDomain:         cfg.mxDomain,
+		MXTLSMode:        mxTLSMode,
+		MXVerifyAuth:     cfg.mxVerifyAuth,
 		MXACME:           cfg.mxACME,
 		MXRspamdHost:     hostOnly(cfg.mxRspamdURL),
 		DNSBLDomainZones: cfg.dnsblDomainZones,

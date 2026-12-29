@@ -36,8 +36,8 @@ export function useCreateDomain() {
   const p = useProject();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (name: string) =>
-      unwrap(api.POST("/v1/domains", { params: { header: scoped(p) }, body: { name } })),
+    mutationFn: (arg: string | Schemas["CreateDomainRequest"]) =>
+      unwrap(api.POST("/v1/domains", { params: { header: scoped(p) }, body: typeof arg === "string" ? { name: arg } : arg })),
     onSuccess: () => qc.invalidateQueries({ queryKey: [p, "domains"] }),
   });
 }

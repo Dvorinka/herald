@@ -1261,7 +1261,13 @@ An endpoint may request extra inbound sections with `inbound_include`
 payload unchanged; meaningful only for `inbound.*` subscriptions, stored
 permissively otherwise, and unknown values are `400 invalid_request`).
 Requested sections are added under `data` on `inbound.*` deliveries:
-`data.raw` is the stored raw MIME as a string, `data.parsed` is
+`data.raw` is the stored raw MIME as a string (capped at 2 MiB inline; larger
+messages omit `data.raw` and set `data.raw_truncated: true` alongside
+`data.raw_size_bytes`; non-UTF-8 raw messages set `data.raw_lossy: true` and
+include lossless `data.raw_base64`). For production integrations, leave
+`inbound_include` empty and fetch `GET /v1/inbound/{id}/raw` with an
+`inbound:read` key for byte-identical raw MIME regardless of charset or size.
+`data.parsed` is
 `{subject, from, to, cc, text, html}` (headers from the ingest-time parse,
 bodies re-derived from the raw bytes, each body capped as on the inbound
 detail read), and `data.attachments` lists filename parts as
@@ -1308,10 +1314,20 @@ with the v0.2 feedback ingestion paths. `email.test` (test-mode sends) also
 arrives in v0.2; webhook endpoints may subscribe to it like any `email.*`
 event.
 
+Current accepted event filter families (exact event or `<family>.*`, plus `*`):
+`email` (`scheduled`, `queued`, `attempted`, `suppression_checked`, `sent`,
+`delayed`, `delivered`, `bounced`, `complained`, `failed`, `suppressed`,
+`canceled`, `test`, `opened`, `clicked`, `replied`), `inbound` (`received`,
+`stored`, `duplicate`, `failed`, `routed`, `route_failed`, `dropped`),
+`domain` (`created`, `updated`, `deleted`, `provider_changed`, `verified`,
+`failed`, `degraded`), `webhook` (`test`, `endpoint_disabled`), `contact`
+(`created`, `updated`, `deleted`, `erased`, `subscribed`, `unsubscribed`,
+`topics_updated`), `sms`, `push`, `voice`, `broadcast`, and `verification`.
+
 ## Domains
 
 - `GET /v1/domains` — verified state per domain
-- `POST /v1/domains` — `{ "name": "example.org" }`; optional `provider` must match the instance's single v0.1 outbound provider; `region` names the SES region for setup instructions
+- `POST /v1/domains` — `{ "name": "example.org" }`; optional `provider` must match the instance's single v0.1 outbound provider; `region` names the SES region for setup instructions; optional `sending` and `receiving` booleans (both default `true`; sending both `false` returns `400 invalid_domain_switches`). Pass `sending: false, receiving: true` for a receiving-only domain (skips outbound provider and DKIM/SPF/DMARC requirements and, when built-in MX is enabled via `HERALD_SMTP_MX_DOMAIN`, lists and verifies the required `MX 10 <HERALD_SMTP_MX_DOMAIN>` record; on send+receive domains the MX record is surfaced as recommended with `required: false`).
 - `POST /v1/domains` with `provider_id` (v0.2) — select a provider row in this project instead of the instance provider; its type becomes the domain's provider. An unknown id is `400 invalid_provider_id`; a `provider` string disagreeing with the row's type is `422 provider_mismatch`
 - `PATCH /v1/domains/:id` (v0.2, admin) — partial update; at least one field must be present and omitted fields keep their values. `{ "provider_id": "pv_..." }` selects a provider row, `{ "provider_id": null }` clears back to the instance provider (omitted keeps the selection). Selecting an `smtp` provider for a domain with no herald DKIM key generates one; any selection change resets the domain to `pending` until DNS is re-checked. `{ "sending": false }` stops the domain sending live mail: a live-key send whose `from` domain is registered with sending disabled is refused `422 domain_sending_disabled` with no email created, and mail already queued or scheduled fails permanently at provider handoff with a `domain_sending_disabled` failure detail; test-mode sends are exempt (sandbox only, never delivered) and unregistered sender domains are unaffected. `{ "receiving": false }` stops pushed inbound for the domain: a push whose envelope recipients are all on receiving-disabled domains is refused `403 domain_receiving_disabled` before anything is stored, so the pusher keeps the message and can retry after re-enabling; any recipient outside a disabled domain stores normally. The domain `name` cannot be changed
 - `GET /v1/domains/:id/records` — the DNS values herald can know locally, plus setup instructions for provider-managed records

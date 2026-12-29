@@ -68,6 +68,10 @@ function subjectOf(d: Delivery): { kind: "emails" | "inbound"; id: string } | nu
     if (typeof body !== "object" || body === null || !("data" in body)) return null;
     const data = body.data;
     if (typeof data !== "object" || data === null) return null;
+    if ("subject_type" in data && "subject_id" in data && typeof data.subject_id === "string") {
+      if (data.subject_type === "email") return { kind: "emails", id: data.subject_id };
+      if (data.subject_type === "inbound") return { kind: "inbound", id: data.subject_id };
+    }
     if ("email_id" in data && typeof data.email_id === "string") return { kind: "emails", id: data.email_id };
     if ("inbound_id" in data && typeof data.inbound_id === "string") return { kind: "inbound", id: data.inbound_id };
   } catch {
@@ -223,7 +227,9 @@ function Inspector({ d }: { d: Delivery }) {
   );
 }
 
-const EVENT_PRESETS = ["email.*", "inbound.*", "sms.*", "voice.*", "push.*", "webhook.test"];
+const EVENT_PRESETS = ["email.*", "email.delivered", "email.bounced", "email.complained", "inbound.*", "inbound.received", "domain.*", "sms.*", "voice.*", "push.*", "webhook.test"];
+const INBOUND_INCLUDE_OPTIONS = ["parsed", "attachments", "raw"] as const;
+type InboundIncludeOption = (typeof INBOUND_INCLUDE_OPTIONS)[number];
 
 const BULK_REPLAY_STATUSES = ["failed", "retrying", "delivered", "pending"] as const;
 
@@ -329,8 +335,14 @@ function EndpointForm({ initial, onDone }: { initial?: Endpoint; onDone: (secret
   const [url, setUrl] = useState(initial?.url ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [events, setEvents] = useState<string[]>(initial?.events ?? ["email.*"]);
+  const [inboundInclude, setInboundInclude] = useState<InboundIncludeOption[]>(() =>
+    (initial?.inbound_include ?? []).filter((x): x is InboundIncludeOption => INBOUND_INCLUDE_OPTIONS.includes(x)),
+  );
   const [error, setError] = useState<string | null>(null);
   const toggle = (e: string) => setEvents((cur) => (cur.includes(e) ? cur.filter((x) => x !== e) : [...cur, e]));
+  const toggleInclude = (item: InboundIncludeOption) =>
+    setInboundInclude((cur) => (cur.includes(item) ? cur.filter((x) => x !== item) : [...cur, item]));
+  const wantsInbound = events.some((e) => e === "*" || e.startsWith("inbound."));
   const submit = (ev: React.FormEvent) => {
     ev.preventDefault();
     setError(null);
@@ -339,12 +351,12 @@ function EndpointForm({ initial, onDone }: { initial?: Endpoint; onDone: (secret
     const fail = (err: unknown) => setError(err instanceof ApiError ? err.message : t("The request failed."));
     if (initial) {
       update.mutate(
-        { id: initial.id, body: { url: url.trim(), description: description.trim(), events, inbound_include: initial.inbound_include ?? [] } },
+        { id: initial.id, body: { url: url.trim(), description: description.trim(), events, inbound_include: inboundInclude } },
         { onSuccess: () => { toast.success(t("Endpoint updated")); onDone(); }, onError: fail },
       );
     } else {
       create.mutate(
-        { url: url.trim(), description: description.trim(), events, inbound_include: [] },
+        { url: url.trim(), description: description.trim(), events, inbound_include: wantsInbound ? inboundInclude : [] },
         { onSuccess: (r) => { toast.success(t("Endpoint created")); onDone(r.secret); }, onError: fail },
       );
     }
@@ -375,6 +387,20 @@ function EndpointForm({ initial, onDone }: { initial?: Endpoint; onDone: (secret
           </label>
         ))}
       </fieldset>
+      {wantsInbound && (
+        <fieldset className="grid gap-2" data-testid="endpoint-inbound-include">
+          <legend className="text-sm font-medium">{t("Inbound payload sections")}</legend>
+          {INBOUND_INCLUDE_OPTIONS.map((item) => (
+            <label key={item} className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={inboundInclude.includes(item)} onChange={() => toggleInclude(item)} data-testid={`endpoint-inbound-include-${item}`} />
+              <span className="mono">{item}</span>
+            </label>
+          ))}
+          <p className="field-help">
+            {t("Leave unchecked and fetch GET /v1/inbound/{id}/raw with an inbound:read API key for lossless raw MIME.")}
+          </p>
+        </fieldset>
+      )}
       {error && <p className="text-sm" role="alert" data-testid="endpoint-error">{error}</p>}
       <div><Button type="submit" disabled={busy} data-testid="endpoint-save">{busy ? t("Saving") : initial ? t("Save changes") : t("Create endpoint")}</Button></div>
     </form>
@@ -472,7 +498,10 @@ function EndpointView({ ep, switcher }: { ep: Endpoint; switcher: ReactNode }) {
         sub={
           <div className="ep-sub">
             <span className="mono trunc">{ep.url}</span>
-            <span className="tags">{ep.events.map((e) => <span key={e} className="tag">{e}</span>)}</span>
+            <span className="tags">
+              {ep.events.map((e) => <span key={e} className="tag">{e}</span>)}
+              {(ep.inbound_include ?? []).map((item) => <span key={`inc-${item}`} className="tag">{`inbound:${item}`}</span>)}
+            </span>
           </div>
         }
         actions={
@@ -507,6 +536,12 @@ function EndpointView({ ep, switcher }: { ep: Endpoint; switcher: ReactNode }) {
       />
       {switcher}
       {secret && <SecretNotice secret={secret} />}
+      {ep.old_secret_expires_at && (
+        <div className="notice t-or" data-testid="rotation-grace-notice">
+          <div className="title"><KeyRound size={16} /> {t("Secret rotation in progress")}</div>
+          <p className="text mt-1">{t("Deliveries are signed with both the current and previous secret until {when}.", { when: formatTime(ep.old_secret_expires_at) })}</p>
+        </div>
+      )}
       <BulkReplayDialog ep={ep} open={bulkReplay} onOpenChange={setBulkReplay} />
       {editing && <EndpointForm initial={ep} onDone={() => setEditing(false)} />}
       {ep.status === "failing" && <Countdown ep={ep} />}

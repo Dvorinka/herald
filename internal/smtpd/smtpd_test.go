@@ -3,13 +3,21 @@ package smtpd
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
 	"io"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/smtp"
 	"net/textproto"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -270,4 +278,85 @@ func TestMXReturns451WhenStorageFails(t *testing.T) {
 	if smtpErrCode(err) != 451 {
 		t.Fatalf("DATA error %v, want 451", err)
 	}
+}
+
+func TestMXRecordsPeerIPAndRunsOnAcceptOnce(t *testing.T) {
+	pool := testdb.New(t)
+	st := store.New(pool)
+	project := createProject(t, st, "mx-onaccept")
+	createDomain(t, pool, st, project.ID, "in.example", true)
+	var calls atomic.Int32
+	addr := startTestServer(t, st, Options{
+		OnAccept: func(_ context.Context, projectID string, recipients []string, raw []byte) {
+			if projectID != project.ID || len(recipients) != 1 || len(raw) == 0 {
+				t.Errorf("unexpected OnAccept args: %q %v %d", projectID, recipients, len(raw))
+			}
+			calls.Add(1)
+		},
+	})
+	raw := rawMessage()
+	for i := 0; i < 2; i++ {
+		c := smtpClient(t, addr)
+		if err := sendRaw(t, c, "sender@example.net", []string{"anyone@in.example"}, raw); err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+		_ = c.Quit()
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("OnAccept called %d times, want 1 (duplicate retry must skip)", got)
+	}
+	messages, _, err := st.ListInbound(context.Background(), project.ID, store.InboundFilter{Limit: 10})
+	if err != nil || len(messages) != 1 {
+		t.Fatalf("messages len=%d err=%v", len(messages), err)
+	}
+	if messages[0].PusherIP == nil || *messages[0].PusherIP != "127.0.0.1" {
+		t.Fatalf("pusher_ip = %v, want 127.0.0.1", messages[0].PusherIP)
+	}
+}
+
+func selfSignedTLS(t *testing.T, cn string) tls.Certificate {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: cn},
+		DNSNames:     []string{cn},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: priv}
+}
+
+func TestMXStartTLSHandshake(t *testing.T) {
+	pool := testdb.New(t)
+	st := store.New(pool)
+	project := createProject(t, st, "mx-tls")
+	createDomain(t, pool, st, project.ID, "in.example", true)
+	cert := selfSignedTLS(t, "mx.test")
+	addr := startTestServer(t, st, Options{
+		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12},
+	})
+	client := smtpClient(t, addr)
+	if ok, _ := client.Extension("STARTTLS"); !ok {
+		t.Fatal("STARTTLS not advertised")
+	}
+	if ok, _ := client.Extension("8BITMIME"); !ok {
+		t.Fatal("8BITMIME not advertised")
+	}
+	if err := client.StartTLS(&tls.Config{ServerName: "mx.test", InsecureSkipVerify: true}); err != nil {
+		t.Fatalf("StartTLS: %v", err)
+	}
+	if err := sendRaw(t, client, "sender@example.net", []string{"anyone@in.example"}, rawMessage()); err != nil {
+		t.Fatalf("send over STARTTLS: %v", err)
+	}
+	_ = client.Quit()
 }

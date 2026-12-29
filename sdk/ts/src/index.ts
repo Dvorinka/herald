@@ -159,6 +159,8 @@ export class Herald {
       list: (params?: Params) => this.#req<components["schemas"]["InboundList"]>(`/v1/inbound${this.#qs(params)}`),
       get: (id: string) => this.#req<components["schemas"]["Inbound"]>(`/v1/inbound/${encodeURIComponent(id)}`),
       getRaw: (id: string) => this.#reqBytes(`/v1/inbound/${encodeURIComponent(id)}/raw`),
+      getAttachment: (id: string, part: string) =>
+        this.#reqBytes(`/v1/inbound/${encodeURIComponent(id)}/attachments/${encodeURIComponent(part)}`),
       reprocess: (id: string) =>
         this.#req<components["schemas"]["InboundSummary"]>(`/v1/inbound/${encodeURIComponent(id)}/reprocess`, {
           method: "POST",
@@ -203,6 +205,13 @@ export class Herald {
       list: () => this.#req<components["schemas"]["DomainList"]>("/v1/domains"),
       create: (req: components["schemas"]["CreateDomainRequest"]) =>
         this.#req<components["schemas"]["Domain"]>("/v1/domains", { method: "POST", body: JSON.stringify(req) }),
+      update: (id: string, req: components["schemas"]["UpdateDomainRequest"]) =>
+        this.#req<components["schemas"]["Domain"]>(`/v1/domains/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          body: JSON.stringify(req),
+        }),
+      delete: (id: string) =>
+        this.#req<Record<string, never>>(`/v1/domains/${encodeURIComponent(id)}`, { method: "DELETE" }),
       records: (id: string) =>
         this.#req<components["schemas"]["DomainRecords"]>(`/v1/domains/${encodeURIComponent(id)}/records`),
       verify: (id: string) =>
@@ -240,6 +249,16 @@ export class Herald {
           method: "POST",
           body: JSON.stringify(req),
         }),
+      update: (id: string, req: components["schemas"]["UpdateWebhookEndpointRequest"]) =>
+        this.#req<components["schemas"]["WebhookEndpoint"]>(`/v1/webhook-endpoints/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          body: JSON.stringify(req),
+        }),
+      rotateSecret: (id: string) =>
+        this.#req<components["schemas"]["WebhookEndpointSecretResponse"]>(
+          `/v1/webhook-endpoints/${encodeURIComponent(id)}/rotate-secret`,
+          { method: "POST" },
+        ),
       delete: (id: string) =>
         this.#req<Record<string, never>>(`/v1/webhook-endpoints/${encodeURIComponent(id)}`, { method: "DELETE" }),
       deliveries: (endpointId: string, params?: Params) =>

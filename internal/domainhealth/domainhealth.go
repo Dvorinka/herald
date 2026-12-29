@@ -100,12 +100,20 @@ func WithBlocklistZones(domainZones, ipZones []string) Option {
 	}
 }
 
+// WithMXHost sets the built-in SMTP MX target host checked for receiving domains.
+func WithMXHost(host string) Option {
+	return func(c *Checker) {
+		c.mxHost = dnscheck.NormalizeMXHost(host)
+	}
+}
+
 type Checker struct {
 	store            *store.Store
 	log              *slog.Logger
 	concurrency      int
 	interval         time.Duration
 	instanceProvider string
+	mxHost           string
 	domainZones      []string
 	ipZones          []string
 	lookupTXT        func(context.Context, string) ([]string, error)
@@ -218,7 +226,7 @@ func (c *Checker) CheckOnce(ctx context.Context, now time.Time) error {
 // appends its history snapshot.
 func (c *Checker) checkDomain(ctx context.Context, d store.Domain, now time.Time) {
 	{
-		found, required, lookupFailed := dnscheck.CheckRequired(ctx, d, c.instanceProvider, c.lookupTXT)
+		found, required, lookupFailed := dnscheck.CheckRequiredWithOptions(ctx, d, dnscheck.Options{InstanceProvider: c.instanceProvider, MXHost: c.mxHost}, c.lookupTXT, c.lookupMX)
 		drift := d.DNSDrift
 		dnsOK := false
 		if lookupFailed {

@@ -173,6 +173,13 @@ describe("verifyCopy", () => {
     const { d, records } = domain("mail.acme.test");
     expect(verifyCopy(d, records).title).toBe("mail.acme.test is verified");
   });
+  it("explains receiving-only domains with and without MX records", () => {
+    const { d, records } = domain("in.acme.test");
+    expect(verifyCopy(d, records).title).toBe("in.acme.test is verified");
+    expect(verifyCopy(d, records).text).toBe("The MX record resolves, so mail to in.acme.test reaches herald.");
+    const noMx = { ...d, records_required: 0, records_found: 0 };
+    expect(verifyCopy(noMx, []).text).toBe("Receiving is enabled for in.acme.test via inbound sources.");
+  });
 });
 
 describe("direct warm-up form", () => {

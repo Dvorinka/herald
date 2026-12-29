@@ -17,11 +17,30 @@ import (
 // --- Inbound ---
 
 type InboundSummary struct {
-	ID        string    `json:"id"`
-	Status    string    `json:"status"`
-	From      string    `json:"from"`
-	Subject   string    `json:"subject"`
-	CreatedAt time.Time `json:"created_at"`
+	ID             string            `json:"id"`
+	Status         string            `json:"status"`
+	Source         string            `json:"source,omitempty"`
+	From           string            `json:"from"`
+	To             []string          `json:"to,omitempty"`
+	CC             []string          `json:"cc,omitempty"`
+	Recipients     []string          `json:"recipients,omitempty"`
+	Subject        string            `json:"subject"`
+	Date           *time.Time        `json:"date,omitempty"`
+	SizeBytes      int               `json:"size_bytes,omitempty"`
+	ReceivedAt     time.Time         `json:"received_at,omitempty"`
+	CreatedAt      time.Time         `json:"created_at"`
+	MessageID      string            `json:"message_id,omitempty"`
+	InReplyTo      string            `json:"in_reply_to,omitempty"`
+	ReferenceIDs   []string          `json:"reference_ids,omitempty"`
+	RepliedEmailID *string           `json:"replied_email_id,omitempty"`
+	SHA256         string            `json:"sha256,omitempty"`
+	Text           string            `json:"text,omitempty"`
+	HTML           string            `json:"html,omitempty"`
+	Parts          []json.RawMessage `json:"parts,omitempty"`
+	Headers        []json.RawMessage `json:"headers,omitempty"`
+	Auth           json.RawMessage   `json:"auth,omitempty"`
+	Verdicts       json.RawMessage   `json:"verdicts,omitempty"`
+	RawPresent     bool              `json:"raw_present,omitempty"`
 }
 
 type InboundList struct {
@@ -45,6 +64,12 @@ func (c *Client) GetInbound(ctx context.Context, id string) (InboundSummary, err
 // (GET /v1/inbound/{id}/raw).
 func (c *Client) GetInboundRaw(ctx context.Context, id string) ([]byte, error) {
 	return c.getBytes(ctx, "/v1/inbound/"+url.PathEscape(id)+"/raw")
+}
+
+// GetInboundAttachment returns a decoded attachment part of a stored inbound
+// message (GET /v1/inbound/{id}/attachments/{part}).
+func (c *Client) GetInboundAttachment(ctx context.Context, id, part string) ([]byte, error) {
+	return c.getBytes(ctx, "/v1/inbound/"+url.PathEscape(id)+"/attachments/"+url.PathEscape(part))
 }
 
 func (c *Client) GetEmailAttachment(ctx context.Context, id string, index int) ([]byte, error) {
@@ -229,6 +254,16 @@ type CreateDomainRequest struct {
 	ProviderID    string   `json:"provider_id,omitempty"`
 	ProviderChain []string `json:"provider_chain,omitempty"`
 	Region        string   `json:"region,omitempty"`
+	Sending       *bool    `json:"sending,omitempty"`
+	Receiving     *bool    `json:"receiving,omitempty"`
+}
+
+type UpdateDomainRequest struct {
+	ProviderID    *string   `json:"provider_id,omitempty"`
+	ProviderChain *[]string `json:"provider_chain,omitempty"`
+	Sending       *bool     `json:"sending,omitempty"`
+	Receiving     *bool     `json:"receiving,omitempty"`
+	MTASTSMode    *string   `json:"mta_sts_mode,omitempty"`
 }
 
 func (c *Client) ListDomains(ctx context.Context) (DomainList, error) {
@@ -241,6 +276,16 @@ func (c *Client) CreateDomain(ctx context.Context, req CreateDomainRequest) (Dom
 	var out Domain
 	err := c.do(ctx, http.MethodPost, "/v1/domains", req, nil, &out)
 	return out, err
+}
+
+func (c *Client) UpdateDomain(ctx context.Context, id string, req UpdateDomainRequest) (Domain, error) {
+	var out Domain
+	err := c.do(ctx, http.MethodPatch, "/v1/domains/"+url.PathEscape(id), req, nil, &out)
+	return out, err
+}
+
+func (c *Client) DeleteDomain(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/domains/"+url.PathEscape(id), nil, nil, nil)
 }
 
 type DomainRecords struct {
@@ -262,12 +307,12 @@ func (c *Client) VerifyDomain(ctx context.Context, id string) (DomainRecords, er
 }
 
 type DomainHealthCheck struct {
-	ID              string `json:"id"`
-	DomainID        string `json:"domain_id"`
-	RecordsFound    int    `json:"records_found"`
-	RecordsRequired int    `json:"records_required"`
-	DNSDrift        bool   `json:"dns_drift"`
-	Blocklisted     bool   `json:"blocklisted"`
+	ID              string   `json:"id"`
+	DomainID        string   `json:"domain_id"`
+	RecordsFound    *int     `json:"records_found"`
+	RecordsRequired int      `json:"records_required"`
+	DNSDrift        bool     `json:"dns_drift"`
+	Blocklisted     []string `json:"blocklisted"`
 }
 
 type DomainHealthCheckList struct {
@@ -327,10 +372,13 @@ func (c *Client) DeleteSuppression(ctx context.Context, id string) error {
 // --- Webhooks ---
 
 type WebhookEndpoint struct {
-	ID     string   `json:"id"`
-	URL    string   `json:"url"`
-	Events []string `json:"events"`
-	Status string   `json:"status"`
+	ID                 string     `json:"id"`
+	URL                string     `json:"url"`
+	Description        string     `json:"description,omitempty"`
+	Events             []string   `json:"events"`
+	InboundInclude     []string   `json:"inbound_include,omitempty"`
+	Status             string     `json:"status"`
+	OldSecretExpiresAt *time.Time `json:"old_secret_expires_at,omitempty"`
 }
 
 type WebhookEndpointList struct {
@@ -342,6 +390,17 @@ type CreateWebhookEndpointRequest struct {
 	Events         []string `json:"events"`
 	Description    string   `json:"description,omitempty"`
 	InboundInclude []string `json:"inbound_include,omitempty"`
+}
+
+type UpdateWebhookEndpointRequest struct {
+	URL            *string   `json:"url,omitempty"`
+	Events         *[]string `json:"events,omitempty"`
+	Description    *string   `json:"description,omitempty"`
+	InboundInclude *[]string `json:"inbound_include,omitempty"`
+}
+
+type RotateWebhookSecretResponse struct {
+	Secret string `json:"secret"`
 }
 
 func (c *Client) ListWebhooks(ctx context.Context) (WebhookEndpointList, error) {
@@ -360,6 +419,18 @@ type CreateWebhookEndpointResponse struct {
 func (c *Client) CreateWebhook(ctx context.Context, req CreateWebhookEndpointRequest) (CreateWebhookEndpointResponse, error) {
 	var out CreateWebhookEndpointResponse
 	err := c.do(ctx, http.MethodPost, "/v1/webhook-endpoints", req, nil, &out)
+	return out, err
+}
+
+func (c *Client) UpdateWebhook(ctx context.Context, id string, req UpdateWebhookEndpointRequest) (WebhookEndpoint, error) {
+	var out WebhookEndpoint
+	err := c.do(ctx, http.MethodPatch, "/v1/webhook-endpoints/"+url.PathEscape(id), req, nil, &out)
+	return out, err
+}
+
+func (c *Client) RotateWebhookSecret(ctx context.Context, id string) (RotateWebhookSecretResponse, error) {
+	var out RotateWebhookSecretResponse
+	err := c.do(ctx, http.MethodPost, "/v1/webhook-endpoints/"+url.PathEscape(id)+"/rotate-secret", nil, nil, &out)
 	return out, err
 }
 

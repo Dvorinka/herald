@@ -348,3 +348,65 @@ func TestEmailDetailHeaders(t *testing.T) {
 		t.Fatalf("email=%+v err=%v", got, err)
 	}
 }
+
+func TestInboundDomainAndWebhookParity(t *testing.T) {
+	wantBytes := []byte{0x25, 0x50, 0x44, 0x46, 0x00, 0xff}
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Method+" "+r.URL.Path)
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/inbound/in_1":
+			fmt.Fprint(w, `{"id":"in_1","status":"stored","source":"smtp","from":"a@b.co","to":["in@example.org"],"recipients":["in@example.org"],"subject":"hi","size_bytes":42,"message_id":"<m1@b.co>","sha256":"abc","text":"body","raw_present":true}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/inbound/in_1/attachments/1.2":
+			_, _ = w.Write(wantBytes)
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/domains/dom_1/health-history":
+			fmt.Fprint(w, `{"data":[{"id":"hc_1","domain_id":"dom_1","records_found":null,"records_required":2,"dns_drift":false,"blocklisted":["dbl.spamhaus.org"]}],"next_cursor":null}`)
+		case r.Method == http.MethodPatch && r.URL.Path == "/v1/domains/dom_1":
+			fmt.Fprint(w, `{"id":"dom_1","name":"in.example.org","status":"verified"}`)
+		case r.Method == http.MethodDelete && r.URL.Path == "/v1/domains/dom_1":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPatch && r.URL.Path == "/v1/webhook-endpoints/we_1":
+			fmt.Fprint(w, `{"id":"we_1","url":"https://x.test/h","description":"prod","events":["inbound.received"],"inbound_include":["parsed"],"status":"enabled"}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/webhook-endpoints/we_1/rotate-secret":
+			fmt.Fprint(w, `{"secret":"whsec_rotated"}`)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "hk_test_x")
+	ctx := context.Background()
+	in, err := c.GetInbound(ctx, "in_1")
+	if err != nil || in.Source != "smtp" || in.MessageID != "<m1@b.co>" || in.SHA256 != "abc" || in.Text != "body" || !in.RawPresent {
+		t.Fatalf("inbound = %+v err=%v", in, err)
+	}
+	att, err := c.GetInboundAttachment(ctx, "in_1", "1.2")
+	if err != nil || string(att) != string(wantBytes) {
+		t.Fatalf("att = %x err=%v", att, err)
+	}
+	hc, err := c.GetDomainHealthHistory(ctx, "dom_1", nil)
+	if err != nil || len(hc.Data) != 1 || hc.Data[0].RecordsFound != nil || len(hc.Data[0].Blocklisted) != 1 || hc.Data[0].Blocklisted[0] != "dbl.spamhaus.org" {
+		t.Fatalf("health = %+v err=%v", hc, err)
+	}
+	mode := "testing"
+	if _, err := c.UpdateDomain(ctx, "dom_1", UpdateDomainRequest{MTASTSMode: &mode}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteDomain(ctx, "dom_1"); err != nil {
+		t.Fatal(err)
+	}
+	desc := "prod"
+	wh, err := c.UpdateWebhook(ctx, "we_1", UpdateWebhookEndpointRequest{Description: &desc})
+	if err != nil || wh.Description != "prod" || len(wh.InboundInclude) != 1 || wh.InboundInclude[0] != "parsed" {
+		t.Fatalf("wh = %+v err=%v", wh, err)
+	}
+	rot, err := c.RotateWebhookSecret(ctx, "we_1")
+	if err != nil || rot.Secret != "whsec_rotated" {
+		t.Fatalf("rot = %+v err=%v", rot, err)
+	}
+	if len(seen) != 7 {
+		t.Fatalf("seen = %v", seen)
+	}
+}

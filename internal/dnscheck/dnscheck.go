@@ -7,11 +7,29 @@ package dnscheck
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
+	"slices"
 	"strings"
 
 	"github.com/Dvorinka/herald/internal/store"
 )
+
+// Options configures expected DNS record generation for a domain.
+type Options struct {
+	InstanceProvider string
+	MXHost           string
+}
+
+// NormalizeMXHost returns a canonical lowercase MX target without trailing
+// dot, or "" for empty/non-FQDN values such as localhost.
+func NormalizeMXHost(raw string) string {
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+	if host == "" || host == "localhost" || !strings.Contains(host, ".") {
+		return ""
+	}
+	return host
+}
 
 // Record is one expected DNS record for a domain.
 type Record struct {
@@ -37,49 +55,104 @@ func Provider(d store.Domain, instanceProvider string) string {
 // its own DKIM identity in AWS and Postmark/Mailgun/Brevo/Cloudflare manage theirs in
 // their service, so none gets a herald DKIM record here.
 func Records(d store.Domain, instanceProvider string) []Record {
-	spf := "v=spf1 mx ~all"
-	providerManagedDKIM := Provider(d, instanceProvider) == "ses" || Provider(d, instanceProvider) == "sesv2" || Provider(d, instanceProvider) == "postmark" || Provider(d, instanceProvider) == "mailgun" || Provider(d, instanceProvider) == "brevo" || Provider(d, instanceProvider) == "scaleway" || Provider(d, instanceProvider) == "cloudflare" || Provider(d, instanceProvider) == "resend" || Provider(d, instanceProvider) == "sendgrid" || Provider(d, instanceProvider) == "mailjet" || Provider(d, instanceProvider) == "sparkpost" || Provider(d, instanceProvider) == "gmail" || Provider(d, instanceProvider) == "msgraph" || Provider(d, instanceProvider) == "acs" || Provider(d, instanceProvider) == "mailersend"
-	switch Provider(d, instanceProvider) {
-	case "ses", "sesv2":
-		spf = "v=spf1 include:amazonses.com ~all"
-	case "postmark":
-		spf = "v=spf1 include:spf.postmarkapp.com ~all"
-	case "mailgun":
-		spf = "v=spf1 include:mailgun.org ~all"
-	case "brevo":
-		spf = "v=spf1 include:spf.brevo.com ~all"
-	case "cloudflare":
-		spf = "v=spf1 include:_spf.mx.cloudflare.net ~all"
-	case "resend":
-		spf = "v=spf1 include:_spf.resend.com ~all"
-	case "sendgrid":
-		spf = "v=spf1 include:sendgrid.net ~all"
-	case "mailjet":
-		spf = "v=spf1 include:spf.mailjet.com ~all"
-	case "sparkpost":
-		spf = "v=spf1 include:_spf.sparkpostmail.com ~all"
-	case "gmail":
-		spf = "v=spf1 include:_spf.google.com ~all"
-	case "msgraph":
-		spf = "v=spf1 include:spf.protection.outlook.com ~all"
+	return RecordsWithOptions(d, Options{InstanceProvider: instanceProvider})
+}
+
+// RecordsWithOptions returns the expected DNS records for d, including the
+// required MX record when d.Receiving is true and opts.MXHost names a real
+// FQDN. Domains with both Sending and Receiving false (legacy zero-value
+// struct literals) keep sending records.
+func RecordsWithOptions(d store.Domain, opts Options) []Record {
+	instanceProvider := opts.InstanceProvider
+	wantSending := d.Sending || !d.Receiving
+	records := []Record{}
+	if wantSending {
+		spf := "v=spf1 mx ~all"
+		providerName := Provider(d, instanceProvider)
+		providerManagedDKIM := providerName == "ses" || providerName == "sesv2" || providerName == "postmark" || providerName == "mailgun" || providerName == "brevo" || providerName == "scaleway" || providerName == "cloudflare" || providerName == "resend" || providerName == "sendgrid" || providerName == "mailjet" || providerName == "sparkpost" || providerName == "gmail" || providerName == "msgraph" || providerName == "acs" || providerName == "mailersend"
+		switch providerName {
+		case "ses", "sesv2":
+			spf = "v=spf1 include:amazonses.com ~all"
+		case "postmark":
+			spf = "v=spf1 include:spf.postmarkapp.com ~all"
+		case "mailgun":
+			spf = "v=spf1 include:mailgun.org ~all"
+		case "brevo":
+			spf = "v=spf1 include:spf.brevo.com ~all"
+		case "cloudflare":
+			spf = "v=spf1 include:_spf.mx.cloudflare.net ~all"
+		case "resend":
+			spf = "v=spf1 include:_spf.resend.com ~all"
+		case "sendgrid":
+			spf = "v=spf1 include:sendgrid.net ~all"
+		case "mailjet":
+			spf = "v=spf1 include:spf.mailjet.com ~all"
+		case "sparkpost":
+			spf = "v=spf1 include:_spf.sparkpostmail.com ~all"
+		case "gmail":
+			spf = "v=spf1 include:_spf.google.com ~all"
+		case "msgraph":
+			spf = "v=spf1 include:spf.protection.outlook.com ~all"
+		}
+		spfHost := d.Name
+		dmarc := "v=DMARC1; p=quarantine; rua=mailto:postmaster@" + d.Name
+		if providerName == "cloudflare" {
+			// Cloudflare Email Sending puts its MX, SPF and DKIM records on the
+			// cf-bounce return-path host, not the sending domain apex.
+			spfHost = "cf-bounce." + d.Name
+			dmarc = "v=DMARC1; p=reject;"
+		}
+		records = append(records, Record{Purpose: "SPF sender policy", Type: "TXT", Host: spfHost, Value: spf, Required: true})
+		if !providerManagedDKIM && d.DKIMPublicKey != nil && *d.DKIMPublicKey != "" {
+			records = append(records, Record{Purpose: "DKIM key 1", Type: "TXT", Host: d.DKIMSelector + "._domainkey." + d.Name,
+				Value: "v=DKIM1; k=rsa; p=" + *d.DKIMPublicKey, Required: true})
+		}
+		records = append(records, Record{Purpose: "DMARC policy", Type: "TXT", Host: "_dmarc." + d.Name,
+			Value: dmarc, Required: false})
 	}
-	spfHost := d.Name
-	dmarc := "v=DMARC1; p=quarantine; rua=mailto:postmaster@" + d.Name
-	if Provider(d, instanceProvider) == "cloudflare" {
-		// Cloudflare Email Sending puts its MX, SPF and DKIM records on the
-		// cf-bounce return-path host, not the sending domain apex.
-		spfHost = "cf-bounce." + d.Name
-		dmarc = "v=DMARC1; p=reject;"
+	if d.Receiving {
+		if mx := NormalizeMXHost(opts.MXHost); mx != "" {
+			records = append(records, Record{Purpose: "MX receiving mail", Type: "MX", Host: d.Name, Value: "10 " + mx, Required: !d.Sending})
+		}
 	}
-	records := []Record{
-		{Purpose: "SPF sender policy", Type: "TXT", Host: spfHost, Value: spf, Required: true},
+	return records
+}
+
+// MatchMX reports whether mxs includes the target host in expectedValue
+// (ignoring preference and trailing dot). When absent, foundSummary formats
+// the discovered records sorted by preference then host.
+func MatchMX(expectedValue string, mxs []*net.MX) (bool, string) {
+	fields := strings.Fields(expectedValue)
+	want := ""
+	if len(fields) > 0 {
+		want = strings.ToLower(strings.TrimSuffix(fields[len(fields)-1], "."))
 	}
-	if !providerManagedDKIM && d.DKIMPublicKey != nil && *d.DKIMPublicKey != "" {
-		records = append(records, Record{Purpose: "DKIM key 1", Type: "TXT", Host: d.DKIMSelector + "._domainkey." + d.Name,
-			Value: "v=DKIM1; k=rsa; p=" + *d.DKIMPublicKey, Required: true})
+	sorted := slices.Clone(mxs)
+	slices.SortFunc(sorted, func(a, b *net.MX) int {
+		if a.Pref != b.Pref {
+			if a.Pref < b.Pref {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(a.Host), strings.ToLower(b.Host))
+	})
+	parts := make([]string, 0, len(sorted))
+	matched := false
+	for _, mx := range sorted {
+		host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(mx.Host), "."))
+		if host == "" {
+			continue
+		}
+		if host == want && want != "" {
+			matched = true
+		}
+		parts = append(parts, fmt.Sprintf("%d %s", mx.Pref, host))
 	}
-	return append(records, Record{Purpose: "DMARC policy", Type: "TXT", Host: "_dmarc." + d.Name,
-		Value: dmarc, Required: false})
+	if matched {
+		return true, ""
+	}
+	return false, strings.Join(parts, ", ")
 }
 
 // LookupTXT is the default resolver lookup, shared by the API handlers and
@@ -185,11 +258,32 @@ func MatchValues(expected string, values []string) (bool, string) {
 // instance problem is never evidence a record is absent — the same rule the
 // verify path applies before it marks status.
 func CheckRequired(ctx context.Context, d store.Domain, instanceProvider string, lookupTXT func(context.Context, string) ([]string, error)) (found, required int, lookupFailed bool) {
-	for _, r := range Records(d, instanceProvider) {
+	return CheckRequiredWithOptions(ctx, d, Options{InstanceProvider: instanceProvider}, lookupTXT, LookupMX)
+}
+
+func CheckRequiredWithOptions(ctx context.Context, d store.Domain, opts Options, lookupTXT func(context.Context, string) ([]string, error), lookupMX func(context.Context, string) ([]*net.MX, error)) (found, required int, lookupFailed bool) {
+	if lookupMX == nil {
+		lookupMX = LookupMX
+	}
+	for _, r := range RecordsWithOptions(d, opts) {
 		if !r.Required {
 			continue
 		}
 		required++
+		if r.Type == "MX" {
+			mxs, err := lookupMX(ctx, r.Host)
+			if err != nil {
+				var dnsErr *net.DNSError
+				if !errors.As(err, &dnsErr) || !dnsErr.IsNotFound {
+					lookupFailed = true
+				}
+				continue
+			}
+			if matched, _ := MatchMX(r.Value, mxs); matched {
+				found++
+			}
+			continue
+		}
 		values, err := lookupTXT(ctx, r.Host)
 		if err != nil {
 			var dnsErr *net.DNSError

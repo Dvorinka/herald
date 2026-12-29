@@ -62,6 +62,7 @@ var manifest = []pageDef{
 	{"docs/site/recipes/inbound-routing-rule.md", "recipes/inbound-routing-rule.html", "Recipes"},
 	{"docs/site/recipes/verify-webhook-signature.md", "recipes/verify-webhook-signature.html", "Recipes"},
 	{"docs/site/recipes/migrate-off-resend.md", "recipes/migrate-off-resend.html", "Recipes"},
+	{"docs/site/recipes/app-mail-integration.md", "recipes/app-mail-integration.html", "Recipes"},
 }
 
 type page struct {

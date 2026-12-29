@@ -120,23 +120,36 @@ directly with nothing in between.
 - **Setup:** set `HERALD_SMTP_MX_ADDR` (for example `:2525`) and
   `HERALD_SMTP_MX_DOMAIN`, map port 25 to it in Compose so the process never
   needs root, and publish `MX 10 mx.example.com` for each receiving domain.
-  `HERALD_SMTP_MX_TLS_CERT_FILE` and `HERALD_SMTP_MX_TLS_KEY_FILE` enable
-  STARTTLS. The domain screen shows the record to publish and checks it, the
-  same way it checks SPF and DKIM.
+  For inbound-only domains (such as `in.example.com`), create the domain with
+  `sending: false, receiving: true` on `POST /v1/domains` (or select
+  **Receiving only** in setup). Herald skips outbound provider/DKIM setup and
+  lists only the required `MX 10 <HERALD_SMTP_MX_DOMAIN>` record (on
+  send+receive domains it is surfaced as recommended with `required: false`
+  so external MX setups never regress). Verify the
+  DNS record, port 25 reachability, and STARTTLS certificate with
+  `herald doctor mx --domain in.example.com`.
+- **MTA-STS host alignment:** when `mta_sts_mode` is `testing` or `enforce`,
+  `GET /v1/domains/{id}/mta-sts.txt` emits the exact `mx: <HERALD_SMTP_MX_DOMAIN>`
+  host when built-in MX is configured outside `*.<domain>` (otherwise
+  `mx: *.<domain>`).
 - **Acknowledges with** `250` to `DATA`, sent only after the commit. If the
   database is unavailable herald answers `451 4.3.0`, and the sending server
-  retries for days, so nothing bounces.
+  retries for days, so nothing bounces. The listener advertises `8BITMIME`,
+  records the sending peer IP on the stored inbound message, and ingests
+  DSN/ARF feedback reports delivered over MX.
 - **Refuses at the door:** an unknown or non-receiving domain gets `550 5.7.1`
   (herald is never an open relay). In v0.2 any localpart on a receiving domain
   is accepted; explicit address routing is v0.4. A message over the limit gets
   `552 5.3.4` (advertised with `SIZE`).
 - **TLS:** offers STARTTLS with a certificate from files
-  (`HERALD_SMTP_MX_TLS_CERT_FILE` / `HERALD_SMTP_MX_TLS_KEY_FILE`) or
-  ACME (`HERALD_SMTP_MX_ACME=true` with a real `HERALD_SMTP_MX_DOMAIN`;
-  TLS-ALPN issuance on the MX port itself, certificates cached under
-  `HERALD_SMTP_MX_ACME_CACHE_DIR` or the user cache dir). TLS is
-  opportunistic by default, as for any MX. Hosting an MTA-STS policy and
-  ingesting TLS-RPT reports shipped in v0.5.
+  (`HERALD_SMTP_MX_TLS_CERT_FILE` / `HERALD_SMTP_MX_TLS_KEY_FILE`, checked
+  for renewal every 10 s and hot-reloaded without restarting herald; a bad
+  overwrite keeps the previous valid certificate) or ACME
+  (`HERALD_SMTP_MX_ACME=true` with a real `HERALD_SMTP_MX_DOMAIN`;
+  TLS-ALPN-01 issuance requires port 443 to reach the ACME listener, and
+  certificates are cached under `HERALD_SMTP_MX_ACME_CACHE_DIR` or the user
+  cache dir). TLS is opportunistic by default, as for any MX. Hosting an
+  MTA-STS policy and ingesting TLS-RPT reports shipped in v0.5.
 - **Authentication results:** herald parses the `Authentication-Results`
   header a sending server stamped (SPF/DKIM/DMARC/ARC pass/fail as
   metadata). With `HERALD_SMTP_MX_VERIFY_AUTH=true` it also runs live

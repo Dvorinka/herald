@@ -4039,7 +4039,7 @@ export interface paths {
         };
         /**
          * The DNS records to publish, with what herald last found
-         * @description Returns the DNS records herald can know locally. SES domain identity verification and Easy DKIM records are produced by the AWS control plane; herald cannot know their tokens through the SES SMTP interface, so `instructions` carries those setup steps instead. `state` and `found` are proposed.
+         * @description Returns the DNS records herald can know locally, including the `MX 10 <HERALD_SMTP_MX_DOMAIN>` record when the built-in SMTP MX listener is enabled (required on receiving-only domains where `sending: false, receiving: true`, and recommended with `required: false` on send+receive domains where `sending: true, receiving: true`). SES domain identity verification and Easy DKIM records are produced by the AWS control plane; herald cannot know their tokens through the SES SMTP interface, so `instructions` carries those setup steps instead.
          */
         get: operations["listDomainRecords"];
         put?: never;
@@ -4076,7 +4076,7 @@ export interface paths {
         };
         /**
          * The MTA-STS policy text for a receiving domain
-         * @description Requires the `read` scope. Returns the domain's MTA-STS policy (RFC 8461) as `text/plain`: `v=STSv1`, the domain's `mta_sts_mode` (`testing` or `enforce`), `mx: *.<domain>` and a seven-day `max_age`. This is a hosting helper, not DNS magic: MTA-STS is fetched by sending MTAs from `mta-sts.<domain>` over HTTPS, so the operator points that subdomain at herald (reverse proxy) and forwards `/.well-known/mta-sts.txt` to this endpoint. A domain with `mta_sts_mode: off` publishes no policy (`404 not_found`); a domain that is not receiving mail answers `409 domain_not_receiving`. Set the mode with `PATCH /v1/domains/{id}`.
+         * @description Requires the `read` scope. Returns the domain's MTA-STS policy (RFC 8461) as `text/plain`: `v=STSv1`, the domain's `mta_sts_mode` (`testing` or `enforce`), `mx: <HERALD_SMTP_MX_DOMAIN>` when the built-in MX listener is enabled (or `mx: *.<domain>` otherwise), and a seven-day `max_age`. This is a hosting helper, not DNS magic: MTA-STS is fetched by sending MTAs from `mta-sts.<domain>` over HTTPS, so the operator points that subdomain at herald (reverse proxy) and forwards `/.well-known/mta-sts.txt` to this endpoint. A domain with `mta_sts_mode: off` publishes no policy (`404 not_found`); a domain that is not receiving mail answers `409 domain_not_receiving`. Set the mode with `PATCH /v1/domains/{id}`.
          */
         get: operations["getDomainMtaStsPolicy"];
         put?: never;
@@ -5593,6 +5593,15 @@ export interface components {
             airgap?: boolean;
             /** @description Bounded (up to 64 per scope) external hostnames contacted through netguard for this project plus shared instance-level helpers only. Never contains other tenants' hosts, URLs, queries or IP literals. */
             observed_external_hosts?: components["schemas"]["EgressHost"][];
+            /** @description Non-secret configuration status of herald's built-in SMTP MX listener. */
+            mx?: {
+                enabled: boolean;
+                domain: string;
+                /** @enum {string} */
+                tls_mode: "none" | "file" | "acme";
+                verify_auth: boolean;
+                rspamd_enabled: boolean;
+            };
         };
         EgressHost: {
             /** @description Lowercase external hostname (never an IP literal or URL). */
@@ -6867,7 +6876,7 @@ export interface components {
             message: string;
         };
         /**
-         * @description One extra inbound payload section requested on `inbound.*` deliveries: `raw` is the stored raw MIME as a string, `parsed` is `{subject, from, to, cc, text, html}`, and `attachments` lists filename parts with base64 data. Sections are added under `data` (`data.raw`, `data.parsed`, `data.attachments`) and omitted when unavailable.
+         * @description One extra inbound payload section requested on `inbound.*` deliveries: `raw` is the stored raw MIME as a JSON string capped at 2 MiB inline (when larger, `data.raw` is omitted and `data.raw_truncated: true` plus `data.raw_size_bytes` are set; when raw bytes are not valid UTF-8, `data.raw_lossy: true` and lossless `data.raw_base64` are also set - prefer authenticated `GET /v1/inbound/{id}/raw` with an `inbound:read` key for lossless, unbounded retrieval), `parsed` is `{subject, from, to, cc, text, html}`, and `attachments` lists filename parts with base64 data. Sections are added under `data` (`data.raw`, `data.parsed`, `data.attachments`) and omitted when unavailable.
          * @enum {string}
          */
         InboundInclude: "raw" | "parsed" | "attachments";
@@ -7389,6 +7398,10 @@ export interface components {
             provider_chain?: string[];
             /** @description The provider region, when the provider has one (for SES, the AWS region). */
             region?: string;
+            /** @description Whether this domain sends mail (defaults to `true`). Both `sending` and `receiving` cannot be `false` (`400 invalid_domain_switches`). Receiving-only domains (`sending: false, receiving: true`) do not require an outbound provider. */
+            sending?: boolean;
+            /** @description Whether this domain receives mail via built-in MX or inbound push/sources (defaults to `true`). Both `sending` and `receiving` cannot be `false` (`400 invalid_domain_switches`). */
+            receiving?: boolean;
         };
         /** @description Partial update: at least one field must be present; omitted fields keep their values. */
         UpdateDomainRequest: {

@@ -224,7 +224,7 @@ func TestServerClientStartTLSAuthAndDotStuffing(t *testing.T) {
 		t.Fatal(err)
 	}
 	ext := client.Extensions()
-	for _, want := range []string{"PIPELINING", "SIZE", "AUTH"} {
+	for _, want := range []string{"PIPELINING", "8BITMIME", "SIZE", "AUTH"} {
 		if _, ok := ext[want]; !ok {
 			t.Fatalf("missing extension %s in %v", want, ext)
 		}

@@ -257,6 +257,21 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(cm.exception.code, "not_found")
         self.assertEqual(cm.exception.status, 404)
 
+    def test_inbound_domain_and_webhook_parity_paths(self):
+        calls = [
+            (lambda: self.client.get_inbound_attachment("in_1", "1.2"), "GET", "/v1/inbound/in_1/attachments/1.2"),
+            (lambda: self.client.update_domain("dom_1", {"mta_sts_mode": "testing"}), "PATCH", "/v1/domains/dom_1"),
+            (lambda: self.client.delete_domain("dom_1"), "DELETE", "/v1/domains/dom_1"),
+            (lambda: self.client.update_webhook("we_1", {"description": "prod"}), "PATCH", "/v1/webhook-endpoints/we_1"),
+            (lambda: self.client.rotate_webhook_secret("we_1"), "POST", "/v1/webhook-endpoints/we_1/rotate-secret"),
+        ]
+        for fn, method, path in calls:
+            Handler.seen = []
+            fn()
+            self.assertEqual(len(Handler.seen), 1)
+            self.assertEqual(Handler.seen[0]["method"], method)
+            self.assertEqual(Handler.seen[0]["path"], path)
+
 
 class WebhookTests(unittest.TestCase):
     secret = "whsec_" + base64.b64encode(b"01234567890123456789012345678901").decode()

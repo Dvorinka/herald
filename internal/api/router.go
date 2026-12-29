@@ -10,6 +10,7 @@ import (
 	"context"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -42,6 +43,9 @@ type Deps struct {
 	AttachmentGuard  *netguard.Guard
 	OutboundProvider string
 	LookupTXT        func(context.Context, string) ([]string, error)
+	// LookupMX resolves MX records for receiving-domain verification;
+	// nil uses the default resolver. Tests inject a fake.
+	LookupMX func(context.Context, string) ([]*net.MX, error)
 	// LookupCNAME resolves a custom tracking domain's CNAME target;
 	// nil uses the default resolver. Tests inject a fake.
 	LookupCNAME func(context.Context, string) (string, error)
@@ -126,6 +130,7 @@ type handlers struct {
 	attachmentGuard     *netguard.Guard
 	outboundProvider    string
 	lookupTXT           func(context.Context, string) ([]string, error)
+	lookupMX            func(context.Context, string) ([]*net.MX, error)
 	lookupCNAME         func(context.Context, string) (string, error)
 	sesTopicARN         string
 	softBounceThreshold int
@@ -209,6 +214,10 @@ func New(d Deps) *gin.Engine {
 	if lookupTXT == nil {
 		lookupTXT = lookupTXTs
 	}
+	lookupMX := d.LookupMX
+	if lookupMX == nil {
+		lookupMX = lookupMXs
+	}
 	lookupCNAME := d.LookupCNAME
 	if lookupCNAME == nil {
 		lookupCNAME = lookupCNAMEs
@@ -217,7 +226,7 @@ func New(d Deps) *gin.Engine {
 	if attachmentGuard == nil {
 		attachmentGuard = webhookGuard
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, secretKeyring: d.SecretKeyring, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupCNAME: lookupCNAME, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC, vapid: d.VAPID, pushHTTPClient: d.PushHTTPClient, posture: d.Posture, allowedDestPrefixes: d.AllowedDestinationPrefixes, smsDailyCap: d.SMSDailyCap, voiceDailyCap: d.VoiceDailyCap}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, secretKeyring: d.SecretKeyring, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupMX: lookupMX, lookupCNAME: lookupCNAME, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC, vapid: d.VAPID, pushHTTPClient: d.PushHTTPClient, posture: d.Posture, allowedDestPrefixes: d.AllowedDestinationPrefixes, smsDailyCap: d.SMSDailyCap, voiceDailyCap: d.VoiceDailyCap}
 	if d.OIDC.Enabled() {
 		h.oidcClient = oidc.New(d.OIDC)
 	}

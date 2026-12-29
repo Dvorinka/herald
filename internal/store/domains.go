@@ -67,7 +67,11 @@ const domainColumns = `id, project_id, name, status, sending, receiving, provide
 	dkim_private_encrypted, dkim_public_key, checked_at, dns_drift, dns_checked_at, mta_sts_mode, created_at, provider_chain, blocklisted, blocklist_checked_at`
 
 func (s *Store) CreateDomain(ctx context.Context, projectID, name string, provider, providerID, region *string, privateEncrypted []byte, publicKey *string, actors ...EventActor) (Domain, error) {
-	d := Domain{ID: id.New("dom"), ProjectID: projectID, Name: name, Status: "pending", Sending: true, Receiving: true,
+	return s.CreateDomainWithFlags(ctx, projectID, name, true, true, provider, providerID, region, privateEncrypted, publicKey, actors...)
+}
+
+func (s *Store) CreateDomainWithFlags(ctx context.Context, projectID, name string, sending, receiving bool, provider, providerID, region *string, privateEncrypted []byte, publicKey *string, actors ...EventActor) (Domain, error) {
+	d := Domain{ID: id.New("dom"), ProjectID: projectID, Name: name, Status: "pending", Sending: sending, Receiving: receiving,
 		Provider: provider, ProviderID: providerID, ProviderChain: []string{}, Region: region, DKIMSelector: "herald", DKIMPrivateEncrypted: privateEncrypted, DKIMPublicKey: publicKey, MtaStsMode: "off", Blocklisted: []string{}}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -75,9 +79,9 @@ func (s *Store) CreateDomain(ctx context.Context, projectID, name string, provid
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	err = tx.QueryRow(ctx, `
-		INSERT INTO domains (id, project_id, name, provider, provider_id, region, dkim_private_encrypted, dkim_public_key)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		RETURNING created_at`, d.ID, projectID, name, provider, providerID, region, privateEncrypted, publicKey,
+		INSERT INTO domains (id, project_id, name, sending, receiving, provider, provider_id, region, dkim_private_encrypted, dkim_public_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		RETURNING created_at`, d.ID, projectID, name, sending, receiving, provider, providerID, region, privateEncrypted, publicKey,
 	).Scan(&d.CreatedAt)
 	if isUniqueViolation(err) {
 		return Domain{}, ErrExists
@@ -86,7 +90,7 @@ func (s *Store) CreateDomain(ctx context.Context, projectID, name string, provid
 		return Domain{}, fmt.Errorf("create domain: %w", err)
 	}
 	if _, err := insertEventActorTx(ctx, tx, projectID, "domain.created", "domain", d.ID, map[string]any{
-		"name": d.Name, "provider": provider, "provider_id": providerID,
+		"name": d.Name, "sending": sending, "receiving": receiving, "provider": provider, "provider_id": providerID,
 	}, firstActor(actors)); err != nil {
 		return Domain{}, err
 	}

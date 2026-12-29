@@ -419,6 +419,7 @@ func (cs *connState) handleHello(arg string, extended bool) error {
 	}
 	lines := []string{cs.srv.domain() + " Hello " + arg}
 	lines = append(lines, "PIPELINING")
+	lines = append(lines, "8BITMIME")
 	lines = append(lines, fmt.Sprintf("SIZE %d", cs.srv.maxMessage()))
 	if cs.srv.MaxRecipients > 0 {
 		// not advertised as an extension; retained for symmetry

@@ -143,6 +143,13 @@ class HeraldClient:
     def get_inbound_raw(self, inbound_id: str) -> bytes:
         return self._request("GET", f"/v1/inbound/{urllib.parse.quote(inbound_id, safe='')}/raw", raw=True)
 
+    def get_inbound_attachment(self, inbound_id: str, part: str) -> bytes:
+        return self._request(
+            "GET",
+            f"/v1/inbound/{urllib.parse.quote(inbound_id, safe='')}/attachments/{urllib.parse.quote(part, safe='')}",
+            raw=True,
+        )
+
     def reprocess_inbound(self, inbound_id: str) -> dict:
         return self._request("POST", f"/v1/inbound/{urllib.parse.quote(inbound_id, safe='')}/reprocess")
 
@@ -197,6 +204,12 @@ class HeraldClient:
     def create_domain(self, req: dict) -> dict:
         return self._request("POST", "/v1/domains", req)
 
+    def update_domain(self, domain_id: str, req: dict) -> dict:
+        return self._request("PATCH", f"/v1/domains/{urllib.parse.quote(domain_id, safe='')}", req)
+
+    def delete_domain(self, domain_id: str) -> dict:
+        return self._request("DELETE", f"/v1/domains/{urllib.parse.quote(domain_id, safe='')}")
+
     def get_domain_records(self, domain_id: str) -> dict:
         return self._request("GET", f"/v1/domains/{urllib.parse.quote(domain_id, safe='')}/records")
 
@@ -224,6 +237,12 @@ class HeraldClient:
 
     def create_webhook(self, req: dict) -> dict:
         return self._request("POST", "/v1/webhook-endpoints", req)
+
+    def update_webhook(self, webhook_id: str, req: dict) -> dict:
+        return self._request("PATCH", f"/v1/webhook-endpoints/{urllib.parse.quote(webhook_id, safe='')}", req)
+
+    def rotate_webhook_secret(self, webhook_id: str) -> dict:
+        return self._request("POST", f"/v1/webhook-endpoints/{urllib.parse.quote(webhook_id, safe='')}/rotate-secret")
 
     def delete_webhook(self, webhook_id: str) -> dict:
         return self._request("DELETE", f"/v1/webhook-endpoints/{urllib.parse.quote(webhook_id, safe='')}")
