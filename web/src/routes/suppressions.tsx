@@ -39,6 +39,10 @@ const MIX_TINCTURE: Record<SuppressionType, Tincture> = { bounce: "gules", compl
 const TYPES: SuppressionType[] = ["bounce", "complaint", "manual", "sms", "voice"];
 const isType = (v: string | null): v is SuppressionType => TYPES.some((x) => x === v);
 const targetOf = (s: Suppression) => s.address ?? s.domain ?? "";
+const isSimulatorSuppression = (s: Suppression) => {
+  const tgt = targetOf(s).toLowerCase();
+  return tgt.endsWith("@simulator.amazonses.com") || tgt === "simulator.amazonses.com";
+};
 const errorText = (err: unknown) => (err instanceof ApiError ? `${err.message} (${err.code})` : t("The request failed."));
 
 function AddSuppressionDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -379,11 +383,27 @@ export default function Suppressions() {
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const [removing, setRemoving] = useState<Suppression | null>(null);
+  const [confirmSimCleanup, setConfirmSimCleanup] = useState(false);
+  const [cleaningSim, setCleaningSim] = useState(false);
+  const del = useDeleteSuppression();
 
   // Facet counts come from the server (type_counts on the unfiltered read,
   // complete beyond loaded pages); the import-skip set still covers loaded pages.
   const allList = useMemo(() => all.data?.pages.flatMap((pg) => pg.data) ?? [], [all.data]);
+  const simulatorRows = useMemo(() => allList.filter(isSimulatorSuppression), [allList]);
   const rows = useMemo(() => filtered.data?.pages.flatMap((pg) => pg.data) ?? [], [filtered.data]);
+  const cleanupSimulators = async () => {
+    setCleaningSim(true);
+    try {
+      for (const s of simulatorRows) await del.mutateAsync(s.id);
+      toast.success(tn(simulatorRows.length, "Removed {count} simulator entry"));
+      setConfirmSimCleanup(false);
+    } catch (err) {
+      toast.error(t("Cleanup failed"), { description: errorText(err) });
+    } finally {
+      setCleaningSim(false);
+    }
+  };
   const counts: Record<SuppressionType, number> = { bounce: 0, complaint: 0, manual: 0, sms: 0, voice: 0, ...all.data?.pages[0]?.type_counts };
   const total = counts.bounce + counts.complaint + counts.manual + counts.sms + counts.voice;
 
@@ -500,6 +520,19 @@ export default function Suppressions() {
           ))}
         </div>
       </div>
+      {simulatorRows.length > 0 && (
+        <div className="notice t-or mt-5" data-testid="simulator-suppressions-notice">
+          <div className="title">{t("Test simulator entries detected")}</div>
+          <p className="text mt-1">
+            {t("AWS SES mailbox simulator addresses (@simulator.amazonses.com) are test addresses and are excluded from live deliverability alerts.")}
+          </p>
+          <div className="mt-3">
+            <Button variant="secondary" size="sm" onClick={() => setConfirmSimCleanup(true)} data-testid="cleanup-simulator-suppressions">
+              <Trash2 />{t("Remove simulator entries")} ({formatNumber(simulatorRows.length)})
+            </Button>
+          </div>
+        </div>
+      )}
       {total > 0 && (
         <div className="mixes mt-5">
           <Mix title={t("Why they are blocked")} parts={TYPES.map((type) => ({ label: tText(TYPE_META[type].label), value: counts[type], tincture: MIX_TINCTURE[type] }))} />
@@ -560,7 +593,10 @@ export default function Suppressions() {
                   </td>
                   <td>
                     <div className="two">
-                      <span className="mono" style={{ overflowWrap: "anywhere", whiteSpace: "normal" }}>{targetOf(s)}</span>
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="mono" style={{ overflowWrap: "anywhere", whiteSpace: "normal" }}>{targetOf(s)}</span>
+                        {isSimulatorSuppression(s) && <span className="tag" data-testid="simulator-pill">{t("Simulator")}</span>}
+                      </span>
                       <span className="s">{s.address ? t("Address") : t("Domain")}</span>
                     </div>
                   </td>
@@ -606,6 +642,22 @@ export default function Suppressions() {
       <AddSuppressionDialog open={adding} onOpenChange={setAdding} />
       <ImportSuppressionDialog open={importing} onOpenChange={setImporting} existing={allList} />
       <RemoveSuppressionDialog suppression={removing} onClose={() => setRemoving(null)} />
+      <Dialog open={confirmSimCleanup} onOpenChange={setConfirmSimCleanup}>
+        <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="cleanup-simulator-dialog">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-semibold">{t("Remove simulator entries?")}</DialogTitle>
+            <DialogDescription>
+              {t("Only loaded @simulator.amazonses.com test suppressions will be removed. Live bounce and complaint suppressions remain untouched.")}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+            <Button variant="secondary" onClick={() => setConfirmSimCleanup(false)}>{t("Cancel")}</Button>
+            <Button variant="danger" disabled={cleaningSim || simulatorRows.length === 0} onClick={() => void cleanupSimulators()} data-testid="confirm-cleanup-simulators">
+              {cleaningSim ? t("Removing") : t("Remove simulator entries")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

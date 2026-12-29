@@ -2236,6 +2236,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/senders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List configured sending addresses for this project
+         * @description Returns every sending address with its domain verification state (`verified`, `pending`, `failing`, or `unregistered`).
+         */
+        get: operations["listSenders"];
+        put?: never;
+        /**
+         * Add a sending address to this project
+         * @description Registers a sender email address with optional display name, default reply-to, and default selection. The first sender becomes the default automatically.
+         */
+        post: operations["createSender"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/senders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a sending address
+         * @description Removes a sending address. If it was the default sender, the oldest remaining sender is promoted.
+         */
+        delete: operations["deleteSender"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a sending address
+         * @description Updates display name, default reply-to, or default status for a sending address.
+         */
+        patch: operations["updateSender"];
+        trace?: never;
+    };
     "/v1/domains": {
         parameters: {
             query?: never;
@@ -5421,6 +5469,8 @@ export interface components {
             bounce_rate: number;
             /** @description Complaint-rate alert level; default 0.001 */
             complaint_rate: number;
+            /** @description Minimum live sent emails in the window before rate alerts fire; default 50 */
+            min_sample_size?: number;
             /** @description Addresses mailed when a threshold breach fires (v0.5); empty means no mail delivery */
             alert_emails: string[];
             /** @description http(s) URL POSTed a JSON alert notice on a breach (v0.5), Slack-compatible; empty means no webhook delivery */
@@ -5429,6 +5479,7 @@ export interface components {
         AlertThresholdsUpdate: {
             bounce_rate?: number;
             complaint_rate?: number;
+            min_sample_size?: number;
             /** @description Replacement alert recipients (v0.5); an empty array clears */
             alert_emails?: string[];
             /** @description Replacement alert webhook URL (v0.5); an empty string clears */
@@ -5801,6 +5852,7 @@ export interface components {
             thresholds: {
                 bounce_rate: number;
                 complaint_rate: number;
+                min_sample_size?: number;
             };
             /** @description One bucket per hour (24h) or day (7d, 30d), oldest first. */
             buckets: (components["schemas"]["StatsCounts"] & {
@@ -7677,6 +7729,39 @@ export interface components {
             data: components["schemas"]["DomainHealthCheck"][];
             /** @description Pass as `cursor` for the next page; null when no more checks match. */
             next_cursor: string | null;
+        };
+        SenderIdentity: {
+            id: string;
+            /** Format: email */
+            email: string;
+            display_name: string;
+            reply_to: string;
+            is_default: boolean;
+            from_header: string;
+            domain_id?: string | null;
+            domain_name: string;
+            /** @enum {string} */
+            domain_status: "verified" | "pending" | "failing" | "unregistered";
+            verified: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SenderIdentityList: {
+            data: components["schemas"]["SenderIdentity"][];
+        };
+        CreateSenderIdentityRequest: {
+            /** Format: email */
+            email: string;
+            display_name?: string;
+            reply_to?: string;
+            is_default?: boolean;
+        };
+        UpdateSenderIdentityRequest: {
+            display_name?: string;
+            reply_to?: string;
+            is_default?: boolean;
         };
         CreateDomainRequest: {
             name: string;
@@ -14377,6 +14462,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeliverabilityReport"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSenders: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SenderIdentityList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createSender: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSenderIdentityRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SenderIdentity"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSender: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateSender: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSenderIdentityRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SenderIdentity"];
                 };
             };
             default: components["responses"]["Error"];

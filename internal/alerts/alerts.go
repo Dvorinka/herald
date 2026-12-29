@@ -177,9 +177,13 @@ func (e *Evaluator) evaluateProject(ctx context.Context, target store.AlertTarge
 		{KindBounceRate, stats.Totals.Bounced, target.Thresholds.BounceRate},
 		{KindComplaintRate, stats.Totals.Complained, target.Thresholds.ComplaintRate},
 	}
+	minSample := target.Thresholds.MinSampleSize
+	if minSample <= 0 {
+		minSample = store.DefaultAlertMinSampleSize
+	}
 	for _, k := range kinds {
 		rate := 0.0
-		if stats.Totals.Sent > 0 {
+		if stats.Totals.Sent >= minSample && stats.Totals.Sent > 0 {
 			rate = float64(k.count) / float64(stats.Totals.Sent)
 		}
 		if err := e.evaluateKind(ctx, firing{

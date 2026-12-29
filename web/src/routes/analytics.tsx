@@ -48,18 +48,36 @@ export function rateSeries(buckets: Schemas["Stats"]["buckets"]) {
 export interface ThresholdState {
   bounceRate: number;
   complaintRate: number;
+  minSample: number;
+  belowMinSample: boolean;
   bounceBreached: boolean;
   complaintBreached: boolean;
+  rawBounceOver: boolean;
+  rawComplaintOver: boolean;
   breached: boolean;
 }
 
-/** Whether the bounce and complaint rates cross the project's alert thresholds. */
+/** Whether the bounce and complaint rates cross the project's alert thresholds (requires min_sample_size sent emails). */
 export function thresholdState(counts: Counts, thresholds: Schemas["Stats"]["thresholds"]): ThresholdState {
   const bounceRate = rateOf(counts.bounced, counts.sent);
   const complaintRate = rateOf(counts.complained, counts.sent);
-  const bounceBreached = bounceRate > thresholds.bounce_rate;
-  const complaintBreached = complaintRate > thresholds.complaint_rate;
-  return { bounceRate, complaintRate, bounceBreached, complaintBreached, breached: bounceBreached || complaintBreached };
+  const minSample = thresholds.min_sample_size ?? 50;
+  const belowMinSample = counts.sent < minSample;
+  const rawBounceOver = bounceRate > thresholds.bounce_rate;
+  const rawComplaintOver = complaintRate > thresholds.complaint_rate;
+  const bounceBreached = !belowMinSample && rawBounceOver;
+  const complaintBreached = !belowMinSample && rawComplaintOver;
+  return {
+    bounceRate,
+    complaintRate,
+    minSample,
+    belowMinSample,
+    bounceBreached,
+    complaintBreached,
+    rawBounceOver,
+    rawComplaintOver,
+    breached: bounceBreached || complaintBreached,
+  };
 }
 
 function bucketLabel(start: string, hourly: boolean): string {
@@ -135,7 +153,18 @@ function ThresholdAlert({ stats }: { stats: Schemas["Stats"] }) {
   useLocale();
   const tot = stats.totals;
   const s = thresholdState(tot, stats.thresholds);
-  if (!s.breached) return null;
+  if (!s.breached) {
+    if (tot.sent > 0 && s.belowMinSample && (s.rawBounceOver || s.rawComplaintOver)) {
+      return (
+        <div data-testid="analytics-low-volume-note">
+          <Notice tincture="argent" status="pending" title={t("Low volume - alerts paused")}>
+            {t("Rate alerts wait for at least {min} live sent emails ({sent} sent in this range). Test-mode sends and AWS SES mailbox simulator addresses (@simulator.amazonses.com) are excluded.", { min: formatNumber(s.minSample), sent: formatNumber(tot.sent) })}
+          </Notice>
+        </div>
+      );
+    }
+    return null;
+  }
   const parts: string[] = [];
   if (s.bounceBreached) parts.push(t("bounce rate {rate}% is over the {limit}% alert level ({bounced} bounced of {sent} sent)", { rate: formatPercent(s.bounceRate), limit: formatPercent(stats.thresholds.bounce_rate), bounced: formatNumber(tot.bounced), sent: formatNumber(tot.sent) }));
   if (s.complaintBreached) parts.push(`${t("complaint rate {rate}% is over the {limit}% alert level (", { rate: formatPercent(s.complaintRate), limit: formatPercent(stats.thresholds.complaint_rate) })}${tn(tot.complained, "{count} complaint of {sent} sent", { sent: formatNumber(tot.sent) })})`);

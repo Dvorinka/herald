@@ -271,6 +271,7 @@ func New(d Deps) *gin.Engine {
 	h.registerTrackingRoutes(v1)
 	h.registerWebhookRoutes(v1)
 	h.registerDomainRoutes(v1)
+	h.registerSenderRoutes(v1)
 	h.registerProviderRoutes(v1)
 	h.registerDirectWarmupRoutes(v1)
 	h.registerAPIKeyRoutes(v1)

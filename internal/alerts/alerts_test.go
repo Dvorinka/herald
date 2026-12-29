@@ -72,7 +72,7 @@ func TestThresholdAlertFiresOnceClearsAndRefires(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	if _, err := st.SetAlertThresholds(ctx, p.ID, store.AlertThresholds{
-		BounceRate: 0.02, ComplaintRate: 0.001,
+		BounceRate: 0.02, ComplaintRate: 0.001, MinSampleSize: 10,
 		AlertEmails: []string{"ops@example.com"}, AlertWebhookURL: srv.URL,
 	}, store.EventActor{}); err != nil {
 		t.Fatal(err)
@@ -230,7 +230,7 @@ func TestUsageLimitAlertFiresAndClears(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(capture.handler))
 	t.Cleanup(srv.Close)
 	if _, err := st.SetAlertThresholds(ctx, p.ID, store.AlertThresholds{
-		BounceRate: 0.02, ComplaintRate: 0.001, AlertEmails: []string{"ops@example.com"}, AlertWebhookURL: srv.URL,
+		BounceRate: 0.02, ComplaintRate: 0.001, MinSampleSize: 10, AlertEmails: []string{"ops@example.com"}, AlertWebhookURL: srv.URL,
 	}, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +308,7 @@ func TestDNSDriftAlertFiresOnceClearsAndRefires(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	if _, err := st.SetAlertThresholds(ctx, p.ID, store.AlertThresholds{
-		BounceRate: 0.02, ComplaintRate: 0.001,
+		BounceRate: 0.02, ComplaintRate: 0.001, MinSampleSize: 10,
 		AlertEmails: []string{"ops@example.com"}, AlertWebhookURL: srv.URL,
 	}, store.EventActor{}); err != nil {
 		t.Fatal(err)
@@ -446,7 +446,7 @@ func TestDomainBlocklistedAlertFiresOnceClearsAndRefires(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	if _, err := st.SetAlertThresholds(ctx, p.ID, store.AlertThresholds{
-		BounceRate: 0.02, ComplaintRate: 0.001,
+		BounceRate: 0.02, ComplaintRate: 0.001, MinSampleSize: 10,
 		AlertEmails: []string{"ops@example.com"}, AlertWebhookURL: srv.URL,
 	}, store.EventActor{}); err != nil {
 		t.Fatal(err)
@@ -612,7 +612,7 @@ func TestEvaluateOnceConcurrentProjects(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := st.SetAlertThresholds(ctx, p.ID, store.AlertThresholds{
-			BounceRate: 0.02, ComplaintRate: 0.001, AlertWebhookURL: srv.URL,
+			BounceRate: 0.02, ComplaintRate: 0.001, MinSampleSize: 10, AlertWebhookURL: srv.URL,
 		}, store.EventActor{}); err != nil {
 			t.Fatal(err)
 		}
@@ -722,4 +722,99 @@ func TestAlertWebhookFormats(t *testing.T) {
 			t.Fatalf("resolved discord content=%q", content)
 		}
 	})
+}
+
+func TestMinSampleSizeAndSimulatorExclusion(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	st := store.New(pool)
+	p, _, _, err := st.CreateProject(ctx, "sim", "Sim Co", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := "test-public-key"
+	if _, err := st.CreateDomain(ctx, p.ID, "mail.sim.test", nil, nil, nil, []byte("sealed"), &pub); err != nil {
+		t.Fatal(err)
+	}
+	capture := &webhookCapture{}
+	srv := httptest.NewServer(http.HandlerFunc(capture.handler))
+	t.Cleanup(srv.Close)
+
+	// Default min_sample_size should be 50.
+	def, err := st.GetAlertThresholds(ctx, p.ID)
+	if err != nil || def.MinSampleSize != store.DefaultAlertMinSampleSize {
+		t.Fatalf("default thresholds = %+v err=%v", def, err)
+	}
+	if _, err := st.SetAlertThresholds(ctx, p.ID, store.AlertThresholds{
+		BounceRate: 0.02, ComplaintRate: 0.001, MinSampleSize: 50,
+		AlertEmails: []string{"ops@example.com"}, AlertWebhookURL: srv.URL,
+	}, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	guard, err := netguard.New("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), guard, "")
+	now := time.Now().UTC().Truncate(time.Hour).Add(30 * time.Minute)
+	at := now.Add(-time.Hour)
+
+	// 15 sent emails with 1 bounce and 1 complaint (6.7%) is below min_sample_size=50 -> no alert!
+	for i := 0; i < 15; i++ {
+		subject := fmt.Sprintf("low_%d", i)
+		if _, err := pool.Exec(ctx, `INSERT INTO events (id, project_id, type, subject_type, subject_id, created_at) VALUES ($1,$2,'email.sent','email',$3,$4)`, id.New("ev"), p.ID, subject, at); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 || i == 2 {
+			if _, err := pool.Exec(ctx, `INSERT INTO events (id, project_id, type, subject_type, subject_id, created_at) VALUES ($1,$2,'email.bounced','email',$3,$4)`, id.New("ev"), p.ID, subject, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if i == 1 {
+			if _, err := pool.Exec(ctx, `INSERT INTO events (id, project_id, type, subject_type, subject_id, created_at) VALUES ($1,$2,'email.complained','email',$3,$4)`, id.New("ev"), p.ID, subject, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := e.EvaluateOnce(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if capture.count() != 0 {
+		t.Fatalf("expected 0 alerts below min_sample_size, got %d", capture.count())
+	}
+
+	// Emails addressed solely to @simulator.amazonses.com are excluded from EmailStats.
+	simID := id.New("em")
+	if _, err := pool.Exec(ctx, `INSERT INTO emails (id, project_id, sender, subject, text, status, mode) VALUES ($1,$2,'a@mail.sim.test','sim','hi','bounced','live')`, simID, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO email_recipients (email_id, kind, address) VALUES ($1,'to','bounce@simulator.amazonses.com')`, simID); err != nil {
+		t.Fatal(err)
+	}
+	for _, evType := range []string{"email.sent", "email.bounced"} {
+		if _, err := pool.Exec(ctx, `INSERT INTO events (id, project_id, type, subject_type, subject_id, created_at) VALUES ($1,$2,$3,'email',$4,$5)`, id.New("ev"), p.ID, evType, simID, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stats, err := st.EmailStats(ctx, p.ID, "24h", store.StatsFilter{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Totals.Sent != 15 || stats.Totals.Bounced != 2 {
+		t.Fatalf("expected simulator mail excluded (15 sent, 2 bounced), got %+v", stats.Totals)
+	}
+
+	// Reaching >= 50 live sends fires alerts cleanly.
+	for i := 15; i < 50; i++ {
+		subject := fmt.Sprintf("live_%d", i)
+		if _, err := pool.Exec(ctx, `INSERT INTO events (id, project_id, type, subject_type, subject_id, created_at) VALUES ($1,$2,'email.sent','email',$3,$4)`, id.New("ev"), p.ID, subject, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.EvaluateOnce(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if capture.count() != 2 {
+		t.Fatalf("expected bounce+complaint alerts at 50 sent, got %d", capture.count())
+	}
 }

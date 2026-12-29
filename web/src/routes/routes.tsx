@@ -1,6 +1,7 @@
 import { Select } from "@/components/ui/select";
 import { Archive, ChevronDown, ChevronUp, CircleSlash, Forward, Mail, Pencil, Plus, Trash2, Webhook } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
+import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
@@ -272,12 +273,12 @@ function Field({ id, label, help, children }: { id: string; label: string; help?
   );
 }
 
-function RouteDialog({ route, endpoints, open, onClose }: { route: Route | null; endpoints: Endpoint[]; open: boolean; onClose: () => void }) {
+function RouteDialog({ route, initialRecipient, endpoints, open, onClose }: { route: Route | null; initialRecipient?: string; endpoints: Endpoint[]; open: boolean; onClose: () => void }) {
   useLocale();
   const create = useCreateInboundRoute();
   const update = useUpdateInboundRoute();
   const editing = route !== null;
-  const [form, setForm] = useState<RouteForm>(() => (route ? formFromRoute(route) : emptyRouteForm));
+  const [form, setForm] = useState<RouteForm>(() => (route ? formFromRoute(route) : { ...emptyRouteForm, recipient: initialRecipient ?? "" }));
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<RouteForm>) => setForm((f) => ({ ...f, ...patch }));
   const pending = create.isPending || update.isPending;
@@ -445,10 +446,12 @@ function DeleteRouteDialog({ route, onClose }: { route: Route | null; onClose: (
 
 export default function Routes() {
   useLocale();
+  const [params, setParams] = useSearchParams();
   const routes = useInboundRoutes();
   const endpoints = useWebhookEndpoints();
   const update = useUpdateInboundRoute();
-  const [creating, setCreating] = useState(false);
+  const initialRecipient = params.get("recipient") ?? "";
+  const [creating, setCreating] = useState(params.get("new") === "1");
   const [editing, setEditing] = useState<Route | null>(null);
   const [deleting, setDeleting] = useState<Route | null>(null);
   const [result, setResult] = useState<TestResult>(null);
@@ -551,7 +554,24 @@ export default function Routes() {
       )}
       <RouteTestPanel result={result} setResult={setResult} />
       </div>
-      {creating && <RouteDialog key="new" route={null} endpoints={endpointList} open onClose={() => setCreating(false)} />}
+      {creating && (
+        <RouteDialog
+          key="new"
+          route={null}
+          initialRecipient={initialRecipient}
+          endpoints={endpointList}
+          open
+          onClose={() => {
+            setCreating(false);
+            if (params.has("new") || params.has("recipient")) {
+              const next = new URLSearchParams(params);
+              next.delete("new");
+              next.delete("recipient");
+              setParams(next, { replace: true });
+            }
+          }}
+        />
+      )}
       {editing && <RouteDialog key={editing.id} route={editing} endpoints={endpointList} open onClose={() => setEditing(null)} />}
       <DeleteRouteDialog route={deleting} onClose={() => setDeleting(null)} />
     </>

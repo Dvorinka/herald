@@ -92,6 +92,9 @@ operations:
   createSegment:
     cli: segments create
     mcp: segments/create
+  createSender:
+    cli: senders create
+    mcp_excluded: Managed via dashboard/CLI; keeps MCP tool catalog within budget.
   createSMSBroadcast:
     cli: sms broadcasts create
     mcp: sms_broadcasts/create
@@ -164,6 +167,9 @@ operations:
   deleteSegment:
     cli: segments delete
     mcp: segments/delete
+  deleteSender:
+    cli: senders delete
+    mcp_excluded: Managed via dashboard/CLI; keeps MCP tool catalog within budget.
   deleteSMSBroadcast:
     cli: sms broadcasts delete
     mcp: sms_broadcasts/delete
@@ -488,6 +494,9 @@ operations:
   listSegments:
     cli: segments list
     mcp: segments/list
+  listSenders:
+    cli: senders list
+    mcp_excluded: Managed via dashboard/CLI; keeps MCP tool catalog within budget.
   listSMSBroadcasts:
     cli: sms broadcasts list
     mcp: sms_broadcasts/list
@@ -994,6 +1003,9 @@ operations:
   updateSegment:
     cli: segments update
     mcp: segments/update
+  updateSender:
+    cli: senders update
+    mcp_excluded: Managed via dashboard/CLI; keeps MCP tool catalog within budget.
   updateSMSSender:
     cli: sms senders update
     mcp: sms_senders/update

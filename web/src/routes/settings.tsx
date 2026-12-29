@@ -227,26 +227,32 @@ const percent = (rate: number) => String(Number((rate * 100).toPrecision(12)));
 
 function AlertForm({ cur }: { cur: Schemas["AlertThresholds"] }) {
   const save = useUpdateAlertThresholds();
+  const curMin = String(cur.min_sample_size ?? 50);
   const [bounce, setBounce] = useState(percent(cur.bounce_rate));
   const [complaint, setComplaint] = useState(percent(cur.complaint_rate));
+  const [minSample, setMinSample] = useState(curMin);
   const [emails, setEmails] = useState(cur.alert_emails.join(", "));
   const [webhook, setWebhook] = useState("");
   const [clear, setClear] = useState(false);
   const body: Schemas["AlertThresholdsUpdate"] = {};
   if (bounce !== percent(cur.bounce_rate)) body.bounce_rate = Number(bounce) / 100;
   if (complaint !== percent(cur.complaint_rate)) body.complaint_rate = Number(complaint) / 100;
+  const minSampleNum = Number.parseInt(minSample, 10);
+  const minSampleInvalid = !Number.isInteger(minSampleNum) || minSampleNum < 1 || minSampleNum > 100000;
+  if (!minSampleInvalid && String(minSampleNum) !== curMin) body.min_sample_size = minSampleNum;
   const recipients = emails.split(",").map((email) => email.trim()).filter(Boolean);
   if (recipients.join(",") !== cur.alert_emails.join(",")) body.alert_emails = recipients;
   if (clear || webhook.trim()) body.alert_webhook_url = clear ? "" : webhook.trim();
   const changed = Object.keys(body).length > 0;
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!changed || save.isPending || recipients.length > 20) return;
+    if (!changed || save.isPending || recipients.length > 20 || minSampleInvalid) return;
     save.mutate(body, {
       onSuccess: (data) => {
         setEmails(data.alert_emails.join(", "));
         setBounce(percent(data.bounce_rate));
         setComplaint(percent(data.complaint_rate));
+        setMinSample(String(data.min_sample_size ?? 50));
         setWebhook("");
         setClear(false);
         toast.success(t("Alerts updated"));
@@ -265,7 +271,13 @@ function AlertForm({ cur }: { cur: Schemas["AlertThresholds"] }) {
           <Label htmlFor="alert-complaint">{t("Complaint rate (%)")}</Label>
           <Input id="alert-complaint" type="number" step="any" min="0" max="100" required value={complaint} onChange={(e) => setComplaint(e.target.value)} />
         </div>
+        <div className="field">
+          <Label htmlFor="alert-min-sample">{t("Minimum sample size")}</Label>
+          <Input id="alert-min-sample" type="number" step="1" min="1" max="100000" required value={minSample} onChange={(e) => setMinSample(e.target.value)} data-testid="alert-min-sample" />
+          <p className="field-help">{t("Rate alerts wait until at least this many live emails are sent in the window. SES simulator addresses (@simulator.amazonses.com) are excluded.")}</p>
+        </div>
         {(Number(bounce) <= 0 || Number(complaint) <= 0) && <p role="alert">{t("Rates must be greater than zero.")}</p>}
+        {minSampleInvalid && <p role="alert">{t("Minimum sample size must be between 1 and 100,000.")}</p>}
         <div className="field">
           <Label htmlFor="alert-emails">{t("Alert recipients (up to 20, comma separated)")}</Label>
           <Input id="alert-emails" type="email" multiple value={emails} onChange={(e) => setEmails(e.target.value)} />
@@ -277,7 +289,7 @@ function AlertForm({ cur }: { cur: Schemas["AlertThresholds"] }) {
             placeholder={cur.alert_webhook_url ? t("Leave blank to keep existing") : "https://…"} onChange={(e) => setWebhook(e.target.value)} />
           {cur.alert_webhook_url && <label><input type="checkbox" checked={clear} onChange={(e) => setClear(e.target.checked)} /> {t("Remove configured webhook")}</label>}
         </div>
-        <Button type="submit" disabled={!changed || recipients.length > 20 || Number(bounce) <= 0 || Number(complaint) <= 0}>
+        <Button type="submit" disabled={!changed || recipients.length > 20 || Number(bounce) <= 0 || Number(complaint) <= 0 || minSampleInvalid}>
           {save.isPending ? t("Saving…") : t("Save alerts")}
         </Button>
       </fieldset>

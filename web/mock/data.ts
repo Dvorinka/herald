@@ -111,6 +111,7 @@ export interface ProjectStore {
   record: S["ProjectRecord"];
   auditLog: S["AuditLogEntry"][];
   costEntries: S["CostEntry"][];
+  senders: S["SenderIdentity"][];
 }
 
 export const me: S["Me"] = {
@@ -588,7 +589,7 @@ export function stats(store: ProjectStore, range: S["StatsRange"], domain?: stri
     },
     totals,
     received,
-    thresholds: { bounce_rate: store.thresholds.bounce_rate, complaint_rate: store.thresholds.complaint_rate },
+    thresholds: { bounce_rate: store.thresholds.bounce_rate, complaint_rate: store.thresholds.complaint_rate, min_sample_size: store.thresholds.min_sample_size ?? 50 },
     buckets,
     ...(groupBy === undefined ? {} : { groups: [...groupsByKey.values()].toSorted((a, b) => a.key.localeCompare(b.key)) }),
   };
@@ -1499,7 +1500,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     idempotency: new Map(),
     extraRecipients: new Map(),
     outcomes: new Map(),
-    thresholds: { bounce_rate: 0.02, complaint_rate: 0.001, alert_emails: [], alert_webhook_url: "" },
+    thresholds: { bounce_rate: 0.02, complaint_rate: 0.001, min_sample_size: 50, alert_emails: [], alert_webhook_url: "" },
     campaign: defaultCampaignSettings(),
     usageLimits: { monthly_message_limit: 0, sms_daily_limit: 0, voice_daily_limit: 0, usage_alert_percent: 0 },
     retention: { inbound_days: 90, outbound_days: 30 },
@@ -1513,6 +1514,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     rateLimits: { slug: project.slug, key_per_minute: null, project_per_minute: null },
     auditLog: [],
     costEntries: [],
+    senders: [],
     record: { id: project.id, slug: project.slug, name: project.name, default_provider_id: null, brand_color: null, brand_name: null, created_at: iso(T0 - 30 * DAY) },
     subscriptions: [],
     topics: [],

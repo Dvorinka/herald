@@ -624,6 +624,17 @@ func (h *handlers) replyToDomainGate(ctx context.Context, projectID, mode string
 // client's fields before rendering, so a replay never depends on the
 // template still existing.
 func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string, req sendEmailRequest, idemKey string, actor store.EventActor) (store.Email, bool, *requestError) {
+	if strings.TrimSpace(req.From) == "" {
+		if def, derr := h.store.GetDefaultSenderIdentity(ctx, projectID); derr == nil {
+			req.From = formatSenderFrom(def)
+			if (req.ReplyTo == nil || strings.TrimSpace(*req.ReplyTo) == "") && def.ReplyTo != "" {
+				rt := def.ReplyTo
+				req.ReplyTo = &rt
+			}
+		} else if !errors.Is(derr, store.ErrNotFound) {
+			return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not read default sender identity. Try again shortly."}
+		}
+	}
 	if rerr := normalizeEmailRequest(&req); rerr != nil {
 		return store.Email{}, false, rerr
 	}

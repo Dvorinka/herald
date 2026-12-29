@@ -4256,6 +4256,78 @@ paths:
               schema: { $ref: "#/components/schemas/DeliverabilityReport" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/senders:
+    get:
+      tags: [domains]
+      operationId: listSenders
+      summary: List configured sending addresses for this project
+      description: Returns every sending address with its domain verification state (`verified`, `pending`, `failing`, or `unregistered`).
+      x-herald-since: v1.13
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SenderIdentityList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [domains]
+      operationId: createSender
+      summary: Add a sending address to this project
+      description: Registers a sender email address with optional display name, default reply-to, and default selection. The first sender becomes the default automatically.
+      x-herald-since: v1.13
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateSenderIdentityRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SenderIdentity" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/senders/{id}:
+    patch:
+      tags: [domains]
+      operationId: updateSender
+      summary: Update a sending address
+      description: Updates display name, default reply-to, or default status for a sending address.
+      x-herald-since: v1.13
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateSenderIdentityRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SenderIdentity" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [domains]
+      operationId: deleteSender
+      summary: Delete a sending address
+      description: Removes a sending address. If it was the default sender, the oldest remaining sender is promoted.
+      x-herald-since: v1.13
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/domains:
     get:
       tags: [domains]
@@ -9817,6 +9889,7 @@ components:
       properties:
         bounce_rate: { type: number, exclusiveMinimum: 0, maximum: 1, description: Bounce-rate alert level; default 0.02 }
         complaint_rate: { type: number, exclusiveMinimum: 0, maximum: 1, description: Complaint-rate alert level; default 0.001 }
+        min_sample_size: { type: integer, minimum: 1, maximum: 100000, description: Minimum live sent emails in the window before rate alerts fire; default 50 }
         alert_emails:
           type: array
           maxItems: 20
@@ -9831,6 +9904,7 @@ components:
       properties:
         bounce_rate: { type: number, exclusiveMinimum: 0, maximum: 1 }
         complaint_rate: { type: number, exclusiveMinimum: 0, maximum: 1 }
+        min_sample_size: { type: integer, minimum: 1, maximum: 100000 }
         alert_emails:
           type: array
           maxItems: 20
@@ -10343,6 +10417,7 @@ components:
           properties:
             bounce_rate: { type: number }
             complaint_rate: { type: number }
+            min_sample_size: { type: integer, minimum: 1 }
         buckets:
           type: array
           description: One bucket per hour (24h) or day (7d, 30d), oldest first.
@@ -13003,6 +13078,47 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/DomainHealthCheck" } }
         next_cursor: { type: ["string", "null"], description: Pass as `cursor` for the next page; null when no more checks match. }
+
+    SenderIdentity:
+      type: object
+      required: [id, email, display_name, reply_to, is_default, from_header, domain_name, domain_status, verified, created_at, updated_at]
+      properties:
+        id: { type: string }
+        email: { type: string, format: email }
+        display_name: { type: string }
+        reply_to: { type: string }
+        is_default: { type: boolean }
+        from_header: { type: string }
+        domain_id: { type: [string, "null"] }
+        domain_name: { type: string }
+        domain_status: { type: string, enum: [verified, pending, failing, unregistered] }
+        verified: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    SenderIdentityList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/SenderIdentity" }
+
+    CreateSenderIdentityRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email, maxLength: 320 }
+        display_name: { type: string, maxLength: 120 }
+        reply_to: { type: string, maxLength: 320 }
+        is_default: { type: boolean }
+
+    UpdateSenderIdentityRequest:
+      type: object
+      properties:
+        display_name: { type: string, maxLength: 120 }
+        reply_to: { type: string, maxLength: 320 }
+        is_default: { type: boolean }
 
     CreateDomainRequest:
       type: object

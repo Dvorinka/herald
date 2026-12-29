@@ -107,10 +107,10 @@ describe("mock tlsrpt", () => {
 
 describe("mock alert thresholds", () => {
   it("carries the defaults into stats and keeps per-project edits", () => {
-    expect(acme.thresholds).toEqual({ bounce_rate: 0.02, complaint_rate: 0.001, alert_emails: [], alert_webhook_url: "" });
-    // /v1/stats carries only the rates, like the server; the delivery
+    expect(acme.thresholds).toEqual({ bounce_rate: 0.02, complaint_rate: 0.001, min_sample_size: 50, alert_emails: [], alert_webhook_url: "" });
+    // /v1/stats carries only the rates and min sample size, like the server; the delivery
     // targets live on the settings object.
-    expect(stats(acme, "24h").thresholds).toEqual({ bounce_rate: 0.02, complaint_rate: 0.001 });
+    expect(stats(acme, "24h").thresholds).toEqual({ bounce_rate: 0.02, complaint_rate: 0.001, min_sample_size: 50 });
     const other = stores.get("northwind");
     if (!other) throw new Error("mock store missing");
     acme.thresholds.bounce_rate = 0.05;

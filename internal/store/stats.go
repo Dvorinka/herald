@@ -179,7 +179,16 @@ func statsWhere(projectID string, start, end time.Time, filter StatsFilter, base
 		WHERE events.project_id = $%d
 		  AND events.created_at >= $%d AND events.created_at < $%d
 		  AND events.type IN ('email.sent', 'email.delivered', 'email.bounced', 'email.complained', 'email.failed', 'email.suppressed', 'email.opened', 'email.clicked', 'inbound.received')
-		  AND NOT (events.type IN ('email.opened', 'email.clicked') AND coalesce(events.data->>'bot', 'false') = 'true')`, base, base+1, base+2)
+		  AND NOT (events.type IN ('email.opened', 'email.clicked') AND coalesce(events.data->>'bot', 'false') = 'true')
+		  AND NOT (
+			events.subject_type = 'email'
+			AND EXISTS (SELECT 1 FROM email_recipients r WHERE r.email_id = events.subject_id)
+			AND NOT EXISTS (
+				SELECT 1 FROM email_recipients r
+				WHERE r.email_id = events.subject_id
+				  AND lower(r.address) NOT LIKE '%%@simulator.amazonses.com'
+			)
+		  )`, base, base+1, base+2)
 	if filter.Domain != "" {
 		args = append(args, filter.Domain)
 		senderDomain := fmt.Sprintf(statsSenderDomain, "e.sender", "e.sender")

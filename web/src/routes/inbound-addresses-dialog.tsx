@@ -8,9 +8,10 @@ import { ApiError } from "@/api/client";
 import { useDomains } from "@/api/queries/domains";
 import { useCreateInboundAddress, useDeleteInboundAddress, useInboundAddresses } from "@/api/queries/inbound";
 import { Status } from "@/components/brand/marks";
-import { ErrorState, Loading } from "@/components/common";
+import { ErrorState, Loading, Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import { t, useLocale } from "@/lib/i18n";
@@ -37,6 +38,8 @@ export function InboundAddressesDialog({ open, onClose }: { open: boolean; onClo
   const domains = useDomains();
   const create = useCreateInboundAddress();
   const remove = useDeleteInboundAddress();
+  const [mode, setMode] = useState<"agent" | "named">("agent");
+  const [localPart, setLocalPart] = useState("");
   const [domain, setDomain] = useState("");
   const [ttl, setTtl] = useState("3600");
   const [latest, setLatest] = useState<{ id: string; address: string } | null>(null);
@@ -56,9 +59,15 @@ export function InboundAddressesDialog({ open, onClose }: { open: boolean; onClo
     e.preventDefault();
     if (!selectedDomain) return;
     try {
-      const created = await create.mutateAsync({ domain: selectedDomain, expires_in: Number(ttl) });
+      const created = mode === "named"
+        ? await create.mutateAsync({
+            address: `${localPart.trim() || "*"}@${selectedDomain}`,
+            ...(ttl !== "never" ? { expires_in: Number(ttl) } : {}),
+          })
+        : await create.mutateAsync({ domain: selectedDomain, expires_in: Number(ttl === "never" ? "3600" : ttl) });
       setLatest({ id: created.id, address: created.address });
-      toast.success(t("Agent inbox created"), { description: created.address });
+      if (mode === "named") setLocalPart("");
+      toast.success(mode === "named" ? t("Inbound address created") : t("Agent inbox created"), { description: created.address });
     } catch (err) {
       toast.error(t("Could not create inbox"), { description: err instanceof ApiError ? err.message : t("The request failed.") });
     }
@@ -92,23 +101,50 @@ export function InboundAddressesDialog({ open, onClose }: { open: boolean; onClo
             <Link className="link" to={`/p/${project}/domains`} onClick={close}>{t("Open domains")}</Link>
           </p>
         ) : (
-          <form className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem_auto] sm:items-end" onSubmit={(e) => void submit(e)} data-testid="inbound-address-form">
-            <div className="field">
-              <Label htmlFor="inbox-domain">{t("Receiving domain")}</Label>
-              <Select id="inbox-domain" className="select" value={selectedDomain} onChange={(e) => setDomain(e.target.value)} data-testid="inbox-domain">
-                {receiving.map((d) => <option key={d.id} value={d.name}>{d.name}</option>)}
-              </Select>
+          <div className="grid gap-3">
+            <Seg<"agent" | "named">
+              label={t("Address type")}
+              value={mode}
+              onChange={(next) => {
+                setMode(next);
+                if (next === "named") setTtl("never");
+                else if (ttl === "never") setTtl("3600");
+              }}
+              options={[
+                { value: "agent", label: t("Agent inbox") },
+                { value: "named", label: t("Named / catch-all") },
+              ]}
+            />
+            <form className={mode === "named" ? "grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_9rem_auto] sm:items-end" : "grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem_auto] sm:items-end"} onSubmit={(e) => void submit(e)} data-testid="inbound-address-form">
+              {mode === "named" && (
+                <div className="field">
+                  <Label htmlFor="inbox-local">{t("Mailbox or *")}</Label>
+                  <Input id="inbox-local" value={localPart} onChange={(e) => setLocalPart(e.target.value)} placeholder="invoices" data-testid="inbox-local" />
+                </div>
+              )}
+              <div className="field">
+                <Label htmlFor="inbox-domain">{t("Receiving domain")}</Label>
+                <Select id="inbox-domain" className="select" value={selectedDomain} onChange={(e) => setDomain(e.target.value)} data-testid="inbox-domain">
+                  {receiving.map((d) => <option key={d.id} value={d.name}>{d.name}</option>)}
+                </Select>
+              </div>
+              <div className="field">
+                <Label htmlFor="inbox-ttl">{t("Expires")}</Label>
+                <Select id="inbox-ttl" className="select" value={ttl} onChange={(e) => setTtl(e.target.value)} data-testid="inbox-ttl">
+                  {mode === "named" && <option value="never">{t("Never (permanent)")}</option>}
+                  {TTL_OPTIONS.map((o) => <option key={o.value} value={o.value}>{t(o.label)}</option>)}
+                </Select>
+              </div>
+              <Button type="submit" disabled={create.isPending || !selectedDomain} data-testid="create-inbox-address">
+                {create.isPending ? t("Creating…") : mode === "named" ? t("Add address") : t("Create inbox")}
+              </Button>
+            </form>
+            <div className="flex flex-wrap gap-3 text-xs text-fg-muted">
+              <Link className="link" to={`/p/${project}/setup?role=receiving`} onClick={close}>{t("Add receiving domain")}</Link>
+              <Link className="link" to={`/p/${project}/providers?tab=inbound`} onClick={close}>{t("Inbound sources")}</Link>
+              <Link className="link" to={`/p/${project}/routes`} onClick={close}>{t("Inbound routes")}</Link>
             </div>
-            <div className="field">
-              <Label htmlFor="inbox-ttl">{t("Expires")}</Label>
-              <Select id="inbox-ttl" className="select" value={ttl} onChange={(e) => setTtl(e.target.value)} data-testid="inbox-ttl">
-                {TTL_OPTIONS.map((o) => <option key={o.value} value={o.value}>{t(o.label)}</option>)}
-              </Select>
-            </div>
-            <Button type="submit" disabled={create.isPending || !selectedDomain} data-testid="create-inbox-address">
-              {create.isPending ? t("Creating…") : t("Create inbox")}
-            </Button>
-          </form>
+          </div>
         )}
 
         {latest && (

@@ -4,7 +4,7 @@ import { toast } from "sonner";
 
 import { ApiError } from "@/api/client";
 import { useMe } from "@/api/queries/auth";
-import { useDomains } from "@/api/queries/domains";
+import { useDomains, useSenders } from "@/api/queries/domains";
 import { useSendEmail } from "@/api/queries/emails";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -20,12 +20,15 @@ export function SendTestDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   const navigate = useNavigate();
   const me = useMe();
   const domains = useDomains();
+  const senders = useSenders();
   const send = useSendEmail();
   const verified = domains.data?.data.filter((d) => d.sending && d.status === "verified") ?? [];
+  const configuredSenders = senders.data?.data ?? [];
+  const defaultSender = configuredSenders.find((s) => s.is_default) ?? configuredSenders[0];
   const [to, setTo] = useState("");
   const [from, setFrom] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const defaultFrom = verified[0] ? `herald@${verified[0].name}` : "";
+  const defaultFrom = defaultSender?.from_header ?? (verified[0] ? `herald@${verified[0].name}` : "");
   const defaultTo = me.data?.user.email ?? "";
 
   const submit = async (e: FormEvent) => {
@@ -73,6 +76,15 @@ export function SendTestDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             <div className="field">
               <Label htmlFor="st-from">{t("From")}</Label>
               <Input id="st-from" required value={from || defaultFrom} onChange={(e) => setFrom(e.target.value)} />
+              {configuredSenders.length > 0 && (
+                <div className="mt-1 flex flex-wrap gap-1.5" role="group" aria-label={t("Saved sending addresses")}>
+                  {configuredSenders.map((s) => (
+                    <button key={s.id} type="button" className="chip" aria-pressed={(from || defaultFrom) === s.from_header} onClick={() => setFrom(s.from_header)}>
+                      {s.email}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
           </form>

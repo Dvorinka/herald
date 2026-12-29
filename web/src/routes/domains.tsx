@@ -5,7 +5,7 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-r
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useDeleteDomain, useDomainHealthHistory, useDomainRecords, useDomainTracking, useDomains, useUpdateDomain, useUpdateDomainTracking, useVerifyDomainTracking } from "@/api/queries/domains";
+import { useCreateSender, useDeleteDomain, useDeleteSender, useDomainHealthHistory, useDomainRecords, useDomainTracking, useDomains, useSenders, useUpdateDomain, useUpdateDomainTracking, useUpdateSender, useVerifyDomainTracking } from "@/api/queries/domains";
 import { useProviders, useUpdateDomainProvider } from "@/api/queries/providers";
 import { useMtaStsPolicy, usePosture, useTlsrptReports } from "@/api/queries/stats";
 import { Seal } from "@/components/brand/devices";
@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SwitchButton } from "@/components/ui/switch";
 import { outstanding } from "@/lib/dns";
 import { formatNumber } from "@/lib/format";
 import { t, tn, tText, useLocale } from "@/lib/i18n";
@@ -79,11 +80,15 @@ export function verifyCopy(d: Domain, records: Rec[]): VerifyCopy {
   };
 }
 
-function Verify({ d, records }: { d: Domain; records: Rec[] }) {
+function Verify({ d, records, allDomains }: { d: Domain; records: Rec[]; allDomains: Domain[] }) {
   useLocale();
+  const project = useProject();
   const s = statusOf(d.status);
   const done = d.status === "verified";
   const copy = verifyCopy(d, records);
+  const missing = outstanding(records);
+  const isApex = d.name.split(".").length === 2;
+  const verifiedSub = !done && isApex ? allDomains.find((x) => x.status === "verified" && x.name.endsWith(`.${d.name}`)) : undefined;
   const via = d.sending && d.provider ? `${t("Sending")} ${t("through")} ${d.provider.toUpperCase()}${d.region ? `, ${d.region}` : ""}` : t("For {role}", { role: role(d) });
   return (
     <section className="card verify" aria-label={t("Verification")} data-testid="verify">
@@ -100,6 +105,20 @@ function Verify({ d, records }: { d: Domain; records: Rec[] }) {
         </div>
         <h2>{copy.title}</h2>
         <p>{copy.text}</p>
+        {!done && missing.length > 0 && (
+          <p className="subtle text-sm mt-2" data-testid="missing-records-summary">
+            {t("Missing: {list}", { list: missing.map((r) => `${r.purpose} (${r.type})`).join(", ") })}
+          </p>
+        )}
+        {verifiedSub && (
+          <div className="notice t-argent mt-3" data-testid="apex-subdomain-note">
+            <div className="title">{t("Subdomain {sub} is already verified", { sub: verifiedSub.name })}</div>
+            <p className="text mt-1">
+              {t("Sending from {sub} does not require verifying the apex domain {apex}. Publish the records below if you send from {apex}, switch it to receiving-only, or remove it if unused.", { sub: verifiedSub.name, apex: d.name })}{" "}
+              <Link className="link" to={`/p/${project}/domains/${verifiedSub.id}`}>{t("Open {sub}", { sub: verifiedSub.name })}</Link>
+            </p>
+          </div>
+        )}
         {d.dns_drift && (
           <p data-testid="dns-drift-note">
             {t("Herald's daily DNS check found published records that no longer match what was verified")}{d.dns_checked_at ? t(" (last checked {date})", { date: d.dns_checked_at.slice(0, 10) }) : ""}{t(". Put the records back at your DNS host; project alerts fire while the drift lasts.")}
@@ -674,6 +693,128 @@ function DeleteDomain({ d }: { d: Domain }) {
 }
 
 
+function SenderAddresses() {
+  useLocale();
+  const project = useProject();
+  const senders = useSenders();
+  const create = useCreateSender();
+  const update = useUpdateSender();
+  const remove = useDeleteSender();
+  const [email, setEmail] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [replyTo, setReplyTo] = useState("");
+  const [isDefault, setIsDefault] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const rows = senders.data?.data ?? [];
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      await create.mutateAsync({
+        email: email.trim(),
+        ...(displayName.trim() ? { display_name: displayName.trim() } : {}),
+        ...(replyTo.trim() ? { reply_to: replyTo.trim() } : {}),
+        is_default: isDefault,
+      });
+      setEmail("");
+      setDisplayName("");
+      setReplyTo("");
+      setIsDefault(false);
+      toast.success(t("Sending address added"));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t("The request failed."));
+    }
+  };
+
+  return (
+    <section className="section" aria-label={t("Sending addresses")} data-testid="sender-addresses">
+      <div className="section-head">
+        <h2>{t("Sending addresses")}</h2>
+        <span className="meta">{tn(rows.length, "{count} configured")}</span>
+      </div>
+      <p className="field-help">
+        {t("Configure multiple sender identities for this project. Requests to POST /v1/emails can omit from to use the default sender, or pass any verified address explicitly.")}
+      </p>
+      <form className="mt-4 grid gap-3 sm:grid-cols-4 sm:items-end" onSubmit={(e) => void submit(e)} data-testid="sender-form">
+        <div className="field">
+          <Label htmlFor="sender-email">{t("Email address")}</Label>
+          <Input id="sender-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="billing@example.org" data-testid="sender-email" />
+        </div>
+        <div className="field">
+          <Label htmlFor="sender-name">{t("Display name")}</Label>
+          <Input id="sender-name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Acme Billing" data-testid="sender-name" />
+        </div>
+        <div className="field">
+          <Label htmlFor="sender-reply">{t("Default reply-to")}</Label>
+          <Input id="sender-reply" type="email" value={replyTo} onChange={(e) => setReplyTo(e.target.value)} placeholder="replies@example.org" data-testid="sender-reply-to" />
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex min-h-6 items-center gap-2 text-sm">
+            <SwitchButton checked={isDefault} onToggle={() => setIsDefault((v) => !v)} label={t("Default")} testId="sender-default" />
+            <span>{t("Default")}</span>
+          </div>
+          <Button type="submit" disabled={create.isPending} data-testid="sender-add">{create.isPending ? t("Adding") : t("Add address")}</Button>
+        </div>
+      </form>
+      {error && <p className="mt-2 text-sm text-gules-text" role="alert">{error}</p>}
+      {senders.isError ? (
+        <ErrorState error={senders.error} retry={() => void senders.refetch()} />
+      ) : rows.length > 0 ? (
+        <table className="table table-stack mt-4" aria-label={t("Sending addresses")} data-testid="sender-table">
+          <thead>
+            <tr>
+              <th scope="col">{t("From address")}</th>
+              <th scope="col">{t("Domain status")}</th>
+              <th scope="col">{t("Reply-to")}</th>
+              <th scope="col" className="num">{t("Actions")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((si) => (
+              <tr key={si.id} data-testid="sender-row">
+                <td>
+                  <div className="two">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="mono">{si.from_header}</span>
+                      {si.is_default && <span className="tag">{t("Default")}</span>}
+                    </span>
+                    <span className="s mono">{si.email}</span>
+                  </div>
+                </td>
+                <td>
+                  <span className="flex flex-wrap items-center gap-2">
+                    <Mark status={si.verified ? "verified" : si.domain_status === "unregistered" ? "pending" : si.domain_status} label="" />
+                    <span>{si.verified ? t("Verified") : si.domain_status}</span>
+                    {!si.verified && (
+                      <Link className="link text-xs" to={si.domain_id ? `/p/${project}/domains/${si.domain_id}` : `/p/${project}/setup?role=sending&domainName=${encodeURIComponent(si.domain_name)}`}>
+                        {si.domain_id ? t("Verify domain") : t("Add domain")}
+                      </Link>
+                    )}
+                  </span>
+                </td>
+                <td className="mono subtle">{si.reply_to || "-"}</td>
+                <td className="num">
+                  <div className="flex justify-end gap-1">
+                    {!si.is_default && (
+                      <Button variant="ghost" size="sm" onClick={() => update.mutate({ id: si.id, body: { is_default: true } })} disabled={update.isPending}>
+                        {t("Set default")}
+                      </Button>
+                    )}
+                    <Button variant="ghost" size="sm" className="act-danger" onClick={() => remove.mutate(si.id)} disabled={remove.isPending}>
+                      {t("Delete")}
+                    </Button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+    </section>
+  );
+}
+
 export default function Domains() {
   useLocale();
   const { id } = useParams();
@@ -731,11 +872,12 @@ export default function Domains() {
             <Loading rows={4} />
           ) : (
             <>
-              <Verify d={d} records={records.data.records} />
+              <Verify d={d} records={records.data.records} allDomains={list} />
               {d.sending && <DomainProvider d={d} />}
               <ReceivingStatus d={d} />
               <SendingSettings d={d} />
               <DomainTracking d={d} />
+              <SenderAddresses />
               <TlsrptReports d={d} />
               <MtaStsPolicy d={d} />
               <ProviderInstructions instructions={records.data.instructions} />

@@ -18,9 +18,17 @@ import (
 // AlertEmails are mailed on a breach and AlertWebhookURL is POSTed a JSON
 // notice. Defaults preserve the constants the stats handler previously
 // hardcoded.
+// DefaultAlertMinSampleSize is the default minimum number of live sent emails
+// in the evaluation window before bounce/complaint rate alerts fire.
+const DefaultAlertMinSampleSize = 50
+
+// MaxAlertMinSampleSize bounds configurable minimum sample sizes.
+const MaxAlertMinSampleSize = 100000
+
 type AlertThresholds struct {
 	BounceRate      float64  `json:"bounce_rate"`
 	ComplaintRate   float64  `json:"complaint_rate"`
+	MinSampleSize   int      `json:"min_sample_size"`
 	AlertEmails     []string `json:"alert_emails"`
 	AlertWebhookURL string   `json:"alert_webhook_url"`
 }
@@ -80,11 +88,11 @@ func ValidAlertWebhookURL(raw string) bool {
 	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != ""
 }
 
-const alertThresholdColumns = `alert_bounce_rate, alert_complaint_rate, alert_emails, alert_webhook_url`
+const alertThresholdColumns = `alert_bounce_rate, alert_complaint_rate, alert_min_sample_size, alert_emails, alert_webhook_url`
 
 func scanAlertThresholds(row pgx.Row) (AlertThresholds, error) {
 	var r AlertThresholds
-	err := row.Scan(&r.BounceRate, &r.ComplaintRate, &r.AlertEmails, &r.AlertWebhookURL)
+	err := row.Scan(&r.BounceRate, &r.ComplaintRate, &r.MinSampleSize, &r.AlertEmails, &r.AlertWebhookURL)
 	if r.AlertEmails == nil {
 		r.AlertEmails = []string{}
 	}
@@ -106,6 +114,13 @@ func (s *Store) SetAlertThresholds(ctx context.Context, projectID string, r Aler
 	if !validRate(r.BounceRate) || !validRate(r.ComplaintRate) {
 		return AlertThresholds{}, ErrInvalidThresholds
 	}
+	minSample := r.MinSampleSize
+	if minSample == 0 {
+		minSample = DefaultAlertMinSampleSize
+	}
+	if minSample < 1 || minSample > MaxAlertMinSampleSize {
+		return AlertThresholds{}, ErrInvalidThresholds
+	}
 	emails, err := NormalizeAlertEmails(r.AlertEmails)
 	if err != nil || !ValidAlertWebhookURL(r.AlertWebhookURL) {
 		return AlertThresholds{}, ErrInvalidThresholds
@@ -116,8 +131,8 @@ func (s *Store) SetAlertThresholds(ctx context.Context, projectID string, r Aler
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	out, err := scanAlertThresholds(tx.QueryRow(ctx, `
-		UPDATE projects SET alert_bounce_rate = $2, alert_complaint_rate = $3, alert_emails = $4, alert_webhook_url = $5
-		WHERE id = $1 RETURNING `+alertThresholdColumns, projectID, r.BounceRate, r.ComplaintRate, emails, r.AlertWebhookURL))
+		UPDATE projects SET alert_bounce_rate = $2, alert_complaint_rate = $3, alert_min_sample_size = $4, alert_emails = $5, alert_webhook_url = $6
+		WHERE id = $1 RETURNING `+alertThresholdColumns, projectID, r.BounceRate, r.ComplaintRate, minSample, emails, r.AlertWebhookURL))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AlertThresholds{}, ErrNotFound
 	}
@@ -127,7 +142,7 @@ func (s *Store) SetAlertThresholds(ctx context.Context, projectID string, r Aler
 	// The alert webhook URL never enters the audit row: it can carry a
 	// token, and the rates plus target counts say what changed without it.
 	if _, err := insertEventActorTx(ctx, tx, projectID, "settings.alert_thresholds_changed", "project", projectID, map[string]any{
-		"bounce_rate": out.BounceRate, "complaint_rate": out.ComplaintRate, "alert_emails": len(emails),
+		"bounce_rate": out.BounceRate, "complaint_rate": out.ComplaintRate, "min_sample_size": out.MinSampleSize, "alert_emails": len(emails),
 	}, actor); err != nil {
 		return AlertThresholds{}, err
 	}
@@ -162,7 +177,7 @@ func (s *Store) ListAlertTargets(ctx context.Context) ([]AlertTarget, error) {
 	var out []AlertTarget
 	for rows.Next() {
 		var t AlertTarget
-		if err := rows.Scan(&t.ProjectID, &t.Slug, &t.Name, &t.Thresholds.BounceRate, &t.Thresholds.ComplaintRate, &t.Thresholds.AlertEmails, &t.Thresholds.AlertWebhookURL); err != nil {
+		if err := rows.Scan(&t.ProjectID, &t.Slug, &t.Name, &t.Thresholds.BounceRate, &t.Thresholds.ComplaintRate, &t.Thresholds.MinSampleSize, &t.Thresholds.AlertEmails, &t.Thresholds.AlertWebhookURL); err != nil {
 			return nil, fmt.Errorf("scan alert target: %w", err)
 		}
 		if t.Thresholds.AlertEmails == nil {
