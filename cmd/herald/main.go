@@ -159,9 +159,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		}
 		defer func() { cliProfileOverride = "" }()
 	}
-	if args[0] == "version" {
-		_, err := fmt.Fprintf(stdout, "herald %s\n", version)
-		return err
+	if args[0] == "version" || args[0] == "--version" || args[0] == "-V" {
+		return runVersion(args, stdout)
 	}
 	// Operator commands that talk to a running server (or only validate
 	// config) must not require a database connection.
@@ -220,6 +219,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return verificationsCLI(ctx, args[1:], getenv, stdout, nil)
 	case "voice":
 		return voiceCLI(ctx, args[1:], getenv, stdout, nil)
+	}
+	switch args[0] {
+	case "serve", "worker", "migrate", "init", "storage-migrate", "storage-gc", "import", "backup", "secrets":
+	default:
+		return exitErr(exitUsage, fmt.Errorf("unknown command %q\n%s", args[0], usage))
 	}
 	cfg, err := loadConfig(getenv)
 	if err != nil {

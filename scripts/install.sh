@@ -1,15 +1,23 @@
 #!/bin/sh
 # herald one-liner installer (Linux/macOS).
 #   curl -fsSL https://raw.githubusercontent.com/Dvorinka/herald/main/scripts/install.sh | sh
-# Options: --version v1.2.3 | --dry-run   Env: HERALD_VERSION, PREFIX, HERALD_OS, HERALD_ARCH
+# Options: --version v1.2.3 | --prefix DIR | --dry-run   Env: HERALD_VERSION, PREFIX, HERALD_OS, HERALD_ARCH
 set -eu
 
 REPO="Dvorinka/herald"
 VERSION="${HERALD_VERSION:-}"
+PREFIX="${PREFIX:-}"
 DRY_RUN=0
 while [ $# -gt 0 ]; do
   case "$1" in
   --dry-run) DRY_RUN=1 ;;
+  --prefix)
+    [ $# -ge 2 ] || {
+      echo "error: --prefix needs a directory" >&2; exit 2
+    }
+    PREFIX=$2; shift
+    ;;
+  --prefix=*) PREFIX=${1#--prefix=} ;;
   --version=*) VERSION=${1#--version=} ;;
   --version)
     [ $# -ge 2 ] || {
@@ -71,8 +79,13 @@ case "$VERSION" in v*) vnum=${VERSION#v} ;; *)
   ;;
 esac
 asset="herald_${vnum}_${os}_${arch}.tar.gz"
-url="https://github.com/$REPO/releases/download/$VERSION/$asset"
-sumurl="https://github.com/$REPO/releases/download/$VERSION/checksums.txt"
+if [ -n "${HERALD_RELEASE_BASE_URL:-}" ]; then
+  url="${HERALD_RELEASE_BASE_URL%/}/$VERSION/$asset"
+  sumurl="${HERALD_RELEASE_BASE_URL%/}/$VERSION/checksums.txt"
+else
+  url="https://github.com/$REPO/releases/download/$VERSION/$asset"
+  sumurl="https://github.com/$REPO/releases/download/$VERSION/checksums.txt"
+fi
 
 if [ "$DRY_RUN" = 1 ]; then
   echo "dry-run: $url"
