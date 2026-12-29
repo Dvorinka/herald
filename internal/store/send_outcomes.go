@@ -178,9 +178,10 @@ func (s *Store) CommitSendOutcomes(ctx context.Context, outcomes []SendOutcome) 
 		ap := &applied[i]
 		for _, sr := range ap.affected {
 			data := map[string]any{
-				"detail":    sr.Address + " is on the suppression list and was dropped before provider handoff",
-				"recipient": sr.Address,
-				"reason":    sr.Reason,
+				"detail":     sr.Address + " is on the suppression list and was dropped before provider handoff",
+				"recipient":  sr.Address,
+				"reason":     sr.Reason,
+				"message_id": ap.messageID,
 			}
 			if len(ap.tags) > 0 {
 				data["tags"] = ap.tags
@@ -197,7 +198,7 @@ func (s *Store) CommitSendOutcomes(ctx context.Context, outcomes []SendOutcome) 
 			})
 			ap.eventCount++
 		}
-		termData := map[string]any{"detail": ap.oc.Detail, "response": ap.oc.Response, "provider": ap.oc.Provider}
+		termData := map[string]any{"detail": ap.oc.Detail, "response": ap.oc.Response, "provider": ap.oc.Provider, "message_id": ap.messageID}
 		if len(ap.tags) > 0 {
 			termData["tags"] = ap.tags
 		}
@@ -267,6 +268,7 @@ func (s *Store) CommitSendOutcomes(ctx context.Context, outcomes []SendOutcome) 
 type appliedOutcome struct {
 	oc            SendOutcome
 	projectID     string
+	messageID     string
 	tags          map[string]string
 	affected      []SuppressedRecipientWrite
 	eventCount    int
@@ -278,7 +280,7 @@ type appliedOutcome struct {
 // suppressions. Nil with nil error means the outcome was fenced out:
 // already resolved elsewhere, or a stale claim generation.
 func applyOutcomeTx(ctx context.Context, tx pgx.Tx, oc SendOutcome) (*appliedOutcome, error) {
-	var projectID string
+	var projectID, messageID string
 	var tagsRaw []byte
 	var upErr error
 	// fence builds "AND attempts = $N" for the trailing attempts argument.
@@ -298,18 +300,18 @@ func applyOutcomeTx(ctx context.Context, tx pgx.Tx, oc SendOutcome) (*appliedOut
 	case oc.NextAttempt != nil:
 		upErr = tx.QueryRow(ctx, `
 			UPDATE emails SET status = $2, last_error = $3, next_attempt_at = $4, updated_at = now()
-			WHERE id = $1 AND status = 'sending'`+fence(5)+` RETURNING project_id, tags`, fenceArgs(oc.EmailID, oc.Status, oc.Response, *oc.NextAttempt)...,
-		).Scan(&projectID, &tagsRaw)
+			WHERE id = $1 AND status = 'sending'`+fence(5)+` RETURNING project_id, tags, message_id`, fenceArgs(oc.EmailID, oc.Status, oc.Response, *oc.NextAttempt)...,
+		).Scan(&projectID, &tagsRaw, &messageID)
 	case oc.Status == "sent":
 		upErr = tx.QueryRow(ctx, `
 			UPDATE emails SET status = $2, provider = $3, provider_message_id = $4, sent_at = now(), updated_at = now(), last_error = NULL
-			WHERE id = $1 AND status = 'sending'`+fence(5)+` RETURNING project_id, tags`, fenceArgs(oc.EmailID, oc.Status, oc.Provider, oc.ProviderMessageID)...,
-		).Scan(&projectID, &tagsRaw)
+			WHERE id = $1 AND status = 'sending'`+fence(5)+` RETURNING project_id, tags, message_id`, fenceArgs(oc.EmailID, oc.Status, oc.Provider, oc.ProviderMessageID)...,
+		).Scan(&projectID, &tagsRaw, &messageID)
 	default:
 		upErr = tx.QueryRow(ctx, `
 			UPDATE emails SET status = $2, last_error = $3, updated_at = now()
-			WHERE id = $1 AND status = 'sending'`+fence(4)+` RETURNING project_id, tags`, fenceArgs(oc.EmailID, oc.Status, oc.Response)...,
-		).Scan(&projectID, &tagsRaw)
+			WHERE id = $1 AND status = 'sending'`+fence(4)+` RETURNING project_id, tags, message_id`, fenceArgs(oc.EmailID, oc.Status, oc.Response)...,
+		).Scan(&projectID, &tagsRaw, &messageID)
 	}
 	if errors.Is(upErr, pgx.ErrNoRows) {
 		return nil, nil
@@ -335,7 +337,7 @@ func applyOutcomeTx(ctx context.Context, tx pgx.Tx, oc SendOutcome) (*appliedOut
 			affected = append(affected, sr)
 		}
 	}
-	return &appliedOutcome{oc: oc, projectID: projectID, tags: tags, affected: affected}, nil
+	return &appliedOutcome{oc: oc, projectID: projectID, messageID: messageID, tags: tags, affected: affected}, nil
 }
 
 // bestEffort runs one mirror write under a savepoint and drops its

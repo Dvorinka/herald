@@ -205,6 +205,7 @@ func failoverEvent(e store.Email, cand providerCandidate, position int, outcome,
 		"provider":       cand.name,
 		"chain_position": position,
 		"outcome":        outcome,
+		"message_id":     e.MessageID,
 	}
 	if cand.id != "" {
 		data["provider_id"] = cand.id

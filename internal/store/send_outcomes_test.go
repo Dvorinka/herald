@@ -454,7 +454,7 @@ func TestCommitSendOutcomesWebhookBodiesMatchSingleEventPath(t *testing.T) {
 	// Same event through the single-event path, same subject and fields as
 	// the terminal event the outcome wrote.
 	if _, err := s.RecordEvent(ctx, p.ID, "email.sent", "email", claimed[0].ID, map[string]any{
-		"detail": oc.Detail, "response": oc.Response, "provider": "fake",
+		"detail": oc.Detail, "response": oc.Response, "provider": "fake", "message_id": claimed[0].MessageID,
 	}); err != nil {
 		t.Fatal(err)
 	}

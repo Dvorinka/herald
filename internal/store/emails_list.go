@@ -329,7 +329,7 @@ func (s *Store) CancelScheduledEmail(ctx context.Context, projectID, emailID str
 	if _, err := tx.Exec(ctx, `UPDATE emails SET status = 'canceled', updated_at = now() WHERE id = $1`, e.ID); err != nil {
 		return Email{}, err
 	}
-	evData := map[string]any{"detail": "Canceled by the API before its scheduled time"}
+	evData := map[string]any{"detail": "Canceled by the API before its scheduled time", "message_id": e.MessageID}
 	if len(e.Tags) > 0 {
 		evData["tags"] = e.Tags
 	}
@@ -375,6 +375,7 @@ func (s *Store) RescheduleEmail(ctx context.Context, projectID, emailID string, 
 	ev, err := insertEventActorTx(ctx, tx, projectID, "email.scheduled", "email", e.ID, map[string]any{
 		"detail":       "Rescheduled by the API",
 		"scheduled_at": at.Format(time.RFC3339Nano),
+		"message_id":   e.MessageID,
 	}, actor)
 	if err != nil {
 		return Email{}, err

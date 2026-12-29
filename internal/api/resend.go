@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/messageid"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -144,6 +145,29 @@ func (r resendSendEmailRequest) toHerald() (sendEmailRequest, *requestError) {
 			Content: a.Content, URL: a.Path,
 		})
 	}
+	// Resend allows a caller-supplied Message-ID in the custom headers map.
+	// Herald owns the standalone message_id column (unique per project), so
+	// pull the field out of headers, validate it as a canonical RFC 5322
+	// Message-ID, and hand it to the shared send path as req.MessageID.
+	// Matching is case-insensitive; two different casings are ambiguous and
+	// rejected rather than silently picking one.
+	headers := make(map[string]string, len(r.Headers))
+	messageID := ""
+	messageIDSeen := false
+	for name, value := range r.Headers {
+		if strings.EqualFold(name, "Message-ID") {
+			if messageIDSeen {
+				return sendEmailRequest{}, badRequest("invalid_header", "headers may include at most one Message-ID field.")
+			}
+			messageIDSeen = true
+			messageID = value
+			continue
+		}
+		headers[name] = value
+	}
+	if messageIDSeen && !messageid.Valid(messageID) {
+		return sendEmailRequest{}, badRequest("invalid_message_id", "The Message-ID header must be a valid RFC 5322 Message-ID in angle brackets, for example <id@example.com>.")
+	}
 	topicID := ""
 	if r.TopicID != nil {
 		topicID = *r.TopicID
@@ -152,7 +176,7 @@ func (r resendSendEmailRequest) toHerald() (sendEmailRequest, *requestError) {
 		From: r.From, To: []string(r.To), Subject: r.Subject,
 		CC: []string(r.CC), BCC: []string(r.BCC),
 		HTML: r.HTML, Text: r.Text, ReplyTo: replyTo,
-		Headers: r.Headers, Tags: tags, ScheduledAt: r.ScheduledAt,
+		MessageID: messageID, Headers: headers, Tags: tags, ScheduledAt: r.ScheduledAt,
 		Attachments: attachments, TopicID: topicID,
 	}
 	if r.Template != nil {

@@ -53,8 +53,8 @@ func (s *Store) RecordDelivery(ctx context.Context, emailID string, in DeliveryI
 		return false, err
 	}
 	defer tx.Rollback(ctx)
-	var projectID, status string
-	if err := tx.QueryRow(ctx, `SELECT project_id, status FROM emails WHERE id = $1 FOR UPDATE`, emailID).Scan(&projectID, &status); err != nil {
+	var projectID, status, messageID string
+	if err := tx.QueryRow(ctx, `SELECT project_id, status, message_id FROM emails WHERE id = $1 FOR UPDATE`, emailID).Scan(&projectID, &status, &messageID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, ErrNotFound
 		}
@@ -76,6 +76,9 @@ func (s *Store) RecordDelivery(ctx context.Context, emailID string, in DeliveryI
 	for k, v := range in.Data {
 		data[k] = v
 	}
+	// Delivery events carry the RFC Message-ID so callers can correlate
+	// provider feedback with the message they submitted.
+	data["message_id"] = messageID
 	if in.Class != "" {
 		data["bounce_class"] = in.Class
 	}

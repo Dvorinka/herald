@@ -477,9 +477,10 @@ func (w *Worker) send(ctx context.Context, e store.Email) (store.SendOutcome, er
 			}
 		}
 		suppressionData := map[string]any{
-			"detail":   fmt.Sprintf("Suppression check passed before provider handoff attempt %d", e.Attempts),
-			"attempt":  e.Attempts,
-			"provider": cand.name,
+			"detail":     fmt.Sprintf("Suppression check passed before provider handoff attempt %d", e.Attempts),
+			"attempt":    e.Attempts,
+			"provider":   cand.name,
+			"message_id": e.MessageID,
 		}
 		if cand.id != "" {
 			suppressionData["provider_id"] = cand.id

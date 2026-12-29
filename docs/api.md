@@ -320,8 +320,11 @@ The send response and email detail expose the resolved `message_id`. Search
 with `q` using the exact value, with or without angle brackets. Reusing the
 same idempotency key with a different `message_id` returns
 `409 idempotency_conflict`. A separate send reusing the same Message-ID
-in the project returns `409 message_id_exists`. Delivery events include
-the original email's `tags` for correlation. Keep sensitive data out of tags.
+in the project returns `409 message_id_exists`. Outbound email lifecycle
+events (acceptance, scheduling, handoff, delivery, failure and suppression)
+include the email's `message_id` in their event data (webhook `data.fields`),
+and delivery events keep the original email's `tags` for correlation. Keep
+sensitive data out of tags.
 
 When every recipient is already suppressed the email is still durably recorded,
 but its initial status is `suppressed` and it never enters the outbox.
@@ -1248,6 +1251,10 @@ resend them unchanged.
 Payload: `{ "type", "occurred_at", "data": { "event_id", "subject_type",
 "subject_id", "actor_api_key_id", "actor_api_key_name", "actor_user_id",
 "actor_user_name", "fields" } }`. `fields` is the event's stored data object.
+For outbound email lifecycle events, `fields.message_id` carries the email's
+RFC 5322 Message-ID (the caller-supplied value or herald's derived one);
+delivery events also carry `fields.recipient`, so consumers can correlate a
+receipt back to the message they submitted without parsing provider payloads.
 
 An endpoint may request extra inbound sections with `inbound_include`
 (`raw`, `parsed`, `attachments`; empty — the default — delivers the legacy
@@ -1451,6 +1458,17 @@ Differences an integrator should know:
   last item (herald's cursor is the same value), `has_more` mirrors
   `next_cursor`, and `before` returns `400 unsupported_option` — herald
   pages forward only.
+- Custom `Message-ID` is supported on `POST /resend/emails` and
+  `POST /resend/emails/batch`: put it in `headers` (matched
+  case-insensitively). Herald validates it as a canonical RFC 5322
+  Message-ID in angle brackets, removes it from the custom headers, and
+  stores it as the email's `message_id` (returned on email reads and
+  written to the sent MIME header, so reply matching and delivery webhooks
+  use the caller value). A malformed value returns `400 invalid_message_id`;
+  a duplicate within the project returns `409 message_id_exists`. When
+  absent, herald derives the Message-ID as usual. `/v1/emails` still takes
+  only the top-level `message_id` field and rejects a `Message-ID` header
+  as controlled (`400 invalid_header`).
 - `reply_to` takes one address or a list; herald stores the joined
   RFC 5322 header value (`a@x.com, b@x.com`) and returns the bare
   addresses on Resend reads.
@@ -1608,7 +1626,9 @@ events:
 Status only moves forward: a `delivered` email can still go `bounced` (a
 late DSN), but `bounced`, `complained`, `failed`, `canceled` and
 `suppressed` are terminal — later events are stored, never applied.
-Recipient rows follow the same vocabulary.
+Recipient rows follow the same vocabulary. Delivery events include the
+email's `message_id` alongside `recipient`, `provider_message_id`, `detail`
+and `bounce_class` in their event data (webhook `data.fields`).
 
 Suppression follows ROADMAP §4.7: complaints and hard bounces suppress the
 address immediately; a `block`-class bounce (policy rejections, provider
