@@ -104,7 +104,7 @@ func (s *Store) createEmailFastTx(ctx context.Context, tx pgx.Tx, in CreateEmail
 		eventType = "email.suppressed"
 		detail = "Every recipient is on the suppression list; the provider was never called"
 	}
-	firstData := map[string]any{"detail": detail}
+	firstData := map[string]any{"detail": detail, "message_id": e.MessageID}
 	if len(e.Tags) > 0 {
 		firstData["tags"] = e.Tags
 	}

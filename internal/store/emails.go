@@ -534,7 +534,7 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 		detail = "Every recipient is on the suppression list; the provider was never called"
 	}
 	actor := EventActor{APIKeyID: in.APIKeyID, UserID: in.ActorUserID}
-	firstData := map[string]any{"detail": detail}
+	firstData := map[string]any{"detail": detail, "message_id": e.MessageID}
 	if len(e.Tags) > 0 {
 		firstData["tags"] = e.Tags
 	}
@@ -551,7 +551,7 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 		_, simEvents, _ := SimulatedOutcomePlan(in.SimulatedOutcome)
 		for _, ev := range simEvents {
 			row, err := insertEventActorTx(ctx, tx, in.ProjectID, ev.Type, "email", e.ID, map[string]any{
-				"detail": ev.Detail, "simulated": true, "outcome": in.SimulatedOutcome,
+				"detail": ev.Detail, "message_id": e.MessageID, "simulated": true, "outcome": in.SimulatedOutcome,
 			}, actor)
 			if err != nil {
 				return Email{}, false, err
@@ -564,9 +564,10 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 	}
 	for address, sup := range in.Dropped {
 		dropData := map[string]any{
-			"detail":    address + " is on the suppression list and was dropped before provider handoff",
-			"recipient": address,
-			"reason":    sup.Reason,
+			"detail":     address + " is on the suppression list and was dropped before provider handoff",
+			"recipient":  address,
+			"reason":     sup.Reason,
+			"message_id": e.MessageID,
 		}
 		if len(e.Tags) > 0 {
 			dropData["tags"] = e.Tags
@@ -1059,6 +1060,7 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 		id           string
 		priorStatus  string
 		projectID    string
+		messageID    string
 		providerID   string
 		providerType string
 		rawMIME      []byte
@@ -1121,7 +1123,7 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 			      END
 		),
 		due AS MATERIALIZED (
-			SELECT e.id, e.status AS prior_status, e.project_id,
+			SELECT e.id, e.status AS prior_status, e.project_id, e.message_id,
 				coalesce(pv.id, '') AS provider_id, coalesce(pv.type, '') AS provider_type,
 				(e.tags ? 'broadcast') AS broadcast,
 				CASE WHEN coalesce(cardinality(d.provider_chain), 0) > 0
@@ -1148,20 +1150,20 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 			   OR (e.status = 'scheduled' AND e.scheduled_at <= now())
 			   OR (e.status = 'sending' AND e.updated_at < now() - interval '2 minutes'))
 		),
-		picks(id, prior_status, project_id, provider_id, provider_type, rn, picked) AS (
-			SELECT id, prior_status, project_id, provider_id, provider_type, 1, ARRAY[id]
+		picks(id, prior_status, project_id, message_id, provider_id, provider_type, rn, picked) AS (
+			SELECT id, prior_status, project_id, message_id, provider_id, provider_type, 1, ARRAY[id]
 			FROM (
-				SELECT due.id, due.prior_status, due.project_id, due.provider_id, due.provider_type
+				SELECT due.id, due.prior_status, due.project_id, due.message_id, due.provider_id, due.provider_type
 				FROM due
 				WHERE due.eff_type <> 'direct' OR due.base_inflight < $2
 				ORDER BY due.broadcast, CASE WHEN due.eff_type = 'direct' THEN due.base_inflight ELSE 0 END, due.next_attempt_at, due.created_at
 				LIMIT 1
 			) a
 			UNION ALL
-			SELECT s.id, s.prior_status, s.project_id, s.provider_id, s.provider_type, pk.rn + 1, pk.picked || s.id
+			SELECT s.id, s.prior_status, s.project_id, s.message_id, s.provider_id, s.provider_type, pk.rn + 1, pk.picked || s.id
 			FROM picks pk,
 			LATERAL (
-				SELECT due.id, due.prior_status, due.project_id, due.provider_id, due.provider_type
+				SELECT due.id, due.prior_status, due.project_id, due.message_id, due.provider_id, due.provider_type
 				FROM due
 				WHERE NOT (due.id = ANY(pk.picked))
 				  AND (due.eff_type <> 'direct' OR due.base_inflight + (SELECT count(DISTINCT pd.id) FROM due pd WHERE pd.id = ANY(pk.picked) AND pd.eff_type = 'direct' AND pd.dest_domains && due.dest_domains) < $2)
@@ -1170,12 +1172,12 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 			) s
 			WHERE pk.rn < $3
 		)
-		SELECT id, prior_status, project_id, provider_id, provider_type FROM picks ORDER BY rn`, destDomain)
+		SELECT id, prior_status, project_id, message_id, provider_id, provider_type FROM picks ORDER BY rn`, destDomain)
 	var claimQuery string
 	claimArgs := []any{providerName, DirectPerDestinationConcurrency, limit}
 	if fastPath {
 		claimQuery = `
-		SELECT e.id, e.status AS prior_status, e.project_id,
+		SELECT e.id, e.status AS prior_status, e.project_id, e.message_id,
 			coalesce(pv.id, '') AS provider_id, coalesce(pv.type, '') AS provider_type, e.raw_mime
 		FROM (
 			SELECT * FROM emails e0
@@ -1211,10 +1213,10 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 			var p pickedRow
 			var scanErr error
 			if isFast {
-				scanErr = rows.Scan(&p.id, &p.priorStatus, &p.projectID, &p.providerID, &p.providerType, &p.rawMIME)
+				scanErr = rows.Scan(&p.id, &p.priorStatus, &p.projectID, &p.messageID, &p.providerID, &p.providerType, &p.rawMIME)
 				p.hasRaw = true
 			} else {
-				scanErr = rows.Scan(&p.id, &p.priorStatus, &p.projectID, &p.providerID, &p.providerType)
+				scanErr = rows.Scan(&p.id, &p.priorStatus, &p.projectID, &p.messageID, &p.providerID, &p.providerType)
 			}
 			if scanErr != nil {
 				rows.Close()
@@ -1259,7 +1261,8 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 	for _, p := range picks {
 		if p.priorStatus == "scheduled" {
 			if _, err := insertEventTx(ctx, tx, p.projectID, "email.queued", "email", p.id, map[string]any{
-				"detail": "The scheduled time arrived and the email entered the outbox",
+				"detail":     "The scheduled time arrived and the email entered the outbox",
+				"message_id": p.messageID,
 			}); err != nil {
 				return nil, err
 			}
@@ -1298,9 +1301,10 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 	for _, p := range picks {
 		attempt := attemptsByID[p.id]
 		attemptData := map[string]any{
-			"detail":   fmt.Sprintf("Provider handoff attempt %d claimed", attempt),
-			"attempt":  attempt,
-			"provider": providerName,
+			"detail":     fmt.Sprintf("Provider handoff attempt %d claimed", attempt),
+			"attempt":    attempt,
+			"provider":   providerName,
+			"message_id": p.messageID,
 		}
 		if p.providerType != "" {
 			attemptData["provider"] = p.providerType
@@ -1466,23 +1470,23 @@ func transitionEmail(ctx context.Context, s *Store, emailID, status, detail, res
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var projectID string
+	var projectID, messageID string
 	var tagsRaw []byte
 	if nextAttempt != nil {
 		err = tx.QueryRow(ctx, `
 			UPDATE emails SET status = $2, last_error = $3, next_attempt_at = $4, updated_at = now()
-			WHERE id = $1 RETURNING project_id, tags`, emailID, status, response, *nextAttempt,
-		).Scan(&projectID, &tagsRaw)
+			WHERE id = $1 RETURNING project_id, tags, message_id`, emailID, status, response, *nextAttempt,
+		).Scan(&projectID, &tagsRaw, &messageID)
 	} else if status == "sent" {
 		err = tx.QueryRow(ctx, `
 			UPDATE emails SET status = $2, provider = $3, provider_message_id = $4, sent_at = now(), updated_at = now(), last_error = NULL
-			WHERE id = $1 RETURNING project_id, tags`, emailID, status, provider, providerMessageID,
-		).Scan(&projectID, &tagsRaw)
+			WHERE id = $1 RETURNING project_id, tags, message_id`, emailID, status, provider, providerMessageID,
+		).Scan(&projectID, &tagsRaw, &messageID)
 	} else {
 		err = tx.QueryRow(ctx, `
 			UPDATE emails SET status = $2, last_error = $3, updated_at = now()
-			WHERE id = $1 RETURNING project_id, tags`, emailID, status, response,
-		).Scan(&projectID, &tagsRaw)
+			WHERE id = $1 RETURNING project_id, tags, message_id`, emailID, status, response,
+		).Scan(&projectID, &tagsRaw, &messageID)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
@@ -1492,7 +1496,7 @@ func transitionEmail(ctx context.Context, s *Store, emailID, status, detail, res
 	}
 	typ := "email." + status
 	evData := map[string]any{
-		"detail": detail, "response": response, "provider": provider,
+		"detail": detail, "response": response, "provider": provider, "message_id": messageID,
 	}
 	var tags map[string]string
 	if len(tagsRaw) > 0 {
@@ -1550,9 +1554,9 @@ func (s *Store) SuppressRecipients(ctx context.Context, emailID string, hits map
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var projectID string
+	var projectID, messageID string
 	var tagsRaw []byte
-	if err := tx.QueryRow(ctx, `SELECT project_id, tags FROM emails WHERE id = $1 FOR UPDATE`, emailID).Scan(&projectID, &tagsRaw); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT project_id, tags, message_id FROM emails WHERE id = $1 FOR UPDATE`, emailID).Scan(&projectID, &tagsRaw, &messageID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -1574,9 +1578,10 @@ func (s *Store) SuppressRecipients(ctx context.Context, emailID string, hits map
 			continue
 		}
 		dropData := map[string]any{
-			"detail":    address + " is on the suppression list and was dropped before provider handoff",
-			"recipient": address,
-			"reason":    sup.Reason,
+			"detail":     address + " is on the suppression list and was dropped before provider handoff",
+			"recipient":  address,
+			"reason":     sup.Reason,
+			"message_id": messageID,
 		}
 		if len(tags) > 0 {
 			dropData["tags"] = tags
