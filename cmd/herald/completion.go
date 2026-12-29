@@ -48,7 +48,7 @@ func completionTokens() []string {
 			set[w] = true
 		}
 	}
-	for _, flag := range []string{"--help", "--json", "--project", "--profile", "--yes", "--dry-run", "--url"} {
+	for _, flag := range []string{"--help", "-h", "--version", "-V", "--json", "--project", "--profile", "--yes", "--dry-run", "--url"} {
 		set[flag] = true
 	}
 	out := make([]string, 0, len(set))

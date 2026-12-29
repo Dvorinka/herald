@@ -32,6 +32,7 @@ jobs:
         uses: anchore/sbom-action@aa0e114b2e19480f157109b9922bda359bd98b90 # v0.20.8
         with:
           format: cyclonedx-json
+          upload-artifact: false
           output-file: herald-${{ github.ref_name }}.cdx.json
       - name: Upload source SBOM to the release
         env:
@@ -62,7 +63,7 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
       # Per-registry metadata so each push step carries only its own
       # registry's tags (and its own login). GHCR always pushes (the
       # workflow-level permissions grant packages: write); Docker Hub
@@ -171,6 +172,7 @@ jobs:
         with:
           image: ${{ env.IMAGE_REF }}
           format: cyclonedx-json
+          upload-artifact: false
           output-file: herald-image-${{ github.ref_name }}.cdx.json
       - name: Attest image SBOM (keyless Cosign)
         if: steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != ''

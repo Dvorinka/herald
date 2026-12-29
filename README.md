@@ -155,7 +155,13 @@ curl -fsSL https://raw.githubusercontent.com/Dvorinka/herald/main/scripts/instal
 irm https://raw.githubusercontent.com/Dvorinka/herald/main/scripts/install.ps1 | iex
 ```
 
-Or launch with Docker Compose (PostgreSQL included):
+Or launch the full self-hosted app with Docker Compose (PostgreSQL included) using the installer, which downloads a release checkout and generates `HERALD_SECRET_KEY`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Dvorinka/herald/main/scripts/install-app.sh | bash
+```
+
+Manual Compose from a checkout still works:
 
 ```sh
 cp .env.example .env   # set HERALD_SECRET_KEY (openssl rand -base64 32)
