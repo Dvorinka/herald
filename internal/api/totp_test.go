@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -182,5 +183,114 @@ func TestTotpEnrollConfirmLoginDisable(t *testing.T) {
 	}
 	if rec, me, _ := doSession(t, r, "GET", "/v1/me", cookie, csrf, nil); rec.Code != http.StatusOK || me["user"].(map[string]any)["totp_enabled"] != false {
 		t.Fatalf("me after disable: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestTotpLifecycleRevokesOtherSessionsAndAudits(t *testing.T) {
+	pool := testdb.New(t)
+	d := deps(pool)
+	r := New(d)
+	boot, _, _ := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, nil)
+	cookie1, csrf1 := sessionCookie(t, boot), csrfCookie(t, boot)
+
+	login := func(code string) (string, string) {
+		t.Helper()
+		body := testLoginBody
+		if code != "" {
+			body = fmt.Sprintf(`{"email":"sam@example.com","password":"correct horse battery","totp_code":%q}`, code)
+		}
+		rec, _, eb := doJSON(t, r, "POST", "/v1/auth/login", body, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("login code=%q: %d %s", code, rec.Code, eb.Error.Code)
+		}
+		return sessionCookie(t, rec), csrfCookie(t, rec)
+	}
+	live := func(cookie string) bool {
+		t.Helper()
+		rec, _, _ := doSession(t, r, "GET", "/v1/me", cookie, "", nil)
+		return rec.Code == http.StatusOK
+	}
+	auditCount := func(action string) (int, string) {
+		t.Helper()
+		var n int
+		var revoked string
+		if err := pool.QueryRow(context.Background(), `
+			SELECT count(*), coalesce(max(details->>'revoked_sessions'), '')
+			FROM audit_records WHERE action = $1 AND resource_id = (SELECT id FROM users WHERE email = 'sam@example.com')`, action).Scan(&n, &revoked); err != nil {
+			t.Fatal(err)
+		}
+		return n, revoked
+	}
+
+	// Two pre-existing sessions before TOTP enrollment.
+	cookie2, _ := login("")
+	cookie3, _ := login("")
+
+	rec, enrolled, _ := doTotpSessionJSON(t, r, "POST", "/v1/me/totp", "", cookie1, csrf1)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("enroll: %d %s", rec.Code, rec.Body)
+	}
+	secretText, _ := enrolled["secret"].(string)
+	raw, err := totpEncoding.DecodeString(secretText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	goodCode := currentTotpCode(raw, totpStepAt(time.Now()))
+	rec, confirmed, _ := doTotpSessionJSON(t, r, "POST", "/v1/me/totp/confirm", fmt.Sprintf(`{"code":%q}`, goodCode), cookie1, csrf1)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("confirm: %d %s", rec.Code, rec.Body)
+	}
+	for _, old := range []string{cookie2, cookie3} {
+		if live(old) {
+			t.Fatal("pre-existing session survived TOTP enrollment confirmation")
+		}
+	}
+	if !live(cookie1) {
+		t.Fatal("current session was revoked by TOTP confirmation")
+	}
+	if n, revoked := auditCount("auth.totp.enabled"); n != 1 || revoked != "2" {
+		t.Fatalf("auth.totp.enabled audit records=%d revoked=%q, want 1/2", n, revoked)
+	}
+
+	recovery, _ := confirmed["recovery_codes"].([]any)
+	codeAt := func(list []any, i int) string { s, _ := list[i].(string); return s }
+
+	// Recovery-code rotation revokes sessions created after enrollment.
+	cookie2, _ = login(codeAt(recovery, 0))
+	cookie3, _ = login(codeAt(recovery, 1))
+	rec, rotated, _ := doTotpSessionJSON(t, r, "POST", "/v1/me/totp/recovery-codes", fmt.Sprintf(`{"code":%q}`, codeAt(recovery, 2)), cookie1, csrf1)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("regen: %d %s", rec.Code, rec.Body)
+	}
+	for _, old := range []string{cookie2, cookie3} {
+		if live(old) {
+			t.Fatal("pre-existing session survived recovery-code rotation")
+		}
+	}
+	if !live(cookie1) {
+		t.Fatal("current session was revoked by recovery-code rotation")
+	}
+	if n, revoked := auditCount("auth.totp.recovery_codes_regenerated"); n != 1 || revoked != "2" {
+		t.Fatalf("auth.totp.recovery_codes_regenerated audit records=%d revoked=%q, want 1/2", n, revoked)
+	}
+
+	// Disabling revokes sessions created after rotation.
+	newRecovery, _ := rotated["recovery_codes"].([]any)
+	cookie2, _ = login(codeAt(newRecovery, 0))
+	cookie3, _ = login(codeAt(newRecovery, 1))
+	rec, _, eb := doTotpSessionJSON(t, r, "DELETE", "/v1/me/totp", fmt.Sprintf(`{"code":%q}`, codeAt(newRecovery, 2)), cookie1, csrf1)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("disable: %d %s", rec.Code, eb.Error.Code)
+	}
+	for _, old := range []string{cookie2, cookie3} {
+		if live(old) {
+			t.Fatal("pre-existing session survived TOTP disable")
+		}
+	}
+	if !live(cookie1) {
+		t.Fatal("current session was revoked by TOTP disable")
+	}
+	if n, revoked := auditCount("auth.totp.disabled"); n != 1 || revoked != "2" {
+		t.Fatalf("auth.totp.disabled audit records=%d revoked=%q, want 1/2", n, revoked)
 	}
 }

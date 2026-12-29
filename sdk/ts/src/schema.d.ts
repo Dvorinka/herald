@@ -160,7 +160,7 @@ export interface paths {
         post: operations["enrollTotp"];
         /**
          * Turn off authenticator-app TOTP for the signed-in user
-         * @description Requires a current authenticator code or one unused recovery code in the request body. Clears the TOTP secret and every recovery code; the user must enroll again to turn TOTP back on.
+         * @description Requires a current authenticator code or one unused recovery code in the request body. Clears the TOTP secret and every recovery code; the user must enroll again to turn TOTP back on. Every other live session of the account is revoked (the current session is kept) and an `auth.totp.disabled` audit record is appended.
          */
         delete: operations["disableTotp"];
         options?: never;
@@ -179,7 +179,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm enrollment and enable authenticator-app TOTP
-         * @description Verifies a current code from the pending secret, enables TOTP, and returns eight one-time recovery codes shown once. A wrong code is `400 invalid_totp_code` and leaves enrollment pending.
+         * @description Verifies a current code from the pending secret, enables TOTP, and returns eight one-time recovery codes shown once. Every other live session of the account is revoked (the current session is kept) and an `auth.totp.enabled` audit record is appended. A wrong code is `400 invalid_totp_code` and leaves enrollment pending.
          */
         post: operations["confirmTotp"];
         delete?: never;
@@ -199,7 +199,7 @@ export interface paths {
         put?: never;
         /**
          * Replace the signed-in user's TOTP recovery codes
-         * @description Requires a current authenticator code or one unused recovery code in the request body. Invalidates every previous recovery code and returns eight new ones shown once.
+         * @description Requires a current authenticator code or one unused recovery code in the request body. Invalidates every previous recovery code and returns eight new ones shown once. Every other live session of the account is revoked (the current session is kept) and an `auth.totp.recovery_codes_regenerated` audit record is appended.
          */
         post: operations["regenerateTotpRecoveryCodes"];
         delete?: never;

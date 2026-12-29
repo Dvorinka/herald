@@ -219,12 +219,16 @@ session (mutating calls need the CSRF header like logout):
   `HERALD_SECRET_KEY`. `409 totp_enabled` when already on.
 - `POST /v1/me/totp/confirm` — `{ "code" }` from the authenticator app.
   A wrong code is `400 invalid_totp_code` and enrollment stays pending;
-  success enables TOTP and returns eight `recovery_codes` shown once
-  (herald stores only their SHA-256 hashes).
+  success enables TOTP, revokes every other live session (the current one
+  stays signed in), appends an `auth.totp.enabled` audit record, and returns
+  eight `recovery_codes` shown once (herald stores only their SHA-256 hashes).
 - `POST /v1/me/totp/recovery-codes` — `{ "code" }` replaces the recovery
-  codes and returns new ones; old codes stop working.
-- `DELETE /v1/me/totp` — `{ "code" }` turns TOTP off and clears the secret
-  and every recovery code. `204` on success.
+  codes, revokes every other live session (current one kept), records
+  `auth.totp.recovery_codes_regenerated`, and returns new codes; old codes
+  stop working.
+- `DELETE /v1/me/totp` — `{ "code" }` turns TOTP off, revokes every other
+  live session (current one kept), records `auth.totp.disabled`, and clears
+  the secret and every recovery code. `204` on success.
 
 Codes are RFC 6238 (SHA-1, 30-second steps, six digits, one step of skew);
 a matched time-step code is consumed, so it cannot be replayed inside its
