@@ -33,6 +33,7 @@ jobs:
         with:
           format: cyclonedx-json
           upload-artifact: false
+          upload-release-assets: false
           output-file: herald-${{ github.ref_name }}.cdx.json
       - name: Upload source SBOM to the release
         env:
@@ -173,6 +174,7 @@ jobs:
           image: ${{ env.IMAGE_REF }}
           format: cyclonedx-json
           upload-artifact: false
+          upload-release-assets: false
           output-file: herald-image-${{ github.ref_name }}.cdx.json
       - name: Attest image SBOM (keyless Cosign)
         if: steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != ''
