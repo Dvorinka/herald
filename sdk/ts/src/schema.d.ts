@@ -4366,7 +4366,7 @@ export interface paths {
         put?: never;
         /**
          * Send up to 100 emails at once (Resend shape)
-         * @description Resend's `POST /emails/batch`: a JSON array of send requests, one response id per accepted message in the same order. Requires the `send` scope. Herald's own `POST /v1/emails/batch` is a separate v0.2 slice; until it lands this endpoint accepts each message through the same path as `POST /resend/emails`, including the custom `headers.Message-ID` handling (`400 invalid_message_id` on a malformed value, `409 message_id_exists` on a duplicate).
+         * @description Resend's `POST /emails/batch`: a JSON array of send requests, one response id per accepted message in the same order. Requires the `send` scope. Each message runs through the same path as `POST /resend/emails`, including the custom `headers.Message-ID` handling (`400 invalid_message_id` on a malformed value, `409 message_id_exists` on a duplicate). The batch `Idempotency-Key` shares the single-send namespace for the first item (so replaying that item through `POST /v1/emails` or `POST /resend/emails` returns the same email, and a changed payload conflicts), while later items use deterministic per-position keys so a retried batch dedupes message-by-message.
          */
         post: operations["resendSendBatch"];
         delete?: never;
@@ -11121,7 +11121,7 @@ export interface operations {
             header?: {
                 /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
-                /** @description Unique per project for 24 hours. The comparison uses the canonical effective payload, not raw JSON bytes: recipient order, recipient-address case and duplicate recipient entries do not matter; omitted and empty `cc`, `bcc`, `headers` or `tags` are equivalent; empty `html`, `text` or `reply_to` is the same as omitted. The same effective payload returns the original email with `200` and the same id. A changed effective payload returns `409 idempotency_conflict`. */
+                /** @description Unique per project for 24 hours, shared with `POST /resend/emails`, per-item `idempotency_key` values on `POST /v1/emails/batch`, and the first item of `POST /resend/emails/batch`. The comparison uses the canonical effective payload, not raw JSON bytes: recipient order, recipient-address case and duplicate recipient entries do not matter; omitted and empty `cc`, `bcc`, `headers` or `tags` are equivalent; empty `html`, `text` or `reply_to` is the same as omitted. The same effective payload returns the original email with `200` and the same id. A changed effective payload returns `409 idempotency_conflict`. */
                 "Idempotency-Key"?: string;
             };
             path?: never;
@@ -17550,7 +17550,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Same semantics as `POST /resend/emails`. */
+                /** @description Same semantics as `POST /resend/emails`; the first item uses the raw key in the shared single-send namespace and later items use deterministic per-position keys. */
                 "Idempotency-Key"?: string;
             };
             path?: never;

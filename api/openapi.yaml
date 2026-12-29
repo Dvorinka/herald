@@ -1640,10 +1640,12 @@ paths:
         - name: Idempotency-Key
           in: header
           description: >-
-            Unique per project for 24 hours. The comparison uses the canonical
-            effective payload, not raw JSON bytes: recipient order,
-            recipient-address case and duplicate recipient entries do not
-            matter; omitted and empty `cc`, `bcc`, `headers` or `tags` are
+            Unique per project for 24 hours, shared with `POST /resend/emails`,
+            per-item `idempotency_key` values on `POST /v1/emails/batch`, and
+            the first item of `POST /resend/emails/batch`. The comparison uses
+            the canonical effective payload, not raw JSON bytes: recipient
+            order, recipient-address case and duplicate recipient entries do
+            not matter; omitted and empty `cc`, `bcc`, `headers` or `tags` are
             equivalent; empty `html`, `text` or `reply_to` is the same as
             omitted. The same effective payload returns the original email
             with `200` and the same id. A changed effective payload returns
@@ -7523,11 +7525,15 @@ paths:
       description: >-
         Resend's `POST /emails/batch`: a JSON array of send requests, one
         response id per accepted message in the same order. Requires the
-        `send` scope. Herald's own `POST /v1/emails/batch` is a separate v0.2
-        slice; until it lands this endpoint accepts each message through the
-        same path as `POST /resend/emails`, including the custom
-        `headers.Message-ID` handling (`400 invalid_message_id` on a
-        malformed value, `409 message_id_exists` on a duplicate).
+        `send` scope. Each message runs through the same path as
+        `POST /resend/emails`, including the custom `headers.Message-ID`
+        handling (`400 invalid_message_id` on a malformed value, `409
+        message_id_exists` on a duplicate). The batch `Idempotency-Key`
+        shares the single-send namespace for the first item (so replaying
+        that item through `POST /v1/emails` or `POST /resend/emails` returns
+        the same email, and a changed payload conflicts), while later items
+        use deterministic per-position keys so a retried batch dedupes
+        message-by-message.
       x-herald-since: proposed
       security:
         - apiKey: []
@@ -7535,7 +7541,10 @@ paths:
         - name: Idempotency-Key
           in: header
           required: false
-          description: Same semantics as `POST /resend/emails`.
+          description: >-
+            Same semantics as `POST /resend/emails`; the first item uses the
+            raw key in the shared single-send namespace and later items use
+            deterministic per-position keys.
           schema: { type: string, maxLength: 256 }
       requestBody:
         required: true
