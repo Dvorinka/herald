@@ -30,10 +30,11 @@ func resendErr(t *testing.T, recBody []byte) resendError {
 
 func resendKey(t *testing.T, d Deps, scopes ...apikey.Scope) string {
 	t.Helper()
-	_, _, key, err := d.Store.CreateProject(context.Background(), "resend-"+string(scopes[0]), "Resend", scopes)
+	proj, _, key, err := d.Store.CreateProject(context.Background(), "resend-"+string(scopes[0]), "Resend", scopes)
 	if err != nil {
 		t.Fatal(err)
 	}
+	ensureTestDomain(t, d, proj.ID, "example.com")
 	return key
 }
 
@@ -111,6 +112,7 @@ func TestResendSendGetAndListEmail(t *testing.T) {
 func TestResendSendMultiReplyTo(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)
+	ensureTestDomain(t, d, projectIDBySlug(t, d, "acme"), "x.com")
 	r := New(d)
 
 	rec := jsonRequest(t, r, "POST", "/resend/emails", key, map[string]any{
@@ -571,7 +573,10 @@ func TestResendListEmailsPagination(t *testing.T) {
 func TestResendDomains(t *testing.T) {
 	d := deps(testdb.New(t))
 	d.LookupTXT = missingTXT
-	key := projectAndKey(t, d)
+	_, _, key, err := d.Store.CreateProject(context.Background(), "resend-domains", "Resend", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
 	r := New(d)
 
 	rec := jsonRequest(t, r, "POST", "/resend/domains", key, map[string]any{
@@ -774,7 +779,10 @@ func TestResendDomainUnsupportedOptions(t *testing.T) {
 
 func TestResendDomainTracking(t *testing.T) {
 	d := deps(testdb.New(t))
-	key := projectAndKey(t, d)
+	_, _, key, err := d.Store.CreateProject(context.Background(), "resend-tracking", "Resend", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
 	r := New(d)
 
 	trackingOf := func(recBody []byte) (bool, bool) {

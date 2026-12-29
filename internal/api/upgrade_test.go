@@ -61,7 +61,9 @@ func TestUpgradeFromLastReleaseKeepsSendPath(t *testing.T) {
 		}
 	}
 
-	r := New(deps(pool))
+	dd := deps(pool)
+	ensureTestDomain(t, dd, "prj_upgrade", "example.com")
+	r := New(dd)
 
 	// Existing pop-up email is still readable with its recipient.
 	rec := jsonRequest(t, r, "GET", "/v1/emails/em_preupgrade", key, nil, nil)

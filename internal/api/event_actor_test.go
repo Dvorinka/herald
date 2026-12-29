@@ -87,6 +87,7 @@ func TestEventActorSnapshotsAcceptanceAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ensureTestDomain(t, d, project.ID, "example.com")
 	batchKey, batchPlain, err := d.Store.CreateAPIKey(ctx, project.ID, "Batch sender", []apikey.Scope{apikey.Send, apikey.Read}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
@@ -154,10 +155,11 @@ func TestEventActorSnapshotsAcceptanceAndCancel(t *testing.T) {
 func TestEventActorIsNullOnWorkerClaimEvents(t *testing.T) {
 	ctx := context.Background()
 	d := deps(testdb.New(t))
-	_, firstKey, firstPlain, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	project, firstKey, firstPlain, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
 	if err != nil {
 		t.Fatal(err)
 	}
+	ensureTestDomain(t, d, project.ID, "example.com")
 	r := New(d)
 
 	payload := map[string]any{
@@ -209,6 +211,7 @@ func TestEventActorOnSessionSend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ensureTestDomain(t, d, acme.ID, "example.com")
 	if err := d.Store.AddMembership(ctx, acme.ID, u.ID, "owner"); err != nil {
 		t.Fatal(err)
 	}
@@ -254,6 +257,7 @@ func TestWebhookPayloadCarriesEventActor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ensureTestDomain(t, d, project.ID, "example.com")
 	if err := d.Store.AddMembership(ctx, project.ID, u.ID, "owner"); err != nil {
 		t.Fatal(err)
 	}

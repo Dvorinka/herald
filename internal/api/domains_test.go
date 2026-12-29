@@ -335,6 +335,7 @@ func TestDomainReadExposesDNSHealth(t *testing.T) {
 		}
 		var probe struct {
 			Data []struct {
+				ID           string     `json:"id"`
 				DNSDrift     bool       `json:"dns_drift"`
 				DNSCheckedAt *time.Time `json:"dns_checked_at"`
 			} `json:"data"`
@@ -349,10 +350,17 @@ func TestDomainReadExposesDNSHealth(t *testing.T) {
 		drift, at := false, (*time.Time)(nil)
 		if probe.Domain != nil {
 			drift, at = probe.Domain.DNSDrift, probe.Domain.DNSCheckedAt
-		} else if len(probe.Data) == 1 {
-			drift, at = probe.Data[0].DNSDrift, probe.Data[0].DNSCheckedAt
 		} else {
-			t.Fatalf("GET %s: no domain in body %s", path, rec.Body)
+			found := false
+			for _, d := range probe.Data {
+				if d.ID == created.ID {
+					drift, at, found = d.DNSDrift, d.DNSCheckedAt, true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("GET %s: domain %s not in body %s", path, created.ID, rec.Body)
+			}
 		}
 		if !drift || at == nil || !at.Equal(checkedAt) {
 			t.Fatalf("GET %s: dns_drift=%v dns_checked_at=%v, want true/%v", path, drift, at, checkedAt)
@@ -399,6 +407,7 @@ func TestDomainReadExposesBlocklist(t *testing.T) {
 		}
 		var probe struct {
 			Data []struct {
+				ID                 string     `json:"id"`
 				Blocklisted        []string   `json:"blocklisted"`
 				BlocklistCheckedAt *time.Time `json:"blocklist_checked_at"`
 			} `json:"data"`
@@ -414,10 +423,17 @@ func TestDomainReadExposesBlocklist(t *testing.T) {
 		var at *time.Time
 		if probe.Domain != nil {
 			listed, at = probe.Domain.Blocklisted, probe.Domain.BlocklistCheckedAt
-		} else if len(probe.Data) == 1 {
-			listed, at = probe.Data[0].Blocklisted, probe.Data[0].BlocklistCheckedAt
 		} else {
-			t.Fatalf("GET %s: no domain in body %s", path, rec.Body)
+			found := false
+			for _, d := range probe.Data {
+				if d.ID == created.ID {
+					listed, at, found = d.Blocklisted, d.BlocklistCheckedAt, true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("GET %s: domain %s not in body %s", path, created.ID, rec.Body)
+			}
 		}
 		if len(listed) != 1 || listed[0] != "zen.spamhaus.org" || at == nil || !at.Equal(checkedAt) {
 			t.Fatalf("GET %s: blocklisted=%v blocklist_checked_at=%v, want [zen.spamhaus.org]/%v", path, listed, at, checkedAt)

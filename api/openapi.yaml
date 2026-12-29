@@ -1605,11 +1605,13 @@ paths:
         email is still validated, suppression-checked, persisted and evented
         (`email.test`), but it is never handed to a provider: the response
         status is `test` and the email appears only in the sandbox
-        (`GET /v1/emails?mode=test`). With a live key, a send whose `from`
-        domain is registered in this project with sending disabled
-        (`sending: false`, v0.2) is refused with
-        `422 domain_sending_disabled` and no email is created; senders on
-        unregistered domains are unaffected. An attachment sent by `url` is fetched
+        (`GET /v1/emails?mode=test`), and its `from` and `reply_to` domains
+        are not required to be registered. With a live key, the `from` and
+        every `reply_to` domain must be a verified, sending-enabled domain
+        owned by this project: an unregistered or foreign domain is
+        `422 domain_not_owned`, a pending/failing domain is
+        `422 domain_not_verified`, and a domain with `sending: false` is
+        `422 domain_sending_disabled`; refused sends create no email. An attachment sent by `url` is fetched
         once at acceptance (10 second timeout, at most 5 redirects,
         http/https only, SSRF-guarded like webhook URLs); the fetched bytes
         are stored with the email, so later sends and idempotent replays
@@ -1687,9 +1689,10 @@ paths:
         /v1/emails`: validation, per-recipient suppression before handoff,
         and scheduling, including per-item `template_id` rendering and `topic_id`
         unsubscribe filtering. Valid items are created in one transaction; an item
-        that fails validation, idempotency, the sender-domain sending gate
-        (`422 domain_sending_disabled` per item, as in single sends) or
-        suppression checks never blocks its neighbours. Results are returned in request order: a
+        that fails validation, idempotency, the sender-domain gate
+        (`422 domain_not_owned`, `domain_not_verified` or
+        `domain_sending_disabled` per item, as in single sends, for `from`
+        and `reply_to`) or suppression checks never blocks its neighbours. Results are returned in request order: a
         created or replayed item carries `id`, `status` and `message_id`.
         A duplicate Message-ID is a per-item `message_id_exists` error, and
         a rejected item carries `error` with the same `code`/`message`
@@ -4106,6 +4109,10 @@ paths:
       operationId: createDomain
       summary: Add a sending domain
       description: >-
+        Domain names are normalized (trimmed, lowercase, trailing dot removed,
+        IDNA labels converted to punycode) and globally unique across
+        projects: a name already registered by any project answers `409
+        domain_exists` without creating a row or DKIM key.
         `provider_id` selects a provider row in this project (v0.2); its type
         becomes the domain's provider and its credentials deliver the domain's
         mail, whatever the instance default is. Without it, a `provider` naming
@@ -4133,6 +4140,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Domain" }
+        "409":
+          description: Another project already owns this domain name (`domain_exists`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/domains/{id}:
@@ -7441,7 +7453,9 @@ paths:
         topic is `400 invalid_request`). `attachments` map onto herald's
         send attachments: Resend's `content` is herald's base64 `content`
         and Resend's `path` is herald's fetched `url`, under herald's
-        per-email limits.
+        per-email limits. Live sends require `from` and `reply_to` domains
+        owned by this project and verified (and sending-enabled), as on
+        `POST /v1/emails`; test-mode keys stay sandbox-only.
         `headers` may carry a caller-supplied `Message-ID` (matched
         case-insensitively): it is validated as a canonical RFC 5322
         Message-ID in angle brackets, removed from the custom headers, and
@@ -9045,7 +9059,12 @@ paths:
       tags: [templates]
       operationId: testSendTemplate
       summary: Render a template and queue a real email
-      description: Requires the `send` scope. Runs the normal send path, suppression checks included.
+      description: >-
+        Requires the `send` scope. Runs the normal send path, including the
+        live sender-domain ownership/verification gate on `from` and
+        `reply_to` (`422 domain_not_owned`, `domain_not_verified` or
+        `domain_sending_disabled`; test-mode keys are sandbox-exempt) and
+        suppression checks.
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"

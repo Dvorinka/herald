@@ -73,7 +73,7 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 				continue
 			}
 		}
-		if rerr := h.senderDomainGate(c.Request.Context(), projectID, keyOf(c).Mode, item.From); rerr != nil {
+		if rerr := h.senderDomainGate(c.Request.Context(), projectID, keyOf(c).Mode, item.From, item.ReplyTo); rerr != nil {
 			if rerr.status == http.StatusServiceUnavailable {
 				fail(c, rerr.status, rerr.code, rerr.msg)
 				return

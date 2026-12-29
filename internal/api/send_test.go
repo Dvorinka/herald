@@ -231,6 +231,7 @@ func TestSendIdempotentReplaySkipsSuppressionLookup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ensureTestDomain(t, d, project.ID, "example.com")
 	blocked := "blocked@example.com"
 	if _, err := d.Store.CreateSuppression(context.Background(), project.ID, "manual", &blocked, nil, "test", nil); err != nil {
 		t.Fatal(err)
