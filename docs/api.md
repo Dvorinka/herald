@@ -338,6 +338,13 @@ replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`,
 `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`,
 `Content-Transfer-Encoding`, `DKIM-Signature`).
 
+With a live key, the `From` domain and every `Reply-To` domain must be a
+verified, sending-enabled domain owned by the caller's project: an
+unregistered or foreign domain is `422 domain_not_owned`, a pending or
+failing domain is `422 domain_not_verified`, and a domain with `sending:
+false` is `422 domain_sending_disabled`; refused sends create no email.
+Test-mode keys stay sandbox-only and are exempt from the domain gate.
+
 Per-message `List-Unsubscribe` passes through verbatim to the provider handoff:
 send it as a header, e.g. `"List-Unsubscribe": "<https://app.example/unsubscribe?u=42>"`
 (RFC 2369 — a comma-separated list of `<absolute-uri>` values). The RFC 8058
@@ -382,7 +389,8 @@ request order. A created (or idempotent-duplicate) item is
 status `suppressed`, exactly as in single sends. A rejected item is
 `{ "error": { "code": "…", "message": "…" } }` carrying the single-send
 error code (`invalid_subject`, `idempotency_conflict`,
-`domain_sending_disabled`, …) and never blocks
+`domain_not_owned`, `domain_not_verified`, `domain_sending_disabled`, …)
+and never blocks
 its neighbours: valid items commit, invalid ones create nothing. Per-item
 idempotency uses the item's `idempotency_key` field with the same
 canonical-payload comparison as the header. An empty batch or one with more
@@ -1311,9 +1319,9 @@ event.
 ## Domains
 
 - `GET /v1/domains` — verified state per domain
-- `POST /v1/domains` — `{ "name": "example.org" }`; optional `provider` must match the instance's single v0.1 outbound provider; `region` names the SES region for setup instructions
+- `POST /v1/domains` — `{ "name": "example.org" }`; names are normalized (trimmed, lowercase, trailing dot removed, IDNA labels converted to punycode) and globally unique across projects: a name another project owns is `409 domain_exists` with no row or DKIM key created. Optional `provider` must match the instance's single v0.1 outbound provider; `region` names the SES region for setup instructions
 - `POST /v1/domains` with `provider_id` (v0.2) — select a provider row in this project instead of the instance provider; its type becomes the domain's provider. An unknown id is `400 invalid_provider_id`; a `provider` string disagreeing with the row's type is `422 provider_mismatch`
-- `PATCH /v1/domains/:id` (v0.2, admin) — partial update; at least one field must be present and omitted fields keep their values. `{ "provider_id": "pv_..." }` selects a provider row, `{ "provider_id": null }` clears back to the instance provider (omitted keeps the selection). Selecting an `smtp` provider for a domain with no herald DKIM key generates one; any selection change resets the domain to `pending` until DNS is re-checked. `{ "sending": false }` stops the domain sending live mail: a live-key send whose `from` domain is registered with sending disabled is refused `422 domain_sending_disabled` with no email created, and mail already queued or scheduled fails permanently at provider handoff with a `domain_sending_disabled` failure detail; test-mode sends are exempt (sandbox only, never delivered) and unregistered sender domains are unaffected. `{ "receiving": false }` stops pushed inbound for the domain: a push whose envelope recipients are all on receiving-disabled domains is refused `403 domain_receiving_disabled` before anything is stored, so the pusher keeps the message and can retry after re-enabling; any recipient outside a disabled domain stores normally. The domain `name` cannot be changed
+- `PATCH /v1/domains/:id` (v0.2, admin) — partial update; at least one field must be present and omitted fields keep their values. `{ "provider_id": "pv_..." }` selects a provider row, `{ "provider_id": null }` clears back to the instance provider (omitted keeps the selection). Selecting an `smtp` provider for a domain with no herald DKIM key generates one; any selection change resets the domain to `pending` until DNS is re-checked. `{ "sending": false }` stops the domain sending live mail: a live-key send whose `from` domain is registered with sending disabled is refused `422 domain_sending_disabled` with no email created, and mail already queued or scheduled fails permanently at provider handoff with a `domain_sending_disabled` failure detail; test-mode sends are exempt (sandbox only, never delivered). Live sends require the `From` and `Reply-To` domains to be owned, verified and sending-enabled by this project. `{ "receiving": false }` stops pushed inbound for the domain: a push whose envelope recipients are all on receiving-disabled domains is refused `403 domain_receiving_disabled` before anything is stored, so the pusher keeps the message and can retry after re-enabling; any recipient outside a disabled domain stores normally. The domain `name` cannot be changed
 - `GET /v1/domains/:id/records` — the DNS values herald can know locally, plus setup instructions for provider-managed records
 - `POST /v1/domains/:id/verify` — re-check the DNS records herald can know locally
 - `PATCH /v1/domains/:id` — set `sending` and/or `receiving` (admin scope); omitted fields keep their stored values, the name/provider/region/DKIM material are not editable. A body setting neither field is `400 invalid_request`; a result with both off is `400 invalid_domain_switches`.

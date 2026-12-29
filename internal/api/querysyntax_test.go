@@ -13,6 +13,8 @@ import (
 func TestListEmailsProviderSubjectAndIDFilters(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)
+	ensureTestDomain(t, d, projectIDBySlug(t, d, "acme"), "mail.acme.test")
+	ensureTestDomain(t, d, projectIDBySlug(t, d, "acme"), "other.example")
 	r := New(d)
 
 	invoice := sendFrom(t, r, key, "billing@mail.acme.test", "Invoice INV-1 due")
@@ -60,6 +62,7 @@ func TestListEmailsAPIKeyFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ensureTestDomain(t, d, project.ID, "mail.acme.test")
 	secondKey, secondPlain, err := d.Store.CreateAPIKey(ctx, project.ID, "Batch sender", []apikey.Scope{apikey.Send, apikey.Read}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)

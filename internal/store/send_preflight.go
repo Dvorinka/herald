@@ -13,6 +13,7 @@ import (
 // suppressions for the recipients, in one round trip.
 type SendPreflight struct {
 	DomainName           string
+	DomainStatus         string
 	DomainFound          bool
 	DomainSending        bool
 	OrgQuotaExceeded     bool
@@ -44,13 +45,17 @@ func (s *Store) SendPreflight(ctx context.Context, projectID, senderDomain strin
 			domains = append(domains, d)
 		}
 	}
-	var domainName string
+	var domainName, domainStatus string
 	var domainSending, quotaExceeded, projectQuotaExceeded bool
 	var supRaw []byte
 	err := s.db.QueryRow(ctx, `
 		SELECT
 			CASE WHEN $5 THEN COALESCE((
 				SELECT name FROM domains
+				WHERE project_id = $1 AND lower(name) = lower($2)
+			), '') ELSE '' END,
+			CASE WHEN $5 THEN COALESCE((
+				SELECT status FROM domains
 				WHERE project_id = $1 AND lower(name) = lower($2)
 			), '') ELSE '' END,
 			CASE WHEN $5 THEN COALESCE((
@@ -103,7 +108,7 @@ func (s *Store) SendPreflight(ctx context.Context, projectID, senderDomain strin
 				    OR (s.domain IS NOT NULL AND lower(s.domain) = ANY($4::text[])))
 			), '[]'::jsonb)`,
 		projectID, senderDomain, lowers, domains, live,
-	).Scan(&domainName, &domainSending, &quotaExceeded, &projectQuotaExceeded, &supRaw)
+	).Scan(&domainName, &domainStatus, &domainSending, &quotaExceeded, &projectQuotaExceeded, &supRaw)
 	if err != nil {
 		return SendPreflight{}, fmt.Errorf("send preflight: %w", err)
 	}
@@ -123,6 +128,7 @@ func (s *Store) SendPreflight(ctx context.Context, projectID, senderDomain strin
 	}
 	return SendPreflight{
 		DomainName:           domainName,
+		DomainStatus:         domainStatus,
 		DomainFound:          domainName != "",
 		DomainSending:        domainSending,
 		OrgQuotaExceeded:     quotaExceeded,

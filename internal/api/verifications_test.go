@@ -23,6 +23,7 @@ func TestVerificationsEmailSMSLifecycleAndGuards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ensureTestDomain(t, d, p.ID, "mail.example.test")
 	_, testKey, err := d.Store.CreateAPIKey(ctx, p.ID, "test-otp", []apikey.Scope{apikey.VerificationsRead, apikey.VerificationsWrite}, apikey.Test)
 	if err != nil {
 		t.Fatal(err)

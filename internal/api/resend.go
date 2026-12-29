@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/domainname"
 	"github.com/Dvorinka/herald/internal/messageid"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -665,9 +666,9 @@ func (h *handlers) resendCreateDomain(c *gin.Context) {
 		resendFail(c, rerr.status, rerr.code, rerr.msg)
 		return
 	}
-	name := strings.ToLower(strings.TrimSpace(req.Name))
-	if !domainName.MatchString(name) {
-		resendFail(c, http.StatusBadRequest, "invalid_domain", "name must be a lowercase DNS domain such as example.com.")
+	name, ok := domainname.Normalize(req.Name)
+	if !ok {
+		resendFail(c, http.StatusBadRequest, "invalid_domain", "name must be a valid DNS domain such as example.com.")
 		return
 	}
 	var region *string
