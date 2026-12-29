@@ -153,7 +153,7 @@ export default function Costs() {
                 <h2 id="costs-guardrails-title">{t("Multi-channel usage and spending guardrails")}</h2>
                 <span className="meta">{t("live instance limits")}</span>
               </div>
-              <div className="cols cols-3 mt-4 gap-4">
+              <div className={limits?.project_monthly_limit != null ? "cols cols-4 mt-4 gap-4" : "cols cols-3 mt-4 gap-4"}>
                 {sms && (
                   <div className="gate">
                     <div className="gate-k">{t("SMS requests today (UTC)")}</div>
@@ -200,6 +200,16 @@ export default function Costs() {
                         ? t("Allowed E.164 prefixes: {prefixes}", { prefixes: limits.allowed_destination_prefixes?.join(", ") ?? "" })
                         : t("All valid E.164 destinations allowed")}
                     </div>
+                  </div>
+                )}
+                {limits && limits.project_monthly_limit != null && (
+                  <div className="gate" data-testid="costs-project-limit">
+                    <div className="gate-k">{t("Project monthly limit")}</div>
+                    <div className="figure">
+                      {formatNumber(limits.project_monthly_used ?? 0)} / {formatNumber(limits.project_monthly_limit)}
+                    </div>
+                    <CapCells used={limits.project_monthly_used ?? 0} cap={limits.project_monthly_limit} />
+                    <div className="figure-l">{t("Live emails created this UTC month against the project cap.")}</div>
                   </div>
                 )}
               </div>

@@ -1581,7 +1581,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "429":
-          description: The organization monthly limit is exhausted (`org_quota_exceeded`).
+          description: The organization or project monthly limit is exhausted (`org_quota_exceeded` or `project_quota_exceeded`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1633,7 +1633,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "429":
-          description: New items would exceed the organization monthly limit (`org_quota_exceeded`). The batch is rolled back.
+          description: New items would exceed the organization or project monthly limit (`org_quota_exceeded` or `project_quota_exceeded`). The batch is rolled back.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -2214,6 +2214,29 @@ paths:
         - $ref: "#/components/parameters/Id"
       responses:
         "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-sources/{id}/test:
+    post:
+      tags: [inbound sources]
+      operationId: testInboundSource
+      summary: Probe an SES inbound source's S3 bucket access
+      description: >-
+        Requires the `inbound:admin` scope and a live key. Signs a HEAD bucket
+        request with the source's stored read-only AWS credentials and reports
+        whether the configured receipt bucket is reachable in its region. No
+        object is read or written. Other source types answer
+        `400 invalid_request`; deliver a test message to prove their path.
+      x-herald-since: v1.11
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Probe finished; `ok` is false when the bucket check failed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundSourceTestResult" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/inbound-sources/{id}/rotate-token:
@@ -4267,13 +4290,16 @@ paths:
       summary: SMS messages in this project, newest first
       description: >-
         Requires the `sms:read` scope. Filters: status, sender_id, to
-        (E.164). Cursor/limit like the other lists.
+        (exact E.164), q (case-insensitive substring over the recipient
+        number, message body and sender name). Cursor/limit like the other
+        lists.
       x-herald-since: v1.0
       parameters:
         - $ref: "#/components/parameters/Project"
         - { name: status, in: query, schema: { type: string, enum: [queued, sending, sent, delivered, failed, suppressed, canceled] } }
         - { name: sender_id, in: query, schema: { type: string } }
         - { name: to, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string }, description: "Case-insensitive substring over recipient number, body and sender name." }
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
       responses:
@@ -4749,16 +4775,18 @@ paths:
       summary: Inbound SMS messages in this project, newest first
       description: >-
         Requires the `sms:read` scope. Filters: sender_id (the receiving
-        sender), from_number, action (opt_out, opt_in, ignored).
-        Cursor/limit like the other lists. Pass `wait=1..30` (with no
-        cursor) to long-poll until a matching inbound SMS arrives or the
-        window expires.
+        sender), from_number (exact originator), action (opt_out, opt_in,
+        ignored), q (case-insensitive substring over the originator number,
+        message body and sender name). Cursor/limit like the other lists.
+        Pass `wait=1..30` (with no cursor) to long-poll until a matching
+        inbound SMS arrives or the window expires.
       x-herald-since: v1.0
       parameters:
         - $ref: "#/components/parameters/Project"
         - { name: sender_id, in: query, schema: { type: string } }
         - { name: from_number, in: query, schema: { type: string } }
         - { name: action, in: query, schema: { type: string, enum: [opt_out, opt_in, ignored] } }
+        - { name: q, in: query, schema: { type: string }, description: "Case-insensitive substring over originator number, body and sender name." }
         - { name: wait, in: query, schema: { type: integer, minimum: 0, maximum: 30 }, description: "Optional long-poll hold in seconds (0..30) when the initial query is empty." }
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
@@ -9207,6 +9235,54 @@ paths:
               schema: { $ref: "#/components/schemas/CampaignSettings" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/settings/usage-limits:
+    get:
+      tags: [settings]
+      operationId: getUsageLimits
+      summary: This project's usage and spending limits
+      description: >-
+        Requires the `settings:admin` scope. Returns the project's monthly live
+        email cap, per-project daily SMS/voice caps and monthly usage alert
+        percentage. `0` disables that project limit (the instance and
+        organization limits still apply).
+      x-herald-since: v1.11
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UsageLimits" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [settings]
+      operationId: updateUsageLimits
+      summary: Change this project's usage and spending limits
+      description: >-
+        Requires the `settings:admin` scope. At least one field is required;
+        omitted fields keep their values. A project daily cap can only lower
+        the instance cap (the effective cap is the lower non-zero value). When
+        `usage_alert_percent` is over 0 and the project has alert email or
+        webhook targets, the alert evaluator fires one monthly usage alert per
+        episode when usage reaches that percentage of the configured project or
+        organization monthly limit.
+      x-herald-since: v1.11
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UsageLimitsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UsageLimits" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/settings/alert-thresholds:
     get:
       tags: [settings]
@@ -9894,6 +9970,8 @@ components:
               items: { type: string }
             org_monthly_limit: { type: ["integer", "null"] }
             org_monthly_used: { type: integer }
+            project_monthly_limit: { type: ["integer", "null"], description: "Project monthly live-email cap (v1.11); null when no project cap is configured." }
+            project_monthly_used: { type: integer, description: "Live emails created by this project this UTC month (v1.11)." }
 
     StatsRollups:
       type: object
@@ -10822,7 +10900,7 @@ components:
         throttle_per_hour: { type: [integer, "null"], minimum: 1, maximum: 1000000, description: "Most contacts to queue per hour, or null for as fast as possible (v1.10)." }
         pause_reason:
           type: [string, "null"]
-          description: Why herald paused the broadcast by itself - `org_quota_exceeded`, `complaint_rate`, `bounce_rate` or `checks_failed`. Null when a person paused it or it is not paused (v1.10).
+          description: Why herald paused the broadcast by itself - `org_quota_exceeded`, `project_quota_exceeded`, `complaint_rate`, `bounce_rate` or `checks_failed`. Null when a person paused it or it is not paused (v1.10).
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
@@ -10988,6 +11066,23 @@ components:
         auto_footer: { type: boolean, description: Add the sender identity and any missing unsubscribe link to broadcasts. }
         reputation_guard: { type: boolean, description: Pause a broadcast whose bounce or complaint rate passes the project's alert thresholds. }
         require_checks: { type: boolean, description: Refuse to start a broadcast while a preflight check fails. }
+
+    UsageLimits:
+      type: object
+      required: [monthly_message_limit, sms_daily_limit, voice_daily_limit, usage_alert_percent]
+      properties:
+        monthly_message_limit: { type: integer, minimum: 0, maximum: 100000000, description: "Maximum live emails this project may create per UTC month; 0 disables the project cap." }
+        sms_daily_limit: { type: integer, minimum: 0, maximum: 100000, description: "Maximum SMS messages created per UTC day for this project; 0 uses the instance cap. The effective cap is the lower non-zero value." }
+        voice_daily_limit: { type: integer, minimum: 0, maximum: 100000, description: "Maximum live voice calls created per UTC day for this project; 0 uses the instance cap. The effective cap is the lower non-zero value." }
+        usage_alert_percent: { type: integer, minimum: 0, maximum: 100, description: "Fire a monthly usage alert when monthly live email usage reaches this percentage of the configured limit; 0 disables the alert." }
+
+    UsageLimitsUpdate:
+      type: object
+      properties:
+        monthly_message_limit: { type: integer, minimum: 0, maximum: 100000000 }
+        sms_daily_limit: { type: integer, minimum: 0, maximum: 100000 }
+        voice_daily_limit: { type: integer, minimum: 0, maximum: 100000 }
+        usage_alert_percent: { type: integer, minimum: 0, maximum: 100 }
 
     CampaignSettingsUpdate:
       type: object
@@ -11200,6 +11295,16 @@ components:
         port: { type: integer, minimum: 1, maximum: 65535 }
         username: { type: string, maxLength: 512 }
         credentials: { $ref: "#/components/schemas/InboundSourceCredentials" }
+
+    InboundSourceTestResult:
+      type: object
+      required: [id, type, ok, latency_ms]
+      properties:
+        id: { type: string }
+        type: { $ref: "#/components/schemas/InboundSourceType" }
+        ok: { type: boolean }
+        latency_ms: { type: integer }
+        detail: { type: string }
 
     InboundSourceTokenResponse:
       type: object

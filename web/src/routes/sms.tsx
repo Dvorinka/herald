@@ -22,22 +22,23 @@ export default function SmsMessages() {
   const [params, setParams] = useSearchParams();
   const status = params.get("status") ?? "";
   const senderId = params.get("sender_id") ?? "";
-  const to = params.get("to") ?? "";
-  const [search, setSearch] = useState(to);
+  const q = params.get("q") ?? params.get("to") ?? "";
+  const [search, setSearch] = useState(q);
   const [sendOpen, setSendOpen] = useState(false);
   const senders = useSmsSenders();
   const messages = useSmsMessages({
     status: status || undefined,
     senderId: senderId || undefined,
-    to: to || undefined,
+    q: q || undefined,
   });
-  const rows = messages.data?.data ?? [];
+  const rows = messages.rows;
   const senderRows = senders.data?.data ?? [];
 
   const setFilter = (k: string, v: string) => {
     const next = new URLSearchParams(params);
     if (v) next.set(k, v);
     else next.delete(k);
+    if (k === "q") next.delete("to");
     setParams(next, { replace: true });
   };
 
@@ -96,16 +97,16 @@ export default function SmsMessages() {
           className="relative ms-auto"
           onSubmit={(e) => {
             e.preventDefault();
-            setFilter("to", search.trim());
+            setFilter("q", search.trim());
           }}
         >
           <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-fg-subtle" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={t("Search by number")}
-            aria-label={t("Search by number")}
-            className="w-56 ps-9"
+            placeholder={t("Search by number or message")}
+            aria-label={t("Search by number or message")}
+            className="w-64 ps-9"
             data-testid="sms-search-to"
           />
         </form>
@@ -175,6 +176,13 @@ export default function SmsMessages() {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+      {messages.hasNextPage && (
+        <div className="flex justify-center">
+          <Button variant="secondary" onClick={() => void messages.fetchNextPage()} disabled={messages.isFetchingNextPage} data-testid="sms-load-more">
+            {messages.isFetchingNextPage ? t("Loading") : t("Load more")}
+          </Button>
         </div>
       )}
 

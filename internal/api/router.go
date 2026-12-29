@@ -263,6 +263,7 @@ func New(d Deps) *gin.Engine {
 	h.registerRetentionRoutes(v1)
 	h.registerThresholdRoutes(v1)
 	h.registerCampaignRoutes(v1)
+	h.registerUsageLimitRoutes(v1)
 	h.registerProjectRoutes(v1)
 	h.registerTemplateRoutes(v1)
 	h.registerSearchRoutes(v1)

@@ -70,6 +70,8 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald settings alerts update` | PATCH | `/v1/settings/alert-thresholds` | Change this project's stats alert thresholds |
 | `herald settings campaigns get` | GET | `/v1/settings/campaigns` | This project's campaign compliance settings |
 | `herald settings campaigns update` | PATCH | `/v1/settings/campaigns` | Change this project's campaign compliance settings |
+| `herald settings limits get` | GET | `/v1/settings/usage-limits` | This project's usage and spending limits |
+| `herald settings limits update` | PATCH | `/v1/settings/usage-limits` | Change this project's usage and spending limits |
 | `herald settings retention get` | GET | `/v1/settings/retention` | This project's retention windows |
 | `herald settings retention update` | PATCH | `/v1/settings/retention` | Change this project's retention windows |
 | `herald settings tracking get` | GET | `/v1/settings/tracking` | Tracking settings for this project |
@@ -187,6 +189,7 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald inbound-sources get` | GET | `/v1/inbound-sources/{id}` | One inbound source, without its secrets |
 | `herald inbound-sources list` | GET | `/v1/inbound-sources` | Inbound sources in this project, without their secrets |
 | `herald inbound-sources rotate-token` | POST | `/v1/inbound-sources/{id}/rotate-token` | Replace a push, ses, mailgun, postmark, sendgrid or webhook source's token |
+| `herald inbound-sources test` | POST | `/v1/inbound-sources/{id}/test` | Probe an SES inbound source's S3 bucket access |
 | `herald inbound-sources update` | PATCH | `/v1/inbound-sources/{id}` | Update an inbound source |
 | `herald instance audit-export` | GET | `/v1/instance/audit-log/export` | Export the whole durable hash-chained audit trail, oldest first (operator only) |
 | `herald instance health` | GET | `/v1/instance/health` | Workers, queue depth and version of this herald instance |

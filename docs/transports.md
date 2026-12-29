@@ -188,7 +188,11 @@ bucket region, and set both `credentials.topic_arn` and
 `credentials.bucket_name` before subscribing the HTTPS callback. These
 optional fields pin the signing topic and receipt bucket. A different topic
 cannot confirm the subscription. A different bucket is rejected before
-the S3 request. An unreadable credential bundle returns 503. Leave
+the S3 request. After creating the source, use the Test action (or
+`POST /v1/inbound-sources/{id}/test`) to probe the receipt bucket with a
+signed `HEAD` request using the stored credentials; it reports whether the
+bucket is reachable in its region without reading any object. An unreadable
+credential bundle returns 503. Leave
 unchanged credentials out of a PATCH when rotating a key. Creating or
 rotating a token shows it once in the dashboard, CLI or REST response.
 MCP redacts secrets. Keep the tokenized callback out of access logs.

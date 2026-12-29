@@ -119,6 +119,14 @@ type InboundSourceTokenResponse struct {
 	TokenPrefix string `json:"token_prefix"`
 }
 
+type InboundSourceTestResult struct {
+	ID        string `json:"id"`
+	Type      string `json:"type"`
+	OK        bool   `json:"ok"`
+	LatencyMS int64  `json:"latency_ms"`
+	Detail    string `json:"detail,omitempty"`
+}
+
 func (c *Client) ListInboundSources(ctx context.Context) (InboundSourceList, error) {
 	var out InboundSourceList
 	err := c.do(ctx, http.MethodGet, "/v1/inbound-sources", nil, nil, &out)
@@ -150,6 +158,13 @@ func (c *Client) DeleteInboundSource(ctx context.Context, id string) error {
 func (c *Client) RotateInboundSourceToken(ctx context.Context, id string) (InboundSourceTokenResponse, error) {
 	var out InboundSourceTokenResponse
 	err := c.do(ctx, http.MethodPost, "/v1/inbound-sources/"+url.PathEscape(id)+"/rotate-token", nil, nil, &out)
+	return out, err
+}
+
+// TestInboundSource probes an SES inbound source's S3 bucket access.
+func (c *Client) TestInboundSource(ctx context.Context, id string) (InboundSourceTestResult, error) {
+	var out InboundSourceTestResult
+	err := c.do(ctx, http.MethodPost, "/v1/inbound-sources/"+url.PathEscape(id)+"/test", nil, nil, &out)
 	return out, err
 }
 
@@ -683,6 +698,34 @@ func (c *Client) GetCampaignSettings(ctx context.Context) (CampaignSettings, err
 func (c *Client) UpdateCampaignSettings(ctx context.Context, req CampaignSettingsUpdate) (CampaignSettings, error) {
 	var out CampaignSettings
 	err := c.do(ctx, http.MethodPatch, "/v1/settings/campaigns", req, nil, &out)
+	return out, err
+}
+
+// UsageLimits are the project's monthly email cap, daily SMS/voice caps and
+// monthly usage alert percentage (all 0 mean disabled / instance default).
+type UsageLimits struct {
+	MonthlyMessageLimit int `json:"monthly_message_limit"`
+	SMSDailyLimit       int `json:"sms_daily_limit"`
+	VoiceDailyLimit     int `json:"voice_daily_limit"`
+	UsageAlertPercent   int `json:"usage_alert_percent"`
+}
+
+type UsageLimitsUpdate struct {
+	MonthlyMessageLimit *int `json:"monthly_message_limit,omitempty"`
+	SMSDailyLimit       *int `json:"sms_daily_limit,omitempty"`
+	VoiceDailyLimit     *int `json:"voice_daily_limit,omitempty"`
+	UsageAlertPercent   *int `json:"usage_alert_percent,omitempty"`
+}
+
+func (c *Client) GetUsageLimits(ctx context.Context) (UsageLimits, error) {
+	var out UsageLimits
+	err := c.do(ctx, http.MethodGet, "/v1/settings/usage-limits", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) UpdateUsageLimits(ctx context.Context, req UsageLimitsUpdate) (UsageLimits, error) {
+	var out UsageLimits
+	err := c.do(ctx, http.MethodPatch, "/v1/settings/usage-limits", req, nil, &out)
 	return out, err
 }
 

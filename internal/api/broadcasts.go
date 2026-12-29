@@ -182,7 +182,7 @@ func (h *handlers) getBroadcast(c *gin.Context) {
 func (h *handlers) broadcastAction(action string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if action == "start" || action == "resume" {
-			if rerr := h.campaignGate(c.Request.Context(), keyOf(c).ProjectID, c.Param("id")); rerr != nil {
+			if rerr := h.campaignGate(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), action); rerr != nil {
 				fail(c, rerr.status, rerr.code, rerr.msg)
 				return
 			}

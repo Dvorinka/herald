@@ -24,9 +24,10 @@ import { useProject } from "@/lib/project";
 import { routeForId } from "@/shell/nav";
 
 import { CampaignsTab } from "./settings-campaigns";
+import { UsageLimitsTab } from "./settings-limits";
 import { AlertGlance, LinkGlance, RateGlance, RetentionGlance } from "./settings-glance";
 
-type Tab = "project" | "sovereignty" | "members" | "retention" | "tracking" | "rate-limits" | "campaigns" | "alerts" | "audit";
+type Tab = "project" | "sovereignty" | "members" | "retention" | "tracking" | "rate-limits" | "campaigns" | "limits" | "alerts" | "audit";
 type Retention = Schemas["RetentionSettings"];
 type Member = Schemas["Member"];
 type Role = Member["role"];
@@ -885,12 +886,12 @@ export default function Settings() {
   useLocale();
   const [searchParams, setSearchParams] = useSearchParams();
   const raw = searchParams.get("tab");
-  const tab: Tab = raw === "sovereignty" || raw === "members" || raw === "retention" || raw === "tracking" || raw === "rate-limits" || raw === "campaigns" || raw === "alerts" || raw === "audit" ? raw : "project";
+  const tab: Tab = raw === "sovereignty" || raw === "members" || raw === "retention" || raw === "tracking" || raw === "rate-limits" || raw === "campaigns" || raw === "limits" || raw === "alerts" || raw === "audit" ? raw : "project";
   return (
     <div>
       <PageHead
         title={t("Settings")}
-        sub={tab === "campaigns" ? t("Sender identity, unsubscribe footer, and safety limits required for bulk mail.") : tab === "alerts" ? t("Set bounce and complaint thresholds and choose where deliverability alerts go.") : tab === "sovereignty"
+        sub={tab === "campaigns" ? t("Sender identity, unsubscribe footer, and safety limits required for bulk mail.") : tab === "limits" ? t("Monthly email caps, daily SMS and voice caps, and usage alerts for this project.") : tab === "alerts" ? t("Set bounce and complaint thresholds and choose where deliverability alerts go.") : tab === "sovereignty"
           ? t("Live audit of every subsystem and external dependency this instance relies on.")
           : tab === "retention"
           ? t("How long herald stores raw inbound mail and outbound message bodies.")
@@ -901,7 +902,7 @@ export default function Settings() {
               : tab === "audit"
                 ? t("Every administrative change in this workspace, who made it, and from which IP.")
                 : t("Workspace identity, default transport, and tenancy links.")}
-        actions={tab === "sovereignty" ? <CurlButton path="/v1/instance/posture" /> : tab === "retention" ? <CurlButton path="/v1/settings/retention" /> : tab === "campaigns" ? <CurlButton path="/v1/settings/campaigns" /> : undefined}
+        actions={tab === "sovereignty" ? <CurlButton path="/v1/instance/posture" /> : tab === "retention" ? <CurlButton path="/v1/settings/retention" /> : tab === "campaigns" ? <CurlButton path="/v1/settings/campaigns" /> : tab === "limits" ? <CurlButton path="/v1/settings/usage-limits" /> : undefined}
       />
       <div className="railed">
       <Tabs
@@ -917,6 +918,7 @@ export default function Settings() {
           { value: "tracking", label: t("Tracking") },
           { value: "rate-limits", label: t("Rate limits") },
           { value: "campaigns", label: t("Campaigns") },
+          { value: "limits", label: t("Limits") },
           { value: "alerts", label: t("Alerts") },
           { value: "audit", label: t("Audit log") },
         ]}
@@ -929,6 +931,7 @@ export default function Settings() {
         {tab === "tracking" && <TrackingTab />}
         {tab === "rate-limits" && <RateLimitsTab />}
         {tab === "campaigns" && <CampaignsTab />}
+        {tab === "limits" && <UsageLimitsTab />}
         {tab === "alerts" && <AlertsTab />}
         {tab === "audit" && <AuditTab />}
       </div>

@@ -42,7 +42,7 @@ func (h *handlers) listSMSInbound(c *gin.Context) {
 		return
 	}
 	f := store.SMSInboundFilter{
-		SenderID: c.Query("sender_id"), Action: c.Query("action"),
+		SenderID: c.Query("sender_id"), Action: c.Query("action"), Q: strings.TrimSpace(c.Query("q")),
 	}
 	if from := c.Query("from_number"); from != "" {
 		if n, ok := normalizeE164(from); ok {

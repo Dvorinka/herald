@@ -38,6 +38,10 @@ func (f *fakeReceiptS3) handler() http.Handler {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
+		if r.Method == http.MethodHead && !strings.Contains(strings.Trim(r.URL.Path, "/"), "/") {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)
 		if len(parts) != 2 {
 			w.WriteHeader(http.StatusNotFound)
@@ -158,6 +162,61 @@ func inboundCount(t *testing.T, r http.Handler, key string) int {
 }
 
 const sesRawMail = "From: sender@example.com\r\nTo: inbound@example.com\r\nSubject: SES inbound\r\nMessage-ID: <ses-in-1@example.com>\r\n\r\nhello from SES\r\n"
+
+func TestSESInboundSourceProbe(t *testing.T) {
+	s := newSESInboundSetup(t)
+	d := s.d
+	r := New(d)
+	key := projectAndKey(t, d)
+
+	// Create a pinned SES source and probe its bucket.
+	rec := jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{
+		"name": "ses-probe", "type": "ses",
+		"credentials": map[string]any{
+			"access_key_id": "AKIDEXAMPLE", "secret_access_key": "test-secret",
+			"region": "eu-west-1", "bucket_name": "receipt-bucket",
+		},
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	src := decodeSource(t, rec)
+	rec = jsonRequest(t, r, "POST", "/v1/inbound-sources/"+src.ID+"/test", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("probe: %d %s", rec.Code, rec.Body)
+	}
+	var result struct {
+		ID     string `json:"id"`
+		Type   string `json:"type"`
+		OK     bool   `json:"ok"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if !result.OK || result.ID != src.ID || result.Type != "ses" || !strings.Contains(result.Detail, "receipt-bucket") {
+		t.Fatalf("probe result: %+v", result)
+	}
+
+	// A source without a bucket allowlist reports actionable guidance.
+	rec = jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{
+		"name": "ses-unpinned", "type": "ses",
+		"credentials": map[string]any{"access_key_id": "AKIDEXAMPLE", "secret_access_key": "test-secret"},
+	}, nil)
+	unpinned := decodeSource(t, rec)
+	rec = jsonRequest(t, r, "POST", "/v1/inbound-sources/"+unpinned.ID+"/test", key, nil, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok":false`) || !strings.Contains(rec.Body.String(), "S3 bucket allowlist") {
+		t.Fatalf("unpinned probe: %d %s", rec.Code, rec.Body)
+	}
+
+	// Token-only source types have no outbound bucket to probe.
+	rec = jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{"name": "push-only", "type": "push"}, nil)
+	push := decodeSource(t, rec)
+	rec = jsonRequest(t, r, "POST", "/v1/inbound-sources/"+push.ID+"/test", key, nil, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("push probe: %d %s", rec.Code, rec.Body)
+	}
+}
 
 func TestSESInboundNotificationStoresMail(t *testing.T) {
 	s := newSESInboundSetup(t)

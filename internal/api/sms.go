@@ -545,7 +545,7 @@ func (h *handlers) sendSMS(c *gin.Context) {
 }
 
 func (h *handlers) listSMSMessages(c *gin.Context) {
-	f := store.SMSFilter{Status: c.Query("status"), SenderID: c.Query("sender_id")}
+	f := store.SMSFilter{Status: c.Query("status"), SenderID: c.Query("sender_id"), Q: strings.TrimSpace(c.Query("q"))}
 	if to := c.Query("to"); to != "" {
 		if n, ok := normalizeE164(to); ok {
 			f.To = n

@@ -17,7 +17,7 @@ import { modeSuffix, useMode, type Mode } from "@/lib/mode";
 import { ProjectContext } from "@/lib/project";
 import { hydratePreferences, useDensity, useTheme } from "@/lib/theme";
 
-import { ALL_NAV } from "./nav";
+import { ALL_NAV, detailTitleKey } from "./nav";
 import { HubBar } from "./hub-bar";
 import { ShellContext } from "./shell-context";
 import { Sidebar } from "./sidebar";
@@ -41,19 +41,31 @@ function resolveNav(pathname: string) {
   return { project, section, tail, nav: matched };
 }
 
+/** Leaf label for a breadcrumb: action words, the resource kind for details, or the thing's name. */
+function crumbLeaf(section: string, tail: string) {
+  if (tail === "new") return { text: t("New"), mono: false };
+  if (tail === "edit" || tail.endsWith("/edit")) return { text: t("Edit"), mono: false };
+  const key = detailTitleKey(section);
+  if (key) return { text: tText(key), mono: false };
+  const idLike = /^(?:em|in|inr|bc|trg|sg|top|we|wd|dom|pv|src|tp|ev|smsnd|smss|smsin|smst|smsbc|sms|pushsub|push|ver|vc|vcs|vcin|ct|org|usr|key|prj)_/.test(tail) || tail.includes("/");
+  if (idLike) return { text: t("Details"), mono: false };
+  return { text: decodeURIComponent(tail), mono: /^[+\d][\d\s+-]*$/.test(tail) };
+}
+
 function Crumbs() {
   useLocale();
   const { pathname } = useLocation();
   const mode = useMode();
   const { project, section, tail, nav } = resolveNav(pathname);
   const label = nav ? tText(nav.label) : "";
+  const leaf = tail ? crumbLeaf(section, tail) : null;
   return (
     <nav className="crumbs min-w-0 hide-sm" aria-label={t("Breadcrumb")}>
-      {tail ? (
+      {leaf ? (
         <>
           <Link to={`/p/${project}/${section}${modeSuffix(mode)}`} className="hide-sm">{label}</Link>
           <span className="sep" aria-hidden="true">/</span>
-          <span aria-current="page" className={/^(new|[\w-]+\/edit)$/.test(tail) ? "trunc" : "mono trunc"}>{tail === "new" ? t("New") : tail.endsWith("/edit") ? t("Edit") : decodeURIComponent(tail)}</span>
+          <span aria-current="page" className={leaf.mono ? "mono trunc" : "trunc"}>{leaf.text}</span>
         </>
       ) : (
         <span aria-current="page">{label}</span>
@@ -187,33 +199,8 @@ export function AppShell() {
     document.querySelector("main")?.scrollTo({ top: 0 });
     const { section, tail, nav } = resolveNav(location.pathname);
     const navLabel = nav ? tText(nav.label) : "";
-    const detailTitle = (s: string): string | undefined => {
-      switch (s) {
-        case "emails": return t("Email");
-        case "inbound": return t("Inbound message");
-        case "broadcasts": return t("Broadcast");
-        case "triggers": return t("Trigger");
-        case "webhooks": return t("Webhook");
-        case "domains": return t("Domain");
-        case "providers": return t("Provider");
-        case "providers/inbound": return t("Inbound source");
-        case "templates": return t("Template");
-        case "organizations": return t("Organization");
-        case "segments": return t("Segment");
-        case "verifications": return t("Verification");
-        case "playground": return t("Playground");
-        case "voice": return t("Voice call");
-        case "voice/senders": return t("Voice senders");
-        case "voice/inbound": return t("Inbound voice calls");
-        case "sms/conversations": return t("SMS conversations");
-        case "sms/senders": return t("SMS senders");
-        case "sms/templates": return t("SMS templates");
-        case "sms/broadcasts": return t("SMS broadcasts");
-        case "projects": return t("Project");
-        default: return undefined;
-      }
-    };
-    const named = tail ? (section === "broadcasts" && tail === "new" ? t("New broadcast") : (detailTitle(section) ?? navLabel)) : navLabel;
+    const detailKey = detailTitleKey(section);
+    const named = tail ? (section === "broadcasts" && tail === "new" ? t("New broadcast") : (detailKey ? tText(detailKey) : navLabel)) : navLabel;
     document.title = named ? `${named} · herald` : "herald";
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- locale re-runs the title effect; t/tText read module state, not the variable
   }, [location.pathname, locale]);

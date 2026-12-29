@@ -4,10 +4,10 @@
 
 Every operation in [api/openapi.yaml](../api/openapi.yaml) has a decision: a CLI command, an MCP task tool and action, or an explicit reason it is deliberately excluded from agent surfaces. [internal/surface/coverage.yaml](../internal/surface/coverage.yaml) is the source of truth; `TestAPICoverageComplete` and `go run ./scripts/surface_docs --check` fail CI when a new API operation lacks a decision.
 
-- API operations: **334**
-- Non-excluded operations: **267**
-- CLI decisions: **267** (mapping to **217** unique CLI commands)
-- MCP decisions: **254** (mapping to **206** unique tool/action pairs)
+- API operations: **337**
+- Non-excluded operations: **270**
+- CLI decisions: **270** (mapping to **220** unique CLI commands)
+- MCP decisions: **257** (mapping to **209** unique tool/action pairs)
 - MCP-excluded operations: **13**
 - Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **67**
 
@@ -132,6 +132,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `getTopic` | GET | `/v1/topics/{id}` | `herald topics get` | `topics` / `get` |  |
 | `getTrackingSettings` | GET | `/v1/settings/tracking` | `herald settings tracking get` | `settings` / `tracking_get` |  |
 | `getTrigger` | GET | `/v1/triggers/{id}` | `herald triggers get` | `triggers` / `get` |  |
+| `getUsageLimits` | GET | `/v1/settings/usage-limits` | `herald settings limits get` | `settings` / `limits_get` |  |
 | `getVerification` | GET | `/v1/verifications/{id}` | `herald verifications get` | `verifications` / `get` |  |
 | `getVoiceCall` | GET | `/v1/voice/calls/{id}` | `herald voice calls get` | `voice` / `calls_get` |  |
 | `getVoiceCallRecording` | GET | `/v1/voice/calls/{id}/recording` | `herald voice calls recording` | excluded: Binary audio proxy stream; fetch with the CLI or open the call page in the dashboard. |  |
@@ -312,6 +313,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `telnyxVoiceFeedback` | POST | `/feedback/voice/telnyx/{sender_id}` | excluded | excluded | Provider feedback webhook receiver authenticated by provider signature, not an agent operation. |
 | `testBroadcast` | POST | `/v1/broadcasts/{id}/test` | `herald broadcasts test` | `broadcasts` / `test` |  |
 | `testInboundRoute` | POST | `/v1/inbound-routes/test` | `herald inbound-routes test` | `inbound_routes` / `test` |  |
+| `testInboundSource` | POST | `/v1/inbound-sources/{id}/test` | `herald inbound-sources test` | `inbound_sources` / `test` |  |
 | `testProviderConnection` | POST | `/v1/providers/{id}/test-connection` | `herald providers test` | `providers` / `test_connection` |  |
 | `testPushSender` | POST | `/v1/push/senders/{id}/test` | `herald push senders test` | `push` / `senders_test` |  |
 | `testSMSSender` | POST | `/v1/sms/senders/{id}/test` | `herald sms senders test` | `sms_senders` / `test` |  |
@@ -342,6 +344,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `updateTemplate` | PATCH | `/v1/templates/{id}` | `herald templates update` | `templates` / `update` |  |
 | `updateTopic` | PATCH | `/v1/topics/{id}` | `herald topics update` | `topics` / `update` |  |
 | `updateTrigger` | PATCH | `/v1/triggers/{id}` | `herald triggers update` | `triggers` / `update` |  |
+| `updateUsageLimits` | PATCH | `/v1/settings/usage-limits` | `herald settings limits update` | `settings` / `limits_update` |  |
 | `updateVoiceSender` | PATCH | `/v1/voice/senders/{id}` | `herald voice senders update` | `voice` / `senders_update` |  |
 | `updateWebhookEndpoint` | PATCH | `/v1/webhook-endpoints/{id}` | `herald webhooks update` | `webhooks` / `update` |  |
 | `verifyDomain` | POST | `/v1/domains/{id}/verify` | `herald domains verify` | `domains` / `verify` |  |

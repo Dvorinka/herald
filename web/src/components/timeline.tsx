@@ -102,6 +102,7 @@ const WORDS = new Map<string, [summary: string, status: string]>([
   ["provider.deleted", ["Provider deleted", "neutral"]],
   ["settings.alert_thresholds_changed", ["Alert thresholds updated", "neutral"]],
   ["settings.campaigns_changed", ["Campaign settings updated", "neutral"]],
+  ["settings.usage_limits_changed", ["Usage limits updated", "neutral"]],
   ["settings.rate_limits_changed", ["Rate limits updated", "neutral"]],
   ["settings.retention_changed", ["Retention settings updated", "neutral"]],
   ["settings.tracking_changed", ["Tracking settings updated", "neutral"]],

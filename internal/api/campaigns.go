@@ -60,10 +60,24 @@ func (h *handlers) fanOutOptions() store.FanOutOptions {
 }
 
 // campaignGate refuses to start or resume a broadcast with failing checks
-// when the project requires them. A broadcast that does not exist passes: the
-// transition itself answers 404.
-func (h *handlers) campaignGate(ctx context.Context, projectID, broadcastID string) *requestError {
+// when the project requires them. A broadcast that does not exist, or whose
+// status cannot take the action, passes: the transition itself answers 404 or
+// 409, which must not be masked as a 422 check failure.
+func (h *handlers) campaignGate(ctx context.Context, projectID, broadcastID, action string) *requestError {
 	unavailable := &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check the broadcast. Try again shortly."}
+	cur, _, err := h.store.GetBroadcast(ctx, projectID, broadcastID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		h.log.ErrorContext(ctx, "read broadcast before campaign checks", "error", err)
+		return unavailable
+	}
+	canRun := (action == "start" && (cur.Status == "draft" || cur.Status == "scheduled")) ||
+		(action == "resume" && cur.Status == "paused")
+	if !canRun {
+		return nil
+	}
 	settings, err := h.store.GetCampaignSettings(ctx, projectID)
 	if err != nil {
 		h.log.ErrorContext(ctx, "read campaign settings", "error", err)

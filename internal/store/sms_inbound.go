@@ -283,6 +283,9 @@ type SMSInboundFilter struct {
 	SenderID   string
 	FromNumber string
 	Action     string
+	// Q is a case-insensitive substring match over the number, body and
+	// sender name.
+	Q string
 }
 
 func (s *Store) ListSMSInbound(ctx context.Context, projectID string, f SMSInboundFilter, cursor string, limit int) ([]SMSInboundMessage, string, error) {
@@ -302,6 +305,12 @@ func (s *Store) ListSMSInbound(ctx context.Context, projectID string, f SMSInbou
 	if f.Action != "" {
 		args = append(args, f.Action)
 		where += fmt.Sprintf(" AND action = $%d", len(args))
+	}
+	if f.Q != "" {
+		args = append(args, likeContains(f.Q))
+		n := len(args)
+		where += fmt.Sprintf(` AND (from_number ILIKE $%d OR body ILIKE $%d OR EXISTS (
+			SELECT 1 FROM sms_senders s WHERE s.id = sms_inbound_messages.sender_id AND s.project_id = $1 AND s.name ILIKE $%d))`, n, n, n)
 	}
 	if cursor != "" {
 		var exists bool

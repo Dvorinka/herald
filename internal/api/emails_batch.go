@@ -186,7 +186,7 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 			in.Dropped = dropped
 		}
 	}
-	var usage store.OrgMonthlyUsage
+	var usage, projectUsage store.OrgMonthlyUsage
 	if len(inputs) > 0 && keyOf(c).Mode != "test" {
 		var qerr error
 		usage, qerr = h.store.OrganizationUsage(c.Request.Context(), projectID)
@@ -195,10 +195,20 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the organization quota. Try again shortly.")
 			return
 		}
+		projectUsage, qerr = h.store.ProjectMonthlyUsage(c.Request.Context(), projectID)
+		if qerr != nil {
+			h.log.ErrorContext(c.Request.Context(), "check project quota", "error", qerr)
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the project quota. Try again shortly.")
+			return
+		}
 	}
-	created, err := h.store.CreateEmailsBatch(c.Request.Context(), inputs, usage)
+	created, err := h.store.CreateEmailsBatch(c.Request.Context(), inputs, usage, projectUsage)
 	if errors.Is(err, store.ErrOrgQuotaExceeded) {
 		fail(c, http.StatusTooManyRequests, "org_quota_exceeded", "This batch would exceed the organization's monthly message limit.")
+		return
+	}
+	if errors.Is(err, store.ErrProjectQuotaExceeded) {
+		fail(c, http.StatusTooManyRequests, "project_quota_exceeded", "This batch would exceed the project's monthly message limit.")
 		return
 	}
 	if err != nil {

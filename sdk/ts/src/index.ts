@@ -182,6 +182,8 @@ export class Herald {
           this.#req<Record<string, never>>(`/v1/inbound-sources/${encodeURIComponent(id)}`, { method: "DELETE" }),
         rotateToken: (id: string) =>
           this.#req<components["schemas"]["InboundSourceTokenResponse"]>(`/v1/inbound-sources/${encodeURIComponent(id)}/rotate-token`, { method: "POST" }),
+        test: (id: string) =>
+          this.#req<components["schemas"]["InboundSourceTestResult"]>(`/v1/inbound-sources/${encodeURIComponent(id)}/test`, { method: "POST" }),
       },
       listAddresses: () => this.#req<components["schemas"]["InboundAddressList"]>("/v1/inbound-addresses"),
       getAddress: (id: string) =>
@@ -319,6 +321,9 @@ export class Herald {
       getCampaigns: () => this.#req<components["schemas"]["CampaignSettings"]>("/v1/settings/campaigns"),
       updateCampaigns: (req: components["schemas"]["CampaignSettingsUpdate"]) =>
         this.#req<components["schemas"]["CampaignSettings"]>("/v1/settings/campaigns", { method: "PATCH", body: JSON.stringify(req) }),
+      getUsageLimits: () => this.#req<components["schemas"]["UsageLimits"]>("/v1/settings/usage-limits"),
+      updateUsageLimits: (req: components["schemas"]["UsageLimitsUpdate"]) =>
+        this.#req<components["schemas"]["UsageLimits"]>("/v1/settings/usage-limits", { method: "PATCH", body: JSON.stringify(req) }),
     };
   }
 

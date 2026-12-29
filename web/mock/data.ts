@@ -80,7 +80,7 @@ export interface ProjectStore {
   dmarc: S["DmarcReport"][];
   tlsrpt: S["TlsrptReport"][];
   /** Mock-only credential store for inbound sources: never returned, only credentials_set. */
-  inboundSourceCreds: Map<string, { password?: string; oauth_client_id?: string; oauth_client_secret?: string; oauth_refresh_token?: string; oauth_provider?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string; signing_key?: string; public_key?: string; webhook_username?: string; webhook_password?: string; access_token?: string; mailbox_id?: string; account_id?: string }>;
+  inboundSourceCreds: Map<string, { password?: string; oauth_client_id?: string; oauth_client_secret?: string; oauth_refresh_token?: string; oauth_provider?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string; topic_arn?: string; bucket_name?: string; signing_key?: string; public_key?: string; webhook_username?: string; webhook_password?: string; access_token?: string; mailbox_id?: string; account_id?: string }>;
   templates: TemplateRecord[];
   suppressions: S["Suppression"][];
   contacts: S["Contact"][];
@@ -99,6 +99,7 @@ export interface ProjectStore {
   thresholds: S["AlertThresholds"];
   retention: S["RetentionSettings"];
   campaign: S["CampaignSettings"];
+  usageLimits: S["UsageLimits"];
   tracking: S["TrackingSettings"];
   members: S["Member"][];
   invites: S["Invite"][];
@@ -563,14 +564,20 @@ export function stats(store: ProjectStore, range: S["StatsRange"], domain?: stri
       sent: sent.length, delivered: sent.filter((m) => m.status === "delivered").length,
       failed: messages.filter((m) => m.status === "failed").length,
       segments: sent.reduce((n, m) => n + measureSmsBody(m.body).segments, 0),
-      today_sent: store.smsMessages.filter((m) => Date.parse(m.created_at) >= today).length, daily_cap: 5000,
+      today_sent: store.smsMessages.filter((m) => Date.parse(m.created_at) >= today).length,
+      daily_cap: store.usageLimits.sms_daily_limit > 0 ? Math.min(5000, store.usageLimits.sms_daily_limit) : 5000,
     },
     voice: {
       dialed: calls.filter((c) => c.started_at).length, completed: calls.filter((c) => c.status === "completed").length,
       failed: calls.filter((c) => ["busy", "failed", "no_answer"].includes(c.status)).length,
-      today_dialed: store.voiceCalls.filter((c) => c.mode === "live" && c.started_at && Date.parse(c.started_at) >= today).length, daily_cap: 500,
+      today_dialed: store.voiceCalls.filter((c) => c.mode === "live" && c.started_at && Date.parse(c.started_at) >= today).length,
+      daily_cap: store.usageLimits.voice_daily_limit > 0 ? Math.min(500, store.usageLimits.voice_daily_limit) : 500,
     },
-    limits: { allowed_destination_prefixes: [], org_monthly_limit: null, org_monthly_used: 0 },
+    limits: {
+      allowed_destination_prefixes: [], org_monthly_limit: null, org_monthly_used: 0,
+      project_monthly_limit: store.usageLimits.monthly_message_limit > 0 ? store.usageLimits.monthly_message_limit : null,
+      project_monthly_used: store.emails.filter((e) => e.mode === "live" && Date.parse(e.created_at) >= Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).length,
+    },
     totals,
     received,
     thresholds: { bounce_rate: store.thresholds.bounce_rate, complaint_rate: store.thresholds.complaint_rate },
@@ -1479,6 +1486,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     outcomes: new Map(),
     thresholds: { bounce_rate: 0.02, complaint_rate: 0.001, alert_emails: [], alert_webhook_url: "" },
     campaign: defaultCampaignSettings(),
+    usageLimits: { monthly_message_limit: 0, sms_daily_limit: 0, voice_daily_limit: 0, usage_alert_percent: 0 },
     retention: { inbound_days: 90, outbound_days: 30 },
     tracking: { tracking_enabled: false, tracking_domain: null, tracking_domain_status: "unset", tracking_domain_checked_at: null, tracking_target_host: "mail.example.com" },
     members: [],

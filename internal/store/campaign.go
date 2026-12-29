@@ -279,6 +279,17 @@ func (s *Store) broadcastPreflight(ctx context.Context, q queryer, b Broadcast, 
 			add("quota", "audience", campaign.Pass, fmt.Sprintf("The monthly limit leaves %d sends.", left))
 		}
 	}
+	projectUsage, err := projectMonthlyUsage(ctx, q, b.ProjectID)
+	if err != nil {
+		return p, err
+	}
+	if projectUsage.Limit != nil {
+		if left := max(0, *projectUsage.Limit-projectUsage.Used); left < p.Audience.Deliverable {
+			add("project_quota", "audience", campaign.Fail, fmt.Sprintf("The project's monthly limit leaves %d sends, so the broadcast would pause partway.", left))
+		} else {
+			add("project_quota", "audience", campaign.Pass, fmt.Sprintf("The project's monthly limit leaves %d sends.", left))
+		}
+	}
 	if b.ThrottlePerHour == nil && p.Audience.Deliverable > 5000 {
 		add("pacing", "audience", campaign.Warn, "A large send at full speed is hard to stop. Set an hourly pace so the reputation guard can act in time.")
 	}

@@ -42,10 +42,11 @@ type Broadcast struct {
 
 // Reasons herald pauses a broadcast by itself.
 const (
-	PauseQuota     = "org_quota_exceeded"
-	PauseComplaint = "complaint_rate"
-	PauseBounce    = "bounce_rate"
-	PauseChecks    = "checks_failed"
+	PauseQuota        = "org_quota_exceeded"
+	PauseProjectQuota = "project_quota_exceeded"
+	PauseComplaint    = "complaint_rate"
+	PauseBounce       = "bounce_rate"
+	PauseChecks       = "checks_failed"
 )
 
 type BroadcastStats struct {
@@ -541,6 +542,10 @@ func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bo
 	if err != nil {
 		return false, err
 	}
+	projectUsage, err := projectMonthlyUsage(ctx, tx, b.ProjectID)
+	if err != nil {
+		return false, err
+	}
 	for _, t := range targets {
 		if t.skip != "" {
 			if _, err := tx.Exec(ctx, `INSERT INTO broadcast_sends (broadcast_id, contact_id, status, detail) VALUES ($1, $2, 'suppressed', $3)`, b.ID, t.id, t.skip); err != nil {
@@ -563,6 +568,9 @@ func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bo
 		}
 		// Keep the remaining audience unclaimed so an operator can resume
 		// after raising the limit or waiting for the next UTC month.
+		if projectUsage.Limit != nil && projectUsage.Used >= *projectUsage.Limit {
+			return s.pauseBroadcastTx(ctx, tx, b, PauseProjectQuota, nil)
+		}
 		if usage.Limit != nil && usage.Used >= *usage.Limit {
 			return s.pauseBroadcastTx(ctx, tx, b, PauseQuota, nil)
 		}
@@ -578,6 +586,7 @@ func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bo
 			return false, fmt.Errorf("queue broadcast email: %w", err)
 		}
 		usage.Used++
+		projectUsage.Used++
 		if _, err := tx.Exec(ctx, `INSERT INTO broadcast_sends (broadcast_id, contact_id, email_id, status) VALUES ($1, $2, $3, 'queued')`, b.ID, t.id, e.ID); err != nil {
 			return false, fmt.Errorf("record broadcast send: %w", err)
 		}

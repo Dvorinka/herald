@@ -458,7 +458,11 @@ func (s *Store) CreateVoiceCall(ctx context.Context, in CreateVoiceCallInput) (V
 			return VoiceCall{}, false, fmt.Errorf("lookup voice idempotency: %w", gerr)
 		}
 	}
-	if in.DailyCap > 0 && mode == "live" {
+	dailyCap, err := dailyCapTx(ctx, tx, in.ProjectID, "voice_daily_limit", in.DailyCap)
+	if err != nil {
+		return VoiceCall{}, false, err
+	}
+	if dailyCap > 0 && mode == "live" {
 		dayStart := time.Now().UTC().Truncate(24 * time.Hour)
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "voice_daily|"+in.ProjectID+"|"+dayStart.Format("2006-01-02")); err != nil {
 			return VoiceCall{}, false, fmt.Errorf("lock voice daily cap: %w", err)
@@ -467,7 +471,7 @@ func (s *Store) CreateVoiceCall(ctx context.Context, in CreateVoiceCallInput) (V
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM voice_calls WHERE project_id = $1 AND mode = 'live' AND created_at >= $2`, in.ProjectID, dayStart).Scan(&today); err != nil {
 			return VoiceCall{}, false, fmt.Errorf("count voice daily cap: %w", err)
 		}
-		if today >= in.DailyCap {
+		if today >= dailyCap {
 			return VoiceCall{}, false, ErrVoiceDailyLimit
 		}
 	}

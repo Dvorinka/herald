@@ -1,11 +1,11 @@
 import { Select } from "@/components/ui/select";
-import { Inbox, Mail, Plus, RotateCw, Server, Trash2, Pencil, Webhook } from "lucide-react";
+import { Inbox, Mail, PlugZap, Plus, RotateCw, Server, Trash2, Pencil, Webhook } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import type { Schemas } from "@/api/client";
-import { useCreateInboundSource, useDeleteInboundSource, useInboundSources, useRotateInboundSourceToken, useUpdateInboundSource } from "@/api/queries/providers";
+import { useCreateInboundSource, useDeleteInboundSource, useInboundSources, useRotateInboundSourceToken, useTestInboundSource, useUpdateInboundSource } from "@/api/queries/providers";
 import { CopyButton } from "@/components/brand/copy-button";
 import { DispatchMap, type MapLink, type MapNode } from "@/components/brand/dispatch-map";
 import { Status } from "@/components/brand/marks";
@@ -16,7 +16,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { formatRelative } from "@/lib/format";
+import { formatNumber, formatRelative } from "@/lib/format";
 import { t, tn, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 
@@ -197,7 +197,7 @@ function InboundTokenDialog({ token, title, sourceId, type, onClose }: { token: 
           </div>
           {type === "ses" ? (
             <p className="text-sm text-fg-muted">
-              {t("In AWS SES, configure a Receipt Rule with an S3 action pointing to your bucket and notify an SNS topic. Subscribe this exact HTTPS URL to the SNS topic; herald verifies the SNS signature and auto-confirms the subscription.")}
+              {t("In AWS SES, create a Receipt Rule with an S3 action writing to your bucket and an SNS action notifying your topic. Subscribe this exact HTTPS URL to the topic; herald verifies the SNS signature and auto-confirms. Pin the topic ARN and bucket in the source, then use Test to check S3 access.")}
             </p>
           ) : type === "push" ? (
             <p className="text-sm text-fg-muted">
@@ -276,14 +276,14 @@ function InboundSourceDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="inbound-source-dialog">
+      <DialogContent className="flex max-h-[85vh] flex-col gap-5 overflow-hidden rounded-[20px] p-6 sm:max-w-lg" data-testid="inbound-source-dialog">
         <DialogHeader>
           <DialogTitle className="text-lg font-semibold">{editing ? t("Edit {name}", { name: source?.name ?? "" }) : t("Add an inbound source")}</DialogTitle>
           <DialogDescription>
             {t("Credentials are encrypted with the instance key and write-only: herald never returns them after this.")}
           </DialogDescription>
         </DialogHeader>
-        <form id="inbound-source-form" className="grid gap-4" onSubmit={(e) => void submit(e)}>
+        <form id="inbound-source-form" className="grid min-h-0 flex-1 gap-4 overflow-y-auto pe-1" onSubmit={(e) => void submit(e)}>
           <Field id="inbound-source-name" label={t("Name")}>
             <Input id="inbound-source-name" required maxLength={120} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Cloudflare Worker push" data-testid="inbound-source-name" />
           </Field>
@@ -455,7 +455,7 @@ function InboundSourceDialog({
           )}
           {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
         </form>
-        <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+        <DialogFooter className="mx-0 mb-0 shrink-0 rounded-none border-t border-border bg-transparent p-0 pt-4">
           <Button variant="secondary" onClick={onClose}>{t("Cancel")}</Button>
           <Button type="submit" form="inbound-source-form" disabled={!canSubmit} data-testid={editing ? "save-inbound-source-submit" : "create-inbound-source-submit"}>
             {pending ? t("Saving") : editing ? t("Save changes") : t("Add source")}
@@ -519,6 +519,8 @@ export function InboundSourcesTab({
   const { id } = useParams();
   const sources = useInboundSources();
   const rotate = useRotateInboundSourceToken();
+  const testSource = useTestInboundSource();
+  const [testingId, setTestingId] = useState<string | null>(null);
   const [creatingLocal, setCreatingLocal] = useState(false);
   const [editing, setEditing] = useState<InboundSource | null>(null);
   const [deleting, setDeleting] = useState<InboundSource | null>(null);
@@ -548,6 +550,18 @@ export function InboundSourcesTab({
     mapLinks.push({ from: src.id, to: targetId });
   }
   const onToken = (token: string, src: InboundSource) => setTokenDialog({ token, title: t("{name} token", { name: src.name }), sourceId: src.id, type: src.type });
+
+  const onTest = (src: InboundSource) => {
+    setTestingId(src.id);
+    testSource.mutate(src.id, {
+      onSuccess: (res) => {
+        if (res.ok) toast.success(t("Connection succeeded"), { description: res.detail ?? t("{name} - {latency} ms", { name: src.name, latency: formatNumber(res.latency_ms) }) });
+        else toast.error(t("Connection failed"), { description: res.detail ?? t("{name} could not be reached.", { name: src.name }) });
+      },
+      onError: (err) => toast.error(t("Connection test failed"), { description: errText(err) }),
+      onSettled: () => setTestingId(null),
+    });
+  };
 
   const onRotate = async (src: InboundSource) => {
     try {
@@ -618,6 +632,9 @@ export function InboundSourcesTab({
                   ]}
                   acts={
                     <>
+                      {src.type === "ses" && (
+                        <Button variant="secondary" size="sm" onClick={() => onTest(src)} disabled={testingId === src.id} aria-label={t("Test connection for {name}", { name: src.name })} title={t("Check S3 bucket access with the stored credentials")} data-testid={`test-inbound-${src.id}`}><PlugZap />{t("Test")}</Button>
+                      )}
                       {TOKEN_BEARING.has(src.type) && (
                         <Button variant="secondary" size="sm" onClick={() => void onRotate(src)} aria-label={t("Rotate token for {name}", { name: src.name })} title={t("Rotate token - the old token stops working at once")} data-testid={`rotate-${src.id}`}><RotateCw />{t("Rotate")}</Button>
                       )}

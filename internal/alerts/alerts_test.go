@@ -215,6 +215,80 @@ func TestThresholdAlertFiresOnceClearsAndRefires(t *testing.T) {
 	}
 }
 
+func TestUsageLimitAlertFiresAndClears(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	st := store.New(pool)
+	p, _, _, err := st.CreateProject(ctx, "usage", "Usage Co", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.PatchUsageLimits(ctx, p.ID, store.UsageLimitsPatch{MonthlyMessageLimit: ptrInt(2), UsageAlertPercent: ptrInt(100)}, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	capture := &webhookCapture{}
+	srv := httptest.NewServer(http.HandlerFunc(capture.handler))
+	t.Cleanup(srv.Close)
+	if _, err := st.SetAlertThresholds(ctx, p.ID, store.AlertThresholds{
+		BounceRate: 0.02, ComplaintRate: 0.001, AlertEmails: []string{"ops@example.com"}, AlertWebhookURL: srv.URL,
+	}, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		text := "hello"
+		if _, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
+			ProjectID: p.ID, Sender: "noreply@example.com", Subject: "usage", Text: &text, To: []string{"a@example.com"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	guard, err := netguard.New("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), guard, "alerts.example")
+	now := time.Now().UTC()
+	if err := e.EvaluateOnce(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	state, err := st.GetAlertState(ctx, p.ID, KindUsageLimit)
+	if err != nil || state.ClearedAt != nil || state.LastRate < 1 {
+		t.Fatalf("usage alert state after breach: %+v %v", state, err)
+	}
+	if capture.count() != 1 {
+		t.Fatalf("webhook posts = %d, want 1", capture.count())
+	}
+	if kind := capture.payload(t, 0)["kind"]; kind != KindUsageLimit {
+		t.Fatalf("webhook kind = %v, want %s", kind, KindUsageLimit)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM emails WHERE project_id = $1 AND tags ->> 'alert' = 'usage_limit'`, p.ID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("usage alert emails = %d, want 1", n)
+	}
+	// Raising the cap brings usage back under the alert percent and sends one recovery notice.
+	if _, err := st.PatchUsageLimits(ctx, p.ID, store.UsageLimitsPatch{MonthlyMessageLimit: ptrInt(100)}, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.EvaluateOnce(ctx, now.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	state, err = st.GetAlertState(ctx, p.ID, KindUsageLimit)
+	if err != nil || state.ClearedAt == nil {
+		t.Fatalf("usage alert state after clear: %+v %v", state, err)
+	}
+	if capture.count() != 2 {
+		t.Fatalf("webhook posts after clear = %d, want 2", capture.count())
+	}
+	if txt, _ := capture.payload(t, 1)["text"].(string); !strings.HasPrefix(txt, "[RESOLVED]") {
+		t.Fatalf("recovery text = %q, want [RESOLVED]", txt)
+	}
+}
+
+func ptrInt(v int) *int { return &v }
+
 func TestDNSDriftAlertFiresOnceClearsAndRefires(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()

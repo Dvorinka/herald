@@ -667,11 +667,15 @@ type CreatedEmail struct {
 
 var ErrOrgQuotaExceeded = errors.New("organization monthly quota exceeded")
 
+// ErrProjectQuotaExceeded means the project's own monthly message limit was
+// reached.
+var ErrProjectQuotaExceeded = errors.New("project monthly quota exceeded")
+
 // CreateEmailsBatch creates every input in one transaction, each under its
 // own savepoint: a rejected item (idempotency conflict, or a lost race
 // against a concurrent send) rolls back alone and never blocks its
 // neighbours. Any other error aborts the whole batch transaction.
-func (s *Store) CreateEmailsBatch(ctx context.Context, inputs []CreateEmailInput, usage OrgMonthlyUsage) ([]CreatedEmail, error) {
+func (s *Store) CreateEmailsBatch(ctx context.Context, inputs []CreateEmailInput, usage, projectUsage OrgMonthlyUsage) ([]CreatedEmail, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -725,10 +729,18 @@ func (s *Store) CreateEmailsBatch(ctx context.Context, inputs []CreateEmailInput
 				return nil, err
 			}
 			// Count only new rows. Replays and rejected slots consume no quota.
-			if !duplicate && usage.Limit != nil {
-				usage.Used++
-				if usage.Used > *usage.Limit {
-					return nil, ErrOrgQuotaExceeded
+			if !duplicate {
+				if usage.Limit != nil {
+					usage.Used++
+					if usage.Used > *usage.Limit {
+						return nil, ErrOrgQuotaExceeded
+					}
+				}
+				if projectUsage.Limit != nil {
+					projectUsage.Used++
+					if projectUsage.Used > *projectUsage.Limit {
+						return nil, ErrProjectQuotaExceeded
+					}
 				}
 			}
 			results[i] = CreatedEmail{Email: e, Duplicate: duplicate}

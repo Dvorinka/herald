@@ -28,6 +28,8 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["webhooks", `${P}/webhooks`, "inspector"],
   ["settings", `${P}/settings`, "project-info"],
   ["settings members", `${P}/settings?tab=members`, "members-table"],
+  ["settings limits", `${P}/settings?tab=limits`, "usage-limits-form"],
+  ["providers inbound", `${P}/providers?tab=inbound`, "inbound-sources-table"],
   ["events", `${P}/events`, "event-table"],
   ["templates", `${P}/templates`, "template-editor"],
 ];

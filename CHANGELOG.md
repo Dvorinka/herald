@@ -6,6 +6,8 @@ follows the additive-only compatibility policy in
 
 ## [Unreleased]
 
+## [v1.11.0] - 2026-12-29
+
 ### Added
 - Campaign compliance settings (`/v1/settings/campaigns`): legal sender name,
   postal address, privacy link and footer language, an automatic
@@ -24,6 +26,21 @@ follows the additive-only compatibility policy in
 - Contacts carry a project-wide `unsubscribed` flag.
 - Full broadcast lifecycle and campaign settings in the CLI, MCP and the Go,
   TypeScript and Python SDKs.
+- Project usage guardrails (`GET`/`PATCH /v1/settings/usage-limits`): a
+  project monthly live-email cap enforced on single sends, batches and
+  broadcast fan-out (`project_quota_exceeded`), per-project SMS and voice
+  daily caps that lower the instance ceilings, and a monthly usage alert
+  percentage evaluated through the existing alert email/webhook targets.
+  Settings -> Limits edits them, Costs shows the project cap, and the CLI,
+  MCP and all three SDKs expose them.
+- SES inbound source probe (`POST /v1/inbound-sources/{id}/test`): checks the
+  configured receipt bucket with a signed HEAD request using the stored
+  credentials, with a Test action on the Providers -> Inbound screen.
+- SMS message and inbound searches accept a case-insensitive `q` substring
+  over the number, body and sender name, and the dashboard SMS lists page
+  further results through `next_cursor`.
+- Broadcast state transitions now keep `409 broadcast_state_conflict` ahead
+  of campaign preflight checks when the requested transition is invalid.
 
 ### Fixed
 - One-click unsubscribe had no effect in projects without topics, and a
@@ -54,7 +71,8 @@ follows the additive-only compatibility policy in
 - Overview is more visual and action-oriented: clickable outcome facts, a
   cross-channel snapshot with Email, Inbound, SMS and Voice cards, and the
   setup/attention list moved above the operational panels.
-- Fixed the active sidebar entry on hub sub-pages and added Czech labels for
+- Fixed the active sidebar entry on hub sub-pages, replaced raw record ids in
+  the breadcrumb trail with their resource names, and added Czech labels for
   the previously untranslated Calls, Inbound calls and Lookup entries.
 
 ## [v1.9.0] - 2026-12-28

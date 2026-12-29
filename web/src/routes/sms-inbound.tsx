@@ -70,23 +70,24 @@ export default function SmsInbound() {
   const [params, setParams] = useSearchParams();
   const action = params.get("action") ?? "";
   const senderId = params.get("sender_id") ?? "";
-  const fromNumber = params.get("from_number") ?? "";
-  const [search, setSearch] = useState(fromNumber);
+  const q = params.get("q") ?? params.get("from_number") ?? "";
+  const [search, setSearch] = useState(q);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [detail, setDetail] = useState<SmsInboundMessage | null>(null);
   const senders = useSmsSenders();
   const inbound = useSmsInbound({
     action: action || undefined,
     senderId: senderId || undefined,
-    fromNumber: fromNumber || undefined,
+    q: q || undefined,
   });
-  const rows = inbound.data?.data ?? [];
+  const rows = inbound.rows;
   const senderRows = senders.data?.data ?? [];
 
   const setFilter = (k: string, v: string) => {
     const next = new URLSearchParams(params);
     if (v) next.set(k, v);
     else next.delete(k);
+    if (k === "q") next.delete("from_number");
     setParams(next, { replace: true });
   };
 
@@ -147,16 +148,16 @@ export default function SmsInbound() {
           className="relative ms-auto"
           onSubmit={(e) => {
             e.preventDefault();
-            setFilter("from_number", search.trim());
+            setFilter("q", search.trim());
           }}
         >
           <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-fg-subtle" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={t("Search by number")}
-            aria-label={t("Search by number")}
-            className="w-56 ps-9"
+            placeholder={t("Search by number or message")}
+            aria-label={t("Search by number or message")}
+            className="w-64 ps-9"
             data-testid="sms-inbound-search-from"
           />
         </form>
@@ -233,6 +234,13 @@ export default function SmsInbound() {
           <div className="list-foot">
             <span>{t("Ignored means no STOP or START keyword matched; the message stays available in Conversations for manual reply.")}</span>
           </div>
+        </div>
+      )}
+      {inbound.hasNextPage && (
+        <div className="flex justify-center">
+          <Button variant="secondary" onClick={() => void inbound.fetchNextPage()} disabled={inbound.isFetchingNextPage} data-testid="sms-inbound-load-more">
+            {inbound.isFetchingNextPage ? t("Loading") : t("Load more")}
+          </Button>
         </div>
       )}
 

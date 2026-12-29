@@ -38,9 +38,9 @@ function Input({ className, type, ...props }: React.ComponentProps<"input">) {
   return (
     <span className="stepper">
       {field}
-      <span className="stepper-keys" aria-hidden="true">
-        <button type="button" tabIndex={-1} disabled={props.disabled} onClick={(e) => step(e.currentTarget, 1)}><ChevronUp /></button>
-        <button type="button" tabIndex={-1} disabled={props.disabled} onClick={(e) => step(e.currentTarget, -1)}><ChevronDown /></button>
+      <span className="stepper-keys">
+        <button type="button" tabIndex={-1} aria-label="Increase value" disabled={props.disabled} onClick={(e) => step(e.currentTarget, 1)}><ChevronUp aria-hidden="true" /></button>
+        <button type="button" tabIndex={-1} aria-label="Decrease value" disabled={props.disabled} onClick={(e) => step(e.currentTarget, -1)}><ChevronDown aria-hidden="true" /></button>
       </span>
     </span>
   )

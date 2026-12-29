@@ -1,11 +1,13 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -1100,6 +1102,76 @@ func (h *handlers) pushInboundSource(c *gin.Context) {
 	}
 }
 
+// testInboundSource probes an SES inbound source's S3 access with its stored
+// read-only credentials. Other types have no outbound AWS-style dependency to
+// probe; their transport is proven by delivering a message.
+func (h *handlers) testInboundSource(c *gin.Context) {
+	start := time.Now()
+	ctx := c.Request.Context()
+	src, err := h.store.GetInboundSource(ctx, keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no inbound source with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound source. Try again shortly.")
+		return
+	}
+	if src.Type != store.InboundSourceSES {
+		fail(c, http.StatusBadRequest, "invalid_request", "Only an ses inbound source has an S3 bucket to probe; other source types are proven by delivering a test message.")
+		return
+	}
+	result := func(ok bool, detail string) {
+		body := gin.H{"id": src.ID, "type": src.Type, "ok": ok, "latency_ms": time.Since(start).Milliseconds()}
+		if detail != "" {
+			runes := []rune(detail)
+			if len(runes) > 512 {
+				detail = string(runes[:512])
+			}
+			body["detail"] = detail
+		}
+		c.JSON(http.StatusOK, body)
+	}
+	creds, err := h.storedCredentials(src)
+	if err != nil {
+		result(false, "The stored credentials cannot be read with this instance key.")
+		return
+	}
+	if creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
+		result(false, "AWS credentials are not configured for this source.")
+		return
+	}
+	if creds.BucketName == "" {
+		result(false, "Set the S3 bucket allowlist to the receipt bucket so herald can verify bucket access.")
+		return
+	}
+	region := creds.Region
+	if region == "" {
+		region = "us-east-1"
+	}
+	var client *http.Client
+	if h.sesS3Endpoint != "" {
+		client = &http.Client{Timeout: 15 * time.Second}
+	} else {
+		client = h.webhookGuard.HTTPClient(15 * time.Second)
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	err = blobstore.CheckBucket(probeCtx, blobstore.Config{
+		Endpoint: h.sesS3Endpoint, Region: region, Bucket: creds.BucketName,
+		AccessKey: creds.AccessKeyID, SecretKey: creds.SecretAccessKey, HTTP: client,
+	})
+	if err != nil {
+		if errors.Is(err, blobstore.ErrNotFound) {
+			result(false, "S3 bucket \""+creds.BucketName+"\" was not found in "+region+". Check the bucket name and region.")
+			return
+		}
+		result(false, "S3 bucket \""+creds.BucketName+"\" could not be checked: "+err.Error())
+		return
+	}
+	result(true, "S3 bucket \""+creds.BucketName+"\" is reachable in "+region+".")
+}
+
 func (h *handlers) registerInboundSourceRoutes(v1 *gin.RouterGroup, r gin.IRouter) {
 	v1.POST("/inbound-sources", need(apikey.InboundAdmin), h.createInboundSource)
 	v1.GET("/inbound-sources", need(apikey.InboundRead), h.listInboundSources)
@@ -1107,6 +1179,7 @@ func (h *handlers) registerInboundSourceRoutes(v1 *gin.RouterGroup, r gin.IRoute
 	v1.PATCH("/inbound-sources/:id", need(apikey.InboundAdmin), h.updateInboundSource)
 	v1.DELETE("/inbound-sources/:id", need(apikey.InboundAdmin), h.deleteInboundSource)
 	v1.POST("/inbound-sources/:id/rotate-token", need(apikey.InboundAdmin), h.rotateInboundSourceToken)
+	v1.POST("/inbound-sources/:id/test", need(apikey.InboundAdmin), needLiveKey(), h.testInboundSource)
 	r.POST("/v1/inbound-sources/:id/push", authenticateInboundSource(h.log, h.store), h.pushInboundSource)
 	r.POST("/v1/inbound/webhook/:token", h.webhookInbound)
 }

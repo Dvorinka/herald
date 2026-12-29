@@ -1,6 +1,6 @@
 import type { Route, S } from "../shared.ts";
 import { evaluateInboundRoutes, iso, newId } from "../data.ts";
-import { HttpError, MAILBOX_RE, field, find, inboundSourceOut, isObj, newSourceToken, parseInboundRoute, parseInboundSource, readJson, storeFor } from "../shared.ts";
+import { HttpError, MAILBOX_RE, field, find, forbidTestMode, inboundSourceOut, isObj, newSourceToken, parseInboundRoute, parseInboundSource, readJson, storeFor } from "../shared.ts";
 
 function mailboxList(raw: unknown, name: string, required: boolean): string[] {
   if (raw === undefined) {
@@ -153,6 +153,21 @@ export const routes: Route[] = [
     s.inboundSources = s.inboundSources.filter((x) => x.id !== id);
     s.inboundSourceCreds.delete(id);
     return [204, "", "text/plain"];
+  }],
+  ["POST", /^\/v1\/inbound-sources\/([\w-]+)\/test$/, ([, id = ""], req) => {
+    forbidTestMode(req);
+    const s = storeFor(req);
+    const src = find(s.inboundSources, id, "inbound source");
+    if (src.type !== "ses") throw new HttpError(400, "invalid_request", "Only an ses inbound source has an S3 bucket to probe; other source types are proven by delivering a test message.");
+    const creds = s.inboundSourceCreds.get(src.id) ?? {};
+    const bucket = typeof creds.bucket_name === "string" ? creds.bucket_name.trim() : "";
+    if (!(typeof creds.access_key_id === "string" && creds.access_key_id.trim() && typeof creds.secret_access_key === "string" && creds.secret_access_key.trim())) {
+      return [200, { id: src.id, type: src.type, ok: false, latency_ms: 8, detail: "AWS credentials are not configured for this source." }];
+    }
+    if (!bucket) {
+      return [200, { id: src.id, type: src.type, ok: false, latency_ms: 8, detail: "Set the S3 bucket allowlist to the receipt bucket so herald can verify bucket access." }];
+    }
+    return [200, { id: src.id, type: src.type, ok: true, latency_ms: 12, detail: `S3 bucket "${bucket}" is reachable in ${typeof creds.region === "string" && creds.region ? creds.region : "us-east-1"}.` }];
   }],
   ["POST", /^\/v1\/inbound-sources\/([\w-]+)\/rotate-token$/, ([, id = ""], req) => {
     const s = storeFor(req);

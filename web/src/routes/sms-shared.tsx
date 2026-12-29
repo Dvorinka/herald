@@ -1,6 +1,6 @@
 import { DateTimeField } from "@/components/ui/date-time-field";
 import { Select } from "@/components/ui/select";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
@@ -37,22 +37,32 @@ export function useSmsSenders() {
   });
 }
 
-export function useSmsMessages(filters: { status?: string; senderId?: string; to?: string }) {
+/** Paged list of outbound SMS messages; `rows` flattens every loaded page. */
+export function useSmsMessages(filters: { status?: string; senderId?: string; q?: string }) {
   const project = useProject();
-  return useQuery({
-    queryKey: ["sms-messages", project, filters.status ?? "", filters.senderId ?? "", filters.to ?? ""],
-    queryFn: () => listSmsMessages(project, { status: filters.status, sender_id: filters.senderId, to: filters.to, limit: 50 }),
+  const query = useInfiniteQuery({
+    queryKey: ["sms-messages", project, filters.status ?? "", filters.senderId ?? "", filters.q ?? ""],
+    queryFn: ({ pageParam }) => listSmsMessages(project, { status: filters.status, sender_id: filters.senderId, q: filters.q, cursor: pageParam, limit: 50 }),
+    // SAFETY: widens the literal undefined to the optional cursor type; the first page has no cursor.
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
     staleTime: 5_000,
   });
+  return { ...query, rows: query.data?.pages.flatMap((p) => p.data) ?? [] };
 }
 
-export function useSmsInbound(filters: { senderId?: string; fromNumber?: string; action?: string }) {
+/** Paged list of inbound SMS messages; `rows` flattens every loaded page. */
+export function useSmsInbound(filters: { senderId?: string; q?: string; action?: string }) {
   const project = useProject();
-  return useQuery({
-    queryKey: ["sms-inbound", project, filters.senderId ?? "", filters.fromNumber ?? "", filters.action ?? ""],
-    queryFn: () => listSmsInbound(project, { sender_id: filters.senderId, from_number: filters.fromNumber, action: filters.action, limit: 50 }),
+  const query = useInfiniteQuery({
+    queryKey: ["sms-inbound", project, filters.senderId ?? "", filters.q ?? "", filters.action ?? ""],
+    queryFn: ({ pageParam }) => listSmsInbound(project, { sender_id: filters.senderId, q: filters.q, action: filters.action, cursor: pageParam, limit: 50 }),
+    // SAFETY: widens the literal undefined to the optional cursor type; the first page has no cursor.
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
     staleTime: 5_000,
   });
+  return { ...query, rows: query.data?.pages.flatMap((p) => p.data) ?? [] };
 }
 
 export const SMS_INBOUND_ACTIONS: { value: SmsInboundAction; label: string; status: string }[] = [

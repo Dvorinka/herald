@@ -206,6 +206,9 @@ operations:
   getAlertThresholds:
     cli: settings alerts get
     mcp: settings/alerts_get
+  getUsageLimits:
+    cli: settings limits get
+    mcp: settings/limits_get
   getBroadcast:
     cli: broadcasts get
     mcp: broadcasts/get
@@ -890,6 +893,9 @@ operations:
   testInboundRoute:
     cli: inbound-routes test
     mcp: inbound_routes/test
+  testInboundSource:
+    cli: inbound-sources test
+    mcp: inbound_sources/test
   testProviderConnection:
     cli: providers test
     mcp: providers/test_connection
@@ -916,6 +922,9 @@ operations:
   updateAlertThresholds:
     cli: settings alerts update
     mcp: settings/alerts_update
+  updateUsageLimits:
+    cli: settings limits update
+    mcp: settings/limits_update
   updateBroadcast:
     cli: broadcasts update
     mcp: broadcasts/update

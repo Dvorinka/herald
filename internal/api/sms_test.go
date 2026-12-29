@@ -42,6 +42,95 @@ type smsMessageResp struct {
 	ProviderMessageID string         `json:"provider_message_id"`
 }
 
+func TestSMSPartialSearchAndPagination(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	rec := jsonRequest(t, r, "POST", "/v1/sms/senders", key, map[string]any{"name": "Sales line", "kind": "android"}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create sender: %d %s", rec.Code, rec.Body)
+	}
+	var sender smsSenderResp
+	decodeSMS(t, rec, &sender)
+
+	for _, m := range []struct{ to, body string }{{"+420777000111", "Winter sale started"}, {"+420602111222", "Order shipped today"}} {
+		if rec := sendSMSMsg(t, r, key, m.to, m.body, nil); rec.Code != http.StatusCreated {
+			t.Fatalf("send %s: %d %s", m.to, rec.Code, rec.Body)
+		}
+	}
+	list := func(query string) ([]map[string]any, string) {
+		t.Helper()
+		rec := jsonRequest(t, r, "GET", "/v1/sms/messages"+query, key, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("list %s: %d %s", query, rec.Code, rec.Body)
+		}
+		var out struct {
+			Data       []map[string]any `json:"data"`
+			NextCursor *string          `json:"next_cursor"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		next := ""
+		if out.NextCursor != nil {
+			next = *out.NextCursor
+		}
+		return out.Data, next
+	}
+	for _, tc := range []struct {
+		query string
+		want  int
+	}{
+		{"?q=777000", 1},
+		{"?q=SHIPPED", 1},
+		{"?q=sales%20line", 2},
+		{"?to=777000", 0},
+		{"?to=%2B420777000111", 1},
+	} {
+		if rows, _ := list(tc.query); len(rows) != tc.want {
+			t.Errorf("%s returned %d rows, want %d", tc.query, len(rows), tc.want)
+		}
+	}
+	first, cursor := list("?limit=1")
+	if len(first) != 1 || cursor == "" {
+		t.Fatalf("first page: %d rows, cursor %q", len(first), cursor)
+	}
+	second, _ := list("?limit=1&cursor=" + cursor)
+	if len(second) != 1 || second[0]["id"] == first[0]["id"] {
+		t.Fatalf("second page: %v (first %v)", second, first[0])
+	}
+
+	// Inbound list gets the same partial q search while from_number stays exact.
+	for _, m := range []struct{ from, body string }{{"+420777000111", "STOP"}, {"+420602111222", "Thanks for the update"}} {
+		if rec := postGatewayInbound(t, r, sender.Token, m.from, m.body); rec.Code != http.StatusCreated {
+			t.Fatalf("gateway inbound %s: %d %s", m.from, rec.Code, rec.Body)
+		}
+	}
+	for _, tc := range []struct {
+		query string
+		want  int
+	}{
+		{"?q=777000", 1},
+		{"?q=update", 1},
+		{"?from_number=777000", 0},
+		{"?from_number=%2B420602111222", 1},
+	} {
+		rec := jsonRequest(t, r, "GET", "/v1/sms/inbound"+tc.query, key, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("inbound %s: %d %s", tc.query, rec.Code, rec.Body)
+		}
+		var out struct {
+			Data []map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Data) != tc.want {
+			t.Errorf("inbound %s returned %d rows, want %d", tc.query, len(out.Data), tc.want)
+		}
+	}
+}
+
 func decodeSMS(t *testing.T, rec *httptest.ResponseRecorder, out any) {
 	t.Helper()
 	if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {

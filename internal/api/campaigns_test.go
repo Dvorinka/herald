@@ -394,6 +394,30 @@ func TestBroadcastInsights(t *testing.T) {
 }
 
 // People who had left every topic before the upgrade become opted out.
+func TestCampaignGateKeepsStateConflict(t *testing.T) {
+	e := newCampaignEnv(t)
+	e.contact("ada@example.com")
+	e.call("PATCH", "/v1/settings/campaigns", map[string]any{"legal_name": "Acme", "postal_address": "Main 1"}, http.StatusOK)
+	id := e.broadcast(nil)
+	e.send(id)
+	// Make preflight fail, then try to start the completed broadcast again:
+	// the state conflict must win over the check failure.
+	e.call("PATCH", "/v1/settings/campaigns", map[string]any{"require_checks": true, "legal_name": "", "postal_address": ""}, http.StatusOK)
+	got := e.call("POST", "/v1/broadcasts/"+id+"/start", nil, http.StatusConflict)
+	if got["error"].(map[string]any)["code"] != "broadcast_state_conflict" {
+		t.Fatalf("start completed broadcast: %v", got)
+	}
+	// Same for resuming a broadcast that is not paused while checks fail.
+	e.call("PATCH", "/v1/settings/campaigns", map[string]any{"require_checks": false}, http.StatusOK)
+	live := e.broadcast(nil)
+	e.call("POST", "/v1/broadcasts/"+live+"/start", nil, http.StatusOK)
+	e.call("PATCH", "/v1/settings/campaigns", map[string]any{"require_checks": true}, http.StatusOK)
+	got = e.call("POST", "/v1/broadcasts/"+live+"/resume", nil, http.StatusConflict)
+	if got["error"].(map[string]any)["code"] != "broadcast_state_conflict" {
+		t.Fatalf("resume sending broadcast: %v", got)
+	}
+}
+
 func TestCampaignMigrationBackfillsOptOuts(t *testing.T) {
 	e := newCampaignEnv(t)
 	left, stayed := e.contact("left@example.com"), e.contact("stayed@example.com")
