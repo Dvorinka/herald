@@ -136,7 +136,7 @@ func (r resendSendEmailRequest) toHerald() (sendEmailRequest, *requestError) {
 		joined := strings.Join(replyAddrs, ", ")
 		replyTo = &joined
 	}
-	attachments := make([]sendAttachment, 0, len(r.Attachments))
+	var attachments []sendAttachment
 	for _, a := range r.Attachments {
 		if (strings.TrimSpace(a.Content) == "") == (strings.TrimSpace(a.Path) == "") {
 			return sendEmailRequest{}, badRequest("invalid_attachment", "Each attachment must send exactly one of content or path.")
@@ -213,9 +213,14 @@ func (r resendSendEmailRequest) toHerald() (sendEmailRequest, *requestError) {
 }
 
 // batchIdemKey derives a per-position idempotency key from the batch's
-// Idempotency-Key, so a retried batch dedupes message-by-message exactly
-// like a retried single send.
+// Idempotency-Key. Position 0 uses the raw key so /resend/emails/batch and
+// single sends (/v1/emails, /resend/emails, /v1/emails/batch items) share
+// one idempotency namespace; later positions get a deterministic suffix so
+// a retried batch still dedupes message-by-message.
 func batchIdemKey(key string, i int) string {
+	if i == 0 {
+		return key
+	}
 	sum := sha256.Sum256([]byte(key))
 	return fmt.Sprintf("batch:%x:%d", sum, i)
 }

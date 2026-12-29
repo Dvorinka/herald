@@ -1218,3 +1218,68 @@ func TestResendBatchIdempotency(t *testing.T) {
 		t.Fatalf("batch retry produced different ids: %v vs %v", a.Data, b.Data)
 	}
 }
+
+func TestResendBatchIdempotencySharesSingleSendNamespace(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	payload := map[string]any{"from": "a@example.com", "to": []string{"b@example.com"}, "subject": "Shared", "text": "body"}
+	headers := map[string]string{"Idempotency-Key": "shared-batch-single-1"}
+
+	// Batch first, then single /v1/emails with the same key and payload: replay.
+	batch := jsonRequest(t, r, "POST", "/resend/emails/batch", key, []map[string]any{payload}, headers)
+	if batch.Code != http.StatusOK {
+		t.Fatalf("batch send: %d %s", batch.Code, batch.Body)
+	}
+	var batchOut struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(batch.Body.Bytes(), &batchOut); err != nil || len(batchOut.Data) != 1 || batchOut.Data[0].ID == "" {
+		t.Fatalf("batch response %q: %v", batch.Body, err)
+	}
+	single := jsonRequest(t, r, "POST", "/v1/emails", key, payload, headers)
+	if single.Code != http.StatusOK {
+		t.Fatalf("single replay: %d %s, want 200", single.Code, single.Body)
+	}
+	if got := sendResponseID(t, single.Body.Bytes()); got != batchOut.Data[0].ID {
+		t.Fatalf("single replay id = %q, want batch id %q", got, batchOut.Data[0].ID)
+	}
+	if n := emailCount(t, d); n != 1 {
+		t.Fatalf("emails after batch+single replay = %d, want 1", n)
+	}
+
+	// Single first, then batch with the same key and payload: replay.
+	headers2 := map[string]string{"Idempotency-Key": "shared-batch-single-2"}
+	single2 := jsonRequest(t, r, "POST", "/v1/emails", key, payload, headers2)
+	if single2.Code != http.StatusAccepted {
+		t.Fatalf("single send: %d %s", single2.Code, single2.Body)
+	}
+	singleID := sendResponseID(t, single2.Body.Bytes())
+	batch2 := jsonRequest(t, r, "POST", "/resend/emails/batch", key, []map[string]any{payload}, headers2)
+	if batch2.Code != http.StatusOK {
+		t.Fatalf("batch replay: %d %s", batch2.Code, batch2.Body)
+	}
+	if err := json.Unmarshal(batch2.Body.Bytes(), &batchOut); err != nil || len(batchOut.Data) != 1 || batchOut.Data[0].ID != singleID {
+		t.Fatalf("batch replay %q, want id %q", batch2.Body, singleID)
+	}
+	if n := emailCount(t, d); n != 2 {
+		t.Fatalf("emails after single+batch replay = %d, want 2", n)
+	}
+
+	// Different payload with the same key conflicts across routes.
+	changed := map[string]any{"from": "a@example.com", "to": []string{"b@example.com"}, "subject": "Changed", "text": "body"}
+	conflict := jsonRequest(t, r, "POST", "/v1/emails", key, changed, headers)
+	if conflict.Code != http.StatusConflict || !strings.Contains(conflict.Body.String(), "idempotency_conflict") {
+		t.Fatalf("single conflict: %d %s", conflict.Code, conflict.Body)
+	}
+	batchConflict := jsonRequest(t, r, "POST", "/resend/emails/batch", key, []map[string]any{changed}, headers)
+	if batchConflict.Code != http.StatusConflict || resendErr(t, batchConflict.Body.Bytes()).Name != "idempotency_conflict" {
+		t.Fatalf("batch conflict: %d %s", batchConflict.Code, batchConflict.Body)
+	}
+	if n := emailCount(t, d); n != 2 {
+		t.Fatalf("emails after conflicts = %d, want 2", n)
+	}
+}

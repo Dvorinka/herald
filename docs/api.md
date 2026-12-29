@@ -355,13 +355,16 @@ through the same way. Malformed values for either header are rejected with
 arriving at those URLs are the caller's to handle until the v0.3 audience
 layer owns them.
 
-`Idempotency-Key` is unique per project for 24 hours. Comparison uses the
-canonical effective payload rather than raw JSON bytes: recipient order,
-recipient-address case and duplicate recipient entries do not matter; omitted
-and empty `cc`, `bcc`, `headers` or `tags` are equivalent; empty `html`, `text`
-or `reply_to` is the same as omitted. Repeating that payload returns the
-original email id and its current status; no duplicate is created. A changed
-effective payload returns `409 idempotency_conflict`.
+`Idempotency-Key` is unique per project for 24 hours and shares one namespace
+across `POST /v1/emails`, `POST /resend/emails`, per-item `idempotency_key`
+values on `POST /v1/emails/batch`, and the first item of
+`POST /resend/emails/batch`. Comparison uses the canonical effective payload
+rather than raw JSON bytes: recipient order, recipient-address case and
+duplicate recipient entries do not matter; omitted and empty `cc`, `bcc`,
+`headers` or `tags` are equivalent; empty `html`, `text` or `reply_to` is the
+same as omitted. Repeating that payload returns the original email id and its
+current status; no duplicate is created. A changed effective payload returns
+`409 idempotency_conflict`.
 
 ### `POST /v1/emails/batch`
 
