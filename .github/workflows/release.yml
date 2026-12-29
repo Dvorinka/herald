@@ -192,7 +192,13 @@ jobs:
         if: (steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != '') && steps.oidc.outputs.enabled == 'true'
         run: cosign attest --yes --predicate herald-image-${{ github.ref_name }}.cdx.json --type cyclonedx "$IMAGE_REF"
       - name: Upload image SBOM to the release
-        if: steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != ''
+        if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.ref_name }}" "herald-image-${{ github.ref_name }}.cdx.json" --clobber
+        run: |
+          sbom="herald-image-${{ github.ref_name }}.cdx.json"
+          if [ -f "$sbom" ]; then
+            gh release upload "${{ github.ref_name }}" "$sbom" --clobber
+          else
+            echo "No image SBOM generated; skipping upload."
+          fi
