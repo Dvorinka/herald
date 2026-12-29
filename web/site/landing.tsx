@@ -412,7 +412,7 @@ function Close() {
       <Call bell={glyph} mode={reduce ? "still" : "listen"} wave={30} spread={0.66} clear={40} />
       <div className="wrap close-in">
         <div className="close-copy">
-          <h2 id="close-title">v1.11 is shipped. Run it yourself.</h2>
+          <h2 id="close-title">v1.12 is shipped. Run it yourself.</h2>
           <p>
             One binary plus Postgres replaces a hosted email, SMS and voice API: send, receive, two-way SMS and voice conversations, programmable voice,
             cross-channel OTP verification, expiring agent inboxes, sandbox simulations, provider cost estimates with manual costs and charts, audiences,

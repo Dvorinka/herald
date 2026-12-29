@@ -20,7 +20,7 @@ event.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/hero-showcase-dark.webp">
-  <img src="assets/hero-showcase-light.webp" alt="herald v1.11 studio showcase: Overview, Two-Way SMS Conversations, and mobile email timeline">
+  <img src="assets/hero-showcase-light.webp" alt="herald v1.12 studio showcase: Overview, Two-Way SMS Conversations, and mobile email timeline">
 </picture>
 
 ## Why herald
