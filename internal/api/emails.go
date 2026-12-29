@@ -254,6 +254,9 @@ func canonicalBody(in sendEmailRequest) []byte {
 	cp.To = append([]string{}, in.To...)
 	cp.CC = append([]string{}, in.CC...)
 	cp.BCC = append([]string{}, in.BCC...)
+	if len(cp.Attachments) == 0 {
+		cp.Attachments = nil
+	}
 	sort.Strings(cp.To)
 	sort.Strings(cp.CC)
 	sort.Strings(cp.BCC)

@@ -136,7 +136,7 @@ func (r resendSendEmailRequest) toHerald() (sendEmailRequest, *requestError) {
 		joined := strings.Join(replyAddrs, ", ")
 		replyTo = &joined
 	}
-	var attachments []sendAttachment
+	attachments := make([]sendAttachment, 0, len(r.Attachments))
 	for _, a := range r.Attachments {
 		if (strings.TrimSpace(a.Content) == "") == (strings.TrimSpace(a.Path) == "") {
 			return sendEmailRequest{}, badRequest("invalid_attachment", "Each attachment must send exactly one of content or path.")
