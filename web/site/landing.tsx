@@ -12,7 +12,7 @@ import { Routes } from "./routes";
 import { Walk } from "./walk";
 
 // Only the screens the page shows, so the build ships nothing it never loads.
-const shots = import.meta.glob<string>("../../docs/web/screens/{overview,email,inbound-raw,domains,webhooks,palette,sms-conversations,costs,phones}-{light,dark}.webp", {
+const shots = import.meta.glob<string>("../../docs/web/screens/{overview,email,inbound-raw,analytics,domains,webhooks,palette,sms-conversations,sms-senders,sms-lookup,costs,setup,phones}-{light,dark}.webp", {
   eager: true,
   query: "?url",
   import: "default",
@@ -332,7 +332,8 @@ function Cost() {
       <div className="wrap">
         <Head n="05" tag="Cost" id="cost-title" title="What a month of mail costs">
           herald itself is MIT and costs nothing; the only per-message bill is your provider's. Pick a volume, edit the rates, and watch the arithmetic -
-          every number here is an illustration computed from what you see, not a quote.
+          every number here is an illustration computed from what you see, not a quote. In the app the Cost screen adds SMS volumes, manual monthly costs,
+          a cost-over-time chart and Invico's own SES and SNS reference rates.
         </Head>
         <Estimator />
       </div>
@@ -411,11 +412,12 @@ function Close() {
       <Call bell={glyph} mode={reduce ? "still" : "listen"} wave={30} spread={0.66} clear={40} />
       <div className="wrap close-in">
         <div className="close-copy">
-          <h2 id="close-title">v1.6 is shipped. Run it yourself.</h2>
+          <h2 id="close-title">v1.11 is shipped. Run it yourself.</h2>
           <p>
-            One binary plus Postgres replaces a hosted email and SMS API: send, receive, two-way SMS conversations, multi-provider SMS webhooks,
-            expiring agent inboxes, sandbox simulations, provider cost estimates, audiences, broadcasts, push, suppression, metrics and 45 MCP tools
-            - in English or Czech, WCAG 2.2 AA - with no telemetry and no per-message bill. The 1.x API is additive-only.
+            One binary plus Postgres replaces a hosted email, SMS and voice API: send, receive, two-way SMS and voice conversations, programmable voice,
+            cross-channel OTP verification, expiring agent inboxes, sandbox simulations, provider cost estimates with manual costs and charts, audiences,
+            campaign compliance and broadcasts, push, suppression, metrics and 32 MCP tools - in English or Czech, WCAG 2.2 AA - with no telemetry and
+            no per-message bill. The 1.x API is additive-only.
           </p>
           <div className="ctas">
             <CallButton href={doc("ROADMAP.md")} onInk>

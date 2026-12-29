@@ -3,6 +3,7 @@
 // New channel modules (voice) slot in before the catch-all fallback.
 import { routes as authRoutes } from "./auth.ts";
 import { routes as systemRoutes } from "./system.ts";
+import { routes as costsRoutes } from "./costs.ts";
 import { routes as emailsRoutes } from "./emails.ts";
 import { routes as eventsRoutes } from "./events.ts";
 import { routes as settingsRoutes } from "./settings.ts";
@@ -29,6 +30,7 @@ import type { Route } from "../shared.ts";
 export const routes: Route[] = [
   ...authRoutes,
   ...systemRoutes,
+  ...costsRoutes,
   ...emailsRoutes,
   ...eventsRoutes,
   ...settingsRoutes,

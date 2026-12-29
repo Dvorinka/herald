@@ -11,6 +11,10 @@ import {
   COST_VOLUME_MIN,
   COST_VOLUME_STEP,
   HOSTED_RATES,
+  INVICO_EMAIL_RATE_PER_THOUSAND,
+  INVICO_MAIL_VOLUMES,
+  INVICO_SMS_RATE_PER_MESSAGE,
+  INVICO_SMS_VOLUMES,
 } from "./content";
 
 // Fixed at module load so the prerender and the browser format identically.
@@ -57,7 +61,11 @@ export function Estimator() {
         : "The same at these example rates.";
   const summary = `At ${fmtInt.format(volume)} messages a month: herald ${mode === "direct" ? "with direct delivery" : "plus your provider"} at ${fmtUsd.format(selfMonthly)}, the ${hosted.name} example at ${fmtUsd.format(hostedMonthly)}. ${diffSay}`;
 
+  const invicoMail = INVICO_MAIL_VOLUMES.map((v) => ({ volume: v, cost: (v / 1000) * INVICO_EMAIL_RATE_PER_THOUSAND }));
+  const invicoSms = INVICO_SMS_VOLUMES.map((v) => ({ volume: v, cost: v * INVICO_SMS_RATE_PER_MESSAGE }));
+
   return (
+    <>
     <div className="cost-grid">
       <div className="cost-card cost-assume">
         <div className="cost-field">
@@ -186,5 +194,38 @@ export function Estimator() {
         <p className="cost-source">{COST_SOURCE_NOTE}</p>
       </div>
     </div>
+    <div className="cost-card invico-costs" data-testid="invico-costs">
+      <div className="cost-head">
+        <h3>Invico expected costs</h3>
+        <p className="cost-hint">
+          Reference bills for Invico's own production senders, checked 2026-12-29. Amazon SES charges $0.10 per 1,000 emails; Amazon SNS SMS to Czech numbers costs $0.06609 per sent message. Provider prices change; verify before quoting.
+        </p>
+      </div>
+      <div className="invico-cols">
+        <div>
+          <h4>Mail via Amazon SES</h4>
+          <table className="invico-table">
+            <thead><tr><th scope="col">Emails / month</th><th scope="col">Expected cost</th></tr></thead>
+            <tbody>
+              {invicoMail.map((row) => (
+                <tr key={row.volume}><td>{fmtInt.format(row.volume)}</td><td>{fmtUsd.format(row.cost)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div>
+          <h4>SMS via Amazon SNS (CZ)</h4>
+          <table className="invico-table">
+            <thead><tr><th scope="col">SMS / month</th><th scope="col">Expected cost</th></tr></thead>
+            <tbody>
+              {invicoSms.map((row) => (
+                <tr key={row.volume}><td>{fmtInt.format(row.volume)}</td><td>{fmtUsd.format(row.cost)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    </>
   );
 }

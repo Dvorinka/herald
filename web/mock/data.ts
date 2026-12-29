@@ -107,6 +107,7 @@ export interface ProjectStore {
   rateLimits: S["ProjectRateLimits"];
   record: S["ProjectRecord"];
   auditLog: S["AuditLogEntry"][];
+  costEntries: S["CostEntry"][];
 }
 
 export const me: S["Me"] = {
@@ -1494,6 +1495,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     inviteTokens: new Map(),
     rateLimits: { slug: project.slug, key_per_minute: null, project_per_minute: null },
     auditLog: [],
+    costEntries: [],
     record: { id: project.id, slug: project.slug, name: project.name, default_provider_id: null, brand_color: null, brand_name: null, created_at: iso(T0 - 30 * DAY) },
     subscriptions: [],
     topics: [],
@@ -2183,6 +2185,10 @@ function seedVerifications(store: ProjectStore) {
 
 function seedAcme(): ProjectStore {
   const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4, created_at: iso(T0 - 200 * DAY), joined_at: iso(T0 - 200 * DAY) }, iso(T0 - 200 * DAY));
+  s.costEntries.push(
+    { id: "cst_appServer01", label: "App server", category: "hosting", amount_usd: 12, created_at: iso(T0 - 40 * DAY), updated_at: iso(T0 - 40 * DAY) },
+    { id: "cst_objectStor1", label: "Object storage", category: "hosting", amount_usd: 3.5, created_at: iso(T0 - 30 * DAY), updated_at: iso(T0 - 30 * DAY) },
+  );
   seedEmails(s);
   seedInbound(s);
   seedInboundAddresses(s);

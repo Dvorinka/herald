@@ -11,6 +11,33 @@ export function defaultRateFor(provider: string): string {
   return Object.entries(DEFAULT_PROVIDER_RATES).find(([key]) => key === provider)?.[1] ?? "0";
 }
 
+/** Example SMS rates in USD per message (SNS CZ list price, checked 2026-12-29). */
+export const DEFAULT_SMS_RATES = {
+  sns: "0.06609",
+  twilio: "0.0079",
+  telnyx: "0.004",
+  vonage: "0.0068",
+  plivo: "0.005",
+  http: "0",
+  android: "0",
+} as const satisfies Record<string, string>;
+
+export function defaultSmsRateFor(kind: string): string {
+  return Object.entries(DEFAULT_SMS_RATES).find(([key]) => key === kind)?.[1] ?? "0";
+}
+
+/** Cost for a number of SMS messages at a USD-per-message rate. */
+export function estimateSmsCost(messages: number, ratePerMessage: number): number {
+  if (!Number.isFinite(messages) || !Number.isFinite(ratePerMessage) || messages <= 0 || ratePerMessage <= 0) return 0;
+  return messages * ratePerMessage;
+}
+
+/** Invico's production rates: Amazon SES mail and Amazon SNS SMS in Czechia. */
+export const INVICO_EMAIL_RATE_PER_THOUSAND = 0.1;
+export const INVICO_SMS_RATE_PER_MESSAGE = 0.06609;
+export const INVICO_MAIL_VOLUMES = [1_000, 10_000, 50_000, 100_000, 1_000_000] as const;
+export const INVICO_SMS_VOLUMES = [100, 1_000, 5_000, 10_000] as const;
+
 /** Example hosted-API comparison price: $20 for 50,000 messages = $0.40 per 1,000. */
 export const DEFAULT_BENCHMARK_RATE = "0.40";
 
