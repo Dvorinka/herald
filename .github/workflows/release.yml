@@ -156,9 +156,7 @@ jobs:
         if: steps.build-ghcr.outputs.digest == '' && steps.build-dockerhub.outputs.digest == ''
         run: |
           echo "::warning title=Release image not pushed::Neither GHCR nor Docker Hub produced a digest. GHCR push is denied while the package ACL excludes this workflow (fix: package settings, Manage actions access), and Docker Hub needs DOCKERHUB_USERNAME/DOCKERHUB_TOKEN secrets. Binaries and source SBOM are unaffected; production uses the Docker Hub mirror (see docs/deploy.md)."
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
-        if: steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != ''
-      - name: Sign image (keyless)
+      - name: Resolve image reference
         if: steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != ''
         env:
           GHCR_DIGEST: ${{ steps.build-ghcr.outputs.digest }}
@@ -166,7 +164,20 @@ jobs:
         run: |
           if [ -n "$GHCR_DIGEST" ]; then ref="ghcr.io/${{ github.repository }}@$GHCR_DIGEST"; else ref="docker.io/tdv0rak/herald@$DOCKERHUB_DIGEST"; fi
           echo "IMAGE_REF=$ref" >> "$GITHUB_ENV"
-          cosign sign --yes "$ref"
+      - name: Check OIDC support
+        id: oidc
+        run: |
+          if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "OIDC token issuer not configured; skipping keyless image signing and attestation."
+          fi
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+        if: (steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != '') && steps.oidc.outputs.enabled == 'true'
+      - name: Sign image (keyless)
+        if: (steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != '') && steps.oidc.outputs.enabled == 'true'
+        run: cosign sign --yes "$IMAGE_REF"
       - name: Generate CycloneDX SBOM (image)
         if: steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != ''
         uses: anchore/sbom-action@aa0e114b2e19480f157109b9922bda359bd98b90 # v0.20.8
@@ -177,7 +188,7 @@ jobs:
           upload-release-assets: false
           output-file: herald-image-${{ github.ref_name }}.cdx.json
       - name: Attest image SBOM (keyless Cosign)
-        if: steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != ''
+        if: (steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != '') && steps.oidc.outputs.enabled == 'true'
         run: cosign attest --yes --predicate herald-image-${{ github.ref_name }}.cdx.json --type cyclonedx "$IMAGE_REF"
       - name: Upload image SBOM to the release
         if: steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != ''
