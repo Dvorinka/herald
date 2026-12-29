@@ -97,6 +97,12 @@ func New(st *store.Store, key secret.Key, vapid pushprovider.Config, log *slog.L
 	for _, opt := range opts {
 		opt(w)
 	}
+	if w.httpClient == nil {
+		w.httpClient = &http.Client{
+			Timeout:       15 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+	}
 	return w
 }
 

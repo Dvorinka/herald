@@ -139,11 +139,15 @@ func (p *Poller) bootstrap(ctx context.Context, accountID, mailboxID, cursor str
 			}
 		}
 	}
+	maxPages := p.MaxPages
+	if maxPages <= 0 {
+		maxPages = 100
+	}
 	position := 0
 	ingested := 0
 	firstQueryState := ""
 	firstPage := true
-	for {
+	for page := 0; page < maxPages; page++ {
 		res, err := p.Client.QueryPage(ctx, accountID, mailboxID, position, batch)
 		if err != nil {
 			return cursor, ingested, err

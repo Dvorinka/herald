@@ -35,6 +35,10 @@ func (s *Sweeper) Run(ctx context.Context) {
 }
 
 func (s *Sweeper) once(ctx context.Context) {
+	// Bound one sweep so a lock wait or stalled query can never keep the
+	// cluster-wide advisory lock held indefinitely.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
 	// One replica per pass: the sweep and the rollup recompute are
 	// idempotent, but running them on every replica is wasted work (and
 	// lock contention on the rollup window). The advisory lock is the

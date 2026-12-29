@@ -22,6 +22,7 @@ import (
 	"mime/quotedprintable"
 	"net"
 	"net/mail"
+	"net/netip"
 	"net/textproto"
 	"strings"
 	"sync"
@@ -268,6 +269,13 @@ func (s *session) Auth(mech string) (sasl.Server, error) {
 		if !apikey.SendOnly(key.Scopes) {
 			s.b.recordAuthFailure(s.ipKey)
 			return smtp.ErrAuthFailed
+		}
+		if len(key.AllowedCIDRs) > 0 {
+			ip, err := netip.ParseAddr(s.ipKey)
+			if err != nil || !apikey.IPAllowed(key.AllowedCIDRs, ip) {
+				s.b.recordAuthFailure(s.ipKey)
+				return smtp.ErrAuthFailed
+			}
 		}
 		s.b.clearAuthFailure(s.ipKey)
 		s.projectID = key.ProjectID

@@ -148,10 +148,18 @@ func (c Config) IssuerURL() string {
 }
 
 func (c Config) httpClient() *http.Client {
-	if c.HTTPClient != nil {
-		return c.HTTPClient
+	client := c.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
 	}
-	return &http.Client{Timeout: 10 * time.Second}
+	if client.CheckRedirect != nil {
+		return client
+	}
+	// Discovery, JWKS and the token exchange (which carries the client
+	// secret in its POST body) must not follow redirects to another host.
+	cloned := *client
+	cloned.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &cloned
 }
 
 // Discovery is the issuer's .well-known/openid-configuration subset this
@@ -262,7 +270,7 @@ func (cl *Client) fetchDiscoveryLocked(ctx context.Context) (Discovery, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return Discovery{}, fmt.Errorf("discovery fetch: issuer answered %d", resp.StatusCode)
 	}
 	var doc discoveryJSON
@@ -335,7 +343,7 @@ func (cl *Client) fetchJWKS(ctx context.Context, jwksURI string) (map[string]*rs
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return nil, fmt.Errorf("jwks fetch: issuer answered %d", resp.StatusCode)
 	}
 	var set struct {
@@ -415,7 +423,7 @@ func (cl *Client) ExchangeCode(ctx context.Context, code, redirectURI, verifier 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return "", fmt.Errorf("token exchange: issuer answered %d", resp.StatusCode)
 	}
 	var tok struct {

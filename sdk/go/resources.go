@@ -949,17 +949,17 @@ func (c *Client) CreateSMSTemplate(ctx context.Context, name, body string) (SMST
 
 func (c *Client) UpdateSMSTemplate(ctx context.Context, id string, patch map[string]any) (SMSTemplate, error) {
 	var out SMSTemplate
-	err := c.do(ctx, http.MethodPatch, "/v1/sms/templates/"+id, patch, nil, &out)
+	err := c.do(ctx, http.MethodPatch, "/v1/sms/templates/"+url.PathEscape(id), patch, nil, &out)
 	return out, err
 }
 
 func (c *Client) DeleteSMSTemplate(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodDelete, "/v1/sms/templates/"+id, nil, nil, nil)
+	return c.do(ctx, http.MethodDelete, "/v1/sms/templates/"+url.PathEscape(id), nil, nil, nil)
 }
 
 func (c *Client) ListSMSTemplateVersions(ctx context.Context, id string) (SMSTemplateVersionList, error) {
 	var out SMSTemplateVersionList
-	err := c.do(ctx, http.MethodGet, "/v1/sms/templates/"+id+"/versions", nil, nil, &out)
+	err := c.do(ctx, http.MethodGet, "/v1/sms/templates/"+url.PathEscape(id)+"/versions", nil, nil, &out)
 	return out, err
 }
 
@@ -969,7 +969,7 @@ func (c *Client) PreviewSMSTemplate(ctx context.Context, id string, variables ma
 	if version > 0 {
 		body["version"] = version
 	}
-	err := c.do(ctx, http.MethodPost, "/v1/sms/templates/"+id+"/preview", body, nil, &out)
+	err := c.do(ctx, http.MethodPost, "/v1/sms/templates/"+url.PathEscape(id)+"/preview", body, nil, &out)
 	return out, err
 }
 
@@ -1038,24 +1038,24 @@ func (c *Client) CreateSMSBroadcast(ctx context.Context, req CreateSMSBroadcastR
 
 func (c *Client) GetSMSBroadcast(ctx context.Context, id string) (SMSBroadcast, error) {
 	var out SMSBroadcast
-	err := c.do(ctx, http.MethodGet, "/v1/sms/broadcasts/"+id, nil, nil, &out)
+	err := c.do(ctx, http.MethodGet, "/v1/sms/broadcasts/"+url.PathEscape(id), nil, nil, &out)
 	return out, err
 }
 
 func (c *Client) SendSMSBroadcast(ctx context.Context, id string) (SMSBroadcast, error) {
 	var out SMSBroadcast
-	err := c.do(ctx, http.MethodPost, "/v1/sms/broadcasts/"+id+"/send", map[string]any{}, nil, &out)
+	err := c.do(ctx, http.MethodPost, "/v1/sms/broadcasts/"+url.PathEscape(id)+"/send", map[string]any{}, nil, &out)
 	return out, err
 }
 
 func (c *Client) CancelSMSBroadcast(ctx context.Context, id string) (SMSBroadcast, error) {
 	var out SMSBroadcast
-	err := c.do(ctx, http.MethodPost, "/v1/sms/broadcasts/"+id+"/cancel", map[string]any{}, nil, &out)
+	err := c.do(ctx, http.MethodPost, "/v1/sms/broadcasts/"+url.PathEscape(id)+"/cancel", map[string]any{}, nil, &out)
 	return out, err
 }
 
 func (c *Client) DeleteSMSBroadcast(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodDelete, "/v1/sms/broadcasts/"+id, nil, nil, nil)
+	return c.do(ctx, http.MethodDelete, "/v1/sms/broadcasts/"+url.PathEscape(id), nil, nil, nil)
 }
 
 type SendPushRequest struct {

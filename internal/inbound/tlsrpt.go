@@ -16,6 +16,14 @@ import (
 // message is stored undigested, like any other mail.
 const maxTlsrptJSONBytes = 5 << 20 // 5 MiB
 
+// Fan-out caps mirroring the DMARC ingestion limits.
+const (
+	maxTlsrptReportsPerMessage = 20
+	maxTlsrptReportTotalBytes  = 20 << 20 // 20 MiB decompressed across attachments
+	maxTlsrptPolicies          = 100
+	maxTlsrptFailuresPerReport = 5000
+)
+
 // tlsrptFile is the RFC 8460 report JSON. Only the fields herald stores are
 // decoded; unknown members are ignored.
 type tlsrptFile struct {
@@ -53,7 +61,7 @@ func ParseTlsrptReport(data []byte) ([]store.TlsrptReport, bool) {
 		return nil, false
 	}
 	org := strings.TrimSpace(f.OrganizationName)
-	if org == "" || len(f.Policies) == 0 {
+	if org == "" || len(f.Policies) == 0 || len(f.Policies) > maxTlsrptPolicies {
 		return nil, false
 	}
 	start, errStart := time.Parse(time.RFC3339, strings.TrimSpace(f.DateRange.Start))
@@ -70,6 +78,7 @@ func ParseTlsrptReport(data []byte) ([]store.TlsrptReport, bool) {
 		reportID = fmt.Sprintf("period:%d-%d", start.Unix(), end.Unix())
 	}
 	var out []store.TlsrptReport
+	failureBudget := maxTlsrptFailuresPerReport
 	for _, p := range f.Policies {
 		if p.Policy.PolicyType != "" && !strings.EqualFold(strings.TrimSpace(p.Policy.PolicyType), "tlsrpt") {
 			continue
@@ -91,6 +100,10 @@ func ParseTlsrptReport(data []byte) ([]store.TlsrptReport, bool) {
 			rep.PolicyString = []string{}
 		}
 		for _, fail := range p.Failures {
+			if failureBudget <= 0 {
+				break
+			}
+			failureBudget--
 			rep.Failures = append(rep.Failures, store.TlsrptFailure{
 				SendingMTAIP:      strings.TrimSpace(fail.SendingMTAIP),
 				ReceivingMTAIP:    strings.TrimSpace(fail.ReceivingMTAIP),
@@ -116,7 +129,11 @@ func ParseTlsrptReport(data []byte) ([]store.TlsrptReport, bool) {
 // skipped, never an error.
 func TlsrptReportsIn(raw []byte) []store.TlsrptReport {
 	var out []store.TlsrptReport
+	totalBytes := 0
 	for _, part := range Parts(raw) {
+		if len(out) >= maxTlsrptReportsPerMessage || totalBytes >= maxTlsrptReportTotalBytes {
+			break
+		}
 		if part.Filename == nil {
 			continue
 		}
@@ -132,8 +149,17 @@ func TlsrptReportsIn(raw []byte) []store.TlsrptReport {
 		if err != nil || len(data) == 0 || len(data) > maxTlsrptJSONBytes {
 			continue
 		}
+		totalBytes += len(data)
+		if totalBytes > maxTlsrptReportTotalBytes {
+			break
+		}
 		if reps, ok := ParseTlsrptReport(data); ok {
-			out = append(out, reps...)
+			for _, rep := range reps {
+				if len(out) >= maxTlsrptReportsPerMessage {
+					break
+				}
+				out = append(out, rep)
+			}
 		}
 	}
 	return out

@@ -195,13 +195,12 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 func (w *Worker) deliver(ctx context.Context, m store.SMSMessage) error {
 	ctx = egress.WithScope(ctx, m.ProjectID)
 	// Suppression re-check before every provider handoff (always).
-	hits, err := w.store.SuppressedAddresses(ctx, m.ProjectID, []string{m.ToNumber})
+	hits, err := w.store.SuppressedAddressesForChannel(ctx, m.ProjectID, "sms", []string{m.ToNumber})
 	if err != nil {
 		return err
 	}
-	// Only a type='sms' row blocks SMS; an email bounce row for the same
-	// string cannot exist (addresses are emails, numbers are E.164), but
-	// the type check keeps the rule explicit.
+	// Only a type='sms' row blocks SMS; other-channel rows for the same
+	// E.164 number (voice DNC) do not apply here.
 	if sup, ok := hits[m.ToNumber]; ok && sup.Type == "sms" {
 		return w.store.MarkSMSSuppressed(ctx, m.ID)
 	}

@@ -14,6 +14,7 @@ package imap
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -32,6 +33,8 @@ const (
 	defaultTimeout      = 30 * time.Second
 	defaultMaxLiterales = 40 << 20 // matches the default inbound size limit
 	maxLineBytes        = 1 << 20
+	maxResponseLines    = 100000
+	maxResponseBytes    = 32 << 20
 )
 
 // Config is one mailbox sign-in. TLS is always used with system roots
@@ -454,16 +457,26 @@ func (c *Client) nextTag() string {
 }
 
 func (c *Client) readLine() (string, error) {
-	line, err := c.r.ReadString('\n')
-	if err != nil {
-		// A literal may end at EOF without a newline on a broken server;
-		// callers that expected a line treat any such partial as error.
-		return "", err
+	// ReadSlice caps each allocation at the bufio buffer size; accumulate
+	// only up to maxLineBytes so a hostile server cannot force an unbounded
+	// allocation with one newline-free line.
+	var b strings.Builder
+	for {
+		frag, err := c.r.ReadSlice('\n')
+		if b.Len()+len(frag) > maxLineBytes {
+			return "", errors.New("imap: server line too long")
+		}
+		b.Write(frag)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			// A literal may end at EOF without a newline on a broken server;
+			// callers that expected a line treat any such partial as error.
+			return "", err
+		}
+		return strings.TrimRight(b.String(), "\r\n"), nil
 	}
-	if len(line) > maxLineBytes {
-		return "", errors.New("imap: server line too long")
-	}
-	return strings.TrimRight(line, "\r\n"), nil
 }
 
 func (c *Client) writeLine(ctx context.Context, line string) error {
@@ -486,6 +499,7 @@ func (c *Client) doCollect(ctx context.Context, cmd string) ([]string, error) {
 		return nil, err
 	}
 	var lines []string
+	totalBytes := 0
 	for {
 		line, err := c.readLine()
 		if err != nil {
@@ -496,6 +510,10 @@ func (c *Client) doCollect(ctx context.Context, cmd string) ([]string, error) {
 				return lines, nil
 			}
 			return nil, fmt.Errorf("imap %s refused: %s", cmdVerb(cmd), truncateLine(remainder(line, tag)))
+		}
+		totalBytes += len(line)
+		if len(lines) >= maxResponseLines || totalBytes > maxResponseBytes {
+			return nil, fmt.Errorf("imap %s: server response too large", cmdVerb(cmd))
 		}
 		lines = append(lines, line)
 	}
@@ -586,19 +604,36 @@ func (c *Client) Fetch(ctx context.Context, uid uint32) ([]byte, error) {
 			if err != nil || n < 0 {
 				return nil, fmt.Errorf("imap UID FETCH: bad literal size %q", m[1])
 			}
+			if sawLiteral {
+				return nil, errors.New("imap UID FETCH: server returned multiple message literals")
+			}
 			sawLiteral = true
 			raw = nil
-			if n > c.cfg.maxMessageBytes() {
+			maxBytes := c.cfg.maxMessageBytes()
+			if n > maxBytes {
 				tooLarge = true
+				// Drain a slightly oversize literal to keep the stream in
+				// sync; refuse absurd declared sizes outright so a hostile
+				// server cannot pin the worker copying gigabytes.
+				if n > maxBytes+maxBytes || n > 256<<20 {
+					return nil, fmt.Errorf("imap UID FETCH: message over the %d-byte limit", maxBytes)
+				}
 				if _, err := io.CopyN(io.Discard, c.r, n); err != nil {
 					return nil, fmt.Errorf("imap UID FETCH: discarding oversize literal: %w", err)
 				}
 			} else {
-				buf := make([]byte, n)
-				if _, err := io.ReadFull(c.r, buf); err != nil {
+				var buf bytes.Buffer
+				if n > 0 {
+					grow := int(n)
+					if grow > 64<<10 {
+						grow = 64 << 10
+					}
+					buf.Grow(grow)
+				}
+				if _, err := io.CopyN(&buf, c.r, n); err != nil {
 					return nil, fmt.Errorf("imap UID FETCH: reading literal: %w", err)
 				}
-				raw = buf
+				raw = buf.Bytes()
 			}
 			// The server terminates the FETCH item with ")" on its own
 			// line; the loop reads it as an ordinary line.

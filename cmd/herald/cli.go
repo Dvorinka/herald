@@ -1139,13 +1139,17 @@ func inboundCLI(ctx context.Context, args []string, getenv func(string) string, 
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			body, _ := io.ReadAll(resp.Body)
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 			return failBody(body)
 		}
 		if g.jsonOut {
-			body, err := io.ReadAll(resp.Body)
+			const maxRawResponse = 64 << 20
+			body, err := io.ReadAll(io.LimitReader(resp.Body, maxRawResponse+1))
 			if err != nil {
 				return err
+			}
+			if len(body) > maxRawResponse {
+				return fmt.Errorf("response exceeds %d bytes", maxRawResponse)
 			}
 			raw, _ := json.Marshal(map[string]any{"id": args[1], "raw_base64": base64.StdEncoding.EncodeToString(body)})
 			_, err = fmt.Fprintln(stdout, string(raw))

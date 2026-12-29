@@ -421,7 +421,7 @@ func (s *WebPushSender) send(ctx context.Context, sub Subscription, payload []by
 		return "", &TransientError{Err: err}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	_, _ = io.Copy(io.Discard, resp.Body)
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		return resp.Header.Get("Location"), nil

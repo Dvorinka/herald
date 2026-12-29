@@ -10,15 +10,16 @@ import { useMe } from "@/api/queries/auth";
 import { useCreateInvite, useInvites, useMembers, useRemoveMember, useRevokeInvite, useUpdateMemberRole } from "@/api/queries/members";
 import { useProjectRecord, useSetProjectDefaultProvider } from "@/api/queries/projects";
 import { useProviders } from "@/api/queries/providers";
-import { useAlertThresholds, useUpdateAlertThresholds, useAuditEvents, useProjectRateLimits, useRetentionSettings, useSetProjectRateLimits, useTrackingSettings, useUpdateRetentionSettings, useUpdateTrackingSettings, useVerifyTrackingDomain } from "@/api/queries/settings";
+import { useAlertThresholds, useUpdateAlertThresholds, useAuditEvents, useProjectRateLimits, useVerifyAuditChain, useRetentionSettings, useSetProjectRateLimits, useTrackingSettings, useUpdateRetentionSettings, useUpdateTrackingSettings, useVerifyTrackingDomain } from "@/api/queries/settings";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { Plaque } from "@/components/detail";
+import { Mark } from "@/components/brand/marks";
 import { PosturePanel } from "@/components/posture-panel";
 import { actorLabel, eventWords } from "@/components/timeline";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { formatRelative } from "@/lib/format";
+import { formatNumber, formatRelative } from "@/lib/format";
 import { t, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 import { routeForId } from "@/shell/nav";
@@ -807,6 +808,7 @@ function AuditTab() {
   const [type, setType] = useState("");
   const [actorType, setActorType] = useState("");
   const q = useAuditEvents(type, actorType);
+  const verify = useVerifyAuditChain();
   const events = q.data?.pages.flatMap((pg) => pg.data) ?? [];
   const curl = `/v1/audit-log?limit=50${type ? `&type=${encodeURIComponent(type)}` : ""}${actorType ? `&actor_type=${encodeURIComponent(actorType)}` : ""}`;
 
@@ -815,8 +817,32 @@ function AuditTab() {
       <div className="actions">
         <Seg wrap value={type} options={AUDIT_FILTERS.map((f) => ({ value: f.value, label: tText(f.label) }))} onChange={setType} label={t("Filter audit log by action")} />
         <Seg wrap value={actorType} options={AUDIT_ACTORS.map((a) => ({ value: a.value, label: tText(a.label) }))} onChange={setActorType} label={t("Filter audit log by actor")} />
+        <Button variant="secondary" size="sm" data-testid="audit-verify" disabled={verify.isPending} onClick={() => verify.mutate()}>
+          {verify.isPending ? t("Verifying...") : t("Verify audit chain")}
+        </Button>
         <CurlButton path={curl} />
       </div>
+      {verify.data && (
+        <div
+          className={verify.data.ok ? "notice t-vert" : "notice t-gules"}
+          role="status"
+          data-testid="audit-verify-result"
+        >
+          <div className="title">
+            <Mark status={verify.data.ok ? "verified" : "fail"} label="" />{" "}
+            {verify.data.ok
+              ? t("Audit chain intact: {count} records verified.", { count: formatNumber(verify.data.checked_records) })
+              : t("Audit chain verification failed: {error}", { error: verify.data.error ?? t("unknown error") })}
+          </div>
+        </div>
+      )}
+      {verify.isError && (
+        <p className="sub" role="alert" data-testid="audit-verify-error">
+          {verify.error instanceof ApiError && verify.error.status === 403
+            ? t("Verifying the audit chain needs an admin credential.")
+            : t("Audit chain verification could not run.")}
+        </p>
+      )}
       {q.isError ? (
         q.error instanceof ApiError && q.error.status === 403 ? (
           <p className="sub" data-testid="audit-admin-only">

@@ -520,7 +520,7 @@ func (h *handlers) createVoiceCall(c *gin.Context) {
 		from = n
 	}
 
-	hits, err := h.store.SuppressedAddresses(ctx, projectID, []string{to})
+	hits, err := h.store.SuppressedAddressesForChannel(ctx, projectID, "voice", []string{to})
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check DNC suppressions.")
 		return

@@ -261,32 +261,32 @@ export function smsWebhookUrls(origin: string, sender: Pick<SmsSender, "id" | "k
   switch (sender.kind) {
     case "twilio":
       return {
-        inboundUrl: `${base}/v1/sms-gateway/twilio/${sender.id}`,
-        statusUrl: `${base}/v1/sms-gateway/twilio/${sender.id}/status`,
+        inboundUrl: `${base}/v1/sms-gateway/twilio/${encodeURIComponent(sender.id)}`,
+        statusUrl: `${base}/v1/sms-gateway/twilio/${encodeURIComponent(sender.id)}/status`,
         note: "Signed automatically with X-Twilio-Signature using your stored auth token.",
       };
     case "vonage":
       return {
-        inboundUrl: `${base}/v1/sms-gateway/vonage/${sender.id}`,
-        statusUrl: `${base}/v1/sms-gateway/vonage/${sender.id}/status`,
+        inboundUrl: `${base}/v1/sms-gateway/vonage/${encodeURIComponent(sender.id)}`,
+        statusUrl: `${base}/v1/sms-gateway/vonage/${encodeURIComponent(sender.id)}/status`,
         note: "Append ?secret=<callback_secret> when you configure a callback secret.",
       };
     case "plivo":
       return {
-        inboundUrl: `${base}/v1/sms-gateway/plivo/${sender.id}`,
-        statusUrl: `${base}/v1/sms-gateway/plivo/${sender.id}/status`,
+        inboundUrl: `${base}/v1/sms-gateway/plivo/${encodeURIComponent(sender.id)}`,
+        statusUrl: `${base}/v1/sms-gateway/plivo/${encodeURIComponent(sender.id)}/status`,
         note: "Signed automatically with X-Plivo-Signature-V2/V3 using your stored auth token.",
       };
     case "telnyx":
       return {
-        inboundUrl: `${base}/v1/sms-gateway/telnyx/${sender.id}`,
-        statusUrl: `${base}/v1/sms-gateway/telnyx/${sender.id}/status`,
+        inboundUrl: `${base}/v1/sms-gateway/telnyx/${encodeURIComponent(sender.id)}`,
+        statusUrl: `${base}/v1/sms-gateway/telnyx/${encodeURIComponent(sender.id)}/status`,
         note: "Verified with Telnyx-Signature-Ed25519 when webhook_public_key is set (plus optional callback secret).",
       };
     case "http":
       return {
-        inboundUrl: `${base}/v1/sms-gateway/http/${sender.id}`,
-        statusUrl: `${base}/v1/sms-gateway/http/${sender.id}/status`,
+        inboundUrl: `${base}/v1/sms-gateway/http/${encodeURIComponent(sender.id)}`,
+        statusUrl: `${base}/v1/sms-gateway/http/${encodeURIComponent(sender.id)}/status`,
         note: "Send Authorization: Bearer <callback_secret> or ?secret=<callback_secret> when configured.",
       };
     default:
@@ -532,19 +532,19 @@ export async function createSmsSender(project: string, form: CreateSmsSenderForm
 }
 
 export async function updateSmsSender(project: string, id: string, patch: SmsSenderPatch): Promise<SmsSender> {
-  return request<SmsSender>(project, "PATCH", `/v1/sms/senders/${id}`, patch);
+  return request<SmsSender>(project, "PATCH", `/v1/sms/senders/${encodeURIComponent(id)}`, patch);
 }
 
 export async function deleteSmsSender(project: string, id: string): Promise<void> {
-  await request<void>(project, "DELETE", `/v1/sms/senders/${id}`);
+  await request<void>(project, "DELETE", `/v1/sms/senders/${encodeURIComponent(id)}`);
 }
 
 export async function rotateSmsSenderToken(project: string, id: string): Promise<SmsSender> {
-  return request<SmsSender>(project, "POST", `/v1/sms/senders/${id}/rotate-token`, {});
+  return request<SmsSender>(project, "POST", `/v1/sms/senders/${encodeURIComponent(id)}/rotate-token`, {});
 }
 
 export async function testSmsSender(project: string, id: string): Promise<{ ok: boolean; detail?: string }> {
-  return request<{ ok: boolean; detail?: string }>(project, "POST", `/v1/sms/senders/${id}/test`, {});
+  return request<{ ok: boolean; detail?: string }>(project, "POST", `/v1/sms/senders/${encodeURIComponent(id)}/test`, {});
 }
 
 export async function listSmsMessages(project: string, filters: SmsMessageFilters): Promise<SmsList<SmsMessage>> {
@@ -559,7 +559,7 @@ export async function listSmsMessages(project: string, filters: SmsMessageFilter
 }
 
 export async function getSmsMessage(project: string, id: string): Promise<SmsMessage> {
-  return request<SmsMessage>(project, "GET", `/v1/sms/messages/${id}`);
+  return request<SmsMessage>(project, "GET", `/v1/sms/messages/${encodeURIComponent(id)}`);
 }
 
 export async function createSmsMessage(project: string, form: CreateSmsMessageForm): Promise<SmsMessage> {
@@ -578,15 +578,15 @@ export async function listSmsInbound(project: string, filters: SmsInboundFilters
 }
 
 export async function getSmsInbound(project: string, id: string): Promise<SmsInboundMessage> {
-  return request<SmsInboundMessage>(project, "GET", `/v1/sms/inbound/${id}`);
+  return request<SmsInboundMessage>(project, "GET", `/v1/sms/inbound/${encodeURIComponent(id)}`);
 }
 
 export async function cancelSmsMessage(project: string, id: string): Promise<SmsMessage> {
-  return request<SmsMessage>(project, "POST", `/v1/sms/messages/${id}/cancel`, {});
+  return request<SmsMessage>(project, "POST", `/v1/sms/messages/${encodeURIComponent(id)}/cancel`, {});
 }
 
 export async function resendSmsMessage(project: string, id: string): Promise<SmsMessage> {
-  return request<SmsMessage>(project, "POST", `/v1/sms/messages/${id}/resend`, {});
+  return request<SmsMessage>(project, "POST", `/v1/sms/messages/${encodeURIComponent(id)}/resend`, {});
 }
 
 export async function listSmsConversations(project: string, filters: { sender_id?: string; q?: string; limit?: number }): Promise<{ data: SmsConversationSummary[] }> {
@@ -614,19 +614,19 @@ export async function createSmsTemplate(project: string, name: string, body: str
 }
 
 export async function updateSmsTemplate(project: string, id: string, patch: { name?: string; body?: string }): Promise<SmsTemplate> {
-  return request<SmsTemplate>(project, "PATCH", `/v1/sms/templates/${id}`, patch);
+  return request<SmsTemplate>(project, "PATCH", `/v1/sms/templates/${encodeURIComponent(id)}`, patch);
 }
 
 export async function deleteSmsTemplate(project: string, id: string): Promise<void> {
-  await request<void>(project, "DELETE", `/v1/sms/templates/${id}`);
+  await request<void>(project, "DELETE", `/v1/sms/templates/${encodeURIComponent(id)}`);
 }
 
 export async function listSmsTemplateVersions(project: string, id: string): Promise<{ data: SmsTemplateVersion[] }> {
-  return request<{ data: SmsTemplateVersion[] }>(project, "GET", `/v1/sms/templates/${id}/versions`);
+  return request<{ data: SmsTemplateVersion[] }>(project, "GET", `/v1/sms/templates/${encodeURIComponent(id)}/versions`);
 }
 
 export async function previewSmsTemplate(project: string, id: string, variables: Record<string, string>): Promise<{ body: string; version: number; chars: number }> {
-  return request<{ body: string; version: number; chars: number }>(project, "POST", `/v1/sms/templates/${id}/preview`, { variables });
+  return request<{ body: string; version: number; chars: number }>(project, "POST", `/v1/sms/templates/${encodeURIComponent(id)}/preview`, { variables });
 }
 
 export async function listSmsBroadcasts(project: string): Promise<{ data: SmsBroadcast[] }> {
@@ -646,19 +646,19 @@ export async function createSmsBroadcast(project: string, body: {
 }
 
 export async function getSmsBroadcast(project: string, id: string): Promise<SmsBroadcast> {
-  return request<SmsBroadcast>(project, "GET", `/v1/sms/broadcasts/${id}`);
+  return request<SmsBroadcast>(project, "GET", `/v1/sms/broadcasts/${encodeURIComponent(id)}`);
 }
 
 export async function sendSmsBroadcast(project: string, id: string): Promise<SmsBroadcast> {
-  return request<SmsBroadcast>(project, "POST", `/v1/sms/broadcasts/${id}/send`, {});
+  return request<SmsBroadcast>(project, "POST", `/v1/sms/broadcasts/${encodeURIComponent(id)}/send`, {});
 }
 
 export async function cancelSmsBroadcast(project: string, id: string): Promise<SmsBroadcast> {
-  return request<SmsBroadcast>(project, "POST", `/v1/sms/broadcasts/${id}/cancel`, {});
+  return request<SmsBroadcast>(project, "POST", `/v1/sms/broadcasts/${encodeURIComponent(id)}/cancel`, {});
 }
 
 export async function deleteSmsBroadcast(project: string, id: string): Promise<void> {
-  await request<void>(project, "DELETE", `/v1/sms/broadcasts/${id}`);
+  await request<void>(project, "DELETE", `/v1/sms/broadcasts/${encodeURIComponent(id)}`);
 }
 
 export async function lookupSmsNumber(project: string, number: string, senderId?: string): Promise<SmsLookupResult> {

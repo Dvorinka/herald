@@ -267,6 +267,8 @@ var sensitiveRedirectHeaders = []string{
 	"Cookie",
 	"X-Api-Key",
 	"X-Auth-Token",
+	"X-Gotify-Key",
+	"X-Amz-Security-Token",
 	"X-Herald-Operator-Token",
 }
 
@@ -327,7 +329,15 @@ func (g *Guard) checkRedirectMax(maxRedirects int) func(*http.Request, []*http.R
 		if _, err := g.resolveAndValidate(req.Context(), req.URL.Hostname()); err != nil {
 			return err
 		}
-		if len(via) > 0 && !sameOrigin(via[len(via)-1].URL, req.URL) {
+		// Go's net/http copies initial headers from via[0] on every hop,
+		// so strip sensitive headers whenever any hop leaves via[0]'s origin.
+		crossOrigin := len(via) > 0 && !sameOrigin(via[0].URL, req.URL)
+		for i := 1; !crossOrigin && i < len(via); i++ {
+			if !sameOrigin(via[0].URL, via[i].URL) {
+				crossOrigin = true
+			}
+		}
+		if crossOrigin {
 			for _, hdr := range sensitiveRedirectHeaders {
 				req.Header.Del(hdr)
 			}

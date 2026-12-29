@@ -482,8 +482,8 @@ func (h *handlers) resendGetReceivedEmailAttachment(c *gin.Context) {
 }
 
 func (h *handlers) registerResendReceivingRoutes(g *gin.RouterGroup) {
-	g.GET("/emails/receiving", needWith(apikey.EmailsRead, resendFail), h.resendListReceivedEmails)
-	g.GET("/emails/receiving/:email_id", needWith(apikey.EmailsRead, resendFail), h.resendGetReceivedEmail)
-	g.GET("/emails/receiving/:email_id/attachments", needWith(apikey.EmailsRead, resendFail), h.resendListReceivedEmailAttachments)
-	g.GET("/emails/receiving/:email_id/attachments/:attachment_id", needWith(apikey.EmailsRead, resendFail), h.resendGetReceivedEmailAttachment)
+	g.GET("/emails/receiving", needWith(apikey.InboundRead, resendFail), h.resendListReceivedEmails)
+	g.GET("/emails/receiving/:email_id", needWith(apikey.InboundRead, resendFail), h.resendGetReceivedEmail)
+	g.GET("/emails/receiving/:email_id/attachments", needWith(apikey.InboundRead, resendFail), h.resendListReceivedEmailAttachments)
+	g.GET("/emails/receiving/:email_id/attachments/:attachment_id", needWith(apikey.InboundRead, resendFail), h.resendGetReceivedEmailAttachment)
 }

@@ -203,18 +203,14 @@ func (h *handlers) createVerification(c *gin.Context) {
 	}
 
 	// Enforce channel suppressions before generating or dispatching a code.
-	supHits, err := h.store.SuppressedAddresses(ctx, projectID, []string{recipient})
+	supHits, err := h.store.SuppressedAddressesForChannel(ctx, projectID, channel, []string{recipient})
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check suppressions. Try again shortly.")
 		return
 	}
-	if sup, hit := supHits[recipient]; hit {
-		if (channel == "email" && sup.Type != "sms" && sup.Type != "voice") ||
-			(channel == "sms" && sup.Type == "sms") ||
-			(channel == "voice" && sup.Type == "voice") {
-			fail(c, http.StatusUnprocessableEntity, "recipient_suppressed", "That destination is suppressed for this channel.")
-			return
-		}
+	if _, hit := supHits[recipient]; hit {
+		fail(c, http.StatusUnprocessableEntity, "recipient_suppressed", "That destination is suppressed for this channel.")
+		return
 	}
 
 	code, err := generateOTPCode(codeLen)

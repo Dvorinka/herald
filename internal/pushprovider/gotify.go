@@ -127,7 +127,7 @@ func (s *GotifySender) TestConnection(ctx context.Context) error {
 		return &TransientError{Err: fmt.Errorf("gotify connect: %w", err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	_, _ = io.Copy(io.Discard, resp.Body)
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		return nil

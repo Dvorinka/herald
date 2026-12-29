@@ -20,10 +20,18 @@ class WebhookVerificationError(ValueError):
 def _key(secret: str) -> bytes:
     if secret.startswith("whsec_"):
         encoded = secret[len("whsec_"):]
+        if not encoded:
+            raise WebhookVerificationError("empty webhook secret")
         try:
-            return base64.b64decode(encoded, validate=True)
-        except Exception:
-            return base64.b64decode(encoded + "=" * (-len(encoded) % 4))
+            key = base64.b64decode(encoded, validate=True)
+        except Exception as exc:
+            try:
+                key = base64.b64decode(encoded + "=" * (-len(encoded) % 4))
+            except Exception:
+                raise WebhookVerificationError("invalid webhook secret encoding") from exc
+        if not key:
+            raise WebhookVerificationError("empty webhook secret")
+        return key
     if not secret:
         raise WebhookVerificationError("empty webhook secret")
     return secret.encode()

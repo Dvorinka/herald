@@ -74,11 +74,15 @@ func New(cfg Config) *Source {
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
 	}
+	// Token exchanges carry client_secret and refresh_token in the POST body;
+	// following a redirect would re-send those credentials to another host.
+	cloned := *client
+	cloned.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	now := cfg.Now
 	if now == nil {
 		now = time.Now
 	}
-	return &Source{cfg: cfg, client: client, now: now}
+	return &Source{cfg: cfg, client: &cloned, now: now}
 }
 
 // NewGoogle is New prefilled for https://oauth2.googleapis.com/token.

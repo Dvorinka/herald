@@ -730,9 +730,13 @@ func needWith(s apikey.Scope, failFn failFunc) gin.HandlerFunc {
 // mint real credentials: managing API keys and pushing inbound mail. A
 // sandbox credential must never be able to escalate itself into a live one.
 func needLiveKey() gin.HandlerFunc {
+	return needLiveKeyWith(fail)
+}
+
+func needLiveKeyWith(failFn func(*gin.Context, int, string, string)) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if apikey.Mode(keyOf(c).Mode) == apikey.Test {
-			fail(c, http.StatusForbidden, "test_mode_forbidden", "A test-mode key cannot do this; use a live key.")
+			failFn(c, http.StatusForbidden, "test_mode_forbidden", "A test-mode key cannot do this; use a live key.")
 			return
 		}
 		c.Next()

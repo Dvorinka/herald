@@ -39,6 +39,9 @@ func NewPlivo(cfg PlivoConfig) (*Plivo, error) {
 	if strings.TrimSpace(cfg.From) == "" {
 		return nil, fmt.Errorf("plivo needs a from number")
 	}
+	if !validProviderID(cfg.AuthID) {
+		return nil, fmt.Errorf("plivo auth_id has invalid characters")
+	}
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = defaultPlivoBaseURL
 	}
@@ -72,7 +75,7 @@ func (p *Plivo) Send(ctx context.Context, msg Message) (string, error) {
 		reqBody.MediaURLs = msg.MediaURLs
 	}
 	raw, _ := json.Marshal(reqBody)
-	u := p.cfg.BaseURL + "/v1/Account/" + p.cfg.AuthID + "/Message/"
+	u := p.cfg.BaseURL + "/v1/Account/" + url.PathEscape(p.cfg.AuthID) + "/Message/"
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(raw))
 	if err != nil {
 		return "", Permanent(fmt.Errorf("plivo build request: %w", err), "")
@@ -106,7 +109,7 @@ func (p *Plivo) Send(ctx context.Context, msg Message) (string, error) {
 
 // TestConnection probes GET /v1/Account/{auth_id}/; no message sent.
 func (p *Plivo) TestConnection(ctx context.Context) error {
-	u := p.cfg.BaseURL + "/v1/Account/" + p.cfg.AuthID + "/"
+	u := p.cfg.BaseURL + "/v1/Account/" + url.PathEscape(p.cfg.AuthID) + "/"
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return Permanent(fmt.Errorf("plivo build request: %w", err), "")
@@ -118,7 +121,7 @@ func (p *Plivo) TestConnection(ctx context.Context) error {
 		return Transient(fmt.Errorf("plivo connect: %w", err))
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		return nil

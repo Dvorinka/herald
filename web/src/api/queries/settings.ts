@@ -142,3 +142,11 @@ export function useAuditEvents(type: string, actorType: string) {
     placeholderData: keepPreviousData,
   });
 }
+
+/** Walk the durable hash-chained audit trail and verify every link (admin scope). */
+export function useVerifyAuditChain() {
+  const p = useProject();
+  return useMutation({
+    mutationFn: () => unwrap(api.GET("/v1/audit-log/verify", { params: { header: scoped(p) } })),
+  });
+}

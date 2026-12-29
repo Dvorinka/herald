@@ -184,7 +184,11 @@ func writePart(buf *bytes.Buffer, contentType, body string) {
 // BuildMIME makes the exact RFC 822 message handed to the provider. Bcc is an
 // envelope recipient and intentionally never appears in the headers.
 func BuildMIME(e store.Email, to, cc []string) ([]byte, error) {
-	for _, v := range append([]string{e.Sender, e.Subject}, to...) {
+	check := make([]string, 0, 2+len(to)+len(cc))
+	check = append(check, e.Sender, e.Subject)
+	check = append(check, to...)
+	check = append(check, cc...)
+	for _, v := range check {
 		if !cleanHeader(v) {
 			return nil, fmt.Errorf("header contains a newline")
 		}

@@ -106,7 +106,17 @@ func appendResult(h *Header, seg string) {
 func ParseHeader(value string) (*Header, error) { return Parse(value) }
 
 // Format renders RFC 8601 results as an Authentication-Results field body.
+func sanitizeField(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 func Format(authServID string, results ...Result) string {
+	authServID = sanitizeField(authServID)
 	if authServID == "" {
 		authServID = "herald"
 	}
@@ -114,12 +124,12 @@ func Format(authServID string, results ...Result) string {
 	b.WriteString(authServID)
 	for _, r := range results {
 		b.WriteString("; ")
-		b.WriteString(r.Method)
+		b.WriteString(sanitizeField(r.Method))
 		b.WriteByte('=')
-		b.WriteString(r.Result)
+		b.WriteString(sanitizeField(r.Result))
 		for _, p := range r.Properties {
 			b.WriteByte(' ')
-			b.WriteString(p.Name)
+			b.WriteString(sanitizeField(p.Name))
 			b.WriteByte('=')
 			b.WriteString(formatValue(p.Value))
 		}
@@ -128,6 +138,7 @@ func Format(authServID string, results ...Result) string {
 }
 
 func formatValue(v string) string {
+	v = sanitizeField(v)
 	if v != "" && isToken(v) {
 		return v
 	}

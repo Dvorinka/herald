@@ -11,8 +11,14 @@ function decodeBase64(b64: string): Uint8Array<ArrayBuffer> {
 }
 
 function keyBytes(secret: string): Uint8Array<ArrayBuffer> {
-  if (secret.startsWith("whsec_")) return decodeBase64(secret.slice("whsec_".length));
   if (!secret) throw new Error("herald: empty webhook secret");
+  if (secret.startsWith("whsec_")) {
+    const encoded = secret.slice("whsec_".length);
+    if (!encoded) throw new Error("herald: empty webhook secret");
+    const key = decodeBase64(encoded);
+    if (key.length === 0) throw new Error("herald: empty webhook secret");
+    return key;
+  }
   return new TextEncoder().encode(secret);
 }
 
@@ -37,14 +43,20 @@ export async function verifyWebhookSignature(
   const signed = new Uint8Array(prefix.length + bodyBytes.length);
   signed.set(prefix);
   signed.set(bodyBytes, prefix.length);
-  for (const part of signatureHeader.split(/\s+/).filter(Boolean)) {
-    if (!part.startsWith("v1,")) continue;
+  // Bound signature attempts: a hostile header with thousands of entries
+  // must not multiply one body-sized HMAC verification per entry.
+  if (signatureHeader.length > 16_384) throw new Error("herald: webhook signature header too large");
+  let attempts = 0;
+  for (const part of signatureHeader.split(/\s+/)) {
+    if (!part || !part.startsWith("v1,")) continue;
+    if (++attempts > 16) break;
     let sig: Uint8Array<ArrayBuffer>;
     try {
       sig = decodeBase64(part.slice(3));
     } catch {
       continue;
     }
+    if (sig.length !== 32) continue;
     if (await crypto.subtle.verify("HMAC", key, sig, signed)) return;
   }
   throw new Error("herald: webhook signature mismatch");

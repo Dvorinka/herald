@@ -783,3 +783,46 @@ func TestSMSSenderProbeGuarded(t *testing.T) {
 		t.Fatalf("allowlisted loopback probe: %d, want 200", code)
 	}
 }
+
+func TestSMSDevicePollRechecksSuppressionAtHandoff(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	sender := createAndroidSender(t, r, key, nil)
+	to := "+14155550132"
+
+	// A voice DNC row for the same number must not block SMS.
+	rec := jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+		"type": "voice", "address": to, "reason": "voice dnc",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create voice suppression: %d %s", rec.Code, rec.Body)
+	}
+	rec = sendSMSMsg(t, r, key, to, "hello", nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("send: %d %s", rec.Code, rec.Body)
+	}
+	var msg smsMessageResp
+	decodeSMS(t, rec, &msg)
+
+	// An SMS opt-out lands after the message was queued: the device poll
+	// must mark it suppressed and never hand it to the phone.
+	rec = jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+		"type": "sms", "address": to, "reason": "STOP",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create sms suppression: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "POST", "/v1/sms-gateway/poll", sender.Token, map[string]any{"timeout_seconds": 0}, nil)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("poll suppressed: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/sms/messages/"+msg.ID, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get message: %d %s", rec.Code, rec.Body)
+	}
+	decodeSMS(t, rec, &msg)
+	if msg.Status != "suppressed" {
+		t.Fatalf("message status=%q, want suppressed", msg.Status)
+	}
+}

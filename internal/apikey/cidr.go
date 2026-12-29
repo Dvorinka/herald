@@ -20,20 +20,25 @@ func ParseCIDRs(values []string) ([]string, bool) {
 	for _, v := range values {
 		v = strings.TrimSpace(v)
 		if v == "" {
-			continue
+			return nil, false
 		}
 		if strings.Contains(v, "/") {
 			p, err := netip.ParsePrefix(v)
 			if err != nil {
 				return nil, false
 			}
-			out = append(out, p.Masked().String())
+			p = p.Masked()
+			if p.Addr().Is4In6() {
+				p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+			}
+			out = append(out, p.String())
 			continue
 		}
 		addr, err := netip.ParseAddr(v)
 		if err != nil {
 			return nil, false
 		}
+		addr = addr.Unmap()
 		out = append(out, netip.PrefixFrom(addr, addr.BitLen()).String())
 	}
 	return out, true
@@ -43,10 +48,14 @@ func ParseCIDRs(values []string) ([]string, bool) {
 // cidrs (as produced by ParseCIDRs). Entries that fail to parse
 // never match (fail closed per entry).
 func IPAllowed(cidrs []string, ip netip.Addr) bool {
+	ip = ip.Unmap()
 	for _, c := range cidrs {
 		p, err := netip.ParsePrefix(c)
 		if err != nil {
 			continue
+		}
+		if p.Addr().Is4In6() && p.Bits() >= 96 {
+			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
 		}
 		if p.Contains(ip) {
 			return true

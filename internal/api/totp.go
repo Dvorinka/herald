@@ -216,7 +216,8 @@ func (h *handlers) confirmTotp(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the pending enrollment. Try again shortly.")
 		return
 	}
-	if _, matched := matchTotpCode(raw, code, time.Now()); !matched {
+	step, matched := matchTotpCode(raw, code, time.Now())
+	if !matched {
 		fail(c, http.StatusBadRequest, "invalid_totp_code", "That code is not right. Check the time on your authenticator app and try again.")
 		return
 	}
@@ -225,7 +226,7 @@ func (h *handlers) confirmTotp(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "internal_error", "Could not create recovery codes.")
 		return
 	}
-	if err := h.store.EnableTotp(c.Request.Context(), u.ID, hashes); errors.Is(err, store.ErrNotFound) {
+	if err := h.store.EnableTotp(c.Request.Context(), u.ID, step, hashes); errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusConflict, "totp_not_enrolling", "Start enrollment before confirming a code.")
 		return
 	} else if err != nil {

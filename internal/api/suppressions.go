@@ -207,11 +207,15 @@ func (h *handlers) importSuppressions(c *gin.Context) {
 			invalid = append(invalid, gin.H{"index": i, "code": "invalid_request", "message": msg})
 			continue
 		}
+		channel := "email"
+		if entry.Type == "sms" || entry.Type == "voice" {
+			channel = entry.Type
+		}
 		target := ""
 		if entry.Address != nil {
-			target = "a:" + *entry.Address
+			target = "a:" + channel + ":" + *entry.Address
 		} else {
-			target = "d:" + *entry.Domain
+			target = "d:" + channel + ":" + *entry.Domain
 		}
 		if seen[target] {
 			duplicates++

@@ -537,6 +537,34 @@ func (h *handlers) requestOptIn(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", "The confirmation template cannot be rendered with the opt-in variables: "+err.Error())
 		return
 	}
+	if strings.ContainsAny(out.Subject, "\r\n") || len(out.Subject) > 998 {
+		fail(c, http.StatusBadRequest, "invalid_subject", "The rendered confirmation subject must not contain newlines or exceed 998 bytes.")
+		return
+	}
+	mode := keyOf(c).Mode
+	if mode == "" {
+		mode = string(apikey.Live)
+	}
+	if mode != string(apikey.Test) {
+		if rerr := h.senderDomainGate(ctx, projectID, mode, from); rerr != nil {
+			fail(c, rerr.status, rerr.code, rerr.msg)
+			return
+		}
+		if over, err := h.store.OrgQuotaExceeded(ctx, projectID); err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not queue the confirmation email. Try again shortly.")
+			return
+		} else if over {
+			fail(c, http.StatusTooManyRequests, "org_quota_exceeded", "This organization has reached its monthly message limit.")
+			return
+		}
+		if over, err := h.store.ProjectQuotaExceeded(ctx, projectID); err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not queue the confirmation email. Try again shortly.")
+			return
+		} else if over {
+			fail(c, http.StatusTooManyRequests, "project_quota_exceeded", "This project has reached its monthly message limit.")
+			return
+		}
+	}
 	if _, err := h.store.SetSubscription(ctx, projectID, contact.ID, topic.ID, "pending", actorOf(c)); err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not start opt-in. Try again shortly.")
 		return
@@ -547,7 +575,7 @@ func (h *handlers) requestOptIn(c *gin.Context) {
 		return
 	}
 	in := store.CreateEmailInput{
-		ProjectID: projectID, Sender: from, Subject: out.Subject, HTML: out.HTML, Text: out.Text,
+		ProjectID: projectID, Mode: mode, Sender: from, Subject: out.Subject, HTML: out.HTML, Text: out.Text,
 		To: []string{contact.EmailAddress}, APIKeyID: sendingKeyID(c), ActorUserID: actorUserID(c),
 		Tags: map[string]string{"optin": topic.ID},
 	}

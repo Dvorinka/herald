@@ -382,10 +382,16 @@ func normalizeEmailRequest(req *sendEmailRequest) *requestError {
 	if strings.ContainsAny(req.Subject, "\r\n") {
 		return badRequest("invalid_subject", "subject must not contain newlines.")
 	}
+	if strings.ContainsAny(req.From, "\r\n") {
+		return badRequest("invalid_sender", "from must not contain newlines.")
+	}
 	if _, err := mail.ParseAddress(req.From); err != nil {
 		return badRequest("invalid_sender", "from must be a valid RFC 5322 address.")
 	}
 	if req.ReplyTo != nil && *req.ReplyTo != "" {
+		if strings.ContainsAny(*req.ReplyTo, "\r\n") {
+			return badRequest("invalid_reply_to", "reply_to must not contain newlines.")
+		}
 		if _, err := mail.ParseAddressList(*req.ReplyTo); err != nil {
 			return badRequest("invalid_reply_to", "reply_to must be a valid RFC 5322 address list.")
 		}

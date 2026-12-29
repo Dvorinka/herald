@@ -155,7 +155,7 @@ func parseGenericArgs(op *surface.Operation, args []string) (*parsedFlags, error
 				val = args[i]
 			}
 			if val == "-" {
-				raw, err := io.ReadAll(cliStdin)
+				raw, err := io.ReadAll(io.LimitReader(cliStdin, 4<<20))
 				if err != nil {
 					return nil, exitErr(exitUsage, fmt.Errorf("read --%s from stdin: %w", name, err))
 				}
@@ -838,9 +838,13 @@ func cliRawInbound(ctx context.Context, c apiClient, path string, query url.Valu
 		return exitErr(statusExitCode(resp.StatusCode), failBody(body))
 	}
 	if jsonOut {
-		body, err := io.ReadAll(resp.Body)
+		const maxRawResponse = 64 << 20
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxRawResponse+1))
 		if err != nil {
 			return exitErr(exitGeneral, err)
+		}
+		if len(body) > maxRawResponse {
+			return exitErr(exitGeneral, fmt.Errorf("response exceeds %d bytes", maxRawResponse))
 		}
 		parts := strings.Split(strings.Trim(path, "/"), "/")
 		id := ""

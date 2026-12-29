@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/mail"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -289,6 +290,18 @@ func (h *handlers) bootstrapKey(c *gin.Context) (string, bool) {
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the API key. Try again shortly.")
 		return "", false
+	}
+	if apikey.Mode(key.Mode) == apikey.Test {
+		fail(c, http.StatusForbidden, "test_mode_forbidden", "A test-mode key cannot bootstrap an instance; use a live admin key.")
+		return "", false
+	}
+	if len(key.AllowedCIDRs) > 0 {
+		ip, err := netip.ParseAddr(c.ClientIP())
+		if err != nil || !apikey.IPAllowed(key.AllowedCIDRs, ip) {
+			h.metrics.RecordAuthFailure("cidr_blocked")
+			fail(c, http.StatusForbidden, "ip_not_allowed", "This API key is not allowed from this IP address.")
+			return "", false
+		}
 	}
 	if !apikey.Allows(key.Scopes, apikey.Admin) {
 		fail(c, http.StatusForbidden, "forbidden", "Bootstrap needs a legacy admin API key for an existing project.")

@@ -289,6 +289,20 @@ func TestCheckRedirectStripsSensitiveHeadersCrossOrigin(t *testing.T) {
 		}
 	}
 
+	// A second hop that stays on the first redirect's origin must still
+	// strip headers because net/http refills them from the initial request
+	// (via[0]), not the previous hop.
+	hop1, _ := http.NewRequest(http.MethodGet, "https://b.example/hop1", nil)
+	hop2 := mkReq("https://b.example/hop2")
+	if err := g.checkRedirect(hop2, []*http.Request{prev, hop1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, hdr := range sensitiveRedirectHeaders {
+		if got := hop2.Header.Get(hdr); got != "" {
+			t.Fatalf("second-hop cross-origin redirect kept %s=%q", hdr, got)
+		}
+	}
+
 	// Explicit hop cap enforced by HTTPClientWithMaxRedirects.
 	c := g.HTTPClientWithMaxRedirects(2*time.Second, 2)
 	if err := c.CheckRedirect(mkReq("https://a.example/hop3"), []*http.Request{prev, prev}); err == nil {
