@@ -39,7 +39,7 @@ export default function PushMessages() {
     <div className="grid gap-5">
       <PageHead
         title={t("Push notifications")}
-        sub={t("Browser push notifications herald queued or delivered.")}
+        sub={t("Web, FCM, and APNs notifications queued or sent to registered devices.")}
         actions={
           <>
             <CurlButton method="POST" path="/v1/push/messages" body={{ subscription_id: "pushsub_…", title: "Hello", body: "World" }} />
@@ -97,11 +97,11 @@ export default function PushMessages() {
           <table className="table table-stack" aria-label={t("Push notifications")} data-testid="push-messages-table">
             <thead>
               <tr>
-                <th>{t("Status")}</th>
-                <th>{t("Title")}</th>
-                <th>{t("Subscription")}</th>
-                <th className="num">{t("Attempts")}</th>
-                <th>{t("Created")}</th>
+                <th scope="col">{t("Status")}</th>
+                <th scope="col">{t("Title")}</th>
+                <th scope="col">{t("Subscription")}</th>
+                <th scope="col" className="num">{t("Attempts")}</th>
+                <th scope="col">{t("Created")}</th>
               </tr>
             </thead>
             <tbody>

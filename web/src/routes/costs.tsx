@@ -140,7 +140,7 @@ export default function Costs() {
               <div className="figure">{formatUsd(Math.abs(difference))}</div>
               <div className="figure-l">
                 {difference >= 0
-                  ? t("kept compared with {benchmark} at the benchmark rate", { benchmark: formatUsd(benchmarkCost) })
+                  ? t("saved compared with {benchmark} at the hosted rate", { benchmark: formatUsd(benchmarkCost) })
                   : t("{benchmark} more than the benchmark rate", { benchmark: formatUsd(-difference) })}
               </div>
             </div>
@@ -283,7 +283,19 @@ export default function Costs() {
             <p className="sub">
               {t("Enter a reference hosted price to compare against what your providers charge. $0.40 per 1,000 is the example $20 plan for 50,000 messages; it is only a benchmark, not a quote.")}
             </p>
-            <div className="flex flex-wrap items-end gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-fg-subtle">{t("Presets:")}</span>
+              {[
+                { label: "Amazon SES $0.10", value: "0.10" },
+                { label: "Resend $0.40", value: "0.40" },
+                { label: "Postmark $1.50", value: "1.50" },
+              ].map((preset) => (
+                <button key={preset.value} type="button" className="chip text-xs" aria-pressed={benchmark === preset.value} onClick={() => setBenchmark(preset.value)}>
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-4">
               <div className="field">
                 <Label htmlFor="costs-benchmark-rate">{t("Hosted benchmark (USD / 1,000)")}</Label>
                 <Input
@@ -295,12 +307,34 @@ export default function Costs() {
                   data-testid="costs-benchmark-rate"
                 />
               </div>
-              <p className="sub mb-2" data-testid="costs-benchmark-note">
+              <p className="sub m-0" data-testid="costs-benchmark-note">
                 {benchmarkRate === null
                   ? t("Enter a non-negative number to compare.")
                   : t("{messages} messages would cost {cost} at this benchmark; your provider estimate is {own}.", { messages: formatNumber(totalMessages), cost: formatUsd(benchmarkCost), own: formatUsd(totalCost) })}
               </p>
             </div>
+            {benchmarkRate !== null && (totalCost > 0 || benchmarkCost > 0) && (
+              <div className="bench-compare" aria-label={t("Cost comparison")}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-medium">{t("Side-by-side estimate")}</span>
+                  <span className={`pill t-${difference >= 0 ? "vert" : "or"}`}>
+                    {benchmarkCost > 0
+                      ? (difference >= 0
+                        ? t("{pct}% saved", { pct: String(Math.round((difference / benchmarkCost) * 100)) })
+                        : t("{pct}% higher", { pct: String(Math.round((-difference / benchmarkCost) * 100)) }))
+                      : "-"}
+                  </span>
+                </div>
+                <div className="bench-bar t-vert">
+                  <div className="bench-bar-top"><span>{t("Your providers")}</span><b>{formatUsd(totalCost)}</b></div>
+                  <CapCells used={totalCost} cap={Math.max(totalCost, benchmarkCost, 0.0001)} n={32} />
+                </div>
+                <div className="bench-bar t-argent">
+                  <div className="bench-bar-top"><span>{t("Hosted benchmark")}</span><b>{formatUsd(benchmarkCost)}</b></div>
+                  <CapCells used={benchmarkCost} cap={Math.max(totalCost, benchmarkCost, 0.0001)} n={32} plain />
+                </div>
+              </div>
+            )}
           </section>
         </>
       )}

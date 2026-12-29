@@ -15,7 +15,7 @@ import { slugifyProjectName } from "../src/lib/project.ts";
 
 import type { SmsSender } from "../src/lib/sms.ts";
 
-import { addProject, iso, malformedTemplate, me, MissingVariables, newId, renderTemplateParts, stores, templateVariables, templateVersion, type ProjectStore, type TemplateVersionRecord } from "./data.ts";
+import { addProject, iso, malformedTemplate, me, MissingVariables, newId, renderTemplateParts, SMS_ANDROID_ID, stores, templateVariables, templateVersion, type ProjectStore, type TemplateVersionRecord } from "./data.ts";
 import { normalizeE164 } from "./voice.ts";
 
 export type S = components["schemas"];
@@ -275,7 +275,11 @@ export function smsConfigMap(v: unknown): SmsSender["config"] | undefined {
 export function smsSenderView(sender: SmsSender): SmsSender {
   const config = { ...sender.config };
   delete config.callback_secret;
-  return { ...sender, config, token: undefined };
+  // Keep the seeded online Android device fresh during long test runs.
+  const last_seen_at = sender.id === SMS_ANDROID_ID && sender.last_seen_at !== null
+    ? iso(Date.now() - 40_000)
+    : sender.last_seen_at;
+  return { ...sender, last_seen_at, config, token: undefined };
 }
 
 export function stringMap(v: unknown): Record<string, string> | undefined {

@@ -5,13 +5,14 @@ import { Plus, Send } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
-import { Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { Meter } from "@/components/brand/devices";
 import { Status } from "@/components/brand/marks";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatNumber } from "@/lib/format";
 import { t, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 import {
@@ -21,10 +22,11 @@ import {
   getSmsBroadcast,
   listSmsBroadcasts,
   listSmsTemplates,
+  measureSmsBody,
   sendSmsBroadcast,
   type SmsBroadcast,
 } from "@/lib/sms";
-import { canAdminSms, canSendSms, errorText, useProjectRole, useSmsSenders } from "./sms-shared";
+import { SmsMeter, canAdminSms, canSendSms, errorText, senderName, useProjectRole, useSmsSenders } from "./sms-shared";
 
 function parseVars(raw: string): [string, string][] {
   const out: [string, string][] = [];
@@ -64,6 +66,11 @@ export default function SmsBroadcasts() {
   const rows = broadcasts.data?.data ?? [];
   const templateRows = templates.data?.data ?? [];
   const senderRows = senders.data?.data ?? [];
+  const parsedRecipients = recipients.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean);
+  const selectedTemplate = templateRows.find((tpl) => tpl.id === templateId);
+  const effectiveBody = selectedTemplate ? selectedTemplate.body : body;
+  const bodyStats = measureSmsBody(effectiveBody);
+  const totalSegments = parsedRecipients.length * Math.max(1, bodyStats.segments || (effectiveBody ? 1 : 0));
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -124,60 +131,80 @@ export default function SmsBroadcasts() {
     <div className="grid gap-5">
       <PageHead
         title={t("SMS broadcasts")}
-        sub={t("Send one message to a list of numbers with suppression gating and optional scheduling.")}
+        sub={t("Send one message to a list of phone numbers. Suppressed and opted-out numbers are filtered before any carrier call.")}
         actions={
-          canAdmin ? (
-            <Button onClick={() => setDetail(null)} data-testid="new-sms-broadcast">
-              <Plus className="size-4" /> {t("New broadcast")}
-            </Button>
-          ) : undefined
+          <>
+            <CurlButton path="/v1/sms/broadcasts" />
+            {canAdmin ? (
+              <Button onClick={() => setDetail(null)} data-testid="new-sms-broadcast">
+                <Plus className="size-4" /> {t("New broadcast")}
+              </Button>
+            ) : undefined}
+          </>
         }
       />
       {!canAdmin && <p className="text-sm text-fg-subtle">{t("Managing SMS broadcasts needs the sms:admin scope (admins and owners).")}</p>}
-      {error && <p className="text-sm text-gules-text" data-testid="sms-broadcast-error">{error}</p>}
+      {error && <p className="text-sm text-gules-text" role="alert" data-testid="sms-broadcast-error">{error}</p>}
 
       {canAdmin && (
-        <form className="card grid gap-4 p-5" onSubmit={(e) => void submit(e)} data-testid="sms-broadcast-form">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="field">
-              <Label htmlFor="sms-broadcast-name">{t("Name")}</Label>
-              <Input id="sms-broadcast-name" required value={name} onChange={(e) => setName(e.target.value)} data-testid="sms-broadcast-name" />
+        <form className="campaign-grid" onSubmit={(e) => void submit(e)} data-testid="sms-broadcast-form">
+          <div className="card grid gap-4 p-5">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="field">
+                <Label htmlFor="sms-broadcast-name">{t("Name")}</Label>
+                <Input id="sms-broadcast-name" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Service notice" data-testid="sms-broadcast-name" />
+              </div>
+              <div className="field">
+                <Label htmlFor="sms-broadcast-sender">{t("Sender")}</Label>
+                <Select id="sms-broadcast-sender" className="h-10 rounded-md border border-border bg-bg px-3 text-sm" value={senderId} onChange={(e) => setSenderId(e.target.value)} data-testid="sms-broadcast-sender">
+                  <option value="">{t("Automatic")}</option>
+                  {senderRows.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </Select>
+              </div>
             </div>
             <div className="field">
-              <Label htmlFor="sms-broadcast-sender">{t("Sender")}</Label>
-              <Select id="sms-broadcast-sender" className="h-10 rounded-md border border-border bg-bg px-3 text-sm" value={senderId} onChange={(e) => setSenderId(e.target.value)} data-testid="sms-broadcast-sender">
-                <option value="">{t("Automatic")}</option>
-                {senderRows.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              <Label htmlFor="sms-broadcast-template">{t("Template")}</Label>
+              <Select id="sms-broadcast-template" className="h-10 rounded-md border border-border bg-bg px-3 text-sm" value={templateId} onChange={(e) => setTemplateId(e.target.value)} data-testid="sms-broadcast-template">
+                <option value="">{t("No template (write body)")}</option>
+                {templateRows.map((tpl) => <option key={tpl.id} value={tpl.id}>{tpl.name}</option>)}
               </Select>
             </div>
-          </div>
-          <div className="field">
-            <Label htmlFor="sms-broadcast-template">{t("Template")}</Label>
-            <Select id="sms-broadcast-template" className="h-10 rounded-md border border-border bg-bg px-3 text-sm" value={templateId} onChange={(e) => setTemplateId(e.target.value)} data-testid="sms-broadcast-template">
-              <option value="">{t("No template (write body)")}</option>
-              {templateRows.map((tpl) => <option key={tpl.id} value={tpl.id}>{tpl.name}</option>)}
-            </Select>
-          </div>
-          {templateId ? (
+            {templateId ? (
+              <div className="field">
+                <Label htmlFor="sms-broadcast-vars">{t("Variables: code=42, name=Ada")}</Label>
+                <Input id="sms-broadcast-vars" value={variables} onChange={(e) => setVariables(e.target.value)} data-testid="sms-broadcast-vars" />
+              </div>
+            ) : (
+              <div className="field">
+                <Label htmlFor="sms-broadcast-body">{t("Body")}</Label>
+                <Textarea id="sms-broadcast-body" required value={body} onChange={(e) => setBody(e.target.value)} data-testid="sms-broadcast-body" />
+              </div>
+            )}
+            <SmsMeter body={effectiveBody} />
             <div className="field">
-              <Label htmlFor="sms-broadcast-vars">{t("Variables: code=42, name=Ada")}</Label>
-              <Input id="sms-broadcast-vars" value={variables} onChange={(e) => setVariables(e.target.value)} data-testid="sms-broadcast-vars" />
+              <Label htmlFor="sms-broadcast-recipients">{t("Recipients (one E.164 number per line)")}</Label>
+              <Textarea id="sms-broadcast-recipients" required value={recipients} onChange={(e) => setRecipients(e.target.value)} placeholder={"+14155550132\n+420777000111"} data-testid="sms-broadcast-recipients" />
             </div>
-          ) : (
             <div className="field">
-              <Label htmlFor="sms-broadcast-body">{t("Body")}</Label>
-              <Textarea id="sms-broadcast-body" required value={body} onChange={(e) => setBody(e.target.value)} data-testid="sms-broadcast-body" />
+              <Label htmlFor="sms-broadcast-schedule">{t("Schedule (optional)")}</Label>
+              <DateTimeField id="sms-broadcast-schedule" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} data-testid="sms-broadcast-schedule" />
             </div>
-          )}
-          <div className="field">
-            <Label htmlFor="sms-broadcast-recipients">{t("Recipients (one E.164 number per line)")}</Label>
-            <Textarea id="sms-broadcast-recipients" required value={recipients} onChange={(e) => setRecipients(e.target.value)} placeholder={"+14155550132\n+420777000111"} data-testid="sms-broadcast-recipients" />
           </div>
-          <div className="field">
-            <Label htmlFor="sms-broadcast-schedule">{t("Schedule (optional)")}</Label>
-            <DateTimeField id="sms-broadcast-schedule" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} data-testid="sms-broadcast-schedule" />
-          </div>
-          <Button type="submit" disabled={busy} className="w-fit" data-testid="create-sms-broadcast">{t("Create broadcast")}</Button>
+
+          <aside className="ticket" aria-label={t("Dispatch ticket")}>
+            <p className="ticket-k">{t("Dispatch ticket")}</p>
+            <div className="ticket-n">
+              <b>{formatNumber(parsedRecipients.length)}</b>
+              <span>{t("recipients queued")}</span>
+            </div>
+            <dl>
+              <div><dt>{t("Segments per SMS")}</dt><dd className="tabular">{formatNumber(bodyStats.segments)}</dd></div>
+              <div><dt>{t("Est. total segments")}</dt><dd className="tabular">{formatNumber(parsedRecipients.length > 0 ? totalSegments : 0)}</dd></div>
+              <div><dt>{t("Sender")}</dt><dd>{senderName(senderRows, senderId || null)}</dd></div>
+              <div><dt>{t("Starts")}</dt><dd>{scheduledAt ? formatDateTime(new Date(scheduledAt).toISOString()) : t("When you send it")}</dd></div>
+            </dl>
+            <Button type="submit" disabled={busy} data-testid="create-sms-broadcast">{t("Create broadcast")}</Button>
+          </aside>
         </form>
       )}
 
@@ -188,29 +215,51 @@ export default function SmsBroadcasts() {
       ) : rows.length === 0 ? (
         <Empty title={t("No SMS broadcasts yet")}>{t("Create a broadcast to queue one message to many numbers.")}</Empty>
       ) : (
-        <div className="card card-flush overflow-hidden">
+        <div className="card card-flush overflow-x-auto">
           <table className="table" aria-label={t("SMS broadcasts")} data-testid="sms-broadcasts-table">
-            <thead><tr><th>{t("Status")}</th><th>{t("Name")}</th><th>{t("Recipients")}</th><th>{t("Queued")}</th><th>{t("Suppressed")}</th><th>{t("Scheduled")}</th><th /></tr></thead>
+            <thead>
+              <tr>
+                <th scope="col">{t("Status")}</th>
+                <th scope="col">{t("Name")}</th>
+                <th scope="col">{t("Distribution")}</th>
+                <th scope="col" className="num">{t("Recipients")}</th>
+                <th scope="col">{t("Scheduled")}</th>
+                <th scope="col"><span className="sr-only">{t("Actions")}</span></th>
+              </tr>
+            </thead>
             <tbody>
               {rows.map((b) => (
                 <tr key={b.id} data-testid="sms-broadcast-row">
                   <td><BroadcastStatus status={b.status} /></td>
                   <td>{b.name}</td>
+                  <td>
+                    <div className="row-meter">
+                      <Meter
+                        label={`${t("Queued")} ${b.counts.queued}, ${t("Suppressed")} ${b.counts.suppressed}`}
+                        parts={[
+                          { key: "q", label: "Queued", value: b.counts.queued, tincture: "vert" },
+                          { key: "s", label: "Suppressed", value: b.counts.suppressed, tincture: "argent" },
+                          { key: "f", label: "Failed", value: b.counts.failed, tincture: "gules" },
+                        ]}
+                      />
+                      <span>{t("{queued} queued, {suppressed} suppressed", { queued: formatNumber(b.counts.queued), suppressed: formatNumber(b.counts.suppressed) })}</span>
+                    </div>
+                  </td>
                   <td className="num">{b.counts.total}</td>
-                  <td className="num">{b.counts.queued}</td>
-                  <td className="num">{b.counts.suppressed}</td>
                   <td>{b.scheduled_at ? formatDateTime(b.scheduled_at) : "-"}</td>
-                  <td className="flex gap-1">
-                    <Button type="button" variant="ghost" size="sm" onClick={() => void act(b, "view")}>{t("View")}</Button>
-                    {canSend && (b.status === "draft" || b.status === "scheduled") && (
-                      <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void act(b, "send")}><Send className="size-3" /> {t("Send")}</Button>
-                    )}
-                    {canAdmin && (b.status === "draft" || b.status === "scheduled") && (
-                      <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void act(b, "cancel")}>{t("Cancel")}</Button>
-                    )}
-                    {canAdmin && b.status !== "sending" && (
-                      <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void act(b, "delete")}>{t("Delete")}</Button>
-                    )}
+                  <td>
+                    <span className="acts">
+                      <Button type="button" variant="ghost" size="sm" onClick={() => void act(b, "view")}>{t("View")}</Button>
+                      {canSend && (b.status === "draft" || b.status === "scheduled") && (
+                        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void act(b, "send")}><Send className="size-3" /> {t("Send")}</Button>
+                      )}
+                      {canAdmin && (b.status === "draft" || b.status === "scheduled") && (
+                        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void act(b, "cancel")}>{t("Cancel")}</Button>
+                      )}
+                      {canAdmin && b.status !== "sending" && (
+                        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void act(b, "delete")}>{t("Delete")}</Button>
+                      )}
+                    </span>
                   </td>
                 </tr>
               ))}

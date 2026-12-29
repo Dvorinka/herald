@@ -178,3 +178,33 @@ export function Pips({ used, max, tincture }: { used: number; max: number; tinct
   if (max > 10) return label;
   return <span className={`pips t-${tincture}`} role="img" aria-label={label} title={label}>{Array.from({ length: max }, (_, i) => <i key={i} data-on={i < used || undefined} />)}</span>;
 }
+
+/** Direct-delivery warm-up staircase: 14 steps from initial cap up to max cap, with today's step lit. */
+export function WarmupRamp({ initial, max, todayCap, todayUsed }: { initial: number; max: number; todayCap: number; todayUsed: number }) {
+  const steps = 14;
+  const rows = 6;
+  const safeMax = Math.max(1, max);
+  const progress = safeMax > initial ? Math.max(0, Math.min(1, (todayCap - initial) / (safeMax - initial))) : 1;
+  const todayStep = Math.round(progress * (steps - 1));
+  const usedShare = todayCap > 0 ? Math.min(1, todayUsed / todayCap) : 0;
+  const warn = usedShare >= 0.8;
+  return (
+    <div className={`warmup-ramp t-${warn ? "or" : "vert"}`} aria-hidden="true">
+      {Array.from({ length: steps }, (_col, i) => {
+        const capAt = initial + (safeMax - initial) * (i / (steps - 1));
+        const height = Math.max(1, Math.round((capAt / safeMax) * rows));
+        const state = i < todayStep ? "past" : i === todayStep ? "today" : "next";
+        return (
+          <span key={i} className="warmup-col" data-state={state}>
+            {Array.from({ length: rows }, (_row, r) => {
+              const fromBottom = rows - 1 - r;
+              const on = fromBottom < height;
+              const fill = state === "today" && on && fromBottom < Math.max(todayUsed > 0 ? 1 : 0, Math.round(usedShare * height));
+              return <i key={r} data-on={on || undefined} data-fill={fill || undefined} />;
+            })}
+          </span>
+        );
+      })}
+    </div>
+  );
+}

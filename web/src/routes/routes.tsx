@@ -492,7 +492,7 @@ export default function Routes() {
     <>
       <PageHead
         title={t("Routes")}
-        sub={t("Inbound routing rules, first match wins. The first enabled rule whose conditions all match decides what happens to a message; with no match the default fan-out applies.")}
+        sub={t("Rules run top to bottom; the first enabled match wins. Unmatched messages are stored and sent to every active webhook.")}
         actions={(
           <>
             <CurlButton path="/v1/inbound-routes" />
@@ -544,7 +544,7 @@ export default function Routes() {
             })}
             <li className="rung rung-end" data-path={result && !result.matched_rule_id ? "hit" : undefined}>
               <span className="rung-node"><Webhook aria-hidden="true" /></span>
-              <p>{t("Nothing matched: every webhook endpoint hears about it")}</p>
+              <p>{t("No rule matched: store the message and notify all active webhooks")}</p>
             </li>
           </ol>
         </section>

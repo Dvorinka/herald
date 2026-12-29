@@ -45,7 +45,7 @@ export default function SmsMessages() {
     <div className="grid gap-5">
       <PageHead
         title={t("SMS")}
-        sub={t("Text messages herald sent, and the senders that carry them.")}
+        sub={t("Outbound text messages across carriers and Android gateways, checked against opt-out lists before handoff.")}
         actions={
           <>
             <CurlButton method="POST" path="/v1/sms/messages" body={{ to: "+420 777 000 111", body: "hello" }} />

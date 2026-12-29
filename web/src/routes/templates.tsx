@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime } from "@/lib/format";
-import { t, useLocale } from "@/lib/i18n";
+import { t, tn, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 import { blocksComplete, blocksFromHTML, blocksFromStored, blocksToStored, htmlFromBlocks, textFromBlocks, type TemplateBlock } from "@/lib/template-blocks";
 import { diffTemplateVersions, type DiffLine } from "@/lib/template-diff";
@@ -147,7 +147,7 @@ function Editor({ template }: { template: Template }) {
     <section className="card" aria-label={t("Edit template")} data-testid="template-editor">
       <div className="card-head">
         <h2>{t("Edit")}</h2>
-        <span className="meta">{t("Saving appends version {version}; earlier versions never change.", { version: template.version + 1 })}</span>
+        <span className="meta">{t("Saving creates version {version}. Earlier versions stay immutable so past sends remain reproducible.", { version: template.version + 1 })}</span>
       </div>
       <form className="grid gap-4" onSubmit={(e) => void save(e)} id="template-editor-form">
         <div className="field">
@@ -595,7 +595,10 @@ function Detail({ summaryId, switcher }: { summaryId: string; switcher: ReactNod
 
         <section className="card" aria-label={t("Preview")} data-testid="template-preview-panel">
           <div className="card-head">
-            <h2>{t("Preview")}</h2>
+            <h2 className="flex items-center gap-2">
+              {t("Preview")}
+              <span className="pill">{tn(varNames.length, "{count} variable")}</span>
+            </h2>
             <span className="meta">{t("Version {version}. Rendering creates no email.", { version: effectiveVersion })}</span>
           </div>
           <div className="grid gap-4">
@@ -606,29 +609,46 @@ function Detail({ summaryId, switcher }: { summaryId: string; switcher: ReactNod
               </p>
             )}
             {rendered ? (
-              <div>
-                <p className="mb-3 font-medium" data-testid="rendered-subject">
-                  {rendered.subject}
-                </p>
-                <div className="row mb-3 flex-wrap">
+              <div className="grid gap-3">
+                <div className="row flex-wrap">
                   <Seg label={t("Width")} value={width} onChange={setWidth} options={[{ value: "desktop", label: t("Desktop") }, { value: "mobile", label: t("Mobile") }]} />
                   <Seg label={t("Part")} value={part} onChange={setPart} options={[{ value: "html", label: t("HTML") }, { value: "text", label: t("Plain text") }]} />
                   <span className="ml-auto text-xs text-fg-subtle">{t("Sandboxed. Remote images and scripts blocked.")}</span>
                 </div>
-                {part === "html" && rendered.html ? (
-                  <iframe title={t("Template preview")} sandbox="" srcDoc={PREVIEW_CSP + rendered.html} className="mail-frame" style={{ width: width === "mobile" ? 390 : "100%" }} data-testid="template-preview" />
-                ) : (
-                  <pre className="code whitespace-pre-wrap" data-testid="template-preview-text">
-                    {rendered.text ?? t("This version has no plain-text part.")}
-                  </pre>
-                )}
+                <div className="letter">
+                  <div className="letter-subject">
+                    <span>{t("Subject")}</span>
+                    <b data-testid="rendered-subject">{rendered.subject}</b>
+                  </div>
+                  {part === "html" && rendered.html ? (
+                    <iframe title={t("Template preview")} sandbox="" srcDoc={PREVIEW_CSP + rendered.html} className="mail-frame" style={{ width: width === "mobile" ? 375 : "100%" }} data-testid="template-preview" />
+                  ) : (
+                    <pre className="letter-text" data-testid="template-preview-text">
+                      {rendered.text ?? t("This version has no plain-text part.")}
+                    </pre>
+                  )}
+                </div>
               </div>
             ) : (
-              <>
+              <div className="grid gap-3">
                 {/* MJML only becomes HTML on the server, so there is nothing to draft. */}
-                {selected?.html && selected.format === "html" && <iframe title={t("Draft view")} sandbox="" srcDoc={PREVIEW_CSP + fillDraft(selected.html, values)} className="mail-frame" style={{ height: 380 }} />}
+                {selected?.html && selected.format === "html" && (
+                  <>
+                    <div className="row flex-wrap">
+                      <Seg label={t("Width")} value={width} onChange={setWidth} options={[{ value: "desktop", label: t("Desktop") }, { value: "mobile", label: t("Mobile") }]} />
+                      <span className="ml-auto text-xs text-fg-subtle">{t("Draft view")}</span>
+                    </div>
+                    <div className="letter">
+                      <div className="letter-subject">
+                        <span>{t("Subject")}</span>
+                        <b>{selected.subject ? fillDraft(selected.subject, values) : "-"}</b>
+                      </div>
+                      <iframe title={t("Draft view")} sandbox="" srcDoc={PREVIEW_CSP + fillDraft(selected.html, values)} className="mail-frame" style={{ width: width === "mobile" ? 375 : "100%", height: 380 }} />
+                    </div>
+                  </>
+                )}
                 <p className="text-sm text-fg-subtle">{selected?.html && selected.format === "html" ? t("Your draft with the values you typed. Render it to see exactly what herald would send.") : t("Fill the variables and render a preview. Nothing is sent.")}</p>
-              </>
+              </div>
             )}
             <div>
               <Button variant="secondary" onClick={() => void runPreview()} disabled={preview.isPending} data-testid="template-preview-btn">

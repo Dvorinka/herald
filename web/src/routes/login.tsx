@@ -48,7 +48,7 @@ export default function Login() {
   return (
     <AuthShell title={t("Sign in to herald")} sub={t("Your mail, your instance. Sign in to continue.")}>
       <h1>{t("Sign in")}</h1>
-      <p className="lead">{t("Sessions are per person: whoever signs in sees only the projects their role lets them open.")}</p>
+      <p className="lead">{t("Sign in with your herald account to open the workspaces your role grants access to.")}</p>
       <form className="mt-10 grid max-w-md gap-5" onSubmit={(e) => void submit(e)} noValidate>
         <div className="field">
           <Label htmlFor="login-email">{t("Email")}</Label>

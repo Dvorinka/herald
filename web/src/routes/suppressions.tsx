@@ -451,7 +451,7 @@ export default function Suppressions() {
     <>
       <PageHead
         title={t("Suppressions")}
-        sub={t("Addresses and domains herald will not hand to a provider. Every recipient is checked at acceptance and again before handoff.")}
+        sub={t("Blocked addresses and domains. Checked on accept and again before every provider handoff to protect sender reputation.")}
         actions={
           <>
             <CurlButton path={`/v1/suppressions${curled ? `?${curled}` : ""}`} />

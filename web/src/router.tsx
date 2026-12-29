@@ -160,8 +160,8 @@ function NotFound() {
     <main className="lost">
       <QuietTrumpet />
       <p className="lost-n" aria-hidden="true">404</p>
-      <h1>{t("Nothing here")}</h1>
-      <p>{t("This address is not a page in herald.")}</p>
+      <h1>{t("Page not found")}</h1>
+      <p>{t("This address does not match any screen or record in this workspace.")}</p>
       <code>{pathname}</code>
       <div className="actions">
         <Link className={buttonVariants()} to="/overview">{t("Go to the overview")}</Link>

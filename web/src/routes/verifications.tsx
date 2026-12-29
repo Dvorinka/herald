@@ -298,7 +298,7 @@ export default function Verifications() {
     <div className="grid gap-5">
       <PageHead
         title={t("Verifications")}
-        sub={t("One-time codes delivered over email, SMS, or voice with burst caps, salted HMAC digests, and lockout tracking.")}
+        sub={t("One-time codes sent over email, SMS, or voice. Stored as salted HMAC digests with rate caps and attempt lockouts.")}
         actions={
           <>
             <CurlButton method="POST" path="/v1/verifications" body={{ channel: "email", to: "alice@example.com", from: "auth@mail.example.com" }} />

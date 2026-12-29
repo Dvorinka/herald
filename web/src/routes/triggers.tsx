@@ -257,7 +257,7 @@ export default function Triggers() {
     <>
       <PageHead
         title={t("Triggers")}
-        sub={t("When an app event arrives, herald sends one template to that contact. Firings are listed on each trigger.")}
+        sub={t("Automate one follow-up email per event. Rules run once per matching contact and record every firing on the trigger detail page.")}
         actions={
           <>
             <CurlButton path="/v1/triggers" />
@@ -307,15 +307,15 @@ export default function Triggers() {
                 </div>
                 <div className="flow-line">
                   <div className="flow-step">
-                    <Zap aria-hidden="true" /><span>{t("When this happens")}</span><b className="mono">{trig.event_name}</b>
+                    <Zap aria-hidden="true" /><span>{t("When event arrives")}</span><b className="mono">{trig.event_name}</b>
                     {filterObjectToRows(trig.filter).filter((f) => f.key !== "").map((f) => <em key={f.key}>{t("{key} is {value}", { key: f.key, value: f.value })}</em>)}
                   </div>
                   <div className="flow-wire"><span>{trig.delay_seconds > 0 ? t("wait {delay}", { delay: formatDelay(trig.delay_seconds) }) : t("right away")}</span></div>
                   <div className="flow-step">
-                    <Mail aria-hidden="true" /><span>{t("Send this template")}</span><b>{templateName(templates, trig.template_id)}</b>
+                    <Mail aria-hidden="true" /><span>{t("Send template")}</span><b>{templateName(templates, trig.template_id)}</b>
                   </div>
                   <div className="flow-wire"><span>{trig.topic_id ? topicName(topics, trig.topic_id) : t("any topic")}</span></div>
-                  <div className="flow-step"><UserRound aria-hidden="true" /><span>{t("To")}</span><b>{t("That contact")}</b></div>
+                  <div className="flow-step"><UserRound aria-hidden="true" /><span>{t("Recipient")}</span><b>{t("Matching contact")}</b></div>
                 </div>
               </li>
             ))}

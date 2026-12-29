@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
 import { useMe } from "@/api/queries/auth";
+import { CapCells } from "@/components/brand/devices";
 import { Status } from "@/components/brand/marks";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -96,6 +97,32 @@ export function SmsStatusWord({ status }: { status: string }) {
   useLocale();
   const label = SMS_STATUSES.find((s) => s.value === status)?.label ?? status;
   return <Status status={status === "canceled" ? "canceled" : status}>{tText(label)}</Status>;
+}
+
+/** Shared SMS length, encoding, and segment meter with a Unicode capacity notice. */
+export function SmsMeter({ body }: { body: string }) {
+  useLocale();
+  const stats = measureSmsBody(body);
+  const segCap = Math.max(stats.perSegment, stats.units);
+  const showCap = stats.segments > 1 ? stats.segments * stats.perSegment : stats.perSegment;
+  return (
+    <div className="sms-meter" data-testid="sms-segment-meter">
+      <div className="sms-meter-top">
+        <span className="pill">{stats.encoding === "UCS-2" ? t("Unicode (UCS-2)") : "GSM-7"}</span>
+        <span className={stats.overLimit ? "text-gules-text" : undefined}>
+          {t("{chars} chars · {segments} segment(s)", { chars: stats.chars, segments: stats.segments })}
+          {stats.units > 0 && !stats.overLimit ? ` (${stats.remaining} ${t("left")})` : ""}
+        </span>
+      </div>
+      <CapCells used={Math.min(stats.units, segCap)} cap={showCap} n={24} />
+      {stats.encoding === "UCS-2" && (
+        <span className="text-xs text-fg-muted">{t("Accents or symbols switch SMS to Unicode, cutting each segment from 160 to 70 characters.")}</span>
+      )}
+      {stats.overLimit && (
+        <span className="text-xs text-gules-text">{t("Max 1,600 characters")}</span>
+      )}
+    </div>
+  );
 }
 
 export function senderName(senders: SmsSender[], id: string | null): string {

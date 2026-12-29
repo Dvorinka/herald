@@ -4,7 +4,7 @@ import { Fragment, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import { Recent } from "@/components/brand/recent";
-import { Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatRelative } from "@/lib/format";
@@ -105,7 +105,8 @@ export default function SmsInbound() {
     <div className="grid gap-5">
       <PageHead
         title={t("Inbound SMS")}
-        sub={t("Text messages herald received, and the actions they triggered.")}
+        sub={t("Text messages received on your senders. Opt-out keywords automatically suppress the sender number before future sends.")}
+        actions={<CurlButton path="/v1/sms/inbound" />}
       />
       <Recent label={t("Recent messages")} items={rows.map((r) => {
           const a = SMS_INBOUND_ACTIONS.find((x) => x.value === r.action);
@@ -182,12 +183,12 @@ export default function SmsInbound() {
             </colgroup>
             <thead>
               <tr>
-                <th>{t("Action")}</th>
-                <th>{t("From")}</th>
-                <th>{t("Message")}</th>
-                <th>{t("Keyword")}</th>
-                <th>{t("Sender")}</th>
-                <th>{t("Received")}</th>
+                <th scope="col">{t("Action")}</th>
+                <th scope="col">{t("From")}</th>
+                <th scope="col">{t("Message")}</th>
+                <th scope="col">{t("Keyword")}</th>
+                <th scope="col">{t("Sender")}</th>
+                <th scope="col">{t("Received")}</th>
               </tr>
             </thead>
             <tbody>
@@ -229,6 +230,9 @@ export default function SmsInbound() {
               ))}
             </tbody>
           </table>
+          <div className="list-foot">
+            <span>{t("Ignored means no STOP or START keyword matched; the message stays available in Conversations for manual reply.")}</span>
+          </div>
         </div>
       )}
 

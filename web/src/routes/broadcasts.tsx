@@ -109,7 +109,7 @@ export default function Broadcasts() {
     <>
       <PageHead
         title={t("Broadcasts")}
-        sub={t("Campaigns to people who agreed to hear from you.")}
+        sub={t("Bulk campaigns to opted-in audiences, with pre-send compliance checks, frequency caps, and pause guards.")}
         actions={
           <>
             <CurlButton path="/v1/broadcasts" />

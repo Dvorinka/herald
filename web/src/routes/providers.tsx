@@ -151,8 +151,8 @@ export default function Providers() {
       <PageHead
         title={t("Providers")}
         sub={tab === "inbound"
-          ? t("Ways mail enters this project. Credentials are encrypted at rest and write-only; a push source's token is shown once.")
-          : t("Outbound transports a domain can select. Credentials are encrypted at rest and write-only - herald never shows them again.")}
+          ? t("Endpoints and mailboxes that deliver mail into this workspace. Secrets are write-only and encrypted at rest.")
+          : t("Outbound transports domains can send through. Credentials are write-only and encrypted at rest.")}
         actions={tab === "inbound" ? (
           <>
             <CurlButton path="/v1/inbound-sources" />

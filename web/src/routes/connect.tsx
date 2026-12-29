@@ -106,9 +106,9 @@ export default function Connect() {
         <div className="flow-line">
           <div className="flow-step"><SquareTerminal aria-hidden="true" /><span>{t("Your agent")}</span><b>{selected.label}</b></div>
           <div className="flow-wire"><span>MCP</span></div>
-          <div className="flow-step"><KeyRound aria-hidden="true" /><span>{t("A scoped token")}</span><b>{latest ? latest.name : t("not used yet")}</b></div>
+          <div className="flow-step"><KeyRound aria-hidden="true" /><span>{t("Scoped token")}</span><b>{latest ? latest.name : t("not used yet")}</b></div>
           <div className="flow-wire"><span>{latest?.last_mcp_at ? formatRelative(latest.last_mcp_at) : t("never")}</span></div>
-          <div className="flow-step"><Send aria-hidden="true" /><span>herald</span><b className="mono">{project}</b></div>
+          <div className="flow-step"><Send aria-hidden="true" /><span>{t("Workspace")}</span><b className="mono">{project}</b></div>
         </div>
       </div>
 

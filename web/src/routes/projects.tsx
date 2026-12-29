@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { ApiError, type Schemas } from "@/api/client";
 import { useOrganizationDetails } from "@/api/queries/organizations";
 import { useCreateProject, useDeleteProject, useProjects, useRenameProject } from "@/api/queries/projects";
+import { CopyButton } from "@/components/brand/copy-button";
 import { Arms } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -75,10 +76,10 @@ function Row({ p, current, orgName }: { p: Project; current: string; orgName?: s
 
   return (
     <div className="card record" data-testid="project-row">
-      <Arms name={p.slug} />
+      <div className="record-plate"><Arms name={p.slug} /></div>
       <div className="min-w-0">
         <div className="eyebrow-st">
-          <span className="font-mono text-sm">{p.slug}</span>
+          <span className="inline-flex items-center gap-1 font-mono text-sm">{p.slug}<CopyButton value={p.slug} label={t("Copy slug")} /></span>
           {p.slug === current && <span className="pill">{t("current")}</span>}
           {orgName && (
             <span className="pill" data-testid="project-org" title={t("Grouped in {org}", { org: orgName })}>
@@ -214,7 +215,7 @@ export default function Projects() {
     <>
       <PageHead
         title={t("Projects")}
-        sub={t("Projects you can administer. Each project has its own domains, keys, mail and suppressions.")}
+        sub={t("Isolated workspaces with their own domains, keys, mail history, and suppression lists.")}
         actions={<CurlButton path="/v1/projects" />}
       />
       {firstKey && (

@@ -261,7 +261,7 @@ export default function ApiKeys() {
     <>
       <PageHead
         title={t("API keys")}
-        sub={t("Credentials applications use to call the public API. Plaintext keys are shown once; herald stores only hashes.")}
+        sub={t("Scoped credentials for apps and agents calling the public API. Plaintext keys appear once; herald stores only hashes.")}
         actions={
           <>
             <CurlButton path="/v1/api-keys" />

@@ -242,5 +242,80 @@ g[data-hot] .map-wire { stroke: var(--fg); }
 .connect-page .tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(136px, 1fr)); gap: 8px; border: 0; overflow: visible; }
 .connect-page .tabs .tab { isolation: isolate; justify-content: center; height: 52px; padding: 0 16px; border-radius: 14px; background: var(--field); font-weight: 600; }
 .connect-page .tabs .tab:hover { background: var(--field-hover); }
-.connect-page .tabs .tab[aria-selected="true"] { color: var(--fg-inverse); }
+.connect-page .tabs .tab[aria-selected="true"] { color: var(--fg-inverse); background: var(--bg-inverse); }
 .connect-page .tabs .tab-line { inset: 0; z-index: -1; height: auto; border-radius: 14px; background: var(--bg-inverse); }
+
+/* ---------- Warm-up staircase ---------- */
+.warmup-ramp { display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 3px; height: 50px; padding: 6px; border-radius: 12px; background: var(--bg-sunken); }
+.warmup-col { display: grid; grid-template-rows: repeat(6, minmax(0, 1fr)); gap: 2px; }
+.warmup-col i { border-radius: 2px; background: transparent; }
+.warmup-col i[data-on] { background: var(--bg-selected); }
+.warmup-col[data-state="past"] i[data-on] { background: color-mix(in oklab, var(--vert) 45%, var(--bg-selected)); }
+.warmup-col[data-state="today"] i[data-on] { background: color-mix(in oklab, var(--hue) 24%, var(--bg-selected)); }
+.warmup-col[data-state="today"] i[data-fill] { background: var(--hue); }
+
+/* ---------- SMS handset preview & meter ---------- */
+.sms-meter { display: grid; gap: 6px; font-size: 12.5px; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+.sms-meter-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sms-meter .capcells { margin: 0; }
+.sms-handset { display: grid; gap: 12px; padding: 18px 20px; border-radius: 20px; background: radial-gradient(color-mix(in oklab, var(--fg) 13%, transparent) 0.8px, transparent 0.9px) 0 0 / 12px 12px var(--bg-sunken); }
+.sms-bubble { justify-self: end; max-width: 100%; padding: 12px 16px; border-radius: 18px 18px 4px 18px; background: var(--bg-inverse); color: var(--fg-inverse); font-size: var(--text-md); line-height: 21px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sms-bubble-token { display: inline-block; padding: 0 6px; margin: 0 1px; border-radius: 6px; background: color-mix(in oklab, var(--fg-inverse) 22%, transparent); font-family: var(--font-mono); font-size: 12.5px; }
+.sms-bubble-empty { justify-self: end; color: var(--fg-subtle); font-size: var(--text-sm); font-style: italic; }
+
+/* ---------- Number lookup anatomy & modes ---------- */
+.lookup-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.lookup-mode { display: grid; align-content: start; gap: 6px; padding: 18px 20px; border: 1px solid var(--border); border-radius: 18px; background: var(--bg); }
+.lookup-mode b { font-family: var(--font-display); font-size: 16px; font-weight: 700; letter-spacing: -0.015em; }
+.lookup-mode p { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+.lookup-anatomy { display: grid; gap: 12px; padding: 18px 20px; border-radius: 18px; background: var(--bg-sunken); }
+.lookup-checks { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: var(--text-sm); color: var(--fg-muted); }
+.lookup-verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; padding: 20px 24px; border: 1px solid var(--border); border-radius: 20px; background: var(--bg); }
+.lookup-verdict .big-num { font-family: var(--font-mono); font-size: clamp(20px, 3vw, 28px); font-weight: 600; letter-spacing: -0.02em; }
+@media (max-width: 760px) { .lookup-modes { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- Record plates (projects & organizations) ---------- */
+.record-plate { display: grid; place-items: center; width: 72px; height: 72px; border-radius: 16px; background: radial-gradient(color-mix(in oklab, var(--fg) 14%, transparent) 0.8px, transparent 0.9px) 0 0 / 8px 8px var(--bg-sunken); }
+.record-plate .blazon { width: 38px; height: 44px; }
+
+/* ---------- Tactile tile tabs (Playground channels) ---------- */
+.tile-tabs .tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(136px, 1fr)); gap: 8px; border: 0; overflow: visible; }
+.tile-tabs .tabs .tab { isolation: isolate; justify-content: center; gap: 8px; height: 48px; padding: 0 16px; border-radius: 14px; background: var(--field); font-weight: 600; }
+.tile-tabs .tabs .tab:hover { background: var(--field-hover); }
+.tile-tabs .tabs .tab[aria-selected="true"] { color: var(--fg-inverse); background: var(--bg-inverse); }
+.tile-tabs .tabs .tab-line { inset: 0; z-index: -1; height: auto; border-radius: 14px; background: var(--bg-inverse); }
+
+/* ---------- Playground mode bar & waiting indicator ---------- */
+.mode-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 14px 18px; border: 1px solid var(--border); border-radius: 20px; background: var(--bg-sunken); }
+.mode-bar-field { flex: 1 1 260px; margin: 0; }
+.mode-bar-field [data-slot="input"] { background-color: var(--bg); }
+.mode-bar-note { flex: 1 0 100%; font-size: var(--text-sm); color: var(--fg-muted); margin: 0; }
+
+/* ---------- Cost benchmark comparison bars ---------- */
+.bench-compare { display: grid; gap: 12px; padding: 18px 20px; border-radius: 18px; background: var(--bg-sunken); }
+.bench-bar { display: grid; gap: 6px; }
+.bench-bar-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: var(--text-sm); }
+.bench-bar-top b { font-family: var(--font-display); font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bench-bar .capcells { margin: 0; }
+.bench-bar.t-argent .capcells i[data-on] { background: var(--border-strong); }
+
+/* ---------- Role capabilities strip ---------- */
+.role-key { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: var(--text-xs); color: var(--fg-muted); margin: 12px 0 6px; }
+.role-key span b { color: var(--fg); font-weight: 600; }
+
+/* ---------- Inbound voice phone stacking ---------- */
+@media (max-width: 760px) {
+  .voice-in-table tbody tr { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 14px 16px; }
+  .voice-in-table td:nth-child(1) { grid-area: 1 / 1; width: auto; }
+  .voice-in-table td:nth-child(6) { grid-area: 1 / 2; width: auto; overflow: visible; text-align: right; font-size: var(--text-sm); color: var(--fg-muted); white-space: nowrap; }
+  .voice-in-table td:nth-child(2) { grid-area: 2 / 1 / auto / span 2; }
+}
+
+/* ---------- Waiting dot on empty live stream ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  .wait-pulse { display: inline-block; width: 8px; height: 8px; border-radius: 999px; background: var(--vert); animation: wait-blink 1.8s ease-in-out infinite; }
+  @keyframes wait-blink { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wait-pulse { display: inline-block; width: 8px; height: 8px; border-radius: 999px; background: var(--vert); }
+}

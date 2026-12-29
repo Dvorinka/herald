@@ -302,6 +302,14 @@ hatching; none needs a chart library.
 | **Fuse** | A countdown split into days, the remaining time hatched in or, an ink flag at the end | Webhook auto-disable |
 | **Retry ladder** | Every attempt of a delivery as a node on a line, with the backoff under it | Webhook inspector |
 | **Pennant tag** | `key=value` tags cut as swallowtail pennants (`clip-path`) | Lists, details |
+| **Key art** | API keys drawn as physical keys: the bow carries the owner's blazon and the teeth are deterministically cut from the key id (`bitting`). Revoked or expired keys render snapped and muted | API keys |
+| **Dispatch map** | Animated Bézier connections linking domains to outbound providers (or inbound sources to destinations), highlighting fallback links and hovering routes | Providers (outbound and inbound) |
+| **Rings** | Concentric cell rings representing campaign reach stages (delivered, opened, clicked), newest stage inside | Broadcasts |
+| **Score** | Multi-lane musical staff of events grouped by source, newest on the right, playable via pointer or arrow keys | Event log |
+| **Unit card** | Equipment card for transports, senders, push devices, SMS templates, and warm-up schedules: icon bay, mono address/formula, optional meter, facts list, and actions footer | Providers, inbound sources, warm-up, SMS/push/voice senders, push subscriptions, SMS templates |
+| **Warm-up ramp** | 14-step cell staircase climbing from `initial_cap` to `max_cap`, highlighting today's step and fill level | Direct delivery warm-up |
+| **Pips** | Small discrete cells showing attempts used out of a compact allowance | Verifications |
+| **Delivery-order strip** | Four-step precedence flow highlighting the active layer (`Per request`, `Sending domain`, `Project default`, `Instance fallback`) | Settings -> Project |
 
 Rules: at most one hero, seal, fuse or journey per screen; notices sit under
 the page head; the dither is decoration, carries `aria-hidden` and appears only

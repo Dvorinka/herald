@@ -1,17 +1,19 @@
 import { DateField } from "@/components/ui/date-time-field";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Globe, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
 import type { Schemas } from "@/api/client";
 import { useCreateDirectWarmupSchedule, useDeleteDirectWarmupSchedule, useDirectWarmupSchedules, useUpdateDirectWarmupSchedule } from "@/api/queries/providers";
-import { CapCells } from "@/components/brand/devices";
+import { CapCells, WarmupRamp } from "@/components/brand/devices";
+import { Status } from "@/components/brand/marks";
 import { Empty, ErrorState, Loading, Seg } from "@/components/common";
+import { UnitCard } from "@/components/unit-card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { formatNumber } from "@/lib/format";
-import { t, useLocale } from "@/lib/i18n";
+import { t, tn, useLocale } from "@/lib/i18n";
 
 import { errText, Field } from "./providers-shared";
 
@@ -194,38 +196,39 @@ export function DirectWarmupSection() {
           {t("Direct delivery is uncapped unless a schedule limits a source IP or recipient domain.")}
         </Empty>
       ) : (
-        <table className="table table-stack" aria-label={t("Direct delivery warm-up")} data-testid="warmup-table">
-          <thead>
-            <tr>
-              <th scope="col">{t("Target")}</th>
-              <th scope="col">{t("Ramp")}</th>
-              <th scope="col">{t("Today")}</th>
-              <th scope="col">{t("Status")}</th>
-              <th scope="col" className="num"><span className="sr-only">{t("Actions")}</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            {list.map((w) => (
-              <tr key={w.id} data-testid="warmup-row">
-                <td>
-                  <div className="two">
-                    <span><span className="tag">{w.scope === "ip" ? t("IP") : t("Domain")}</span> <span className="mono">{w.target}</span></span>
-                    <span className="s subtle">{t("Starts {date}", { date: w.start_date })}</span>
-                  </div>
-                </td>
-                <td className="mono subtle">{w.initial_cap} -&gt; {w.max_cap} (+{w.daily_increment}/{t("day")})</td>
-                <td><div className="row-meter"><CapCells used={w.today_used} cap={w.today_cap} n={24} /><span>{t("{used} of {cap} today", { used: formatNumber(w.today_used), cap: formatNumber(w.today_cap) })}</span></div></td>
-                <td>{w.enabled ? <span className="tag">{t("Enabled")}</span> : <span className="subtle">{t("Paused")}</span>}</td>
-                <td className="num">
-                  <span className="flex justify-end gap-2">
+        <ul className="units" aria-label={t("Direct delivery warm-up")} data-testid="warmup-table">
+          {list.map((w) => {
+            const left = w.daily_increment > 0 && w.today_cap < w.max_cap ? Math.ceil((w.max_cap - w.today_cap) / w.daily_increment) : 0;
+            return (
+              <UnitCard
+                key={w.id}
+                testId="warmup-row"
+                icon={w.scope === "ip" ? <Server /> : <Globe />}
+                name={w.target}
+                kind={w.scope === "ip" ? t("IP") : t("Domain")}
+                figure={`${w.initial_cap} -> ${w.max_cap} (+${w.daily_increment}/${t("day")})`}
+                off={!w.enabled}
+                state={<Status status={w.enabled ? "ok" : "disabled"}>{w.enabled ? t("Enabled") : t("Paused")}</Status>}
+                facts={[
+                  { k: t("Starts"), v: w.start_date },
+                  { k: t("Full ramp"), v: w.today_cap >= w.max_cap ? t("At max cap") : left > 0 ? tn(left, "{count} day") : t("Paused") },
+                ]}
+                acts={
+                  <span className="acts">
                     <Button variant="ghost" size="icon-sm" aria-label={t("Edit")} title={t("Edit")} onClick={() => setEditing(w)} data-testid={`edit-warmup-${w.id}`}><Pencil /></Button>
                     <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} title={t("Delete")} onClick={() => setDeleting(w)} data-testid={`delete-warmup-${w.id}`}><Trash2 /></Button>
                   </span>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                }
+              >
+                <div className="unit-meter">
+                  <WarmupRamp initial={w.initial_cap} max={w.max_cap} todayCap={w.today_cap} todayUsed={w.today_used} />
+                  <CapCells used={w.today_used} cap={w.today_cap} n={24} />
+                  <span>{t("{used} of {cap} today", { used: formatNumber(w.today_used), cap: formatNumber(w.today_cap) })}</span>
+                </div>
+              </UnitCard>
+            );
+          })}
+        </ul>
       )}
       {creating && <WarmupDialog key="new" schedule={null} open onClose={() => setCreating(false)} />}
       {editing && <WarmupDialog key={editing.id} schedule={editing} open onClose={() => setEditing(null)} />}

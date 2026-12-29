@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import type { Schemas } from "@/api/client";
 import { useCreateSegment, useCreateTopic, useDeleteSegment, useDeleteTopic, useSegmentPreview, useSegments, useTopics, useUpdateSegment, useUpdateTopic } from "@/api/queries/audience";
+import { CopyButton } from "@/components/brand/copy-button";
 import { Arms } from "@/components/brand/marks";
 import { CapCells } from "@/components/brand/devices";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs, errorText, useListKeys } from "@/components/common";
@@ -500,9 +501,12 @@ export default function Segments() {
               {shownTopics.map((topic, i) => (
                 <tr key={topic.id} aria-selected={i === sel} onMouseEnter={() => setSel(i)} data-testid="topic-row">
                   <td>
-                    <div className="two">
-                      <span>{topic.name}</span>
-                      <span className="s">{t("Subscription topic")}</span>
+                    <div className="who">
+                      <Arms name={topic.name} />
+                      <div className="two">
+                        <span>{topic.name}</span>
+                        <span className="s inline-flex items-center gap-1 mono">{topic.id}<CopyButton value={topic.id} label={t("Copy topic id")} /></span>
+                      </div>
                     </div>
                   </td>
                   <td className="subtle" data-sm="hide" title={topic.created_at}>{formatRelative(topic.created_at)}</td>

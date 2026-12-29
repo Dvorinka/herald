@@ -20,8 +20,24 @@ export interface MapLink {
 const ROW = 58;
 const MAX = 7;
 
-/** Who sends through what: domains on the left, transports on the right, mail running along the lines between them. */
-export function DispatchMap({ from, to, links, busy }: { from: MapNode[]; to: MapNode[]; links: MapLink[]; busy: string | null }) {
+/** Who sends through what: sources on the left, targets on the right, mail running along the lines between them. */
+export function DispatchMap({
+  from,
+  to,
+  links,
+  busy,
+  fromLabel,
+  toLabel,
+  ariaLabel,
+}: {
+  from: MapNode[];
+  to: MapNode[];
+  links: MapLink[];
+  busy: string | null;
+  fromLabel?: string;
+  toLabel?: string;
+  ariaLabel?: string;
+}) {
   useLocale();
   const [hot, setHot] = useState<string | null>(null);
   const left = from.slice(0, MAX);
@@ -42,8 +58,8 @@ export function DispatchMap({ from, to, links, busy }: { from: MapNode[]; to: Ma
     </ul>
   );
   return (
-    <section className="map" aria-label={t("Which domain sends through which provider")} onPointerLeave={() => setHot(null)}>
-      <div className="map-heads"><b>{t("Domains")}</b><b>{t("Providers")}</b></div>
+    <section className="map" aria-label={ariaLabel ?? t("Which domain sends through which provider")} onPointerLeave={() => setHot(null)}>
+      <div className="map-heads"><b>{fromLabel ?? t("Domains")}</b><b>{toLabel ?? t("Providers")}</b></div>
       <div className="map-body">
         {column(left, "from")}
         <svg viewBox={`0 0 100 ${h}`} preserveAspectRatio="none" style={{ height: h }} aria-hidden="true">

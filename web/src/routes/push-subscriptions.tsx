@@ -1,13 +1,16 @@
-import { BellPlus, Trash2 } from "lucide-react";
+import { BellPlus, Globe, Smartphone, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { CopyButton } from "@/components/brand/copy-button";
 import { Status } from "@/components/brand/marks";
-import { Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { Mix } from "@/components/brand/mix";
+import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { UnitCard } from "@/components/unit-card";
 import { Button } from "@/components/ui/button";
 import { formatRelative } from "@/lib/format";
-import { t, useLocale } from "@/lib/i18n";
+import { t, tn, useLocale } from "@/lib/i18n";
 import { deletePushSubscription, endpointHost, senderKindLabel, subscribeThisBrowser } from "@/lib/push";
 import { useProject } from "@/lib/project";
 import { canWritePush, errorText, useProjectRole, usePushSenders, usePushSubscriptions } from "./push-shared";
@@ -25,6 +28,14 @@ export default function PushSubscriptions() {
   const rows = subs.data?.data ?? [];
   const senders = usePushSenders();
   const senderRows = senders.data?.data ?? [];
+
+  const activeCount = rows.filter((s) => s.status !== "gone").length;
+  const goneCount = rows.length - activeCount;
+  const byKind = new Map<string, number>();
+  for (const s of rows) {
+    const kind = senderKindLabel(s, senderRows);
+    byKind.set(kind, (byKind.get(kind) ?? 0) + 1);
+  }
 
   const enableHere = async () => {
     setError(null);
@@ -56,11 +67,14 @@ export default function PushSubscriptions() {
     <div className="grid gap-5">
       <PageHead
         title={t("Push subscriptions")}
-        sub={t("Browser and device subscriptions herald can notify through their push service.")}
+        sub={t("Browser and mobile tokens herald can reach. Gone endpoints stop receiving sends until the device re-registers.")}
         actions={
-          <Button disabled={!canWrite || busy} onClick={() => void enableHere()} data-testid="enable-push-here">
-            <BellPlus className="size-4" /> {t("Enable notifications on this browser")}
-          </Button>
+          <>
+            <CurlButton path="/v1/push/subscriptions" />
+            <Button disabled={!canWrite || busy} onClick={() => void enableHere()} data-testid="enable-push-here">
+              <BellPlus className="size-4" /> {t("Enable notifications on this browser")}
+            </Button>
+          </>
         }
       />
       {!canWrite && (
@@ -82,45 +96,57 @@ export default function PushSubscriptions() {
           {t("Enable notifications on a browser, or register a subscription with POST /v1/push/subscriptions.")}
         </Empty>
       ) : (
-        <div className="card card-flush overflow-hidden">
-          <table className="table table-stack" aria-label={t("Push subscriptions")} data-testid="push-subscriptions-table">
-            <colgroup>
-              <col style={{ width: 230 }} />
-              <col style={{ width: 170 }} />
-              <col />
-              <col style={{ width: 110 }} />
-              <col style={{ width: 120 }} />
-              <col style={{ width: 120 }} />
-              <col style={{ width: 64 }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <th>{t("Push service")}</th>
-                <th>{t("Sender")}</th>
-                <th>{t("Browser")}</th>
-                <th>{t("Status")}</th>
-                <th>{t("Created")}</th>
-                <th>{t("Last used")}</th>
-                <th aria-label={t("Actions")} />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((s) => (
-                <tr key={s.id} data-testid="push-subscription-row">
-                  <td className="truncate font-medium" title={endpointHost(s.endpoint)}>{endpointHost(s.endpoint)}</td>
-                  <td>{senderKindLabel(s, senderRows)}</td>
-                  <td className="truncate" title={s.user_agent ?? undefined}>{s.user_agent ?? "-"}</td>
-                  <td><Status status={s.status === "gone" ? "expired" : "ok"}>{s.status === "gone" ? t("Gone") : t("Active")}</Status></td>
-                  <td title={s.created_at}>{formatRelative(s.created_at)}</td>
-                  <td title={s.last_used_at ?? ""}>{s.last_used_at ? formatRelative(s.last_used_at) : "-"}</td>
-                  <td className="num">
-                    <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} disabled={!canWrite || deleting === s.id} onClick={() => void remove(s.id)} data-testid={`push-delete-${s.id}`}><Trash2 /></Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <div className="mixes">
+            <Mix
+              title={t("Subscription health")}
+              parts={[
+                { label: t("Active"), value: activeCount, tincture: "vert" },
+                { label: t("Gone"), value: goneCount, tincture: "argent" },
+              ]}
+            />
+            <Mix
+              title={t("By push transport")}
+              parts={[...byKind.entries()].map(([label, value]) => ({ label, value }))}
+            />
+          </div>
+          <section className="section" aria-labelledby="push-subs-heading">
+            <div className="section-head">
+              <h2 id="push-subs-heading">{t("Registered devices")}</h2>
+              <span className="meta">{tn(rows.length, "{count} shown")}</span>
+            </div>
+            <ul className="units" aria-label={t("Push subscriptions")} data-testid="push-subscriptions-table">
+              {rows.map((s) => {
+                const kind = senderKindLabel(s, senderRows);
+                const mobile = kind === "FCM" || kind === "APNs";
+                const gone = s.status === "gone";
+                return (
+                  <UnitCard
+                    key={s.id}
+                    testId="push-subscription-row"
+                    icon={mobile ? <Smartphone /> : <Globe />}
+                    name={s.user_agent ?? endpointHost(s.endpoint)}
+                    kind={kind}
+                    figure={endpointHost(s.endpoint)}
+                    id={s.endpoint}
+                    off={gone}
+                    state={<Status status={gone ? "expired" : "ok"}>{gone ? t("Gone") : t("Active")}</Status>}
+                    facts={[
+                      { k: t("Created"), v: formatRelative(s.created_at), title: s.created_at },
+                      { k: t("Last used"), v: s.last_used_at ? formatRelative(s.last_used_at) : t("Never used"), title: s.last_used_at ?? undefined },
+                    ]}
+                    acts={
+                      <span className="acts">
+                        <CopyButton value={s.endpoint} label={t("Copy endpoint")} />
+                        <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} disabled={!canWrite || deleting === s.id} onClick={() => void remove(s.id)} data-testid={`push-delete-${s.id}`}><Trash2 /></Button>
+                      </span>
+                    }
+                  />
+                );
+              })}
+            </ul>
+          </section>
+        </>
       )}
     </div>
   );

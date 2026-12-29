@@ -567,7 +567,7 @@ export default function Domains() {
 
   return (
     <>
-      <PageHead title={t("Domains")} sub={t("Where herald sends from and receives at.")} actions={id && <CurlButton path={`/v1/domains/${id}/records`} />} />
+      <PageHead title={t("Domains")} sub={t("Verify the domains you send from and accept mail on. DNS health is checked continuously while open.")} actions={id && <CurlButton path={`/v1/domains/${id}/records`} />} />
       {list.length === 0 ? (
         <Empty title={t("No domains yet")} action={<Button onClick={setup}><Plus />{t("Add a domain")}</Button>}>
           {t("herald sends from domains you verify. Add one and herald lists the DNS records to publish.")}

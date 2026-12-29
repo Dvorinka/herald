@@ -52,16 +52,16 @@ function CampaignForm({ cur }: { cur: Settings }) {
     }
   };
   const guards = [
-    { key: "auto_footer", title: t("Automatic footer"), text: t("Adds your identity and an unsubscribe link when the template has none.") },
-    { key: "reputation_guard", title: t("Reputation guard"), text: t("Pauses a broadcast when bounces or complaints pass your alert levels.") },
-    { key: "require_checks", title: t("Require passing checks"), text: t("Blocks a start while any campaign check fails.") },
+    { key: "auto_footer", title: t("Automatic footer"), text: t("Adds your sender identity and an unsubscribe link whenever a template lacks one.") },
+    { key: "reputation_guard", title: t("Reputation guard"), text: t("Automatically pauses a broadcast if bounces or complaints cross your alert thresholds.") },
+    { key: "require_checks", title: t("Require passing checks"), text: t("Prevents launching a broadcast until every pre-send compliance check passes.") },
   ] as const;
   return (
     <form className="campaign-grid mt-6" onSubmit={(e) => void submit(e)} data-testid="campaign-settings">
       <div className="grid gap-10">
         <fieldset className="phase">
-          <legend>{t("Who it is from")}</legend>
-          <p className="field-help mb-4">{t("Marketing mail must name its sender. In many countries a postal address is required too.")}</p>
+          <legend>{t("Sender identity")}</legend>
+          <p className="field-help mb-4">{t("Anti-spam laws (CAN-SPAM, GDPR, CASL) require bulk mail to identify the sender with a physical postal address.")}</p>
           <div className="grid gap-4">
             <div className="field"><Label htmlFor="cs-name">{t("Legal name")}</Label><Input id="cs-name" maxLength={200} value={f.legal_name} onChange={(e) => set("legal_name", e.target.value)} data-testid="campaign-legal-name" /></div>
             <div className="field"><Label htmlFor="cs-address">{t("Postal address")}</Label><Textarea id="cs-address" rows={2} maxLength={500} value={f.postal_address} onChange={(e) => set("postal_address", e.target.value)} /></div>

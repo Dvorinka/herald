@@ -81,7 +81,35 @@ const SUMMARY: Record<Ev["type"] | "voice.test", [summary: string, status: strin
   "agent.write": ["Agent API write", "neutral"],
 };
 
-const WORDS = new Map(Object.entries(SUMMARY));
+const WORDS = new Map<string, [summary: string, status: string]>([
+  ...Object.entries(SUMMARY),
+  ["apikey.created", ["API key created", "neutral"]],
+  ["apikey.revoked", ["API key revoked", "disabled"]],
+  ["domain.provider_changed", ["Domain provider changed", "neutral"]],
+  ["inbound_source.created", ["Inbound source created", "neutral"]],
+  ["inbound_source.updated", ["Inbound source updated", "neutral"]],
+  ["inbound_source.deleted", ["Inbound source deleted", "neutral"]],
+  ["inbound_source.token_rotated", ["Inbound token rotated", "neutral"]],
+  ["member.invited", ["Member invited", "pending"]],
+  ["member.invite_revoked", ["Invite revoked", "disabled"]],
+  ["member.joined", ["Member joined", "ok"]],
+  ["member.removed", ["Member removed", "disabled"]],
+  ["member.role_changed", ["Member role changed", "neutral"]],
+  ["project.created", ["Project created", "neutral"]],
+  ["project.updated", ["Project updated", "neutral"]],
+  ["provider.created", ["Provider created", "neutral"]],
+  ["provider.updated", ["Provider updated", "neutral"]],
+  ["provider.deleted", ["Provider deleted", "neutral"]],
+  ["settings.alert_thresholds_changed", ["Alert thresholds updated", "neutral"]],
+  ["settings.campaigns_changed", ["Campaign settings updated", "neutral"]],
+  ["settings.rate_limits_changed", ["Rate limits updated", "neutral"]],
+  ["settings.retention_changed", ["Retention settings updated", "neutral"]],
+  ["settings.tracking_changed", ["Tracking settings updated", "neutral"]],
+  ["webhook_endpoint.created", ["Webhook endpoint created", "neutral"]],
+  ["webhook_endpoint.updated", ["Webhook endpoint updated", "neutral"]],
+  ["webhook_endpoint.deleted", ["Webhook endpoint deleted", "neutral"]],
+  ["webhook_endpoint.secret_rotated", ["Webhook secret rotated", "neutral"]],
+]);
 
 export interface EventWords {
   summary: string;

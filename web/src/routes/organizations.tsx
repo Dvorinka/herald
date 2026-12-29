@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { ApiError, type Schemas } from "@/api/client";
 import { useMe } from "@/api/queries/auth";
 import { useAddOrganizationMember, useAssignOrganizationProject, useCreateOrganization, useOrganization, useOrganizations, useRemoveOrganizationMember, useUnassignOrganizationProject, useUpdateOrganizationQuota } from "@/api/queries/organizations";
+import { CopyButton } from "@/components/brand/copy-button";
 import { Arms } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Crumb, Plaque } from "@/components/detail";
@@ -61,14 +62,14 @@ function OrgList({ project }: { project: string }) {
         ) : (
           list.map((o) => (
             <div className="card record" data-testid="organization-row" key={o.id}>
-              <Arms name={o.name} />
+              <div className="record-plate"><Arms name={o.name} /></div>
               <div className="min-w-0">
                 <div className="eyebrow-st">
                   <Link className="link inline-flex min-h-6 items-center font-semibold" to={`/p/${project}/organizations/${o.id}`}>{o.name}</Link>
                   <span className="pill capitalize">{tText(o.role)}</span>
                   <span className="subtle text-sm">{t("created {when}", { when: created(o.created_at) })}</span>
                 </div>
-                <p className="subtle mono mt-1 text-sm">{o.id}</p>
+                <p className="subtle mono mt-1 inline-flex items-center gap-1 text-sm">{o.id}<CopyButton value={o.id} label={t("Copy organization id")} /></p>
               </div>
               <div className="actions">
                 <Link to={`/p/${project}/organizations/${o.id}`} className={buttonVariants({ variant: "secondary", size: "sm" })}>
@@ -104,7 +105,7 @@ function OrgProjectRow({ orgId, project: p, manage }: { orgId: string; project: 
   const [confirm, setConfirm] = useState(false);
   return (
     <div className="card record" data-testid="org-project-row">
-      <Arms name={p.slug} />
+      <div className="record-plate"><Arms name={p.slug} /></div>
       <div className="min-w-0">
         <div className="eyebrow-st">
           <span className="font-mono text-sm">{p.slug}</span>
@@ -377,7 +378,7 @@ export default function Organizations() {
     <>
       <PageHead
         title={t("Organizations")}
-        sub={t("Grouping above projects, for agencies and teams. An organization changes no access on its own: project members still decide who opens a project.")}
+        sub={t("Group workspaces for agencies or teams. Membership here does not grant access to individual projects.")}
         actions={<CurlButton path="/v1/organizations" />}
       />
       <OrgList project={project} />

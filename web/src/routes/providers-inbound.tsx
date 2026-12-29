@@ -1,5 +1,5 @@
 import { Select } from "@/components/ui/select";
-import { Plus, RotateCw, Trash2, Pencil } from "lucide-react";
+import { Inbox, Mail, Plus, RotateCw, Server, Trash2, Pencil, Webhook } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
@@ -7,7 +7,10 @@ import { toast } from "sonner";
 import type { Schemas } from "@/api/client";
 import { useCreateInboundSource, useDeleteInboundSource, useInboundSources, useRotateInboundSourceToken, useUpdateInboundSource } from "@/api/queries/providers";
 import { CopyButton } from "@/components/brand/copy-button";
+import { DispatchMap, type MapLink, type MapNode } from "@/components/brand/dispatch-map";
+import { Status } from "@/components/brand/marks";
 import { Empty, ErrorState, Loading, Seg } from "@/components/common";
+import { UnitCard } from "@/components/unit-card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -524,6 +527,26 @@ export function InboundSourcesTab({
 
   const list = sources.data?.data ?? [];
   const domainName = (src: InboundSource) => domains.find((d) => d.id === src.domain_id)?.name;
+  const sourceIcon = (type: InboundSourceType) => {
+    if (TOKEN_BEARING.has(type)) return <Webhook />;
+    if (type === "smtp") return <Server />;
+    if (type === "imap" || type === "jmap") return <Inbox />;
+    return <Mail />;
+  };
+  const wholeProjectNode: MapNode = { id: "whole-project", name: t("Whole project"), note: t("Unscoped inbound mail"), status: "received" };
+  const mapTargets: MapNode[] = [];
+  const mapLinks: MapLink[] = [];
+  for (const src of list) {
+    const targetId = src.domain_id && domainName(src) ? src.domain_id : wholeProjectNode.id;
+    if (!mapTargets.some((n) => n.id === targetId)) {
+      if (targetId === wholeProjectNode.id) mapTargets.push(wholeProjectNode);
+      else {
+        const d = domains.find((x) => x.id === targetId);
+        if (d) mapTargets.push({ id: d.id, name: d.name, note: d.receiving ? t("Receiving") : t("Domain"), status: d.status });
+      }
+    }
+    mapLinks.push({ from: src.id, to: targetId });
+  }
   const onToken = (token: string, src: InboundSource) => setTokenDialog({ token, title: t("{name} token", { name: src.name }), sourceId: src.id, type: src.type });
 
   const onRotate = async (src: InboundSource) => {
@@ -561,70 +584,57 @@ export function InboundSourcesTab({
           {t("A push source gives one pusher its own token and endpoint; SMTP, provider and IMAP sources hold the encrypted configuration their transports use to deliver mail into this project.")}
         </Empty>
       ) : (
-        <section className="section" aria-labelledby="inbound-sources-heading">
-          <div className="section-head">
-            <h2 id="inbound-sources-heading">{t("Inbound sources")}</h2>
-            <span className="meta">{tn(list.length, "{count} configured")}</span>
-          </div>
-          <table className="table table-stack" aria-label={t("Inbound sources")} data-testid="inbound-sources-table">
-            <colgroup>
-              <col />
-              <col style={{ width: 90 }} />
-              <col style={{ width: 150 }} />
-              <col style={{ width: 190 }} />
-              <col style={{ width: 100 }} />
-              <col style={{ width: 320 }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <th scope="col">{t("Source")}</th>
-                <th scope="col">{t("Type")}</th>
-                <th scope="col" data-sm="hide">{t("Domain")}</th>
-                <th scope="col" data-sm="hide">{t("Routing")}</th>
-                <th scope="col" data-sm="hide">{t("Credentials")}</th>
-                <th scope="col" className="num" data-sm="end"><span className="sr-only">{t("Actions")}</span></th>
-              </tr>
-            </thead>
-            <tbody>
+        <>
+          <DispatchMap
+            from={list.map((src) => ({ id: src.id, name: src.name, note: src.type.toUpperCase(), status: src.enabled ? "ok" : "disabled" }))}
+            to={mapTargets}
+            links={mapLinks}
+            busy={null}
+            fromLabel={t("Inbound sources")}
+            toLabel={t("Destinations")}
+            ariaLabel={t("Which inbound source delivers into which domain")}
+          />
+          <section className="section" aria-labelledby="inbound-sources-heading">
+            <div className="section-head">
+              <h2 id="inbound-sources-heading">{t("Inbound sources")}</h2>
+              <span className="meta">{tn(list.length, "{count} configured")}</span>
+            </div>
+            <ul className="units" aria-label={t("Inbound sources")} data-testid="inbound-sources-table">
               {list.map((src) => (
-                <tr key={src.id} data-testid="inbound-source-row">
-                  <td>
-                    <div className="two">
-                      <span>{src.name}</span>
-                      <span className="s mono" title={src.id}>{src.id}</span>
-                    </div>
-                  </td>
-                  <td>
-                    <div className="two">
-                      <span className="tag">{src.type.toUpperCase()}</span>
-                      {!src.enabled && <span className="s subtle">{t("Disabled")}</span>}
-                    </div>
-                  </td>
-                  <td data-sm="hide">{domainName(src) ?? <span className="subtle">{t("Whole project")}</span>}</td>
-                  <td data-sm="hide">
-                    <div className="two">
-                      <span className="mono subtle">{inboundSummary(src)}</span>
-                      <span className="s subtle">{src.last_used_at ? t("Used {when}", { when: formatRelative(src.last_used_at) }) : t("Never used")}</span>
-                    </div>
-                  </td>
-                  <td data-sm="hide">{src.type === "push" ? <span className="subtle">{t("Token")}</span> : src.credentials_set ? <span className="tag">{t("Set")}</span> : <span className="subtle">{t("Not set")}</span>}</td>
-                  <td className="num" data-sm="end">
-                    <span className="flex justify-end gap-2">
+                <UnitCard
+                  key={src.id}
+                  testId="inbound-source-row"
+                  icon={sourceIcon(src.type)}
+                  name={src.name}
+                  kind={src.type.toUpperCase()}
+                  figure={inboundSummary(src)}
+                  id={src.id}
+                  off={!src.enabled}
+                  state={<Status status={src.enabled ? "ok" : "disabled"}>{src.enabled ? t("Enabled") : t("Disabled")}</Status>}
+                  facts={[
+                    { k: t("Domain"), v: domainName(src) ?? t("Whole project") },
+                    { k: t("Credentials"), v: src.type === "push" ? t("Token") : src.credentials_set ? t("Set") : t("Not set") },
+                    { k: t("Last used"), v: src.last_used_at ? formatRelative(src.last_used_at) : t("Never used") },
+                  ]}
+                  acts={
+                    <>
                       {TOKEN_BEARING.has(src.type) && (
                         <Button variant="secondary" size="sm" onClick={() => void onRotate(src)} aria-label={t("Rotate token for {name}", { name: src.name })} title={t("Rotate token - the old token stops working at once")} data-testid={`rotate-${src.id}`}><RotateCw />{t("Rotate")}</Button>
                       )}
-                      <Button variant="ghost" size="icon-sm" aria-label={t("Edit")} title={t("Edit")} onClick={() => setEditing(src)} data-testid={`edit-${src.id}`}><Pencil /></Button>
-                      <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} title={t("Delete")} onClick={() => setDeleting(src)} data-testid={`delete-${src.id}`}><Trash2 /></Button>
-                    </span>
-                  </td>
-                </tr>
+                      <span className="acts">
+                        <Button variant="ghost" size="icon-sm" aria-label={t("Edit")} title={t("Edit")} onClick={() => setEditing(src)} data-testid={`edit-${src.id}`}><Pencil /></Button>
+                        <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} title={t("Delete")} onClick={() => setDeleting(src)} data-testid={`delete-${src.id}`}><Trash2 /></Button>
+                      </span>
+                    </>
+                  }
+                />
               ))}
-            </tbody>
-          </table>
-          <div className="list-foot">
-            <span>{t("A push source receives raw mail at ")}<code className="font-mono">POST /v1/inbound-sources/{"{id}"}/push</code>{t(" with its token as a bearer credential. SMTP, provider and IMAP sources hold encrypted configuration for their transports.")}</span>
-          </div>
-        </section>
+            </ul>
+            <div className="list-foot">
+              <span>{t("A push source receives raw mail at ")}<code className="font-mono">POST /v1/inbound-sources/{"{id}"}/push</code>{t(" with its token as a bearer credential. SMTP, provider and IMAP sources hold encrypted configuration for their transports.")}</span>
+            </div>
+          </section>
+        </>
       )}
       {(creating || creatingLocal) && (
         <InboundSourceDialog key="new" source={null} domains={domains} open onClose={closeCreating} onToken={onToken} />
