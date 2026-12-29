@@ -185,8 +185,9 @@ func TestSMSWorkerDailyCapDefersOverCap(t *testing.T) {
 	if g1.Status != "sent" || g2.Status != "queued" {
 		t.Fatalf("statuses = %s/%s, want sent/queued (first within cap, second deferred)", g1.Status, g2.Status)
 	}
-	if g2.NextAttemptAt.Before(time.Now().Add(time.Hour)) {
-		t.Fatalf("deferred message next_attempt_at = %v, want next UTC day", g2.NextAttemptAt)
+	nextUTC := time.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	if g2.NextAttemptAt.Before(nextUTC.Add(-time.Minute)) || g2.NextAttemptAt.After(nextUTC.Add(time.Minute)) {
+		t.Fatalf("deferred message next_attempt_at = %v, want next UTC day %v", g2.NextAttemptAt, nextUTC)
 	}
 }
 
