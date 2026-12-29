@@ -46,12 +46,12 @@ export function Gauge({ value, max, threshold, label, children, higherIsBetter =
   );
 }
 
-/** Used against a cap: a row of cells that fills up, amber near the end. `plain` compares sizes instead, where full is no warning. */
-export function CapCells({ used, cap, n = 36, plain = false }: { used: number; cap: number; n?: number; plain?: boolean }) {
+/** Used against a cap: a row of cells that fills up, amber near the end. `plain` compares sizes instead, where full is no warning; `level` warns when little is left, like a battery. */
+export function CapCells({ used, cap, n = 36, plain = false, level = false }: { used: number; cap: number; n?: number; plain?: boolean; level?: boolean }) {
   const share = cap > 0 ? Math.min(1, used / cap) : 0;
   const on = share > 0 ? Math.max(1, Math.round(share * n)) : 0;
   return (
-    <span className={`capcells t-${plain ? "purpure" : share >= 0.8 ? "or" : "vert"}`} aria-hidden="true">
+    <span className={`capcells t-${plain ? "purpure" : (level ? share <= 0.2 : share >= 0.8) ? "or" : "vert"}`} aria-hidden="true">
       {Array.from({ length: n }, (_, i) => <i key={i} data-on={i < on || undefined} />)}
     </span>
   );
@@ -170,4 +170,11 @@ export function Journey({ steps, play }: { steps: JourneyStep[]; play: boolean }
       })}
     </ol>
   );
+}
+
+/** Attempts used out of a small allowance, one cell each. */
+export function Pips({ used, max, tincture }: { used: number; max: number; tincture: Tincture }) {
+  const label = `${formatNumber(used)} / ${formatNumber(max)}`;
+  if (max > 10) return label;
+  return <span className={`pips t-${tincture}`} role="img" aria-label={label} title={label}>{Array.from({ length: max }, (_, i) => <i key={i} data-on={i < used || undefined} />)}</span>;
 }

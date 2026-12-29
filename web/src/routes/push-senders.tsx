@@ -1,10 +1,11 @@
 import { Select } from "@/components/ui/select";
-import { PlugZap, Plus, Trash2 } from "lucide-react";
+import { Bell, PlugZap, Plus, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { UnitCard } from "@/components/unit-card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -119,53 +120,21 @@ export default function PushSenders() {
           {t("Add a Firebase or Apple sender, then register device subscriptions bound to it.")}
         </Empty>
       ) : (
-        <div className="card card-flush overflow-hidden">
-          <table className="table table-stack" aria-label={t("Push senders")} data-testid="push-senders-table">
-            <colgroup>
-              <col style={{ width: 180 }} />
-              <col style={{ width: 120 }} />
-              <col />
-              <col style={{ width: 120 }} />
-              <col style={{ width: 150 }} />
-              <col style={{ width: 120 }} />
-              <col style={{ width: 96 }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <th>{t("Name")}</th>
-                <th>{t("Kind")}</th>
-                <th>{t("Configuration")}</th>
-                <th>{t("Credentials")}</th>
-                <th>{t("Status")}</th>
-                <th>{t("Created")}</th>
-                <th aria-label={t("Actions")} />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((snd) => (
-                <tr key={snd.id} data-testid="push-sender-row">
-                  <td><span className="two"><span>{snd.name}</span></span></td>
-                  <td><span className="tag">{kindLabel(snd.kind)}</span></td>
-                  <td className="font-mono text-sm">{configSummary(snd)}</td>
-                  <td>{snd.credentials_set ? t("Stored") : "-"}</td>
-                  <td>
-                    <span className="onoff">
-                      <SwitchButton checked={snd.enabled} disabled={!canWrite || toggling === snd.id} onToggle={() => void toggle(snd)} label={snd.enabled ? t("Disable {name}", { name: snd.name }) : t("Enable {name}", { name: snd.name })} testId={`push-sender-toggle-${snd.id}`} />
-                      {snd.enabled ? t("Enabled") : t("Disabled")}
-                    </span>
-                  </td>
-                  <td title={snd.created_at}>{formatRelative(snd.created_at)}</td>
-                  <td className="num">
+        <ul className="units" aria-label={t("Push senders")} data-testid="push-senders-table">
+          {rows.map((snd) => (
+            <UnitCard
+              key={snd.id} testId="push-sender-row" icon={<Bell />} name={snd.name} kind={kindLabel(snd.kind)} figure={configSummary(snd)} id={snd.id} off={!snd.enabled}
+              state={<SwitchButton checked={snd.enabled} disabled={!canWrite || toggling === snd.id} onToggle={() => void toggle(snd)} label={snd.enabled ? t("Disable {name}", { name: snd.name }) : t("Enable {name}", { name: snd.name })} testId={`push-sender-toggle-${snd.id}`} />}
+              facts={[{ k: t("Credentials"), v: snd.credentials_set ? t("Stored") : "-" }, { k: t("Created"), v: formatRelative(snd.created_at), title: snd.created_at }]}
+              acts={
                     <div className="acts">
                       <Button variant="ghost" size="icon-sm" aria-label={t("Test connection")} disabled={!canWrite || testing === snd.id} onClick={() => void test(snd)} data-testid={`push-sender-test-${snd.id}`}><PlugZap /></Button>
                       <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} disabled={!canWrite || deleting === snd.id} onClick={() => void remove(snd)} data-testid={`push-sender-delete-${snd.id}`}><Trash2 /></Button>
                     </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              }
+            />
+          ))}
+        </ul>
       )}
 
       <CreatePushSenderDialog open={createOpen} onOpenChange={setCreateOpen} />

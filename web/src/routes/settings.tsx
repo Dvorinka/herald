@@ -191,8 +191,14 @@ function DefaultProviderForm({ slug, cur }: { slug: string; cur: string | null }
             <option key={p.id} value={p.id}>{p.name} ({p.type.toUpperCase()})</option>
           ))}
         </Select>
-        <span className="field-help">{t("Used when a sending domain selects no provider of its own: request → domain → project → instance.")}</span>
+        <span className="field-help">{t("Used when a sending domain selects no provider of its own.")}</span>
       </div>
+      <ol className="order" aria-label={t("Who picks the provider, first answer wins")}>
+        <li><b>{t("The request")}</b><span>{t("if it names one")}</span></li>
+        <li><b>{t("Its domain")}</b><span>{t("if one is selected there")}</span></li>
+        <li data-on><b>{t("This project")}</b><span>{rows.find((p) => p.id === choice)?.name ?? t("no choice made")}</span></li>
+        <li><b>{t("The instance")}</b><span>{t("from the environment")}</span></li>
+      </ol>
       <div className="actions">
         <Button type="submit" data-testid="default-provider-save" disabled={body === null || save.isPending}>
           {save.isPending ? t("Saving…") : t("Save default provider")}

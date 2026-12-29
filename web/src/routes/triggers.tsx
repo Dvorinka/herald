@@ -1,6 +1,6 @@
-import { Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { Mail, Pencil, Plus, Search, Trash2, UserRound, X, Zap } from "lucide-react";
 import { useMemo, useRef, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 
 import type { Schemas } from "@/api/client";
@@ -293,50 +293,33 @@ export default function Triggers() {
             <h2 id="triggers-heading">{t("Rules")}</h2>
             <span className="meta">{tn(shown.length, "{count} shown")}</span>
           </div>
-          <table className="table table-stack" aria-label={t("Triggers")} data-testid="triggers-table">
-            <colgroup>
-              <col style={{ width: 126 }} />
-              <col />
-              <col style={{ width: 120 }} className="hide-sm" />
-              <col style={{ width: 130 }} className="hide-sm" />
-              <col style={{ width: 150 }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <th scope="col">{t("State")}</th>
-                <th scope="col">{t("Rule")}</th>
-                <th scope="col" data-sm="hide">{t("Delay")}</th>
-                <th scope="col" data-sm="hide">{t("Topic")}</th>
-                <th scope="col" className="num" data-sm="end">
-                  <span className="sr-only">{t("Actions")}</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((trig, i) => (
-                <tr key={trig.id} aria-selected={i === sel} onClick={() => void navigate(`/p/${project}/triggers/${trig.id}`)} onMouseEnter={() => setSel(i)} data-testid="trigger-row">
-                  <td>
-                    <Status status={trig.enabled ? "enabled" : "disabled"} />
-                  </td>
-                  <td>
-                    <div className="two">
-                      <span>{trig.name}</span>
-                      <span className="s">{triggerSummary(trig, templates)}</span>
-                    </div>
-                  </td>
-                  <td data-sm="hide">{formatDelay(trig.delay_seconds)}</td>
-                  <td className="subtle" data-sm="hide">{trig.topic_id ? topicName(topics, trig.topic_id) : t("Any")}</td>
-                  <td className="num" data-sm="end">
-                    <span className="inline-flex flex-wrap items-center justify-end gap-1">
-                      <SwitchButton checked={trig.enabled} onToggle={() => void toggle(trig)} label={trig.enabled ? t("Disable {name}", { name: trig.name }) : t("Enable {name}", { name: trig.name })} testId={`trigger-toggle-${trig.id}`} />
-                      <Button variant="ghost" size="icon-sm" aria-label={t("Edit")} title={t("Edit")} onClick={(e) => { e.stopPropagation(); setDialog(trig); }} data-testid={`edit-trigger-${trig.id}`}><Pencil /></Button>
-                      <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} title={t("Delete")} onClick={(e) => { e.stopPropagation(); setDeleting(trig); }} data-testid={`delete-trigger-${trig.id}`}><Trash2 /></Button>
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ul className="flows" aria-label={t("Triggers")} data-testid="triggers-table">
+            {shown.map((trig, i) => (
+              <li key={trig.id} className="flow" data-off={!trig.enabled || undefined} data-sel={i === sel || undefined} data-testid="trigger-row">
+                <div className="flow-head">
+                  <Status status={trig.enabled ? "enabled" : "disabled"} />
+                  <h3><Link to={`/p/${project}/triggers/${trig.id}`} onFocus={() => setSel(i)} aria-description={triggerSummary(trig, templates)}>{trig.name}</Link></h3>
+                  <span className="acts items-center">
+                    <SwitchButton checked={trig.enabled} onToggle={() => void toggle(trig)} label={trig.enabled ? t("Disable {name}", { name: trig.name }) : t("Enable {name}", { name: trig.name })} testId={`trigger-toggle-${trig.id}`} />
+                    <Button variant="ghost" size="icon-sm" aria-label={t("Edit")} onClick={() => setDialog(trig)} data-testid={`edit-trigger-${trig.id}`}><Pencil /></Button>
+                    <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} onClick={() => setDeleting(trig)} data-testid={`delete-trigger-${trig.id}`}><Trash2 /></Button>
+                  </span>
+                </div>
+                <div className="flow-line">
+                  <div className="flow-step">
+                    <Zap aria-hidden="true" /><span>{t("When this happens")}</span><b className="mono">{trig.event_name}</b>
+                    {filterObjectToRows(trig.filter).filter((f) => f.key !== "").map((f) => <em key={f.key}>{t("{key} is {value}", { key: f.key, value: f.value })}</em>)}
+                  </div>
+                  <div className="flow-wire"><span>{trig.delay_seconds > 0 ? t("wait {delay}", { delay: formatDelay(trig.delay_seconds) }) : t("right away")}</span></div>
+                  <div className="flow-step">
+                    <Mail aria-hidden="true" /><span>{t("Send this template")}</span><b>{templateName(templates, trig.template_id)}</b>
+                  </div>
+                  <div className="flow-wire"><span>{trig.topic_id ? topicName(topics, trig.topic_id) : t("any topic")}</span></div>
+                  <div className="flow-step"><UserRound aria-hidden="true" /><span>{t("To")}</span><b>{t("That contact")}</b></div>
+                </div>
+              </li>
+            ))}
+          </ul>
           <div className="list-foot">
             <span>{t("{count} enabled · last change {when}", { count: formatNumber(rows.filter((x) => x.enabled).length), when: rows[0] ? formatRelative(rows[0].updated_at) : "-" })}</span>
           </div>

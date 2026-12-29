@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
 import { useCancelVerification, useCheckVerification, useCreateVerification, useVerifications } from "@/api/queries/verifications";
+import { Pips } from "@/components/brand/devices";
 import { Status } from "@/components/brand/marks";
 import { Recent } from "@/components/brand/recent";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
@@ -12,9 +13,10 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { formatNumber, formatRelative } from "@/lib/format";
+import { formatRelative } from "@/lib/format";
 import { t, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
+import { statusOf } from "@/lib/status";
 import { routeForId } from "@/shell/nav";
 
 type Verification = Schemas["Verification"];
@@ -420,7 +422,7 @@ export default function Verifications() {
                         </span>
                       </span>
                     </td>
-                    <td className="tabular" data-sm="hide">{formatNumber(v.attempts)} / {formatNumber(v.max_attempts)}</td>
+                    <td className="tabular" data-sm="hide"><Pips used={v.attempts} max={v.max_attempts} tincture={statusOf(v.status).tincture} /></td>
                     <td className="mono truncate text-xs" data-sm="hide">
                       {v.message_id ? (
                         msgPath ? (

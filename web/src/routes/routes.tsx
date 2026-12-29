@@ -1,11 +1,12 @@
 import { Select } from "@/components/ui/select";
-import { ChevronDown, ChevronUp, Pencil, Plus, Trash2 } from "lucide-react";
+import { Archive, ChevronDown, ChevronUp, CircleSlash, Forward, Mail, Pencil, Plus, Trash2, Webhook } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
 import { useCreateInboundRoute, useDeleteInboundRoute, useInboundRoutes, useTestInboundRoute, useUpdateInboundRoute } from "@/api/queries/providers";
 import { useWebhookEndpoints } from "@/api/queries/webhooks";
+import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, errorText } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -174,11 +175,12 @@ export function testSampleBody(f: RouteTestForm): Schemas["TestInboundRouteReque
 const testActionLabel = (a: Schemas["InboundRouteAction"]): string =>
   a === "webhook" ? t("Webhook") : a === "store" ? t("Store only") : a === "drop" ? t("Drop") : t("Forward");
 
-function RouteTestPanel() {
+type TestResult = Schemas["TestInboundRouteResult"] | null;
+
+function RouteTestPanel({ result, setResult }: { result: TestResult; setResult: (r: TestResult) => void }) {
   useLocale();
   const test = useTestInboundRoute();
   const [form, setForm] = useState<RouteTestForm>(emptyRouteTestForm);
-  const [result, setResult] = useState<Schemas["TestInboundRouteResult"] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<RouteTestForm>) => setForm((f) => ({ ...f, ...patch }));
 
@@ -196,13 +198,13 @@ function RouteTestPanel() {
   const winner = result?.matched_rule_id ? result.evaluated.find((e) => e.rule_id === result.matched_rule_id) : undefined;
 
   return (
-    <section className="section" aria-labelledby="route-test-heading">
+    <section className="section bench-side" aria-labelledby="route-test-heading">
       <div className="section-head">
         <h2 id="route-test-heading">{t("Test a sample message")}</h2>
         <span className="meta">{t("Nothing is stored")}</span>
       </div>
-      <form className="grid gap-4" onSubmit={(e) => void submit(e)}>
-        <div className="grid grid-cols-2 gap-4">
+      <form className="grid gap-3" onSubmit={(e) => void submit(e)}>
+        <div className="grid gap-3">
           <Field id="route-test-recipient" label={t("Recipient")}>
             <Input id="route-test-recipient" type="email" required maxLength={320} value={form.recipient} onChange={(e) => set({ recipient: e.target.value })} placeholder="billing@in.example.com" data-testid="route-test-recipient" />
           </Field>
@@ -213,7 +215,7 @@ function RouteTestPanel() {
         <Field id="route-test-subject" label={t("Subject (optional)")}>
           <Input id="route-test-subject" maxLength={1000} value={form.subject} onChange={(e) => set({ subject: e.target.value })} placeholder="Your invoice is ready" data-testid="route-test-subject" />
         </Field>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid gap-3">
           <Field id="route-test-header-name" label={t("Header name (optional)")}>
             <Input id="route-test-header-name" maxLength={200} value={form.headerName} onChange={(e) => set({ headerName: e.target.value })} placeholder="X-Route" data-testid="route-test-header-name" />
           </Field>
@@ -236,15 +238,6 @@ function RouteTestPanel() {
             </p>
           ) : (
             <p>{t("No rule matches - default handling (fan-out to all webhook endpoints).")}</p>
-          )}
-          {result.evaluated.length > 0 && (
-            <ul className="grid gap-1">
-              {result.evaluated.map((e) => (
-                <li key={e.rule_id} className="text-sm">
-                  <span className="mono subtle">{e.matched ? t("match") : t("no match")}</span> {e.name}
-                </li>
-              ))}
-            </ul>
           )}
         </div>
       )}
@@ -458,6 +451,7 @@ export default function Routes() {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<Route | null>(null);
   const [deleting, setDeleting] = useState<Route | null>(null);
+  const [result, setResult] = useState<TestResult>(null);
   const [movingId, setMovingId] = useState<string | null>(null);
 
   const list = routes.data?.data ?? [];
@@ -506,6 +500,7 @@ export default function Routes() {
           </>
         )}
       />
+      <div className="bench">
       {list.length === 0 ? (
         <Empty title={t("No routes yet")} action={<Button onClick={() => setCreating(true)}><Plus />{t("Add route")}</Button>}>
           {t("Without rules every inbound message fans out to all webhook endpoints. Add a rule to route one sender, mailbox or subject to a single endpoint - or to store it quietly, or drop it.")}
@@ -516,64 +511,46 @@ export default function Routes() {
             <h2 id="routes-heading">{t("Routing rules")}</h2>
             <span className="meta">{tn(list.length, "{count} rule in evaluation order")}</span>
           </div>
-          <table className="table table-stack" aria-label={t("Inbound routing rules")} data-testid="routes-table">
-            <colgroup>
-              <col style={{ width: 124 }} />
-              <col />
-              <col style={{ width: 270 }} />
-              <col style={{ width: 190 }} />
-              <col style={{ width: 110 }} />
-              <col style={{ width: 110 }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <th scope="col">{t("Order")}</th>
-                <th scope="col">{t("Rule")}</th>
-                <th scope="col" data-sm="hide">{t("Matches")}</th>
-                <th scope="col" data-sm="hide">{t("Action")}</th>
-                <th scope="col" data-sm="hide">{t("State")}</th>
-                <th scope="col" className="num" data-sm="end"><span className="sr-only">{t("Actions")}</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.map((r, i) => (
-                <tr key={r.id} data-testid="route-row">
-                  <td>
-                    <span className="flex items-center gap-1">
-                      <span className="mono subtle" title={t("position {position}", { position: r.position })}>{i + 1}</span>
-                      <Button variant="secondary" size="icon" onClick={() => void move(i, -1)} disabled={i === 0 || movingId !== null} aria-label={t("Move {name} up", { name: r.name })} title={t("Move up - evaluates earlier")} data-testid={`move-up-${r.id}`}><ChevronUp /></Button>
-                      <Button variant="secondary" size="icon" onClick={() => void move(i, 1)} disabled={i === list.length - 1 || movingId !== null} aria-label={t("Move {name} down", { name: r.name })} title={t("Move down - evaluates later")} data-testid={`move-down-${r.id}`}><ChevronDown /></Button>
-                    </span>
-                  </td>
-                  <td>
-                    <div className="two">
-                      <span>{r.name}</span>
-                      <span className="s mono" title={r.id}>{r.id}</span>
+          <ol className="rungs" aria-label={t("Inbound routing rules")} data-testid="routes-table" data-tested={result !== null || undefined}>
+            <li className="rung rung-end" data-path={result ? "pass" : undefined}>
+              <span className="rung-node"><Mail aria-hidden="true" /></span>
+              <p>{t("A message arrives")}</p>
+            </li>
+            {list.map((r, i) => {
+              const seen = result?.evaluated.find((e) => e.rule_id === r.id);
+              return (
+                <li key={r.id} className="rung" data-testid="route-row" data-off={!r.enabled || undefined} data-path={seen ? (seen.matched ? "hit" : "pass") : undefined}>
+                  <span className="rung-node" title={t("position {position}", { position: r.position })}>{i + 1}</span>
+                  <div className="rung-card">
+                    <div className="rung-if">
+                      <b title={r.id}>{r.name}</b>
+                      <span>{t("If {conditions}", { conditions: conditionsSummary(r.conditions) })}</span>
                     </div>
-                  </td>
-                  <td data-sm="hide">{conditionsSummary(r.conditions)}</td>
-                  <td data-sm="hide">{actionSummary(r, endpointList)}</td>
-                  <td data-sm="hide">
-                    <Button variant="secondary" size="sm" onClick={() => toggle(r)} disabled={update.isPending} aria-pressed={r.enabled} data-testid={`toggle-${r.id}`}>
-                      {r.enabled ? t("Enabled") : t("Disabled")}
-                    </Button>
-                  </td>
-                  <td className="num" data-sm="end">
-                    <span className="flex justify-end gap-2">
-                      <Button variant="ghost" size="icon-sm" aria-label={t("Edit")} title={t("Edit")} onClick={() => setEditing(r)} data-testid={`edit-${r.id}`}><Pencil /></Button>
-                      <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} title={t("Delete")} onClick={() => setDeleting(r)} data-testid={`delete-${r.id}`}><Trash2 /></Button>
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="list-foot">
-            <span>{t("Rules are evaluated top to bottom; the first enabled match wins. Move a rule up to evaluate it earlier.")}</span>
-          </div>
+                    <div className="rung-then">{r.action === "webhook" ? <Webhook /> : r.action === "forward" ? <Forward /> : r.action === "store" ? <Archive /> : <CircleSlash />}<span>{actionSummary(r, endpointList)}</span></div>
+                    <div className="rung-acts">
+                      <Button variant="secondary" size="sm" onClick={() => toggle(r)} disabled={update.isPending} aria-pressed={r.enabled} data-testid={`toggle-${r.id}`}>
+                        <Mark status={r.enabled ? "enabled" : "disabled"} label="" />{r.enabled ? t("Enabled") : t("Disabled")}
+                      </Button>
+                      <span className="acts">
+                        <Button variant="ghost" size="icon-sm" onClick={() => void move(i, -1)} disabled={i === 0 || movingId !== null} aria-label={t("Move {name} up", { name: r.name })} data-testid={`move-up-${r.id}`}><ChevronUp /></Button>
+                        <Button variant="ghost" size="icon-sm" onClick={() => void move(i, 1)} disabled={i === list.length - 1 || movingId !== null} aria-label={t("Move {name} down", { name: r.name })} data-testid={`move-down-${r.id}`}><ChevronDown /></Button>
+                        <Button variant="ghost" size="icon-sm" aria-label={t("Edit")} onClick={() => setEditing(r)} data-testid={`edit-${r.id}`}><Pencil /></Button>
+                        <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} onClick={() => setDeleting(r)} data-testid={`delete-${r.id}`}><Trash2 /></Button>
+                      </span>
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+            <li className="rung rung-end" data-path={result && !result.matched_rule_id ? "hit" : undefined}>
+              <span className="rung-node"><Webhook aria-hidden="true" /></span>
+              <p>{t("Nothing matched: every webhook endpoint hears about it")}</p>
+            </li>
+          </ol>
         </section>
       )}
-      <RouteTestPanel />
+      <RouteTestPanel result={result} setResult={setResult} />
+      </div>
       {creating && <RouteDialog key="new" route={null} endpoints={endpointList} open onClose={() => setCreating(false)} />}
       {editing && <RouteDialog key={editing.id} route={editing} endpoints={endpointList} open onClose={() => setEditing(null)} />}
       <DeleteRouteDialog route={deleting} onClose={() => setDeleting(null)} />

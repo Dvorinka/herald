@@ -25,7 +25,8 @@ import {
   warmupFormFrom,
   warmupFormValid,
 } from "./providers";
-import { templateVariableNames } from "./templates";
+import { bitting } from "../components/brand/key-art";
+import { fillDraft, templateVariableNames } from "./templates";
 import { fuseDays, slots } from "./webhooks";
 import { acceptInviteBody } from "./invite-accept";
 import { eventTypeParam } from "./events";
@@ -292,6 +293,17 @@ describe("inboundSources", () => {
 describe("templates", () => {
   it("lists variables in first-use order across subject, html and text", () => {
     expect(templateVariableNames(["Hi {{name}}", "{{amount}} and {{ name }}", "{{{link}}} {{amount}}"])).toEqual(["name", "amount", "link"]);
+  });
+
+  it("fills typed draft values safely and leaves untyped placeholders intact", () => {
+    expect(fillDraft("<p>{{name}} {{{raw}}} {{missing}}</p>", { name: "<Ada & Co>", raw: "<b>ok</b>" })).toBe("<p>&lt;Ada &amp; Co&gt; <b>ok</b> {{missing}}</p>");
+  });
+
+  it("cuts deterministic 9-tooth keys within range 1 to 4", () => {
+    const a = bitting("key_alpha1");
+    expect(a).toEqual(bitting("key_alpha1"));
+    expect(a).toHaveLength(9);
+    expect(a.every((d) => d >= 1 && d <= 4)).toBe(true);
   });
 
   it("escapes double braces in html, inserts triple braces and text parts raw", () => {

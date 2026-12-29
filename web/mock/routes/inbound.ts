@@ -107,14 +107,17 @@ export const routes: Route[] = [
     const fromFilter = mailboxFilter(url, "from");
     const toFilter = mailboxFilter(url, "to");
     const domain = domainFilter(url);
-    const list = s.inbound
-      .filter((m) => !status || m.status === status)
+    const matched = s.inbound
       .filter((m) => !q || [m.id, m.from, m.subject, m.message_id, ...m.to, ...m.cc, ...m.recipients].some((x) => x.toLowerCase().includes(q)))
       .filter((m) => !fromFilter || mailboxOf(m.from) === fromFilter)
       .filter((m) => !toFilter || [...m.to, ...m.recipients].some((address) => address.toLowerCase() === toFilter))
-      .filter((m) => !domain || domainOf(m.from) === domain)
+      .filter((m) => !domain || domainOf(m.from) === domain);
+    const statusCounts: Record<string, number> = {};
+    for (const m of matched) statusCounts[m.status] = Math.min((statusCounts[m.status] ?? 0) + 1, 10001);
+    const list = matched
+      .filter((m) => !status || m.status === status)
       .map(({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at }));
-    return [200, page(list, url)];
+    return [200, { ...page(list, url), status_counts: statusCounts }];
   }],
   ["GET", /^\/v1\/inbound\/([\w-]+)$/, ([, id = ""], req) => {
     const m = find(storeFor(req).inbound, id, "inbound message");

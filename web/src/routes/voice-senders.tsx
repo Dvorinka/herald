@@ -1,4 +1,4 @@
-import { Pencil, Plus, Trash2, Webhook } from "lucide-react";
+import { Pencil, PhoneCall, Plus, Trash2, Webhook } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
@@ -6,6 +6,7 @@ import { useCreateVoiceSender, useDeleteVoiceSender, useUpdateVoiceSender, useVo
 import { CopyButton } from "@/components/brand/copy-button";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { Status } from "@/components/brand/marks";
+import { UnitCard } from "@/components/unit-card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -387,35 +388,13 @@ export default function VoiceSenders() {
           {t("Add Twilio, Telnyx, Plivo, or point herald at your own HTTP SIP/Asterisk/FreeSWITCH bridge.")}
         </Empty>
       ) : (
-        <div className="card card-flush overflow-hidden">
-          <table className="table table-stack" aria-label={t("Voice senders")} data-testid="voice-senders-table">
-            <thead>
-              <tr>
-                <th scope="col">{t("Name")}</th>
-                <th scope="col">{t("Kind")}</th>
-                <th scope="col">{t("From")}</th>
-                <th scope="col">{t("State")}</th>
-                <th scope="col">{t("Updated")}</th>
-                <th scope="col" className="num"><span className="sr-only">{t("Actions")}</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((s) => (
-                <tr key={s.id} data-testid="voice-sender-row">
-                  <td>
-                    <span className="two">
-                      <span>{s.name}</span>
-                      <span className="s font-mono">{s.id}</span>
-                    </span>
-                  </td>
-                  <td><VoiceKindChip kind={s.kind} /></td>
-                  <td className="font-mono text-sm" data-sm="hide">{s.from_number}</td>
-                  <td>
-                    <Status status={s.enabled ? "enabled" : "disabled"}>{s.enabled ? t("Enabled") : t("Disabled")}</Status>
-                    {s.credentials_set && <span className="s ms-2 text-fg-subtle">{t("Credentials set")}</span>}
-                  </td>
-                  <td className="subtle" data-sm="hide" title={s.updated_at}>{formatRelative(s.updated_at)}</td>
-                  <td className="num provider-actions" data-sm="end">
+        <ul className="units" aria-label={t("Voice senders")} data-testid="voice-senders-table">
+          {rows.map((s) => (
+            <UnitCard
+              key={s.id} testId="voice-sender-row" icon={<PhoneCall />} name={s.name} kind={tText(VOICE_SENDER_KINDS.find((k) => k.value === s.kind)?.label ?? s.kind)} figure={s.from_number} id={s.id} off={!s.enabled}
+              state={<Status status={s.enabled ? "enabled" : "disabled"}>{s.enabled ? t("Enabled") : t("Disabled")}</Status>}
+              facts={[{ k: t("Credentials"), v: s.credentials_set ? t("Set") : t("Not set") }, { k: t("Updated"), v: formatRelative(s.updated_at), title: s.updated_at }]}
+              acts={
                     <div className="acts">
                       <Button variant="ghost" size="icon-sm" aria-label={t("Webhooks")} onClick={() => setWebhooks(s)} data-testid={`voice-webhooks-${s.id}`}><Webhook /></Button>
                       {canAdmin && (
@@ -425,12 +404,10 @@ export default function VoiceSenders() {
                         </>
                       )}
                     </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              }
+            />
+          ))}
+        </ul>
       )}
 
       {dialogOpen && (

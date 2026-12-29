@@ -1,11 +1,14 @@
 import { Select } from "@/components/ui/select";
-import { Pencil, PlugZap, Plus, RotateCw, Trash2, Webhook } from "lucide-react";
+import { MessageSquare, Pencil, PlugZap, Plus, RotateCw, Smartphone, Trash2, Webhook } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
 import { useQueryClient } from "@tanstack/react-query";
 
+import { CapCells } from "@/components/brand/devices";
+import { Status } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
+import { UnitCard } from "@/components/unit-card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -39,12 +42,6 @@ const KINDS: { value: SmsSenderKind; label: string }[] = [
   { value: "http", label: "HTTP gateway" },
   { value: "android", label: "Android device" },
 ];
-
-function KindBadge({ kind }: { kind: SmsSenderKind }) {
-  useLocale();
-  const label = KINDS.find((k) => k.value === kind)?.label ?? kind;
-  return <span className="chip" aria-hidden="false" data-kind={kind}>{tText(label)}</span>;
-}
 
 function CreateSenderDialog({
   open,
@@ -555,72 +552,30 @@ export default function SmsSenders() {
           {t("Add a Twilio account, a Vonage account, an AWS SNS sender, an HTTP gateway, or an Android phone to send text messages.")}
         </Empty>
       ) : (
-        <div className="card card-flush overflow-x-auto">
-          <table className="table table-stack sender-table" aria-label={t("SMS senders")} data-testid="sms-senders-table">
-            <colgroup>
-              <col />
-              <col style={{ width: 110 }} />
-              <col style={{ width: 160 }} />
-              <col style={{ width: 160 }} />
-              <col style={{ width: 210 }} />
-              <col style={{ width: 160 }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <th scope="col">{t("Name")}</th>
-                <th scope="col">{t("Kind")}</th>
-                <th scope="col" data-sm="hide">{t("From")}</th>
-                <th scope="col" data-sm="hide">{t("State")}</th>
-                <th scope="col" data-sm="hide">{t("Device")}</th>
-                <th scope="col" className="num" data-sm="end">{t("Actions")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((s) => {
-                const battery = smsBattery(s);
-                const signal = smsSignal(s);
-                return (
-                  <tr key={s.id} data-testid="sms-sender-row">
-                    <td>
-                      <span className="two">
-                        <span>{s.name}</span>
-                        <span className="s font-mono">{s.id}</span>
-                      </span>
-                    </td>
-                    <td><KindBadge kind={s.kind} /></td>
-                    <td className="font-mono text-sm" data-sm="hide">{s.from_number ?? "-"}</td>
-                    <td data-sm="hide">
-                      <span className="two">
-                        <span className="onoff">
-                          <SwitchButton
-                            checked={s.enabled} disabled={!canAdmin || busyId === s.id}
-                            label={s.enabled ? t("Disable {name}", { name: s.name }) : t("Enable {name}", { name: s.name })}
-                            testId={`sms-toggle-${s.id}`}
-                            onToggle={() => void act(s.id, t("Could not change the sender"), async () => {
-                              await updateSmsSender(project, s.id, { enabled: !s.enabled });
-                              toast.success(s.enabled ? t("Sender disabled") : t("Sender enabled"), { description: s.name });
-                            })}
-                          />
-                          {s.enabled ? t("Enabled") : t("Disabled")}
-                        </span>
-                        {s.credentials_set && <span className="s text-fg-subtle">{t("Credentials set")}</span>}
-                      </span>
-                    </td>
-                    <td data-sm="hide">
-                      {s.kind === "android" ? (
-                        <span className="two">
-                          <span>{smsDeviceOnline(s) ? t("Online") : t("Offline")}</span>
-                          <span className="s">
-                            {s.last_seen_at ? t("last seen {when}", { when: formatRelative(s.last_seen_at) }) : t("never seen")}
-                            {battery !== null ? ` · ${t("battery {percent}%", { percent: battery })}` : ""}
-                            {signal !== null ? ` · ${signal} dBm` : ""}
-                          </span>
-                        </span>
-                      ) : (
-                        <span className="text-fg-subtle">-</span>
-                      )}
-                    </td>
-                    <td className="num provider-actions" data-sm="end">
+        <ul className="units" aria-label={t("SMS senders")} data-testid="sms-senders-table">
+          {rows.map((s) => {
+            const battery = smsBattery(s);
+            const signal = smsSignal(s);
+            const phone = s.kind === "android";
+            return (
+              <UnitCard
+                key={s.id} testId="sms-sender-row" icon={phone ? <Smartphone /> : <MessageSquare />} name={s.name} kind={tText(KINDS.find((k) => k.value === s.kind)?.label ?? s.kind)} figure={s.from_number ?? (phone ? t("Uses its own SIM") : t("No fixed number"))} id={s.id} off={!s.enabled}
+                state={
+                  <SwitchButton
+                    checked={s.enabled} disabled={!canAdmin || busyId === s.id}
+                    label={s.enabled ? t("Disable {name}", { name: s.name }) : t("Enable {name}", { name: s.name })}
+                    testId={`sms-toggle-${s.id}`}
+                    onToggle={() => void act(s.id, t("Could not change the sender"), async () => {
+                      await updateSmsSender(project, s.id, { enabled: !s.enabled });
+                      toast.success(s.enabled ? t("Sender disabled") : t("Sender enabled"), { description: s.name });
+                    })}
+                  />
+                }
+                facts={phone ? [
+                  { k: t("Device"), v: <Status status={smsDeviceOnline(s) ? "ok" : "disabled"}>{smsDeviceOnline(s) ? t("Online") : t("Offline")}</Status>, title: s.last_seen_at ? t("last seen {when}", { when: formatRelative(s.last_seen_at) }) : t("never seen") },
+                  ...(signal === null ? [] : [{ k: t("Signal"), v: `${signal} dBm` }]),
+                ] : [{ k: t("Credentials"), v: s.credentials_set ? t("Set") : t("Not set") }]}
+                acts={
                       <div className="acts">
                         {(s.kind === "twilio" || s.kind === "http" || s.kind === "sns" || s.kind === "vonage" || s.kind === "plivo" || s.kind === "telnyx") && (
                           <Button
@@ -663,13 +618,13 @@ export default function SmsSenders() {
                           <Trash2 />
                         </Button>
                       </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                }
+              >
+                {battery !== null && <div className="unit-meter"><CapCells used={battery} cap={100} n={20} level /><span>{t("battery {percent}%", { percent: battery })}</span></div>}
+              </UnitCard>
+            );
+          })}
+        </ul>
       )}
 
       <CreateSenderDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={onCreated} />

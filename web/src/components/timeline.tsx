@@ -81,6 +81,19 @@ const SUMMARY: Record<Ev["type"] | "voice.test", [summary: string, status: strin
   "agent.write": ["Agent API write", "neutral"],
 };
 
+const WORDS = new Map(Object.entries(SUMMARY));
+
+export interface EventWords {
+  summary: string;
+  status: string;
+}
+
+/** One line in plain words for an event, and the status it stands for. A type this build does not know yet speaks for itself. */
+export function eventWords(type: string): EventWords {
+  const [summary, status] = WORDS.get(type) ?? [null, "neutral"];
+  return { summary: summary === null ? type : tText(summary), status };
+}
+
 // Routine bookkeeping reads quieter than the steps that matter.
 const QUIET = new Set<Ev["type"]>(["email.attempted", "email.suppression_checked", "inbound.received"]);
 

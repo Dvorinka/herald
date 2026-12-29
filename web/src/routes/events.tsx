@@ -6,8 +6,9 @@ import type { Schemas } from "@/api/client";
 import { useEvent, useEventDeliveries, useEventLog } from "@/api/queries/events";
 import { useWebhookEndpoints } from "@/api/queries/webhooks";
 import { Kbd, Mark } from "@/components/brand/marks";
+import { Score } from "@/components/brand/score";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
-import { actorLabel } from "@/components/timeline";
+import { actorLabel, eventWords } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatRelative } from "@/lib/format";
@@ -74,6 +75,20 @@ const TYPES: { value: string; label: string }[] = [
   { value: "webhook.*", label: "Webhooks" },
   { value: "domain.*", label: "Domains" },
 ];
+
+const LANES = [
+  { key: "email", label: "Emails" },
+  { key: "inbound", label: "Inbound" },
+  { key: "sms", label: "SMS" },
+  { key: "voice", label: "Voice" },
+  { key: "webhook", label: "Webhooks" },
+  { key: "domain", label: "Domains" },
+  { key: "other", label: "Other" },
+];
+const laneOf = (type: string) => {
+  const source = type.split(/[._]/)[0] ?? "";
+  return LANES.some((l) => l.key === source) ? source : "other";
+};
 
 /** The `type` URL param, narrowed to a facet the screen offers. */
 export function eventTypeParam(v: string | null): string {
@@ -198,13 +213,19 @@ export default function EventLog() {
         </Empty>
       ) : (
         <>
+          <Score
+            lanes={LANES} at={rowSel} onAt={setRowSel}
+            onOpen={(i) => { const row = events[i]; if (row) setSelected(row); }}
+            // Followed from one subject the log runs oldest first, so its latest events are not on the first page.
+            notes={subject ? [] : events.map((e) => ({ id: e.id, lane: laneOf(e.type), title: eventWords(e.type).summary, status: eventWords(e.type).status, at: e.created_at }))}
+          />
           <table className="table table-stack event-log" aria-label={t("Event log")} data-testid="event-table">
             <colgroup>
-              <col style={{ width: 116 }} />
-              <col style={{ width: 190 }} />
-              <col style={{ width: 210 }} />
+              <col style={{ width: 112 }} />
+              <col style={{ width: 280 }} />
+              <col style={{ width: 192 }} />
               <col />
-              <col style={{ width: 150 }} />
+              <col style={{ width: 146 }} />
               <col style={{ width: 64 }} />
             </colgroup>
             <thead>
@@ -216,7 +237,7 @@ export default function EventLog() {
                 return (
                   <tr key={e.id} aria-selected={i === rowSel} onMouseEnter={() => setRowSel(i)}>
                     <td data-label={t("When")} className="whitespace-nowrap"><time title={e.created_at}>{formatRelative(e.created_at)}</time></td>
-                    <td data-label={t("Event")} className="mono break-all">{e.type}</td>
+                    <td data-label={t("Event")} className="mono break-all"><span className="ev-type"><Mark status={eventWords(e.type).status} label="" />{e.type}</span></td>
                     <td data-label={t("Subject")} className="mono break-all">
                       {route ? <Link className="link" to={`/p/${project}/${route}`}>{e.subject_id}</Link> : e.subject_id}
                     </td>

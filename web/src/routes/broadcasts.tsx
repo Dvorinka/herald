@@ -1,12 +1,13 @@
 import { Plus, Search } from "lucide-react";
 import { useMemo, useRef, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 
 import type { Schemas } from "@/api/client";
 import { useBroadcasts, useSegments, useTopics } from "@/api/queries/audience";
 import { useTemplates } from "@/api/queries/templates";
 import { Meter, Swatch, type MeterPart } from "@/components/brand/devices";
 import { Status } from "@/components/brand/marks";
+import { Rings, type Ring } from "@/components/brand/rings";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, useListKeys } from "@/components/common";
 import { templateName, topicName } from "@/components/pickers";
 import { Button } from "@/components/ui/button";
@@ -144,52 +145,33 @@ export default function Broadcasts() {
             <h2 id="broadcasts-heading">{t("Broadcasts")}</h2>
             <span className="meta">{tn(shown.length, "{count} shown")}</span>
           </div>
-          <table className="table table-stack" aria-label={t("Broadcasts")} data-testid="broadcasts-table">
-            <colgroup>
-              <col style={{ width: 130 }} />
-              <col />
-              <col style={{ width: "26%" }} className="hide-sm" />
-              <col style={{ width: 90 }} className="hide-sm" />
-              <col style={{ width: 90 }} className="hide-sm" />
-              <col style={{ width: 110 }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <th scope="col">{t("Status")}</th>
-                <th scope="col">{t("Broadcast")}</th>
-                <th scope="col" data-sm="hide">{t("Outcomes so far")}</th>
-                <th scope="col" className="num" data-sm="hide">{t("Opened")}</th>
-                <th scope="col" className="num" data-sm="hide">{t("Clicked")}</th>
-                <th scope="col" className="num">{t("Created")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((b, i) => (
-                <tr key={b.id} aria-selected={i === sel} onClick={() => void navigate(`/p/${project}/broadcasts/${b.id}`)} onMouseEnter={() => setSel(i)} data-testid="broadcast-row">
-                  <td>
+          <ul className="campaigns" aria-label={t("Broadcasts")} data-testid="broadcasts-table">
+            {shown.map((b, i) => {
+              const sent = b.recipient_count > 0;
+              const opened = share(b, b.unique_opened_count ?? 0), clicked = share(b, b.unique_clicked_count ?? 0);
+              const rings: Ring[] = [
+                { key: "delivered", label: "Delivered", share: sent ? b.delivered_count / b.recipient_count : 0, tincture: "vert" },
+                { key: "opened", label: "Opened", share: opened, tincture: "purpure" },
+                { key: "clicked", label: "Clicked", share: clicked, tincture: "azure" },
+              ];
+              return (
+                <li key={b.id} className="camp" data-sel={i === sel || undefined} data-testid="broadcast-row">
+                  <Rings rings={rings} label={rings.map((r) => `${tText(r.label)} ${formatPercent(r.share)}%`).join(", ")}>
+                    {sent ? <><b>{formatNumber(b.recipient_count)}</b><span>{t("reached")}</span></> : <span>{t("Not sent yet")}</span>}
+                  </Rings>
+                  <div className="campaign-copy">
                     <Status status={b.status} />
-                  </td>
-                  <td>
-                    <div className="two">
-                      <span>{b.name}</span>
-                      <span className="s">{broadcastAudienceLine(b, templates, segments, topics)}</span>
-                    </div>
-                  </td>
-                  <td data-sm="hide">
-                    {b.recipient_count > 0 ? (
-                      <div className="row-meter" data-testid="broadcast-row-stats">
-                        <Meter parts={broadcastMeterParts(b)} label={t("{delivered} delivered, {bounced} bounced, {complained} complained of {reached} reached", { reached: formatNumber(b.recipient_count), delivered: formatNumber(b.delivered_count), bounced: formatNumber(b.bounced_count), complained: formatNumber(b.complained_count) })} />
-                        <span>{t("{count} reached", { count: formatNumber(b.recipient_count) })}</span>
-                      </div>
-                    ) : <span className="subtle">{t("Not sent yet")}</span>}
-                  </td>
-                  <td className="num" data-sm="hide">{b.recipient_count > 0 ? `${formatPercent(share(b, b.unique_opened_count ?? 0))}%` : <span className="subtle">-</span>}</td>
-                  <td className="num" data-sm="hide">{b.recipient_count > 0 ? `${formatPercent(share(b, b.unique_clicked_count ?? 0))}%` : <span className="subtle">-</span>}</td>
-                  <td className="num subtle" data-sm="end" title={b.created_at}>{formatRelative(b.created_at)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                    <h3><Link to={`/p/${project}/broadcasts/${b.id}`} onMouseEnter={() => setSel(i)} onFocus={() => setSel(i)}>{b.name}</Link></h3>
+                    <p>{broadcastAudienceLine(b, templates, segments, topics)}</p>
+                    <dl data-testid={sent ? "broadcast-row-stats" : undefined}>
+                      {rings.map((r) => <div key={r.key} className={`t-${r.tincture}`}><dt><i className="cell" aria-hidden="true" />{tText(r.label)}</dt><dd>{sent ? `${formatPercent(r.share)}%` : "-"}</dd></div>)}
+                    </dl>
+                    <p className="campaign-when" title={b.created_at}>{t("created {when}", { when: formatRelative(b.created_at) })}</p>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         </section>
       )}
     </>

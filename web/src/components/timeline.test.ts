@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Schemas } from "@/api/client";
 
-import { actorLabel, formatDelta, lateNotes } from "./timeline";
+import { actorLabel, eventWords, formatDelta, lateNotes } from "./timeline";
 
 type Ev = Schemas["Event"];
 
@@ -72,5 +72,12 @@ describe("actorLabel", () => {
   it("falls back to the id when the name is gone", () => {
     expect(actorLabel({ ...ev("email.canceled", "ev_0"), actor_api_key_id: "key_1" })).toBe("by API key key_1");
     expect(actorLabel({ ...ev("email.canceled", "ev_0"), actor_user_id: "usr_1" })).toBe("by usr_1");
+  });
+});
+
+describe("eventWords", () => {
+  it("describes known events in plain words and echoes unknown types", () => {
+    expect(eventWords("email.bounced")).toEqual({ summary: "Bounced", status: "bounced" });
+    expect(eventWords("future.custom_event")).toEqual({ summary: "future.custom_event", status: "neutral" });
   });
 });

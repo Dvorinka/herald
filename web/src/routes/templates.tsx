@@ -43,6 +43,15 @@ export function templateVariableNames(parts: readonly (string | null | undefined
   return out;
 }
 
+/** A stored body with the typed values in place. Untyped placeholders stay as written; only the server renders the real thing. */
+export function fillDraft(html: string, values: Record<string, string>): string {
+  return html.replace(PLACEHOLDER, (whole, raw: string | undefined, name: string | undefined) => {
+    const v = values[raw ?? name ?? ""];
+    if (!v) return whole;
+    return raw ? v : v.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+  });
+}
+
 const errText = (err: unknown) => (err instanceof ApiError ? `${err.message} (${err.code})` : t("The request failed."));
 const filledVars = (values: Record<string, string>) => Object.fromEntries(Object.entries(values).filter(([, v]) => v !== ""));
 
@@ -615,7 +624,11 @@ function Detail({ summaryId, switcher }: { summaryId: string; switcher: ReactNod
                 )}
               </div>
             ) : (
-              <p className="text-sm text-fg-subtle">{t("Fill the variables and render a preview. Nothing is sent.")}</p>
+              <>
+                {/* MJML only becomes HTML on the server, so there is nothing to draft. */}
+                {selected?.html && selected.format === "html" && <iframe title={t("Draft view")} sandbox="" srcDoc={PREVIEW_CSP + fillDraft(selected.html, values)} className="mail-frame" style={{ height: 380 }} />}
+                <p className="text-sm text-fg-subtle">{selected?.html && selected.format === "html" ? t("Your draft with the values you typed. Render it to see exactly what herald would send.") : t("Fill the variables and render a preview. Nothing is sent.")}</p>
+              </>
             )}
             <div>
               <Button variant="secondary" onClick={() => void runPreview()} disabled={preview.isPending} data-testid="template-preview-btn">
