@@ -162,7 +162,8 @@ jobs:
           GHCR_DIGEST: ${{ steps.build-ghcr.outputs.digest }}
           DOCKERHUB_DIGEST: ${{ steps.build-dockerhub.outputs.digest }}
         run: |
-          if [ -n "$GHCR_DIGEST" ]; then ref="ghcr.io/${{ github.repository }}@$GHCR_DIGEST"; else ref="docker.io/tdv0rak/herald@$DOCKERHUB_DIGEST"; fi
+          repo="$(printf %s "${{ github.repository }}" | tr "[:upper:]" "[:lower:]")"
+          if [ -n "$GHCR_DIGEST" ]; then ref="ghcr.io/${repo}@$GHCR_DIGEST"; else ref="docker.io/tdv0rak/herald@$DOCKERHUB_DIGEST"; fi
           echo "IMAGE_REF=$ref" >> "$GITHUB_ENV"
       - name: Check OIDC support
         id: oidc
@@ -191,7 +192,13 @@ jobs:
         if: (steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != '') && steps.oidc.outputs.enabled == 'true'
         run: cosign attest --yes --predicate herald-image-${{ github.ref_name }}.cdx.json --type cyclonedx "$IMAGE_REF"
       - name: Upload image SBOM to the release
-        if: steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != ''
+        if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.ref_name }}" "herald-image-${{ github.ref_name }}.cdx.json" --clobber
+        run: |
+          sbom="herald-image-${{ github.ref_name }}.cdx.json"
+          if [ -f "$sbom" ]; then
+            gh release upload "${{ github.ref_name }}" "$sbom" --clobber
+          else
+            echo "No image SBOM generated; skipping upload."
+          fi
