@@ -172,6 +172,64 @@ func (s *s3Store) Get(ctx context.Context, key string) ([]byte, error) {
 	return s.do(ctx, http.MethodGet, key, nil)
 }
 
+// Check probes the configured bucket with a signed HEAD request. It verifies
+// credentials, region and bucket access without reading or storing an object.
+func (s *s3Store) Check(ctx context.Context) error {
+	rawURL, canonicalURI := s.bucketURL()
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, rawURL, nil)
+	if err != nil {
+		return err
+	}
+	now := s.now().UTC()
+	emptyHash := sha256.Sum256(nil)
+	payloadHex := hex.EncodeToString(emptyHash[:])
+	req.Header.Set("x-amz-content-sha256", payloadHex)
+	req.Header.Set("x-amz-date", now.Format("20060102T150405Z"))
+	signedHeaders := "host;x-amz-content-sha256;x-amz-date"
+	canonicalHeaders := "host:" + req.URL.Host + "\n" +
+		"x-amz-content-sha256:" + payloadHex + "\n" +
+		"x-amz-date:" + req.Header.Get("x-amz-date") + "\n"
+	canonicalRequest := strings.Join([]string{
+		http.MethodHead, canonicalURI, "", canonicalHeaders, signedHeaders, payloadHex,
+	}, "\n")
+	scope := now.Format("20060102") + "/" + s.cfg.Region + "/s3/aws4_request"
+	canonicalHash := sha256.Sum256([]byte(canonicalRequest))
+	stringToSign := "AWS4-HMAC-SHA256\n" + now.Format("20060102T150405Z") + "\n" + scope + "\n" + hex.EncodeToString(canonicalHash[:])
+	kDate := hmacSHA256([]byte("AWS4"+s.cfg.SecretKey), now.Format("20060102"))
+	kRegion := hmacSHA256(kDate, s.cfg.Region)
+	kService := hmacSHA256(kRegion, "s3")
+	kSigning := hmacSHA256(kService, "aws4_request")
+	signature := hex.EncodeToString(hmacSHA256(kSigning, stringToSign))
+	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential="+s.cfg.AccessKey+"/"+scope+
+		", SignedHeaders="+signedHeaders+", Signature="+signature)
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("blobstore check bucket: %w", err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
+	if resp.StatusCode == http.StatusNotFound {
+		return ErrNotFound
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("blobstore check bucket: status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// CheckBucket builds an S3 client from cfg and probes the bucket.
+func CheckBucket(ctx context.Context, cfg Config) error {
+	st, err := NewS3(cfg)
+	if err != nil {
+		return err
+	}
+	s, ok := st.(*s3Store)
+	if !ok {
+		return fmt.Errorf("blobstore check bucket: unsupported store")
+	}
+	return s.Check(ctx)
+}
+
 // Head reports the stored size of key without downloading its body. It is
 // the existence probe `herald backup verify` uses for sampled objects; it
 // is deliberately not part of the Store interface.

@@ -2,7 +2,7 @@ import type { SmsBroadcast, SmsMessage, SmsSender, SmsTemplate } from "../../src
 import type { Route } from "../shared.ts";
 import { asJsonObject } from "../../src/lib/contacts.ts";
 import { iso, newId, templateVariables } from "../data.ts";
-import { HttpError, digitsOnly, field, find, forbidTestMode, isObj, mockE164, page, readJson, readText, renderSmsMock, smsConfigMap, smsFromMockError, smsSenderView, storeFor, strValue, stripSpaces } from "../shared.ts";
+import { HttpError, digitsOnly, field, find, forbidTestMode, isObj, mockE164, page, readJson, readText, renderSmsMock, smsConfigMap, smsFromMockError, smsSenderView, storeFor, strValue } from "../shared.ts";
 import { randomBytes } from "node:crypto";
 
 export const routes: Route[] = [
@@ -416,11 +416,16 @@ export const routes: Route[] = [
     const s = storeFor(req);
     const status = url.searchParams.get("status") ?? "";
     const senderId = url.searchParams.get("sender_id") ?? "";
-    const to = (url.searchParams.get("to") ?? url.searchParams.get("q") ?? "").replaceAll(" ", "");
-    const digits = stripSpaces;
+    const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+    const toRaw = (url.searchParams.get("to") ?? "").trim();
+    const toNorm = toRaw ? mockE164(toRaw) : "";
+    const senderName = (m: SmsMessage) => s.smsSenders.find((x) => x.id === m.sender_id)?.name ?? "";
     const items = [...s.smsMessages]
       .toSorted((a, b) => b.created_at.localeCompare(a.created_at))
-      .filter((m) => (!status || m.status === status) && (!senderId || m.sender_id === senderId) && (!to || digits(m.to).includes(to)));
+      .filter((m) => (!status || m.status === status)
+        && (!senderId || m.sender_id === senderId)
+        && (!toRaw || m.to === (toNorm || toRaw))
+        && (!q || m.to.toLowerCase().includes(q) || m.body.toLowerCase().includes(q) || senderName(m).toLowerCase().includes(q)));
     return [200, page(items, url)];
   }],
   ["POST", /^\/v1\/sms\/messages$/, async (_m, req) => {

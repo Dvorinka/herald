@@ -37,6 +37,9 @@ const (
 	// least one of the project's sending domains listed on a DNS
 	// blocklist; like dns_drift it carries no rate threshold.
 	KindDomainBlocklisted = "domain_blocklisted"
+	// KindUsageLimit fires when this month's live email usage reaches the
+	// project's configured alert percentage of its monthly limit.
+	KindUsageLimit = "usage_limit"
 
 	windowName         = "24h"
 	defaultInterval    = 5 * time.Minute
@@ -192,7 +195,43 @@ func (e *Evaluator) evaluateProject(ctx context.Context, target store.AlertTarge
 	if err := e.evaluateBlocklisted(ctx, target, now); err != nil {
 		e.log.ErrorContext(ctx, "alert evaluation", "project_id", target.ProjectID, "kind", KindDomainBlocklisted, "error", err)
 	}
+	if err := e.evaluateUsage(ctx, target, now); err != nil {
+		e.log.ErrorContext(ctx, "alert evaluation", "project_id", target.ProjectID, "kind", KindUsageLimit, "error", err)
+	}
 	return nil
+}
+
+// evaluateUsage compares the project's monthly usage against the more
+// constrained of its own and its organization's monthly limits.
+func (e *Evaluator) evaluateUsage(ctx context.Context, target store.AlertTarget, now time.Time) error {
+	in, err := e.store.UsageAlertInput(ctx, target.ProjectID)
+	if err != nil {
+		return fmt.Errorf("read usage alert input: %w", err)
+	}
+	if in.Percent <= 0 {
+		return nil
+	}
+	used, limit := 0, 0
+	best := -1.0
+	if in.ProjectLimit > 0 {
+		rate := float64(in.ProjectUsed) / float64(in.ProjectLimit)
+		if rate > best {
+			best, used, limit = rate, in.ProjectUsed, in.ProjectLimit
+		}
+	}
+	if in.OrgLimit > 0 {
+		rate := float64(in.OrgUsed) / float64(in.OrgLimit)
+		if rate > best {
+			best, used, limit = rate, in.OrgUsed, in.OrgLimit
+		}
+	}
+	if limit <= 0 {
+		return nil
+	}
+	return e.evaluateKind(ctx, firing{
+		target: target, kind: KindUsageLimit, rate: best, threshold: float64(in.Percent) / 100,
+		count: used, sent: limit, firedAt: now,
+	})
 }
 
 // evaluateDrift maps the health checker's per-domain drift flags onto the
@@ -225,8 +264,18 @@ func (e *Evaluator) evaluateBlocklisted(ctx context.Context, target store.AlertT
 	return e.evaluateKind(ctx, f)
 }
 
+// breached reports whether an alert's measure crossed its threshold. Usage
+// alerts fire at the threshold itself, so an alert set to 100% fires when the
+// monthly cap is reached instead of requiring usage past a blocked cap.
+func (f firing) breached() bool {
+	if f.kind == KindUsageLimit {
+		return f.rate >= f.threshold
+	}
+	return f.rate > f.threshold
+}
+
 func (e *Evaluator) evaluateKind(ctx context.Context, f firing) error {
-	if f.rate > f.threshold {
+	if f.breached() {
 		state, fired, err := e.store.TryFireAlertState(ctx, f.target.ProjectID, f.kind, f.rate, f.firedAt)
 		if err != nil {
 			return err
@@ -285,6 +334,8 @@ func rateLabel(kind string) string {
 		return "DNS drift"
 	case KindDomainBlocklisted:
 		return "Domain blocklisted"
+	case KindUsageLimit:
+		return "Monthly usage"
 	}
 	return "Complaint rate"
 }
@@ -297,7 +348,13 @@ func (f firing) noticeText() string {
 		if f.kind == KindDNSDrift || f.kind == KindDomainBlocklisted {
 			return fmt.Sprintf("[RESOLVED] [herald] %s alert for %s (%s) cleared: the flagged domains are no longer reported.", label, f.target.Name, f.target.Slug)
 		}
+		if f.kind == KindUsageLimit {
+			return fmt.Sprintf("[RESOLVED] [herald] %s alert for %s (%s) cleared: %d of %d monthly messages used (%.2f%% is no longer over the %.2f%% alert).", label, f.target.Name, f.target.Slug, f.count, f.sent, f.rate*100, f.threshold*100)
+		}
 		return fmt.Sprintf("[RESOLVED] [herald] %s alert for %s (%s) cleared: %.2f%% is no longer over the %.2f%% threshold over the last 24h (%d of %d sent).", label, f.target.Name, f.target.Slug, f.rate*100, f.threshold*100, f.count, f.sent)
+	}
+	if f.kind == KindUsageLimit {
+		return fmt.Sprintf("[herald] %s alert for %s (%s): %d of %d monthly messages used (%.2f%%, alert at %.2f%%).", rateLabel(f.kind), f.target.Name, f.target.Slug, f.count, f.sent, f.rate*100, f.threshold*100)
 	}
 	if f.kind == KindDNSDrift {
 		return fmt.Sprintf("[herald] DNS drift alert for %s (%s): %d domain(s) no longer publish their verified DNS records: %s.",
@@ -333,7 +390,16 @@ func (e *Evaluator) deliverEmail(ctx context.Context, f firing) error {
 		lead = fmt.Sprintf("The daily blocklist check found a sending domain listed on a DNS blocklist for project %s (%s, %s).", f.target.Name, f.target.Slug, f.target.ProjectID)
 		detail = fmt.Sprintf("Blocklisted domains: %s", strings.Join(f.domains, ", "))
 	}
-	if f.resolved {
+	if f.kind == KindUsageLimit {
+		detail = fmt.Sprintf("Monthly live email usage: %d of %d (%.2f%%)\nAlert threshold: %.2f%%", f.count, f.sent, f.rate*100, f.threshold*100)
+		if f.resolved {
+			subject = fmt.Sprintf("[herald] [RESOLVED] %s alert for %s", rateLabel(f.kind), f.target.Slug)
+			lead = fmt.Sprintf("%s for project %s (%s, %s) is back under its alert threshold.", rateLabel(f.kind), f.target.Name, f.target.Slug, f.target.ProjectID)
+		} else {
+			subject = fmt.Sprintf("[herald] %s alert for %s: %d of %d messages (%.2f%%)", rateLabel(f.kind), f.target.Slug, f.count, f.sent, f.rate*100)
+			lead = fmt.Sprintf("Project %s (%s, %s) has used %d of %d monthly live messages (%.2f%%), over the %.2f%% alert threshold. Change the cap or alert level under Settings, Limits.", f.target.Name, f.target.Slug, f.target.ProjectID, f.count, f.sent, f.rate*100, f.threshold*100)
+		}
+	} else if f.resolved {
 		subject = fmt.Sprintf("[herald] [RESOLVED] %s alert for %s", rateLabel(f.kind), f.target.Slug)
 		lead = fmt.Sprintf("%s for project %s (%s, %s) is back under its alert threshold.", rateLabel(f.kind), f.target.Name, f.target.Slug, f.target.ProjectID)
 		detail = fmt.Sprintf("Rate over the last 24h: %.2f%% (%d of %d sent)\nThreshold: %.2f%%", f.rate*100, f.count, f.sent, f.threshold*100)

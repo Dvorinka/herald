@@ -4,6 +4,7 @@ import { Link } from "react-router";
 
 import type { Schemas } from "@/api/client";
 import { useStats } from "@/api/queries/stats";
+import { CapCells } from "@/components/brand/devices";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -139,7 +140,7 @@ export default function Costs() {
               <div className="figure">{formatUsd(Math.abs(difference))}</div>
               <div className="figure-l">
                 {difference >= 0
-                  ? t("kept compared with {benchmark} at the benchmark rate", { benchmark: formatUsd(benchmarkCost) })
+                  ? t("saved compared with {benchmark} at the hosted rate", { benchmark: formatUsd(benchmarkCost) })
                   : t("{benchmark} more than the benchmark rate", { benchmark: formatUsd(-difference) })}
               </div>
             </div>
@@ -152,14 +153,15 @@ export default function Costs() {
                 <h2 id="costs-guardrails-title">{t("Multi-channel usage and spending guardrails")}</h2>
                 <span className="meta">{t("live instance limits")}</span>
               </div>
-              <div className="cols cols-3 mt-4 gap-4">
+              <div className={limits?.project_monthly_limit != null ? "cols cols-4 mt-4 gap-4" : "cols cols-3 mt-4 gap-4"}>
                 {sms && (
-                  <div className="rounded-md border border-border bg-bg-subtle p-4">
-                    <div className="text-sm font-medium text-fg">{t("SMS requests today (UTC)")}</div>
-                    <div className="mt-1 text-2xl font-semibold tabular-nums">
-                      {formatNumber(sms.today_sent ?? 0)}{sms.daily_cap ? ` / ${formatNumber(sms.daily_cap)}` : ""}
+                  <div className="gate">
+                    <div className="gate-k">{t("SMS requests today (UTC)")}</div>
+                    <div className="figure">
+                      {formatNumber(sms.today_sent ?? 0)}{sms.daily_cap ? <small> / {formatNumber(sms.daily_cap)}</small> : null}
                     </div>
-                    <div className="mt-1 text-sm text-fg-muted [overflow-wrap:anywhere]">
+                    {sms.daily_cap ? <CapCells used={sms.today_sent ?? 0} cap={sms.daily_cap} /> : null}
+                    <div className="figure-l">
                       {t("{sent} sent, {segments} est. segments in {range}", {
                         sent: formatNumber(sms.sent ?? 0),
                         segments: formatNumber(sms.segments ?? 0),
@@ -169,12 +171,13 @@ export default function Costs() {
                   </div>
                 )}
                 {voice && (
-                  <div className="rounded-md border border-border bg-bg-subtle p-4">
-                    <div className="text-sm font-medium text-fg">{t("Calls started today (UTC)")}</div>
-                    <div className="mt-1 text-2xl font-semibold tabular-nums">
-                      {formatNumber(voice.today_dialed ?? 0)}{voice.daily_cap ? ` / ${formatNumber(voice.daily_cap)}` : ""}
+                  <div className="gate">
+                    <div className="gate-k">{t("Calls started today (UTC)")}</div>
+                    <div className="figure">
+                      {formatNumber(voice.today_dialed ?? 0)}{voice.daily_cap ? <small> / {formatNumber(voice.daily_cap)}</small> : null}
                     </div>
-                    <div className="mt-1 text-sm text-fg-muted [overflow-wrap:anywhere]">
+                    {voice.daily_cap ? <CapCells used={voice.today_dialed ?? 0} cap={voice.daily_cap} /> : null}
+                    <div className="figure-l">
                       {t("{dialed} dialed, {completed} completed in {range}", {
                         dialed: formatNumber(voice.dialed ?? 0),
                         completed: formatNumber(voice.completed ?? 0),
@@ -184,18 +187,29 @@ export default function Costs() {
                   </div>
                 )}
                 {limits && (
-                  <div className="rounded-md border border-border bg-bg-subtle p-4">
-                    <div className="text-sm font-medium text-fg">{t("Organization monthly quota")}</div>
-                    <div className="mt-1 text-2xl font-semibold tabular-nums">
+                  <div className="gate">
+                    <div className="gate-k">{t("Organization monthly quota")}</div>
+                    <div className="figure">
                       {limits.org_monthly_limit != null
                         ? `${formatNumber(limits.org_monthly_used ?? 0)} / ${formatNumber(limits.org_monthly_limit)}`
                         : t("Unlimited")}
                     </div>
-                    <div className="mt-1 text-sm text-fg-muted [overflow-wrap:anywhere]">
+                    {limits.org_monthly_limit != null && <CapCells used={limits.org_monthly_used ?? 0} cap={limits.org_monthly_limit} />}
+                    <div className="figure-l">
                       {(limits.allowed_destination_prefixes?.length ?? 0) > 0
                         ? t("Allowed E.164 prefixes: {prefixes}", { prefixes: limits.allowed_destination_prefixes?.join(", ") ?? "" })
                         : t("All valid E.164 destinations allowed")}
                     </div>
+                  </div>
+                )}
+                {limits && limits.project_monthly_limit != null && (
+                  <div className="gate" data-testid="costs-project-limit">
+                    <div className="gate-k">{t("Project monthly limit")}</div>
+                    <div className="figure">
+                      {formatNumber(limits.project_monthly_used ?? 0)} / {formatNumber(limits.project_monthly_limit)}
+                    </div>
+                    <CapCells used={limits.project_monthly_used ?? 0} cap={limits.project_monthly_limit} />
+                    <div className="figure-l">{t("Live emails created this UTC month against the project cap.")}</div>
                   </div>
                 )}
               </div>
@@ -229,9 +243,7 @@ export default function Costs() {
                         <td className="num"><span className="gl-l">{t("Messages")}</span>{formatNumber(r.messages)}</td>
                         <td data-sm="hide">
                           <div className="flex items-center gap-2">
-                            <div className="h-2 min-w-20 flex-1 overflow-hidden rounded-full bg-bg-selected" aria-hidden="true">
-                              <div className="h-full rounded-full" style={{ width: `${share * 100}%`, background: "var(--fg)" }} />
-                            </div>
+                            <CapCells used={share} cap={1} n={20} plain />
                             <span className="w-12 text-right text-xs tabular-nums text-fg-muted">{Math.round(share * 100)}%</span>
                           </div>
                         </td>
@@ -248,7 +260,7 @@ export default function Costs() {
                             data-testid={`costs-rate-${r.key}`}
                           />
                         </td>
-                        <td className="num font-medium" data-sm="end" data-testid="costs-provider-cost"><span className="gl-l">{t("Estimated cost")}</span>{r.valid ? formatUsd(r.cost) : "—"}</td>
+                        <td className="num font-medium" data-sm="end" data-testid="costs-provider-cost"><span className="gl-l">{t("Estimated cost")}</span>{r.valid ? formatUsd(r.cost) : "-"}</td>
                       </tr>
                     );
                   })}
@@ -281,7 +293,19 @@ export default function Costs() {
             <p className="sub">
               {t("Enter a reference hosted price to compare against what your providers charge. $0.40 per 1,000 is the example $20 plan for 50,000 messages; it is only a benchmark, not a quote.")}
             </p>
-            <div className="flex flex-wrap items-end gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-fg-subtle">{t("Presets:")}</span>
+              {[
+                { label: "Amazon SES $0.10", value: "0.10" },
+                { label: "Resend $0.40", value: "0.40" },
+                { label: "Postmark $1.50", value: "1.50" },
+              ].map((preset) => (
+                <button key={preset.value} type="button" className="chip text-xs" aria-pressed={benchmark === preset.value} onClick={() => setBenchmark(preset.value)}>
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-4">
               <div className="field">
                 <Label htmlFor="costs-benchmark-rate">{t("Hosted benchmark (USD / 1,000)")}</Label>
                 <Input
@@ -293,12 +317,34 @@ export default function Costs() {
                   data-testid="costs-benchmark-rate"
                 />
               </div>
-              <p className="sub mb-2" data-testid="costs-benchmark-note">
+              <p className="sub m-0" data-testid="costs-benchmark-note">
                 {benchmarkRate === null
                   ? t("Enter a non-negative number to compare.")
                   : t("{messages} messages would cost {cost} at this benchmark; your provider estimate is {own}.", { messages: formatNumber(totalMessages), cost: formatUsd(benchmarkCost), own: formatUsd(totalCost) })}
               </p>
             </div>
+            {benchmarkRate !== null && (totalCost > 0 || benchmarkCost > 0) && (
+              <div className="bench-compare" aria-label={t("Cost comparison")}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-medium">{t("Side-by-side estimate")}</span>
+                  <span className={`pill t-${difference >= 0 ? "vert" : "or"}`}>
+                    {benchmarkCost > 0
+                      ? (difference >= 0
+                        ? t("{pct}% saved", { pct: String(Math.round((difference / benchmarkCost) * 100)) })
+                        : t("{pct}% higher", { pct: String(Math.round((-difference / benchmarkCost) * 100)) }))
+                      : "-"}
+                  </span>
+                </div>
+                <div className="bench-bar t-vert">
+                  <div className="bench-bar-top"><span>{t("Your providers")}</span><b>{formatUsd(totalCost)}</b></div>
+                  <CapCells used={totalCost} cap={Math.max(totalCost, benchmarkCost, 0.0001)} n={32} />
+                </div>
+                <div className="bench-bar t-argent">
+                  <div className="bench-bar-top"><span>{t("Hosted benchmark")}</span><b>{formatUsd(benchmarkCost)}</b></div>
+                  <CapCells used={benchmarkCost} cap={Math.max(totalCost, benchmarkCost, 0.0001)} n={32} plain />
+                </div>
+              </div>
+            )}
           </section>
         </>
       )}

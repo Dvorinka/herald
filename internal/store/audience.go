@@ -110,7 +110,7 @@ func (s *Store) GetTopic(ctx context.Context, projectID, topicID string) (Topic,
 
 // TopicUnsubscribedAddresses returns the subset of addresses (lowercase
 // mailboxes) whose contact in this project holds an explicit unsubscribed
-// row for the topic. Addresses with no contact, or no subscription row,
+// row for the topic or opted out of all marketing. Addresses with no contact, or no subscription row,
 // are not in the set: a topic-scoped send drops only explicit opt-outs.
 func (s *Store) TopicUnsubscribedAddresses(ctx context.Context, projectID, topicID string, addresses []string) (map[string]bool, error) {
 	out := map[string]bool{}
@@ -119,9 +119,9 @@ func (s *Store) TopicUnsubscribedAddresses(ctx context.Context, projectID, topic
 	}
 	rows, err := s.db.Query(ctx, `
 		SELECT c.email_address FROM contacts c
-		JOIN subscriptions s ON s.contact_id = c.id
-		WHERE c.project_id = $1 AND s.topic_id = $2 AND s.status = 'unsubscribed'
-		  AND c.email_address = ANY($3)`, projectID, topicID, addresses)
+		WHERE c.project_id = $1 AND c.email_address = ANY($3)
+		  AND (`+contactOptedOutSQL+` OR EXISTS (
+			SELECT 1 FROM subscriptions s WHERE s.contact_id = c.id AND s.topic_id = $2 AND s.status = 'unsubscribed'))`, projectID, topicID, addresses)
 	if err != nil {
 		return nil, fmt.Errorf("read topic unsubscribes: %w", err)
 	}
@@ -211,7 +211,8 @@ func (s *Store) ListSubscriptions(ctx context.Context, projectID, contactID stri
 // SetSubscription records one contact's state for one topic. Setting the
 // state already recorded is a no-op (no event); an actual change upserts
 // the row and writes contact.subscribed/unsubscribed in one transaction.
-func (s *Store) SetSubscription(ctx context.Context, projectID, contactID, topicID, status string, actor EventActor) (Subscription, error) {
+// consent carries extra event detail, as in UpdateContact.
+func (s *Store) SetSubscription(ctx context.Context, projectID, contactID, topicID, status string, actor EventActor, consent ...map[string]any) (Subscription, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return Subscription{}, err
@@ -260,8 +261,13 @@ func (s *Store) SetSubscription(ctx context.Context, projectID, contactID, topic
 		typ = "contact.unsubscribed"
 	}
 	if typ != "" {
-		if _, err := insertEventActorTx(ctx, tx, projectID, typ, "contact", contactID,
-			map[string]any{"topic_id": topicID, "status": status}, actor); err != nil {
+		data := map[string]any{"topic_id": topicID, "status": status}
+		for _, extra := range consent {
+			for k, v := range extra {
+				data[k] = v
+			}
+		}
+		if _, err := insertEventActorTx(ctx, tx, projectID, typ, "contact", contactID, data, actor); err != nil {
 			return Subscription{}, err
 		}
 	}

@@ -56,7 +56,7 @@ export function AuthShell({ title, sub, children, steps, current = 0 }: { title:
         </div>
         <div className="ob-inner">
           {steps && <div className="ob-count">{t("Step {page} of {total}", { page: current + 1, total: steps.length })}</div>}
-          <div className="mb-4 flex justify-end"><LocaleSwitcher /></div>{children}
+          <div className="ob-lang"><LocaleSwitcher /></div>{children}
         </div>
       </main>
     </div>

@@ -1,4 +1,5 @@
 import { ExternalLink, FlaskConical, Trash2 } from "lucide-react";
+import { m } from "motion/react";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
@@ -6,7 +7,7 @@ import { toast } from "sonner";
 import { ApiError, type Schemas } from "@/api/client";
 import { useClearSandbox, useEmail, useEmails, useSimulateSandboxEmail } from "@/api/queries/emails";
 import { useEvents } from "@/api/queries/events";
-import { Mark } from "@/components/brand/marks";
+import { Arms, Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { addressOf, formatDateTime, formatRelative } from "@/lib/format";
 import { t, tn, tText, useLocale } from "@/lib/i18n";
+import { springLayout } from "@/lib/motion";
 import { useMode } from "@/lib/mode";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
@@ -189,8 +191,8 @@ export default function Sandbox() {
           <span className="mono">POST /v1/api-keys</span> {t("and")} <span className="mono">"mode": "test"</span>.
         </Empty>
       ) : (
-        <div className="grid items-start gap-8 lg:grid-cols-[340px_minmax(0,1fr)]">
-          <div className="card overflow-hidden" style={{ padding: 0 }} data-testid="sandbox-list" aria-label={t("Test-mode emails")}>
+        <div className="convo convo-read">
+          <div className="convo-list" role="group" data-testid="sandbox-list" aria-label={t("Test-mode emails")}>
             {rows.map((r) => (
               <button
                 key={r.id}
@@ -199,12 +201,13 @@ export default function Sandbox() {
                 data-selected={selected?.id === r.id || undefined}
                 aria-pressed={selected?.id === r.id}
                 onClick={() => setPicked(r.id)}
-                className={`block w-full border-b border-border px-4 py-3 text-left last:border-b-0 hover:bg-bg-hover ${selected?.id === r.id ? "bg-bg-hover" : ""}`}
+                className="convo-row"
               >
-                <span className="block truncate text-sm font-medium">{r.subject}</span>
-                <span className="mt-0.5 block truncate text-sm text-fg-muted">{r.to.join(", ")}</span>
-                <span className="mt-1 block text-xs text-fg-subtle" title={formatDateTime(r.created_at)}>
-                  <Mark status={r.status} label="" /> {formatRelative(r.created_at, now)}
+                {selected?.id === r.id && <m.span layoutId="sandbox-thumb" className="thumb" transition={springLayout} />}
+                <Arms name={r.to[0] ?? r.id} />
+                <span className="min-w-0">
+                  <span className="top"><b className="trunc">{r.to.join(", ")}</b><time title={formatDateTime(r.created_at)}>{formatRelative(r.created_at, now)}</time></span>
+                  <span className="last block">{r.subject}</span>
                 </span>
               </button>
             ))}
@@ -222,7 +225,7 @@ export default function Sandbox() {
               </div>
             )}
           </div>
-          <div className="min-w-0" data-testid="sandbox-detail">
+          <div className="convo-page" data-testid="sandbox-detail">
             {detail.isError ? (
               <ErrorState error={detail.error} retry={() => void detail.refetch()} />
             ) : !e || !s ? (
@@ -236,7 +239,7 @@ export default function Sandbox() {
                   </span>
                   <span className="subtle text-sm">{e.last_event_at ? formatRelative(e.last_event_at) : formatRelative(e.created_at)}</span>
                 </div>
-                <h2 className="mb-2 text-xl font-semibold">{e.subject}</h2>
+                <h2 className="mb-2 font-display text-2xl font-bold tracking-tight">{e.subject}</h2>
                 <div className="head-meta mb-6">
                   <span>
                     {t("To")} <b>{e.to.join(", ")}</b>

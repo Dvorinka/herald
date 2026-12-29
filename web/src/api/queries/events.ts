@@ -164,7 +164,7 @@ export function useLiveArrivals(kind: "emails" | "inbound"): EventStreamState {
 }
 
 /** Live detail timeline (ui.md section 2.10): tails the stream for one
- *  subject — the server filters by subject_id, the callback rechecks — and
+ *  subject - the server filters by subject_id, the callback rechecks - and
  *  invalidates that subject's detail and timeline queries per frame, so the
  *  journey, notice and timeline move while the page stays open. */
 export function useLiveDetail(subjectId: string, kind: "email" | "inbound"): EventStreamState {

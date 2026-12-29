@@ -1,17 +1,43 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
-import { ErrorState, Loading } from "@/components/common";
+import { CopyButton } from "@/components/brand/copy-button";
+import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
+import { Mark } from "@/components/brand/marks";
+import { CurlButton, ErrorState, Loading, PageHead } from "@/components/common";
+import { Crumb } from "@/components/detail";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { formatDateTime, formatRelative } from "@/lib/format";
-import { t, useLocale } from "@/lib/i18n";
+import { formatDateTime, formatRelative, formatTime } from "@/lib/format";
+import { t, tn, useLocale } from "@/lib/i18n";
+import { done, end, pend } from "@/lib/journey";
+import { useFirstTime } from "@/lib/motion";
 import { useProject } from "@/lib/project";
-import { cancelSmsMessage, getSmsMessage, resendSmsMessage } from "@/lib/sms";
-import { SmsStatusWord, canSendSms, errorText, senderName, useProjectRole, useSmsSenders } from "./sms-shared";
+import { cancelSmsMessage, getSmsMessage, resendSmsMessage, type SmsMessage } from "@/lib/sms";
+import { statusOf } from "@/lib/status";
+import { canSendSms, errorText, senderName, useProjectRole, useSmsSenders } from "./sms-shared";
+
+/** The journey of one text: handed over, sent, then the phone's receipt or the reason it stopped. */
+function smsJourney(m: SmsMessage): JourneyStep[] {
+  const first = m.status === "scheduled" ? done("q", t("Scheduled"), "scheduled") : done("q", t("Queued"), "ok", formatTime(m.created_at));
+  const sending = m.attempts > 0 ? done("s", t("Sending"), "sending", tn(m.attempts, "{count} attempt")) : pend("s", t("Sending"));
+  const sent = m.sent_at ? done("t", t("Sent"), "sent", formatTime(m.sent_at)) : pend("t", t("Sent"));
+  switch (m.status) {
+    case "delivered":
+      return [first, sending, sent, done("d", t("Delivered"), "delivered", m.delivered_at ? formatTime(m.delivered_at) : undefined)];
+    case "failed":
+      return [first, sending, ...(m.sent_at ? [sent] : []), end("d", t("Failed"), "failed", "gules", formatTime(m.updated_at))];
+    case "canceled":
+      return [first, end("d", t("Cancelled"), "canceled", "argent", formatTime(m.updated_at))];
+    case "suppressed":
+      return [first, end("d", t("Suppressed"), "suppressed", "argent", formatTime(m.updated_at))];
+    default:
+      return [first, sending, sent, pend("d", t("Delivered"))];
+  }
+}
 
 export default function SmsMessageDetail() {
   useLocale();
@@ -21,6 +47,7 @@ export default function SmsMessageDetail() {
   const navigate = useNavigate();
   const role = useProjectRole();
   const senders = useSmsSenders();
+  const play = useFirstTime(`sms-${id}`);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [confirmResend, setConfirmResend] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -31,7 +58,7 @@ export default function SmsMessageDetail() {
     queryFn: () => getSmsMessage(project, id),
     enabled: id !== "",
   });
-  if (msg.isPending) return <div className="p-2"><Loading rows={4} /></div>;
+  if (msg.isPending) return <Loading rows={4} />;
   if (msg.isError) return <ErrorState error={msg.error} retry={() => void msg.refetch()} />;
   const m = msg.data;
   const cancellable = m.status === "queued" || m.status === "scheduled";
@@ -66,91 +93,85 @@ export default function SmsMessageDetail() {
       setBusy(false);
     }
   };
-  const timeline: { label: string; at: string | null; done: boolean }[] = [
-    { label: t("Queued"), at: m.created_at, done: true },
-    { label: t("Sending"), at: m.attempts > 0 ? m.updated_at : null, done: m.attempts > 0 },
-    { label: t("Sent"), at: m.sent_at, done: m.sent_at != null },
-    { label: t("Delivered"), at: m.delivered_at ?? null, done: m.status === "delivered" },
-  ];
   return (
     <div className="grid gap-5">
-      <nav className="text-sm text-fg-subtle">
-        <Link className="link" to={`/p/${project}/sms`} data-testid="sms-back">{t("SMS")}</Link>
-        {" / "}
-        <span className="font-mono">{m.id}</span>
-      </nav>
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold">{m.to}</h1>
-        <SmsStatusWord status={m.status} />
-        {cancellable && canSendSms(role) && (
-          <Button variant="danger" size="sm" onClick={() => setConfirmCancel(true)} data-testid="sms-cancel">
-            {t("Cancel")}
-          </Button>
-        )}
-        {resendable && canSendSms(role) && (
-          <Button variant="secondary" size="sm" onClick={() => setConfirmResend(true)} data-testid="sms-resend" title={t("Creates a new SMS with the same content")}>
-            <RotateCw />
-            {t("Send again")}
-          </Button>
-        )}
-      </div>
+      <PageHead
+        title={m.to}
+        eyebrow={
+          <>
+            <Crumb to={`/p/${project}/sms`} label={t("SMS")} id={m.id} testId="sms-back" />
+            <span className={`pill t-${statusOf(m.status).tincture}`}>{statusOf(m.status).label}</span>
+          </>
+        }
+        sub={
+          <div className="head-meta">
+            <span>{t("Sender")} <b>{senderName(senders.data?.data ?? [], m.sender_id)}</b></span>
+            <span>{t("Created")} <b>{formatDateTime(m.created_at)}</b></span>
+          </div>
+        }
+        actions={
+          <>
+            <CurlButton path={`/v1/sms/messages/${m.id}`} />
+            {resendable && canSendSms(role) && (
+              <Button variant="secondary" onClick={() => setConfirmResend(true)} data-testid="sms-resend">
+                <RotateCw />
+                {t("Send again")}
+              </Button>
+            )}
+            {cancellable && canSendSms(role) && (
+              <Button variant="danger" onClick={() => setConfirmCancel(true)} data-testid="sms-cancel">
+                {t("Cancel")}
+              </Button>
+            )}
+          </>
+        }
+      />
+      <div data-testid="sms-timeline"><Journey steps={smsJourney(m)} play={play} /></div>
 
       {m.last_error && (
-        <div className="notice t-gules" role="alert" data-testid="sms-last-error">
-          <div className="title">{t("Sending failed")}</div>
-          <div className="text">{m.last_error}</div>
-          <div className="text">{t("{count} attempt(s) so far.", { count: m.attempts })}</div>
+        <div role="alert" data-testid="sms-last-error">
+          <Notice tincture="gules" status="failed" title={t("Sending failed")}>
+            {m.last_error} {t("{count} attempt(s) so far.", { count: m.attempts })}
+          </Notice>
         </div>
       )}
 
-      <div className="card grid gap-4">
-        <h2 className="text-base font-semibold">{t("Message")}</h2>
-        <p className="whitespace-pre-wrap" data-testid="sms-body-text">{m.body}</p>
-        {m.media_urls && m.media_urls.length > 0 && (
-          <div className="grid gap-1" data-testid="sms-media-links">
-            <span className="text-sm text-fg-subtle">{t("Attachments")}</span>
-            {m.media_urls.map((u) => (
-              <a key={u} className="link font-mono text-sm break-all" href={u} target="_blank" rel="noreferrer">{u}</a>
-            ))}
+      <div className="grid-2">
+        <section className="card" aria-label={t("Message")}>
+          <div className="card-head">
+            <h2>{t("Message")}</h2>
+            <span className="meta">{tn([...m.body].length, "{count} character")}</span>
           </div>
-        )}
-      </div>
-
-      <div className="card grid gap-4">
-        <h2 className="text-base font-semibold">{t("Timeline")}</h2>
-        <ol className="grid gap-3" data-testid="sms-timeline">
-          {timeline.map((step) => (
-            <li key={step.label} className="flex items-baseline gap-3">
-              <span aria-hidden>{step.done ? "●" : "○"}</span>
-              <span className={step.done ? "" : "text-fg-subtle"}>{step.label}</span>
-              {step.at && <span className="text-sm text-fg-subtle">{formatRelative(step.at)} · {formatDateTime(step.at)}</span>}
-            </li>
-          ))}
-          {m.status === "failed" && (
-            <li className="flex items-baseline gap-3">
-              <span aria-hidden>●</span>
-              <span>{t("Failed")}</span>
-              <span className="text-sm text-fg-subtle">{m.last_error ?? ""}</span>
-            </li>
-          )}
-          {m.status === "canceled" && (
-            <li className="flex items-baseline gap-3">
-              <span aria-hidden>●</span>
-              <span>{t("Cancelled")}</span>
-              <span className="text-sm text-fg-subtle">{formatRelative(m.updated_at)}</span>
-            </li>
-          )}
-        </ol>
-      </div>
-
-      <div className="card grid gap-2 text-sm" data-testid="sms-facts">
-        <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Sender")}</span><span>{senderName(senders.data?.data ?? [], m.sender_id)}</span></div>
-        <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Attempts")}</span><span>{m.attempts}</span></div>
-        <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Provider message id")}</span><span className="font-mono">{m.provider_message_id ?? "—"}</span></div>
-        <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Created")}</span><span>{formatDateTime(m.created_at)}</span></div>
-        <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Sent at")}</span><span>{m.sent_at ? formatDateTime(m.sent_at) : "—"}</span></div>
-        <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Delivered at")}</span><span>{m.delivered_at ? formatDateTime(m.delivered_at) : "—"}</span></div>
-        <div className="flex justify-between gap-4"><span className="text-fg-subtle">{t("Updated")}</span><span>{formatDateTime(m.updated_at)}</span></div>
+          <div className="sheet-of-dots">
+            <div className={`msg out ${m.status === "failed" ? "fail" : m.status === "canceled" || m.status === "suppressed" ? "dead" : ""}`}>
+              <p className="say" data-testid="sms-body-text">{m.body}</p>
+              {m.media_urls && m.media_urls.length > 0 && (
+                <div className="under" data-testid="sms-media-links">
+                  <span>{t("Attachments")}</span>
+                  {m.media_urls.map((u) => (
+                    <a key={u} className="font-mono break-all" href={u} target="_blank" rel="noreferrer">{u}</a>
+                  ))}
+                </div>
+              )}
+              <span className="under"><Mark status={m.status} label="" />{statusOf(m.status).label} · {formatRelative(m.delivered_at ?? m.sent_at ?? m.updated_at)}</span>
+            </div>
+          </div>
+        </section>
+        <aside className="card card-sunken" aria-label={t("Details")} data-testid="sms-facts">
+          <div className="card-head"><h2>{t("Details")}</h2></div>
+          <dl className="dl">
+            <dt>{t("Attempts")}</dt>
+            <dd className="tabular">{m.attempts}</dd>
+            <dt>{t("Sent at")}</dt>
+            <dd>{m.sent_at ? formatDateTime(m.sent_at) : "-"}</dd>
+            <dt>{t("Delivered at")}</dt>
+            <dd>{m.delivered_at ? formatDateTime(m.delivered_at) : "-"}</dd>
+            <dt>{t("Updated")}</dt>
+            <dd>{formatDateTime(m.updated_at)}</dd>
+            <dt>{t("Provider message id")}</dt>
+            <dd>{m.provider_message_id ? <><span className="mono trunc">{m.provider_message_id}</span><CopyButton value={m.provider_message_id} label={t("Copy id")} /></> : "-"}</dd>
+          </dl>
+        </aside>
       </div>
 
       <Dialog open={confirmCancel} onOpenChange={setConfirmCancel}>

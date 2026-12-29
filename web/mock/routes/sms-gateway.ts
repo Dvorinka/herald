@@ -1,6 +1,6 @@
 import type { Route } from "../shared.ts";
 import { iso, newId } from "../data.ts";
-import { HttpError, field, find, isObj, normSmsPeer, page, readJson, readText, smsInboundKeyword, storeFor } from "../shared.ts";
+import { HttpError, field, find, isObj, mockE164, normSmsPeer, page, readJson, readText, smsInboundKeyword, storeFor } from "../shared.ts";
 
 export const routes: Route[] = [
   ["POST", /^\/v1\/sms-gateway\/poll$/, () => [204, "", "text/plain"]],
@@ -116,11 +116,17 @@ export const routes: Route[] = [
   ["GET", /^\/v1\/sms\/inbound$/, (_m, req, url) => {
     const s = storeFor(req);
     const senderId = url.searchParams.get("sender_id") ?? "";
-    const from = (url.searchParams.get("from_number") ?? "").replaceAll(" ", "");
+    const fromRaw = (url.searchParams.get("from_number") ?? "").trim();
+    const fromNorm = fromRaw ? mockE164(fromRaw) : "";
     const action = url.searchParams.get("action") ?? "";
+    const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+    const senderName = (m: (typeof s.smsInboundMessages)[number]) => s.smsSenders.find((x) => x.id === m.sender_id)?.name ?? "";
     const items = [...s.smsInboundMessages]
       .toSorted((a, b) => b.created_at.localeCompare(a.created_at))
-      .filter((m) => (!senderId || m.sender_id === senderId) && (!action || m.action === action) && (!from || m.from_number.replaceAll(" ", "").includes(from)));
+      .filter((m) => (!senderId || m.sender_id === senderId)
+        && (!action || m.action === action)
+        && (!fromRaw || m.from_number === (fromNorm || fromRaw))
+        && (!q || m.from_number.toLowerCase().includes(q) || m.body.toLowerCase().includes(q) || senderName(m).toLowerCase().includes(q)));
     return [200, page(items, url)];
   }],
   ["GET", /^\/v1\/sms\/inbound\/([\w-]+)$/, ([, id = ""], req) => {

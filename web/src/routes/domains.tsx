@@ -134,7 +134,7 @@ export function tlsrptBreakdown(report: Schemas["TlsrptReport"]): { resultType: 
 
 /** The reporting period as two calendar dates, as the API stamps them. */
 export function tlsrptPeriodLabel(report: Schemas["TlsrptReport"]): string {
-  return `${report.period_start.slice(0, 10)} – ${report.period_end.slice(0, 10)}`;
+  return `${report.period_start.slice(0, 10)} - ${report.period_end.slice(0, 10)}`;
 }
 
 /** Total failure rows across a page of reports. */
@@ -194,7 +194,7 @@ function TlsrptReports({ d }: { d: Domain }) {
                     </td>
                     <td><span className="gl-l">{t("Period")}</span>{tlsrptPeriodLabel(r)}</td>
                     <td className="num"><span className="gl-l">{t("Failures")}</span>{formatNumber(r.failure_count)}</td>
-                    <td><span className="gl-l">{t("Failure types")}</span>{breakdown.length === 0 ? "—" : breakdown.map((b) => `${b.resultType} ×${formatNumber(b.count)}`).join(", ")}</td>
+                    <td><span className="gl-l">{t("Failure types")}</span>{breakdown.length === 0 ? "-" : breakdown.map((b) => `${b.resultType} ×${formatNumber(b.count)}`).join(", ")}</td>
                     <td>
                       <Button
                         variant="secondary"
@@ -567,7 +567,7 @@ export default function Domains() {
 
   return (
     <>
-      <PageHead title={t("Domains")} sub={t("Where herald sends from and receives at.")} actions={id && <CurlButton path={`/v1/domains/${id}/records`} />} />
+      <PageHead title={t("Domains")} sub={t("Verify the domains you send from and accept mail on. DNS health is checked continuously while open.")} actions={id && <CurlButton path={`/v1/domains/${id}/records`} />} />
       {list.length === 0 ? (
         <Empty title={t("No domains yet")} action={<Button onClick={setup}><Plus />{t("Add a domain")}</Button>}>
           {t("herald sends from domains you verify. Add one and herald lists the DNS records to publish.")}

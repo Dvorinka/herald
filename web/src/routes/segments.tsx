@@ -1,11 +1,14 @@
+import { Eye, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { Select } from "@/components/ui/select";
-import { Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import type { Schemas } from "@/api/client";
 import { useCreateSegment, useCreateTopic, useDeleteSegment, useDeleteTopic, useSegmentPreview, useSegments, useTopics, useUpdateSegment, useUpdateTopic } from "@/api/queries/audience";
+import { CopyButton } from "@/components/brand/copy-button";
+import { Arms } from "@/components/brand/marks";
+import { CapCells } from "@/components/brand/devices";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs, errorText, useListKeys } from "@/components/common";
 import { Picker, topicOptions } from "@/components/pickers";
 import { Button } from "@/components/ui/button";
@@ -418,12 +421,12 @@ export default function Segments() {
               <h2 id="segments-heading">{t("Segments")}</h2>
               <span className="meta">{tn(shownSegments.length, "{count} shown")}</span>
             </div>
-            <table className="table table-stack" aria-label={t("Segments")} data-testid="segments-table">
+            <table className="table table-stack sm-sized" aria-label={t("Segments")} data-testid="segments-table">
               <colgroup>
                 <col />
-                <col style={{ width: 110 }} />
+                <col style={{ width: 260 }} />
                 <col style={{ width: 120 }} className="hide-sm" />
-                <col style={{ width: 150 }} />
+                <col style={{ width: 140 }} />
               </colgroup>
               <thead>
                 <tr>
@@ -439,22 +442,26 @@ export default function Segments() {
                 {shownSegments.map((s, i) => (
                   <tr key={s.id} aria-selected={i === sel} onClick={() => void navigate(`/p/${project}/segments/${s.id}`)} onMouseEnter={() => setSel(i)} data-testid="segment-row">
                     <td>
-                      <div className="two">
-                        <span>{s.name}</span>
-                        <span className="s">{summarizeDefinition(s.definition, topicNameOf)}</span>
+                      <div className="who">
+                        <Arms name={s.name} />
+                        <div className="two">
+                          <span>{s.name}</span>
+                          <span className="s">{summarizeDefinition(s.definition, topicNameOf)}</span>
+                        </div>
                       </div>
                     </td>
-                    <td className="num tabular-nums" data-testid="segment-count">{formatNumber(s.contact_count)}</td>
+                    <td>
+                      <span className="sized">
+                        <CapCells used={s.contact_count} cap={Math.max(1, ...segments.map((x) => x.contact_count))} n={20} plain />
+                        <b data-testid="segment-count">{formatNumber(s.contact_count)}</b>
+                      </span>
+                    </td>
                     <td className="subtle" data-sm="hide" title={s.updated_at}>{formatRelative(s.updated_at)}</td>
                     <td className="num" data-sm="end">
-                      <span className="inline-flex flex-wrap justify-end gap-1">
-                        <Button variant="secondary" size="sm" onClick={(e) => { e.stopPropagation(); void navigate(`/p/${project}/segments/${s.id}`); }} data-testid={`view-segment-${s.id}`}>{t("View")}</Button>
-                        <Button variant="secondary" size="sm" onClick={(e) => { e.stopPropagation(); setSegmentDialog(s); }} data-testid={`edit-segment-${s.id}`}>
-                          <Pencil />{t("Edit")}
-                        </Button>
-                        <Button variant="danger" size="sm" onClick={(e) => { e.stopPropagation(); setDeletingSegment(s); }} data-testid={`delete-segment-${s.id}`}>
-                          <Trash2 />{t("Delete")}
-                        </Button>
+                      <span className="row-acts">
+                        <Button variant="ghost" size="icon-sm" aria-label={t("View")} title={t("View")} onClick={(e) => { e.stopPropagation(); void navigate(`/p/${project}/segments/${s.id}`); }} data-testid={`view-segment-${s.id}`}><Eye /></Button>
+                        <Button variant="ghost" size="icon-sm" aria-label={t("Edit")} title={t("Edit")} onClick={(e) => { e.stopPropagation(); setSegmentDialog(s); }} data-testid={`edit-segment-${s.id}`}><Pencil /></Button>
+                        <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} title={t("Delete")} onClick={(e) => { e.stopPropagation(); setDeletingSegment(s); }} data-testid={`delete-segment-${s.id}`}><Trash2 /></Button>
                       </span>
                     </td>
                   </tr>
@@ -494,20 +501,19 @@ export default function Segments() {
               {shownTopics.map((topic, i) => (
                 <tr key={topic.id} aria-selected={i === sel} onMouseEnter={() => setSel(i)} data-testid="topic-row">
                   <td>
-                    <div className="two">
-                      <span>{topic.name}</span>
-                      <span className="s">{t("Subscription topic")}</span>
+                    <div className="who">
+                      <Arms name={topic.name} />
+                      <div className="two">
+                        <span>{topic.name}</span>
+                        <span className="s inline-flex items-center gap-1 mono">{topic.id}<CopyButton value={topic.id} label={t("Copy topic id")} /></span>
+                      </div>
                     </div>
                   </td>
                   <td className="subtle" data-sm="hide" title={topic.created_at}>{formatRelative(topic.created_at)}</td>
                   <td className="num" data-sm="end">
-                    <span className="inline-flex flex-wrap justify-end gap-1">
-                      <Button variant="secondary" size="sm" onClick={() => setTopicDialog(topic)} data-testid={`rename-topic-${topic.id}`}>
-                        <Pencil />{t("Rename")}
-                      </Button>
-                      <Button variant="danger" size="sm" onClick={() => setDeletingTopic(topic)} data-testid={`delete-topic-${topic.id}`}>
-                        <Trash2 />{t("Delete")}
-                      </Button>
+                    <span className="row-acts">
+                      <Button variant="ghost" size="icon-sm" aria-label={t("Rename")} title={t("Rename")} onClick={() => setTopicDialog(topic)} data-testid={`rename-topic-${topic.id}`}><Pencil /></Button>
+                      <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} title={t("Delete")} onClick={() => setDeletingTopic(topic)} data-testid={`delete-topic-${topic.id}`}><Trash2 /></Button>
                     </span>
                   </td>
                 </tr>

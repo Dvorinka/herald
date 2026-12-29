@@ -37,6 +37,8 @@ export function formatBytes(n: number): string {
   return unit(n / 1024 / 1024, "MB");
 }
 
+export const isToday = (iso: string, now = new Date()): boolean => new Date(iso).toDateString() === now.toDateString();
+
 /** "just now", "40 s ago", "2 h ago", "in 3 d", "Nov 28" for anything more than a week away. */
 export function formatRelative(iso: string, now = Date.now()): string {
   const s = Math.round((now - new Date(iso).getTime()) / 1000);
@@ -70,7 +72,7 @@ export const formatDateTime = (iso: string) =>
 /** "30 days" while the body is stored, "Removed" after the sweeper nulls it. */
 export function formatRetention(days: number | null | undefined, present: boolean | undefined): string {
   if (present === false) return t("Removed");
-  if (days == null) return "—";
+  if (days == null) return "-";
   return tn(days, "{count} day");
 }
 

@@ -39,7 +39,7 @@ func IsRisky(op *Operation) bool {
 		return true
 	}
 	risky := []string{
-		"startbroadcast", "resumebroadcast",
+		"startbroadcast", "resumebroadcast", "testbroadcast",
 		"createvoicecall", "createverification", "requestcontactoptin",
 		"replaywebhook", "testwebhook", "testprovider", "testsms", "testpush",
 		"rotate", "clearsandbox", "publish",

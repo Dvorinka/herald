@@ -165,7 +165,7 @@ function CalendarPopup({
       id={menuId}
       role="dialog"
       aria-label="Choose date"
-      className="fixed z-[120] rounded-md border border-border-strong bg-bg p-3 text-fg shadow-lg"
+      className="fixed z-[120] datepop"
       style={style}
     >
       <div className="mb-2 flex items-center justify-between gap-2">
@@ -267,6 +267,7 @@ export function DateField({
         type="button"
         ref={triggerRef}
         id={id}
+        data-slot="date-field"
         className={cn(
           "flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-border-strong bg-bg px-3 text-left text-md text-fg outline-none transition-[border-color] duration-[120ms] focus-visible:border-fg disabled:cursor-not-allowed disabled:opacity-50",
           className,
@@ -411,6 +412,7 @@ export function DateTimeField({
         type="button"
         ref={triggerRef}
         id={id}
+        data-slot="date-field"
         className={cn(
           "flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-border-strong bg-bg px-3 text-left text-md text-fg outline-none transition-[border-color] duration-[120ms] focus-visible:border-fg disabled:cursor-not-allowed disabled:opacity-50",
           className,
@@ -516,6 +518,7 @@ export function TimeField({
         type="button"
         ref={triggerRef}
         id={id}
+        data-slot="date-field"
         className={cn(
           "flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-border-strong bg-bg px-3 text-left text-md text-fg outline-none transition-[border-color] duration-[120ms] focus-visible:border-fg disabled:cursor-not-allowed disabled:opacity-50",
           className,
@@ -538,7 +541,7 @@ export function TimeField({
             id={menuId}
             role="dialog"
             aria-label="Choose time"
-            className="fixed z-[120] grid gap-2 rounded-md border border-border-strong bg-bg p-3 text-fg shadow-lg"
+            className="fixed z-[120] grid gap-2 datepop"
             style={style}
           >
             <div className="flex items-center justify-between gap-3">

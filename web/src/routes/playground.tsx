@@ -1,5 +1,5 @@
 import { Select } from "@/components/ui/select";
-import { Copy, Send, ShieldCheck, Terminal, Webhook } from "lucide-react";
+import { Copy, Mail, MessageSquareText, PhoneCall, Send, ShieldCheck, Terminal, Webhook } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
@@ -11,6 +11,7 @@ import { useTestWebhook, useWebhookEndpoints } from "@/api/queries/webhooks";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Kbd, Mark } from "@/components/brand/marks";
 import { CurlButton, LiveIndicator, PageHead, Seg, Tabs } from "@/components/common";
+import { eventWords } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,6 +20,7 @@ import { formatRelative } from "@/lib/format";
 import { t, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 import { normalizeE164 } from "@/lib/voice";
+import { routeForId } from "@/shell/nav";
 
 type Channel = "email" | "sms" | "voice" | "otp";
 type CheckResult = Schemas["CheckVerificationResult"];
@@ -275,26 +277,21 @@ export default function Playground() {
     <div className="grid gap-5" data-testid="playground">
       <PageHead
         title={t("Playground")}
-        sub={t("Fire Email, SMS, Voice or OTP through the public API, watch the event stream update live, and verify a webhook endpoint.")}
+        sub={t("Run live or sandboxed API calls across Email, SMS, Voice, and OTP while watching events and webhook deliveries arrive.")}
         actions={
-          <>
-            <CurlButton method="POST" path="/v1/emails" body={{ from: "herald@example.com", to: ["you@example.com"], subject: "Test from herald", text: "Hello" }} />
-            <Link className="link inline-flex min-h-6 items-center gap-1 text-sm" to={`/p/${project}/voice`}>
-              {t("Voice calls")}
-            </Link>
-          </>
+          <CurlButton method="POST" path="/v1/emails" body={{ from: "herald@example.com", to: ["you@example.com"], subject: "Test from herald", text: "Hello" }} />
         }
       />
 
-      <section className="card grid gap-3" aria-label={t("Playground execution mode")}>
-        <div className="flex flex-wrap items-center gap-3">
+      <section className="mode-bar" aria-label={t("Playground execution mode")}>
+        <div className="flex flex-wrap items-center gap-2">
           <span className={`pill t-${sandbox ? "azure" : "or"}`} data-testid="playground-mode">
             <Mark status={sandbox ? "test" : "warn"} label="" />
             {sandbox ? t("Test mode (sandbox key)") : t("Live mode (dashboard session)")}
           </span>
           {invalidKey && <span className="text-sm text-gules-text" role="alert">{t("Test-mode keys start with hk_test_.")}</span>}
         </div>
-        <div className="field">
+        <div className="field mode-bar-field">
           <Label htmlFor="playground-key">{t("Test-mode API key (hk_test_..., optional)")}</Label>
           <Input
             id="playground-key"
@@ -306,31 +303,28 @@ export default function Playground() {
             placeholder="hk_test_..."
             data-testid="playground-key"
           />
-          <p className="field-help">
-            {t("Paste a test-mode key to keep every request in the sandbox (never delivered, test codes shown). Leave empty to use your dashboard sign-in, which sends live traffic.")}
-          </p>
         </div>
-        {!sandbox && (
-          <p className="notice t-or text-sm" role="status">
-            <span className="text">
-              {t("Live mode: Email, SMS and Voice requests leave herald through your configured providers. Switch to a test-mode key to avoid real sends.")}
-            </span>
-          </p>
-        )}
+        <p className="mode-bar-note">
+          {sandbox
+            ? t("Sandboxed with your test key: calls never hit a provider, and OTP codes are returned in the response.")
+            : t("No test key entered: requests run through your live dashboard session and leave via configured providers.")}
+        </p>
       </section>
 
-      <Tabs
-        label={t("Playground channel")}
-        idPrefix="playground-channel"
-        value={channel}
-        onChange={setChannel}
-        tabs={[
-          { value: "email", label: t("Email") },
-          { value: "sms", label: t("SMS") },
-          { value: "voice", label: t("Voice") },
-          { value: "otp", label: t("OTP verification") },
-        ]}
-      />
+      <div className="tile-tabs">
+        <Tabs
+          label={t("Playground channel")}
+          idPrefix="playground-channel"
+          value={channel}
+          onChange={setChannel}
+          tabs={[
+            { value: "email", label: <><Mail size={16} aria-hidden="true" />{t("Email")}</> },
+            { value: "sms", label: <><MessageSquareText size={16} aria-hidden="true" />{t("SMS")}</> },
+            { value: "voice", label: <><PhoneCall size={16} aria-hidden="true" />{t("Voice")}</> },
+            { value: "otp", label: <><ShieldCheck size={16} aria-hidden="true" />{t("OTP verification")}</> },
+          ]}
+        />
+      </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
         <div className="grid min-w-0 gap-5">
@@ -529,22 +523,34 @@ export default function Playground() {
               </span>
             </div>
             {events.length === 0 ? (
-              <p className="text-sm text-fg-muted">{t("Waiting for events. Send a message or verification to watch the stream update.")}</p>
+              <p className="flex items-center gap-2.5 text-sm text-fg-muted">
+                <span className="wait-pulse" aria-hidden="true" />
+                {t("Waiting for events. Send a message or verification to watch the stream update.")}
+              </p>
             ) : (
               <ol className="grid gap-2" data-testid="playground-events">
-                {events.map((ev) => (
-                  <li key={ev.id} className="grid min-w-0 gap-1 rounded-md border border-border bg-bg-sunken px-3 py-2 text-xs" data-testid="playground-event-row">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Mark status="neutral" label="" />
-                      <span className="mono font-medium text-fg">{ev.type}</span>
-                      <span className="ml-auto text-fg-subtle" title={ev.created_at}>{formatRelative(ev.created_at)}</span>
-                    </div>
-                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-fg-subtle">
-                      <span className="mono">{ev.subject_type} · {ev.subject_id}</span>
-                      {ev.detail && <span className="min-w-0 break-words">{ev.detail}</span>}
-                    </div>
-                  </li>
-                ))}
+                {events.map((ev) => {
+                  const words = eventWords(ev.type);
+                  const route = routeForId(ev.subject_id);
+                  return (
+                    <li key={ev.id} className="grid min-w-0 gap-1 rounded-md border border-border bg-bg-sunken px-3 py-2 text-xs" data-testid="playground-event-row">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Mark status={words.status} label="" />
+                        <span className="font-medium text-fg">{words.summary}</span>
+                        <span className="mono text-fg-subtle">{ev.type}</span>
+                        <span className="ml-auto text-fg-subtle" title={ev.created_at}>{formatRelative(ev.created_at)}</span>
+                      </div>
+                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-fg-subtle">
+                        {route ? (
+                          <Link className="link mono" to={`/p/${project}/${route}`}>{ev.subject_id}</Link>
+                        ) : (
+                          <span className="mono">{ev.subject_type} · {ev.subject_id}</span>
+                        )}
+                        {ev.detail && <span className="min-w-0 break-words">{ev.detail}</span>}
+                      </div>
+                    </li>
+                  );
+                })}
               </ol>
             )}
           </section>
@@ -596,7 +602,7 @@ export default function Playground() {
                     <pre className="code max-h-48 overflow-auto text-xs">{delivery.request_body}</pre>
                     {delivery.attempts.at(-1) && (
                       <div className="text-xs text-fg-subtle">
-                        {t("Last attempt")}: {delivery.attempts.at(-1)?.status_code ?? "—"} · {delivery.attempts.at(-1)?.duration_ms} ms
+                        {t("Last attempt")}: {delivery.attempts.at(-1)?.status_code ?? "-"} · {delivery.attempts.at(-1)?.duration_ms} ms
                         {delivery.attempts.at(-1)?.error ? ` · ${delivery.attempts.at(-1)?.error}` : ""}
                       </div>
                     )}

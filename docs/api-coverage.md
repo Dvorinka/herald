@@ -4,10 +4,10 @@
 
 Every operation in [api/openapi.yaml](../api/openapi.yaml) has a decision: a CLI command, an MCP task tool and action, or an explicit reason it is deliberately excluded from agent surfaces. [internal/surface/coverage.yaml](../internal/surface/coverage.yaml) is the source of truth; `TestAPICoverageComplete` and `go run ./scripts/surface_docs --check` fail CI when a new API operation lacks a decision.
 
-- API operations: **328**
-- Non-excluded operations: **261**
-- CLI decisions: **261** (mapping to **212** unique CLI commands)
-- MCP decisions: **248** (mapping to **201** unique tool/action pairs)
+- API operations: **337**
+- Non-excluded operations: **270**
+- CLI decisions: **270** (mapping to **220** unique CLI commands)
+- MCP decisions: **257** (mapping to **209** unique tool/action pairs)
 - MCP-excluded operations: **13**
 - Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **67**
 
@@ -88,6 +88,8 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `finishOIDCLogin` | GET | `/v1/auth/oidc/callback` | excluded | excluded | Browser OIDC callback/session plumbing. |
 | `getAlertThresholds` | GET | `/v1/settings/alert-thresholds` | `herald settings alerts get` | `settings` / `alerts_get` |  |
 | `getBroadcast` | GET | `/v1/broadcasts/{id}` | `herald broadcasts get` | `broadcasts` / `get` |  |
+| `getBroadcastInsights` | GET | `/v1/broadcasts/{id}/insights` | `herald broadcasts insights` | `broadcasts` / `insights` |  |
+| `getCampaignSettings` | GET | `/v1/settings/campaigns` | `herald settings campaigns get` | `settings` / `campaigns_get` |  |
 | `getContact` | GET | `/v1/contacts/{id}` | `herald contacts get` | `contacts` / `get` |  |
 | `getContactTimeline` | GET | `/v1/contacts/{id}/timeline` | `herald contacts timeline` | `contacts` / `timeline` |  |
 | `getDirectWarmupSchedule` | GET | `/v1/direct-warmup-schedules/{id}` | `herald warmup get` | `warmup` / `get` |  |
@@ -130,6 +132,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `getTopic` | GET | `/v1/topics/{id}` | `herald topics get` | `topics` / `get` |  |
 | `getTrackingSettings` | GET | `/v1/settings/tracking` | `herald settings tracking get` | `settings` / `tracking_get` |  |
 | `getTrigger` | GET | `/v1/triggers/{id}` | `herald triggers get` | `triggers` / `get` |  |
+| `getUsageLimits` | GET | `/v1/settings/usage-limits` | `herald settings limits get` | `settings` / `limits_get` |  |
 | `getVerification` | GET | `/v1/verifications/{id}` | `herald verifications get` | `verifications` / `get` |  |
 | `getVoiceCall` | GET | `/v1/voice/calls/{id}` | `herald voice calls get` | `voice` / `calls_get` |  |
 | `getVoiceCallRecording` | GET | `/v1/voice/calls/{id}/recording` | `herald voice calls recording` | excluded: Binary audio proxy stream; fetch with the CLI or open the call page in the dashboard. |  |
@@ -214,6 +217,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `postSesFeedback` | POST | `/feedback/ses` | excluded | excluded | Provider feedback webhook receiver authenticated by provider signature, not an agent operation. |
 | `postSparkPostWebhook` | POST | `/v1/providers/sparkpost/webhook/{id}` | excluded | excluded | Provider delivery-event webhook receiver authenticated by provider signature. |
 | `postmarkInbound` | POST | `/v1/inbound/postmark/{token}` | excluded | excluded | Inbound provider webhook receiver authenticated by source token. |
+| `preflightBroadcast` | GET | `/v1/broadcasts/{id}/preflight` | `herald broadcasts preflight` | `broadcasts` / `preflight` |  |
 | `previewSMSTemplate` | POST | `/v1/sms/templates/{id}/preview` | `herald sms templates preview` | `sms_templates` / `preview` |  |
 | `previewSegment` | POST | `/v1/segments/preview` | `herald segments preview` | `segments` / `preview` |  |
 | `previewTemplate` | POST | `/v1/templates/{id}/preview` | `herald templates preview` | `templates` / `preview` |  |
@@ -274,7 +278,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `resendSendEmail` | POST | `/resend/emails` | `herald emails send` | `emails` / `send` | Resend compatibility alias (post//resend/emails); CLI and MCP use the native equivalent. |
 | `resendUpdateAudience` | PATCH | `/resend/audiences/{audience_id}` | `herald topics update` | `topics` / `update` | Resend compatibility alias (patch//resend/audiences/{audience_id}); CLI and MCP use the native equivalent. |
 | `resendUpdateAudienceContact` | PATCH | `/resend/audiences/{audience_id}/contacts/{contact_id}` | `herald contacts update` | `contacts` / `update` | Resend compatibility alias (patch//resend/audiences/{audience_id}/contacts/{contact_id}); CLI and MCP use the native equivalent. |
-| `resendUpdateBroadcast` | PATCH | `/resend/broadcasts/{broadcast_id}` | `herald broadcasts update` | `broadcasts` / `update` | Resend-only operation (no native PATCH /v1/broadcasts/{id}); shared CLI/MCP decision calls /resend with API-key auth only, so dashboard sessions cannot use it. |
+| `resendUpdateBroadcast` | PATCH | `/resend/broadcasts/{broadcast_id}` | `herald broadcasts update` | `broadcasts` / `update` | Resend compatibility alias (patch//resend/broadcasts/{broadcast_id}); CLI and MCP use the native equivalent. |
 | `resendUpdateContact` | PATCH | `/resend/contacts/{contact_id}` | `herald contacts update` | `contacts` / `update` | Resend compatibility alias (patch//resend/contacts/{contact_id}); CLI and MCP use the native equivalent. |
 | `resendUpdateDomain` | PATCH | `/resend/domains/{domain_id}` | `herald domains update` | `domains` / `update` | Resend compatibility alias (patch//resend/domains/{domain_id}); CLI and MCP use the native equivalent. |
 | `resendUpdateEmail` | PATCH | `/resend/emails/{email_id}` | `herald emails update` | `emails` / `update` | Resend-only operation (no native PATCH /v1/emails/{id}); shared CLI/MCP decision calls /resend with API-key auth only, so dashboard sessions cannot use it. |
@@ -307,7 +311,9 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `telnyxSMSInboundWebhook` | POST | `/v1/sms-gateway/telnyx/{sender_id}` | excluded | excluded | Provider/Android device webhook and polling protocol; not an agent API operation. |
 | `telnyxSMSStatusWebhook` | POST | `/v1/sms-gateway/telnyx/{sender_id}/status` | excluded | excluded | Provider/Android device webhook and polling protocol; not an agent API operation. |
 | `telnyxVoiceFeedback` | POST | `/feedback/voice/telnyx/{sender_id}` | excluded | excluded | Provider feedback webhook receiver authenticated by provider signature, not an agent operation. |
+| `testBroadcast` | POST | `/v1/broadcasts/{id}/test` | `herald broadcasts test` | `broadcasts` / `test` |  |
 | `testInboundRoute` | POST | `/v1/inbound-routes/test` | `herald inbound-routes test` | `inbound_routes` / `test` |  |
+| `testInboundSource` | POST | `/v1/inbound-sources/{id}/test` | `herald inbound-sources test` | `inbound_sources` / `test` |  |
 | `testProviderConnection` | POST | `/v1/providers/{id}/test-connection` | `herald providers test` | `providers` / `test_connection` |  |
 | `testPushSender` | POST | `/v1/push/senders/{id}/test` | `herald push senders test` | `push` / `senders_test` |  |
 | `testSMSSender` | POST | `/v1/sms/senders/{id}/test` | `herald sms senders test` | `sms_senders` / `test` |  |
@@ -318,6 +324,8 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `twilioVoiceFeedback` | POST | `/feedback/voice/twilio/{sender_id}` | excluded | excluded | Provider feedback webhook receiver authenticated by provider signature, not an agent operation. |
 | `unassignOrganizationProject` | DELETE | `/v1/organizations/{orgId}/projects/{projectId}` | excluded | excluded | Organization management is session-only (API keys cannot call it); dashboard plumbing. |
 | `updateAlertThresholds` | PATCH | `/v1/settings/alert-thresholds` | `herald settings alerts update` | `settings` / `alerts_update` |  |
+| `updateBroadcast` | PATCH | `/v1/broadcasts/{id}` | `herald broadcasts update` | `broadcasts` / `update` |  |
+| `updateCampaignSettings` | PATCH | `/v1/settings/campaigns` | `herald settings campaigns update` | `settings` / `campaigns_update` |  |
 | `updateContact` | PATCH | `/v1/contacts/{id}` | `herald contacts update` | `contacts` / `update` |  |
 | `updateDirectWarmupSchedule` | PATCH | `/v1/direct-warmup-schedules/{id}` | `herald warmup update` | `warmup` / `update` |  |
 | `updateDomain` | PATCH | `/v1/domains/{id}` | `herald domains update` | `domains` / `update` |  |
@@ -336,6 +344,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `updateTemplate` | PATCH | `/v1/templates/{id}` | `herald templates update` | `templates` / `update` |  |
 | `updateTopic` | PATCH | `/v1/topics/{id}` | `herald topics update` | `topics` / `update` |  |
 | `updateTrigger` | PATCH | `/v1/triggers/{id}` | `herald triggers update` | `triggers` / `update` |  |
+| `updateUsageLimits` | PATCH | `/v1/settings/usage-limits` | `herald settings limits update` | `settings` / `limits_update` |  |
 | `updateVoiceSender` | PATCH | `/v1/voice/senders/{id}` | `herald voice senders update` | `voice` / `senders_update` |  |
 | `updateWebhookEndpoint` | PATCH | `/v1/webhook-endpoints/{id}` | `herald webhooks update` | `webhooks` / `update` |  |
 | `verifyDomain` | POST | `/v1/domains/{id}/verify` | `herald domains verify` | `domains` / `verify` |  |

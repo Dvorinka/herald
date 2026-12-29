@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,6 +43,7 @@ func validContactProperties(raw json.RawMessage) bool {
 type contactRequest struct {
 	EmailAddress string          `json:"email_address"`
 	Properties   json.RawMessage `json:"properties"`
+	Unsubscribed *bool           `json:"unsubscribed"`
 }
 
 func contactJSON(ct store.Contact) gin.H {
@@ -50,7 +52,7 @@ func contactJSON(ct store.Contact) gin.H {
 		props = json.RawMessage("{}")
 	}
 	return gin.H{"id": ct.ID, "email_address": ct.EmailAddress,
-		"properties": json.RawMessage(props), "created_at": ct.CreatedAt, "updated_at": ct.UpdatedAt}
+		"properties": json.RawMessage(props), "unsubscribed": ct.Unsubscribed(), "created_at": ct.CreatedAt, "updated_at": ct.UpdatedAt}
 }
 
 func (h *handlers) listContacts(c *gin.Context) {
@@ -114,7 +116,16 @@ func normalizeContact(req contactRequest) (store.ContactInput, string) {
 	if !validContactProperties(req.Properties) {
 		return store.ContactInput{}, "properties must be a JSON object."
 	}
-	return store.ContactInput{EmailAddress: email, Properties: req.Properties}, ""
+	props := req.Properties
+	if req.Unsubscribed != nil {
+		merged := map[string]json.RawMessage{}
+		if len(props) > 0 {
+			_ = json.Unmarshal(props, &merged) // validated above
+		}
+		merged[store.ContactUnsubscribedProp] = json.RawMessage(strconv.FormatBool(*req.Unsubscribed))
+		props, _ = json.Marshal(merged)
+	}
+	return store.ContactInput{EmailAddress: email, Properties: props}, ""
 }
 
 func (h *handlers) createContact(c *gin.Context) {
@@ -156,6 +167,7 @@ func (h *handlers) getContact(c *gin.Context) {
 type updateContactRequest struct {
 	EmailAddress *string                    `json:"email_address"`
 	Properties   map[string]json.RawMessage `json:"properties"`
+	Unsubscribed *bool                      `json:"unsubscribed"`
 }
 
 func (h *handlers) updateContact(c *gin.Context) {
@@ -164,9 +176,15 @@ func (h *handlers) updateContact(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid contact JSON.")
 		return
 	}
-	if req.EmailAddress == nil && req.Properties == nil {
-		fail(c, http.StatusBadRequest, "invalid_request", "Give email_address and/or properties to update.")
+	if req.EmailAddress == nil && req.Properties == nil && req.Unsubscribed == nil {
+		fail(c, http.StatusBadRequest, "invalid_request", "Give email_address, properties and/or unsubscribed to update.")
 		return
+	}
+	if req.Unsubscribed != nil {
+		if req.Properties == nil {
+			req.Properties = map[string]json.RawMessage{}
+		}
+		req.Properties[store.ContactUnsubscribedProp] = json.RawMessage(strconv.FormatBool(*req.Unsubscribed))
 	}
 	var email *string
 	if req.EmailAddress != nil {
@@ -177,7 +195,7 @@ func (h *handlers) updateContact(c *gin.Context) {
 		}
 		email = &v
 	}
-	ct, err := h.store.UpdateContact(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), email, req.Properties, actorOf(c))
+	ct, err := h.store.UpdateContact(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), email, req.Properties, actorOf(c), map[string]any{"method": "api"})
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no contact with that id in this project.")
 		return

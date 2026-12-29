@@ -474,13 +474,13 @@ export default function EmailDetail() {
             {allFields && (
               <>
                 <dt>{t("Updated")}</dt>
-                <dd className="tabular">{e.updated_at ? formatDateTime(e.updated_at) : "—"}</dd>
+                <dd className="tabular">{e.updated_at ? formatDateTime(e.updated_at) : "-"}</dd>
                 <dt>{t("Next attempt")}</dt>
-                <dd className="tabular">{e.next_attempt_at ? formatDateTime(e.next_attempt_at) : "—"}</dd>
+                <dd className="tabular">{e.next_attempt_at ? formatDateTime(e.next_attempt_at) : "-"}</dd>
                 <dt>{t("Attempts")}</dt>
                 <dd className="tabular">{e.attempts ?? 0}</dd>
                 <dt>{t("Size")}</dt>
-                <dd className="tabular">{e.size_bytes != null ? formatBytes(e.size_bytes) : "—"}</dd>
+                <dd className="tabular">{e.size_bytes != null ? formatBytes(e.size_bytes) : "-"}</dd>
                 <dt>{t("Idempotency key")}</dt>
                 <dd>
                   {e.idempotency_key ? (

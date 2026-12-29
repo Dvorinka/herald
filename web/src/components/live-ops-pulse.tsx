@@ -1,4 +1,5 @@
 import { ArrowRight, Activity } from "lucide-react";
+import { useMemo } from "react";
 import { Link } from "react-router";
 
 import type { Schemas } from "@/api/client";
@@ -6,6 +7,7 @@ import { useEmailPulse } from "@/api/queries/emails";
 import { useHealth, usePosture } from "@/api/queries/stats";
 import { Gauge, Seal } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
+import { Terrain } from "@/components/brand/terrain";
 import { formatNumber, formatVersion } from "@/lib/format";
 import { t, tn, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
@@ -27,6 +29,19 @@ export function deliveryLatency(emails: readonly Schemas["EmailSummary"][]): { m
   return { medianMs: median, p95Ms: p95, count: samples.length };
 }
 
+/** How many deliveries took how long, in equal steps from zero to a little past p95. */
+export function latencyBins(emails: readonly Schemas["EmailSummary"][], topMs: number, n = 24): number[] {
+  const bins = Array.from({ length: n }, () => 0);
+  for (const e of emails) {
+    if (e.status !== "delivered" || !e.last_event_at) continue;
+    const took = Date.parse(e.last_event_at) - Date.parse(e.created_at);
+    if (!(took >= 0) || topMs <= 0) continue;
+    const i = Math.min(n - 1, Math.floor((took / topMs) * n));
+    bins[i] = (bins[i] ?? 0) + 1;
+  }
+  return bins;
+}
+
 export function formatLatency(ms: number): string {
   if (ms < 1000) return `${Math.max(0, Math.round(ms))} ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
@@ -43,6 +58,8 @@ export function LiveOpsPulse() {
   const h = health.data;
   const summary = posture.data?.summary;
   const latency = deliveryLatency(pulse.data?.data ?? []);
+  const topMs = (latency?.p95Ms ?? 0) * 1.25;
+  const bins = useMemo(() => latencyBins(pulse.data?.data ?? [], topMs), [pulse.data, topMs]);
   const running = h ? Math.min(h.workers.running, Math.max(h.workers.total, 1)) : 0;
   const total = h ? Math.max(h.workers.total, 1) : 1;
   const tincture = h?.status === "healthy" ? "vert" : h?.status === "degraded" ? "or" : "gules";
@@ -52,7 +69,6 @@ export function LiveOpsPulse() {
     <section className="card ops-pulse" aria-label={t("Live Ops Pulse")} data-testid="live-ops-pulse">
       <div className="ops-head">
         <div className="min-w-0">
-          <div className="eyebrow">{t("Live Ops Pulse")}</div>
           <h2 className="ops-title">{t("What the instance is doing right now")}</h2>
         </div>
         <span className="meta inline-flex items-center gap-1.5 text-xs text-fg-subtle">
@@ -87,6 +103,7 @@ export function LiveOpsPulse() {
                 value={summary.sovereignty_pct}
                 max={100}
                 threshold={80}
+                higherIsBetter
                 label={t("Sovereignty score {value}%, {self} of {total} active subsystems self-hosted", {
                   value: summary.sovereignty_pct,
                   self: summary.self_hosted,
@@ -112,7 +129,13 @@ export function LiveOpsPulse() {
 
         <div className="ops-cell ops-latency" data-testid="ops-latency">
           <div className="ops-k">{t("Delivery latency")}</div>
-          <div className="ops-figure num">{latency ? formatLatency(latency.medianMs) : "—"}</div>
+          <div className="ops-figure num">{latency ? formatLatency(latency.medianMs) : "-"}</div>
+          {latency && (
+            <div className="ops-land t-vert">
+              <Terrain values={bins} max={Math.max(1, ...bins)} cell={4} />
+              <div className="ops-axis" aria-hidden="true"><span>0</span><span>{formatLatency(topMs)}</span></div>
+            </div>
+          )}
           <p className="ops-note">
             {latency
               ? t("median acceptance to delivery · p95 {p95} · {count} delivered emails", {

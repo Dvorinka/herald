@@ -707,6 +707,13 @@ source may bind to one domain (`domain_id`) or serve the whole project.
   push source revokes its token at once; stored messages are kept.
 - `POST /v1/inbound-sources/:id/rotate-token` — requires `admin`. Push
   sources only; the old token stops working immediately.
+- `POST /v1/inbound-sources/:id/test` — requires `admin` and a live key.
+  Probes an `ses` source's S3 bucket with the stored read-only AWS
+  credentials (signed `HEAD` bucket; no object is read or written) and
+  reports `{ id, type, ok, latency_ms, detail }`. Missing credentials or a
+  bucket allowlist return `ok: false` with actionable detail; other source
+  types answer `400 invalid_request` because their transports are proven by
+  delivering a message. The dashboard shows a Test action on SES sources.
 
 A `push` source is live today: creation and rotation return its token
 (`ins_...`) once — herald stores only its SHA-256 and a display prefix.
@@ -1094,6 +1101,36 @@ bot-flagged opens/clicks never count. Unknown keys or operators answer
 - `POST /v1/broadcasts/:id/start|pause|resume|cancel` — `409 broadcast_state_conflict`
   when the action does not fit the current status. Pausing or canceling stops fan-out
   between batches; emails already queued still send
+- `PATCH /v1/broadcasts/:id` - edits a draft or scheduled broadcast; `null` clears an
+  optional field, a started broadcast answers `409 broadcast_state_conflict`
+- `GET /v1/broadcasts/:id/preflight` - who it would reach, who is left out and why
+  (suppressed, unsubscribed, frequency capped), one rendered sample, and a `pass`,
+  `warn` or `fail` verdict per legal, sender, content and audience check. Sends nothing
+- `POST /v1/broadcasts/:id/test` - `{ "to": [...] }`, one to five addresses. Uses the
+  ordinary send path and inert consent links, and never starts the broadcast
+- `GET /v1/broadcasts/:id/insights` - engagement timeline, top links, mailbox
+  providers and skipped contacts. Automated opens and clicks appear only in `bot_events`
+
+A broadcast also takes `utm` (`source`, `medium`, `campaign`, added to web links that
+have no `utm_` parameter yet) and `throttle_per_hour` (spreads fan-out evenly).
+
+**Campaign settings.** `GET`/`PATCH /v1/settings/campaigns` (`settings:admin`) hold the
+rules every broadcast of the project follows:
+
+| Field | Effect |
+|---|---|
+| `legal_name`, `postal_address`, `privacy_url`, `locale` | The sender identity in the footer (`en` or `cs`). Also template variables `sender_name`, `postal_address`, `privacy_url` |
+| `auto_footer` | Adds the identity and unsubscribe links when a template lacks them |
+| `frequency_cap`, `frequency_days` | Most broadcasts one contact gets per window; `0` is off |
+| `reputation_guard` | Pauses a running broadcast whose complaint or bounce rate passes the alert thresholds, after 100 sends and 3 events. `pause_reason` says why; resuming overrides the guard for that broadcast |
+| `require_checks` | A failed check refuses the start (`422 campaign_checks_failed`); a schedule that comes due pauses with `checks_failed` |
+
+New projects start with the footer and guard on. Projects from before v1.10 keep both off
+until someone turns them on. herald checks what it can see; it does not give legal advice
+and cannot prove that a contact consented.
+
+**Opting out.** A contact with `unsubscribed: true` gets no broadcast, whatever its topics
+say. API sends and transactional mail are unaffected.
 
 Broadcasts fan out in batches through the same send path as `POST /v1/emails`: suppressed
 contacts are recorded without an email, each send renders the template's current version
@@ -1119,7 +1156,8 @@ preference links in mail 90 days). All need `HERALD_PUBLIC_URL` set on the insta
   one checkbox per topic for that contact; saving writes subscribed/unsubscribed rows
   per topic (with events on change only)
 - `POST /unsubscribe/:token` — the RFC 8058 one-click endpoint: with a broadcast's
-  topic-scoped token it unsubscribes that topic, with a topic-less token every topic
+  topic-scoped token it unsubscribes that topic; a topic-less token opts the contact out of all marketing
+  mail, also in projects without topics
 - `GET /unsubscribe/:token` — redirects to the preference center for humans following
   the `List-Unsubscribe` link
 
@@ -1769,6 +1807,10 @@ v1.7 SMS phase 2 adds:
 - **Number lookup**: `POST /v1/sms/lookup` validates and normalizes E.164
   (`valid`, `e164`, optional `country_code`); with a `twilio` or `telnyx`
   `sender_id` it also returns live `carrier` and `line_type` metadata.
+- **Search and paging**: `GET /v1/sms/messages` and `GET /v1/sms/inbound`
+  accept `q` (case-insensitive substring over the number, body and sender
+  name) alongside exact `to`/`from_number` filters. The dashboard search
+  uses `q` and loads further pages through `next_cursor`.
 - **Quiet hours and pacing**: sender `config` accepts
   `quiet_hours_start` / `quiet_hours_end` (`HH:MM`) with
   `quiet_hours_timezone` (IANA, default UTC) and `min_interval_seconds`
@@ -1859,6 +1901,25 @@ false stops future file expiration. It cannot restore deleted bytes.
 `GET`/`PATCH /v1/settings/retention` (`settings:admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. With object storage on, expired inbound raw additionally deletes the stored object and clears its pointer, so retention bounds storage as well as bytes in Postgres. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. The detail reads report the windows and what is still stored: `GET /v1/emails/:id` carries `body_retention_days`/`body_present` and `GET /v1/inbound/:id` carries `raw_retention_days`/`raw_present`, so clients can tell a swept body from one that was never there. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.
 
 `GET`/`PATCH /v1/settings/alert-thresholds` (`settings:admin` scope) read and change a project's dashboard alert levels as fractions (0.02 = 2%): `bounce_rate` (default 0.02) and `complaint_rate` (default 0.001), each greater than 0 and at most 1, at least one field per PATCH. `GET /v1/stats` reports the configured levels as `thresholds` and the overview gauges compare against them. The same object carries the v0.5 alert delivery targets — `alert_emails` (at most 20 plain addresses; stored lowercased, deduplicated; `[]` clears) and `alert_webhook_url` (an http(s) URL that must resolve only to public addresses, like a webhook endpoint URL; `""` clears). A background evaluator (every 5 minutes, in `serve` and `worker`) compares the trailing-24h `bounced / sent` and `complained / sent` rates — the same definitions as the overview gauges — against the levels; on a breach it mails every `alert_emails` address (from `alerts@` on the project's first sending domain, or the instance bounce domain) and POSTs a JSON notice (`kind`, `project_id`, `rate`, `threshold`, `fired_at`, plus a Slack-compatible `text`) to `alert_webhook_url`. One notice fires per breach episode (`alert_states` dedup): it does not repeat while the rate stays over its level, delivery failures are logged and not retried, and clearing sends no recovery notice.
+
+`GET`/`PATCH /v1/settings/usage-limits` (`settings:admin` scope) hold the
+project's spending and usage guardrails: `monthly_message_limit` (live emails
+per UTC month, 0 = no project cap; 100000000 maximum), `sms_daily_limit` and
+`voice_daily_limit` (per-project daily caps, 0 = instance default; the lower
+non-zero value of project and instance applies), and `usage_alert_percent`
+(1-100; 0 disables). The project monthly cap is enforced alongside the
+organization monthly quota on single sends, batches and broadcast fan-out:
+over-limit sends answer `429 project_quota_exceeded` and a broadcast pauses
+with `pause_reason: project_quota_exceeded`. Project daily caps return the
+existing `429 daily_cap_reached` and also cover SMS batches, broadcasts,
+OTP sends and voice calls. When usage reaches `usage_alert_percent` of the
+project or organization monthly limit, the alert evaluator fires one
+`usage_limit` episode through the project's alert email/webhook targets,
+with a `[RESOLVED]` notice when the rate falls back under the threshold.
+`GET /v1/stats` reports effective `sms.daily_cap`/`voice.daily_cap` and, for
+admins, `limits.project_monthly_limit` and `limits.project_monthly_used`.
+The dashboard edits these under Settings → Limits and shows the project cap
+on Costs.
 
 ## Cross-channel verifications (OTP, v1.7)
 

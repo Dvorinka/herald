@@ -12,8 +12,9 @@ import { useProjectRecord, useSetProjectDefaultProvider } from "@/api/queries/pr
 import { useProviders } from "@/api/queries/providers";
 import { useAlertThresholds, useUpdateAlertThresholds, useAuditEvents, useProjectRateLimits, useRetentionSettings, useSetProjectRateLimits, useTrackingSettings, useUpdateRetentionSettings, useUpdateTrackingSettings, useVerifyTrackingDomain } from "@/api/queries/settings";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
+import { Plaque } from "@/components/detail";
 import { PosturePanel } from "@/components/posture-panel";
-import { actorLabel } from "@/components/timeline";
+import { actorLabel, eventWords } from "@/components/timeline";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,7 +23,11 @@ import { t, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 import { routeForId } from "@/shell/nav";
 
-type Tab = "project" | "sovereignty" | "members" | "retention" | "tracking" | "rate-limits" | "alerts" | "audit";
+import { CampaignsTab } from "./settings-campaigns";
+import { UsageLimitsTab } from "./settings-limits";
+import { AlertGlance, LinkGlance, RateGlance, RetentionGlance } from "./settings-glance";
+
+type Tab = "project" | "sovereignty" | "members" | "retention" | "tracking" | "rate-limits" | "campaigns" | "limits" | "alerts" | "audit";
 type Retention = Schemas["RetentionSettings"];
 type Member = Schemas["Member"];
 type Role = Member["role"];
@@ -108,17 +113,21 @@ function ProjectTab() {
   }
   return (
     <>
-      <dl className="kv" data-testid="project-info">
-        <div><dt>{t("Name")}</dt><dd>{p.name}</dd></div>
-        <div><dt>{t("Slug")}</dt><dd className="mono">{p.slug}</dd></div>
-        <div><dt>{t("Project ID")}</dt><dd className="mono">{p.id}</dd></div>
-        <div><dt>{t("Your role")}</dt><dd>{tText(p.role)}</dd></div>
-        <div><dt>{t("Domains")}</dt><dd>{p.domains}</dd></div>
-      </dl>
+      <Plaque
+        label={t("Project")}
+        testId="project-info"
+        facts={[
+          { k: t("Name"), v: p.name },
+          { k: t("Slug"), v: p.slug, copy: p.slug },
+          { k: t("Project ID"), v: p.id, copy: p.id },
+          { k: t("Your role"), v: tText(p.role) },
+          { k: t("Domains"), v: p.domains },
+        ]}
+      />
       <DefaultProvider slug={project} />
       <section className="section" aria-label={t("Workspace management")} data-testid="workspace-links">
         <p className="sub">{t("Create another workspace or group projects under an organization.")}</p>
-        <div className="actions">
+        <div className="actions mt-3">
           <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to={`/p/${project}/projects`}>{t("Projects")}</Link>
           <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to={`/p/${project}/organizations`}>{t("Organizations")}</Link>
         </div>
@@ -165,7 +174,7 @@ function DefaultProviderForm({ slug, cur }: { slug: string; cur: string | null }
   if (providers.isError) return <ErrorState error={providers.error} retry={() => void providers.refetch()} />;
   if (!providers.data) return <Loading rows={2} />;
   return (
-    <form className="grid max-w-2xl gap-5" onSubmit={onSubmit} data-testid="default-provider-form">
+    <form className="grid max-w-4xl gap-5" onSubmit={onSubmit} data-testid="default-provider-form">
       <div className="field">
         <Label htmlFor="default-provider">{t("Default provider")}</Label>
         <Select
@@ -183,8 +192,14 @@ function DefaultProviderForm({ slug, cur }: { slug: string; cur: string | null }
             <option key={p.id} value={p.id}>{p.name} ({p.type.toUpperCase()})</option>
           ))}
         </Select>
-        <span className="field-help">{t("Used when a sending domain selects no provider of its own: request → domain → project → instance.")}</span>
+        <span className="field-help">{t("Used when a sending domain selects no provider of its own.")}</span>
       </div>
+      <ol className="order" aria-label={t("Provider resolution order, first match wins")}>
+        <li><b>{t("Per request")}</b><span>{t("When an API call names a provider")}</span></li>
+        <li><b>{t("Sending domain")}</b><span>{t("Provider chosen on Domains")}</span></li>
+        <li data-on><b>{t("Project default")}</b><span>{rows.find((p) => p.id === choice)?.name ?? t("Not set")}</span></li>
+        <li><b>{t("Instance fallback")}</b><span>{t("Configured in server environment")}</span></li>
+      </ol>
       <div className="actions">
         <Button type="submit" data-testid="default-provider-save" disabled={body === null || save.isPending}>
           {save.isPending ? t("Saving…") : t("Save default provider")}
@@ -239,8 +254,8 @@ function AlertForm({ cur }: { cur: Schemas["AlertThresholds"] }) {
     });
   };
   return (
-    <form onSubmit={onSubmit}>
-      <fieldset disabled={save.isPending} className="grid min-w-0 max-w-2xl gap-5 justify-items-start [&>.field]:w-full">
+    <form className="twin" onSubmit={onSubmit}>
+      <fieldset disabled={save.isPending} className="twin-main justify-items-start [&>.field]:w-full">
         <div className="field">
           <Label htmlFor="alert-bounce">{t("Bounce rate (%)")}</Label>
           <Input id="alert-bounce" type="number" step="any" min="0" max="100" required value={bounce} onChange={(e) => setBounce(e.target.value)} />
@@ -265,6 +280,7 @@ function AlertForm({ cur }: { cur: Schemas["AlertThresholds"] }) {
           {save.isPending ? t("Saving…") : t("Save alerts")}
         </Button>
       </fieldset>
+      <AlertGlance bounce={bounce} complaint={complaint} />
     </form>
   );
 }
@@ -297,9 +313,10 @@ function RetentionForm({ cur }: { cur: Retention }) {
   };
 
   return (
-    <form className="grid max-w-2xl gap-5" onSubmit={onSubmit} data-testid="retention-form">
+    <form className="twin" onSubmit={onSubmit} data-testid="retention-form">
+      <div className="twin-main">
       <p className="sub">
-        {t("A nightly sweeper removes message bodies older than these windows and keeps metadata and events. Raw inbound past its window answers ")}<span className="mono">410 raw_expired</span>{t(". ")}<span className="mono">0</span>{t(" expires bodies on the next sweep.")}
+        {t("A nightly sweeper deletes message bodies older than these windows while keeping metadata and event history. Expired raw inbound returns ")}<span className="mono">410 raw_expired</span>{t(". Set ")}<span className="mono">0</span>{t(" to expire bodies on the next sweep.")}
       </p>
       <div className="field">
         <Label htmlFor="retention-inbound">{t("Raw inbound days")}</Label>
@@ -324,6 +341,8 @@ function RetentionForm({ cur }: { cur: Retention }) {
         </Button>
         {body !== null && <CurlButton method="PATCH" path="/v1/settings/retention" body={body} />}
       </div>
+      </div>
+      <RetentionGlance inbound={inbound} outbound={outbound} />
     </form>
   );
 }
@@ -367,9 +386,10 @@ function RateLimitsForm({ slug, cur }: { slug: string; cur: RateLimits }) {
   };
 
   return (
-    <form className="grid max-w-2xl gap-5" onSubmit={onSubmit} data-testid="rate-limits-form">
+    <form className="twin" onSubmit={onSubmit} data-testid="rate-limits-form">
+      <div className="twin-main">
       <p className="sub">
-        {t("Requests per minute, over the instance defaults. Leave a field empty to use the instance default, enter ")}<span className="mono">0</span>{t(" to disable that bucket for this project. Takes effect on the next request; tokens already spent stay spent.")}
+        {t("Overrides the server's requests-per-minute limits for this workspace. Leave blank for the instance default, or enter ")}<span className="mono">0</span>{t(" to turn off throttling for this project. Changes apply immediately on the next request.")}
       </p>
       <div className="field">
         <Label htmlFor="rate-limit-key">{t("Per API key")}</Label>
@@ -389,6 +409,8 @@ function RateLimitsForm({ slug, cur }: { slug: string; cur: RateLimits }) {
           {save.isPending ? t("Saving…") : t("Save rate limits")}
         </Button>
       </div>
+      </div>
+      <RateGlance perKey={key} perProject={project} />
     </form>
   );
 }
@@ -456,9 +478,10 @@ function TrackingForm({ cur }: { cur: Tracking }) {
   };
 
   return (
-    <form className="grid max-w-2xl gap-5" onSubmit={onSubmit} data-testid="tracking-form">
+    <form className="twin" onSubmit={onSubmit} data-testid="tracking-form">
+      <div className="twin-main">
       <p className="sub">
-        {t("Open and click tracking is off until enabled. When on, sends carry a 1px open pixel and rewritten click links. A verified custom domain replaces the instance host in those links; until it verifies, links keep using the instance host.")}
+        {t("Open and click tracking is off by default for recipient privacy. When enabled, messages include a 1 px pixel and rewritten links, using your verified custom domain once its CNAME resolves.")}
       </p>
       <div className="field">
         <label className="field-label" htmlFor="tracking-enabled">
@@ -502,6 +525,8 @@ function TrackingForm({ cur }: { cur: Tracking }) {
         </Button>
         {body !== null && <CurlButton method="PATCH" path="/v1/settings/tracking" body={body} />}
       </div>
+      </div>
+      <LinkGlance enabled={enabled} host={cur.tracking_domain_status === "verified" ? domain.trim() : (cur.tracking_target_host ?? "")} />
     </form>
   );
 }
@@ -511,7 +536,7 @@ function TokenNotice({ token }: { token: string }) {
   useLocale();
   return (
     <div className="notice" role="alert" data-testid="invite-token-notice">
-      <div className="title"><KeyRound size={16} /> {t("Invite token — copy it now, it will not be shown again")}</div>
+      <div className="title"><KeyRound size={16} /> {t("Invite token - copy it now, it will not be shown again")}</div>
       <pre className="code mt-2">{token}</pre>
       <p className="subtle mt-2">
         {t("Send it to the invitee. They accept at ")}<span className="mono">POST /v1/invites/accept</span>{t(" with this token alone if they have no account yet, or signed in as the invited email. Herald stores only its hash; the invite expires in 7 days.")}
@@ -602,7 +627,7 @@ function InviteRow({ invite }: { invite: Schemas["Invite"] }) {
   return (
     <tr className="invite-row">
       <td data-label={t("Email")} className="mono truncate">{invite.email}</td>
-      <td data-label={t("Role")}>{tText(invite.role)}</td>
+      <td data-label={t("Role")} className="capitalize">{tText(invite.role)}</td>
       <td data-label={t("Expires")} data-sm="hide" className="whitespace-nowrap">
         <time title={invite.expires_at}>{formatRelative(invite.expires_at)}</time>
       </td>
@@ -685,7 +710,7 @@ function MembersTab() {
       )}
 
       {admin && !invitesForbidden ? (
-        <form onSubmit={onInvite} data-testid="invite-form">
+        <form onSubmit={onInvite} className="askbar mt-3" data-testid="invite-form">
           <div className="field">
             <Label htmlFor="invite-email">{t("Invite by email")}</Label>
             <Input id="invite-email" data-testid="invite-email" type="email" autoComplete="off" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -713,24 +738,36 @@ function MembersTab() {
       )}
       {token && <TokenNotice token={token} />}
 
+      <div className="role-key" aria-label={t("Role permissions")}>
+        <span><b>{t("Owner")}</b>: {t("full control including project deletion")}</span>
+        <span><b>{t("Admin")}</b>: {t("members, settings, and keys")}</span>
+        <span><b>{t("Developer")}</b>: {t("send mail, domains, webhooks, and templates")}</span>
+        <span><b>{t("Viewer")}</b>: {t("read-only logs and metrics")}</span>
+      </div>
+
       {!invitesForbidden &&
         (invites.isError ? (
           <ErrorState error={invites.error} retry={() => void invites.refetch()} />
         ) : !invites.data ? (
           <Loading rows={2} />
         ) : pending.length === 0 ? (
-          <p className="subtle" data-testid="invites-empty">{t("No pending invites.")}</p>
+          <p className="subtle mt-4" data-testid="invites-empty">{t("No pending invites.")}</p>
         ) : (
-          <table className="table table-stack" aria-label={t("Pending invites")} data-testid="invites-table">
-            <thead>
-              <tr><th scope="col">{t("Email")}</th><th scope="col">{t("Role")}</th><th scope="col">{t("Expires")}</th><th scope="col"><span className="sr-only">{t("Actions")}</span></th></tr>
-            </thead>
-            <tbody>
-              {pending.map((inv) => (
-                <InviteRow key={inv.id} invite={inv} />
-              ))}
-            </tbody>
-          </table>
+          <section className="section" aria-labelledby="pending-invites-heading">
+            <div className="section-head">
+              <h2 id="pending-invites-heading">{t("Pending invites")}</h2>
+            </div>
+            <table className="table table-stack" aria-label={t("Pending invites")} data-testid="invites-table">
+              <thead>
+                <tr><th scope="col">{t("Email")}</th><th scope="col">{t("Role")}</th><th scope="col">{t("Expires")}</th><th scope="col"><span className="sr-only">{t("Actions")}</span></th></tr>
+              </thead>
+              <tbody>
+                {pending.map((inv) => (
+                  <InviteRow key={inv.id} invite={inv} />
+                ))}
+              </tbody>
+            </table>
+          </section>
         ))}
     </div>
   );
@@ -797,22 +834,36 @@ function AuditTab() {
       ) : (
         <>
           <table className="table table-stack audit-log" aria-label={t("Audit log")} data-testid="audit-table">
+            <colgroup>
+              <col style={{ width: 92 }} />
+              <col style={{ width: "29%" }} />
+              <col style={{ width: "16%" }} />
+              <col />
+              <col style={{ width: "14%" }} />
+              <col style={{ width: 168 }} />
+            </colgroup>
             <thead>
               <tr><th scope="col">{t("When")}</th><th scope="col">{t("Action")}</th><th scope="col">{t("Target")}</th><th scope="col">{t("Detail")}</th><th scope="col">{t("Actor")}</th><th scope="col">{t("IP")}</th></tr>
             </thead>
             <tbody>
               {events.map((e) => {
                 const route = routeForId(e.subject_id);
+                const words = eventWords(e.type);
                 return (
                   <tr key={e.id}>
                     <td data-label={t("When")} className="whitespace-nowrap"><time title={e.created_at}>{formatRelative(e.created_at)}</time></td>
-                    <td data-label={t("Action")} className="mono break-all">{e.type}</td>
+                    <td data-label={t("Action")}>
+                      <div className="two">
+                        <span>{words.summary}</span>
+                        {words.summary !== e.type && <span className="s mono">{e.type}</span>}
+                      </div>
+                    </td>
                     <td data-label={t("Target")} className="mono break-all">
                       {route ? <Link className="link" to={`/p/${project}/${route}`}>{e.subject_id}</Link> : e.subject_id}
                     </td>
                     <td data-label={t("Detail")}>{auditDetail(e)}</td>
-                    <td data-label={t("Actor")}>{actorLabel(e) ?? "—"}</td>
-                    <td data-label={t("IP")} className="mono">{e.actor_ip ?? "—"}</td>
+                    <td data-label={t("Actor")}>{actorLabel(e) ?? "-"}</td>
+                    <td data-label={t("IP")} className="mono whitespace-nowrap">{e.actor_ip ?? "-"}</td>
                   </tr>
                 );
               })}
@@ -835,24 +886,25 @@ export default function Settings() {
   useLocale();
   const [searchParams, setSearchParams] = useSearchParams();
   const raw = searchParams.get("tab");
-  const tab: Tab = raw === "sovereignty" || raw === "members" || raw === "retention" || raw === "tracking" || raw === "rate-limits" || raw === "alerts" || raw === "audit" ? raw : "project";
+  const tab: Tab = raw === "sovereignty" || raw === "members" || raw === "retention" || raw === "tracking" || raw === "rate-limits" || raw === "campaigns" || raw === "limits" || raw === "alerts" || raw === "audit" ? raw : "project";
   return (
     <div>
       <PageHead
         title={t("Settings")}
-        sub={tab === "alerts" ? t("Set bounce and complaint thresholds and choose where alerts go.") : tab === "sovereignty"
-          ? t("Live audit of every subsystem and external service this instance relies on.")
+        sub={tab === "campaigns" ? t("Sender identity, unsubscribe footer, and safety limits required for bulk mail.") : tab === "limits" ? t("Monthly email caps, daily SMS and voice caps, and usage alerts for this project.") : tab === "alerts" ? t("Set bounce and complaint thresholds and choose where deliverability alerts go.") : tab === "sovereignty"
+          ? t("Live audit of every subsystem and external dependency this instance relies on.")
           : tab === "retention"
-          ? t("How long herald keeps message bodies for this project.")
+          ? t("How long herald stores raw inbound mail and outbound message bodies.")
           : tab === "tracking"
-            ? t("Open/click tracking and its custom domain for this project.")
+            ? t("Opt-in open and click tracking and your custom tracking domain.")
             : tab === "rate-limits"
-              ? t("Per-project overrides over the instance rate-limit sizes.")
+              ? t("Per-project request limits overriding instance defaults.")
               : tab === "audit"
-                ? t("Every admin action in this project, by whom and from where.")
-                : t("This project, as the API sees it.")}
-        actions={tab === "sovereignty" ? <CurlButton path="/v1/instance/posture" /> : tab === "retention" ? <CurlButton path="/v1/settings/retention" /> : undefined}
+                ? t("Every administrative change in this workspace, who made it, and from which IP.")
+                : t("Workspace identity, default transport, and tenancy links.")}
+        actions={tab === "sovereignty" ? <CurlButton path="/v1/instance/posture" /> : tab === "retention" ? <CurlButton path="/v1/settings/retention" /> : tab === "campaigns" ? <CurlButton path="/v1/settings/campaigns" /> : tab === "limits" ? <CurlButton path="/v1/settings/usage-limits" /> : undefined}
       />
+      <div className="railed">
       <Tabs
         label={t("Settings sections")}
         idPrefix="settings-sections"
@@ -865,6 +917,8 @@ export default function Settings() {
           { value: "retention", label: t("Retention") },
           { value: "tracking", label: t("Tracking") },
           { value: "rate-limits", label: t("Rate limits") },
+          { value: "campaigns", label: t("Campaigns") },
+          { value: "limits", label: t("Limits") },
           { value: "alerts", label: t("Alerts") },
           { value: "audit", label: t("Audit log") },
         ]}
@@ -876,8 +930,11 @@ export default function Settings() {
         {tab === "retention" && <RetentionTab />}
         {tab === "tracking" && <TrackingTab />}
         {tab === "rate-limits" && <RateLimitsTab />}
+        {tab === "campaigns" && <CampaignsTab />}
+        {tab === "limits" && <UsageLimitsTab />}
         {tab === "alerts" && <AlertsTab />}
         {tab === "audit" && <AuditTab />}
+      </div>
       </div>
     </div>
   );

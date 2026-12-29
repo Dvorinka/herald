@@ -126,6 +126,14 @@ export function useDeleteInboundSource() {
   });
 }
 
+export function useTestInboundSource() {
+  const p = useProject();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.POST("/v1/inbound-sources/{id}/test", { params: { header: scoped(p), path: { id } } })),
+  });
+}
+
 export function useRotateInboundSourceToken() {
   const p = useProject();
   const qc = useQueryClient();

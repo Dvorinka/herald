@@ -12,11 +12,12 @@ import (
 // sending switch, the organization monthly quota verdict and the matching
 // suppressions for the recipients, in one round trip.
 type SendPreflight struct {
-	DomainName       string
-	DomainFound      bool
-	DomainSending    bool
-	OrgQuotaExceeded bool
-	Suppressions     map[string]Suppression
+	DomainName           string
+	DomainFound          bool
+	DomainSending        bool
+	OrgQuotaExceeded     bool
+	ProjectQuotaExceeded bool
+	Suppressions         map[string]Suppression
 }
 
 type preflightSuppression struct {
@@ -44,7 +45,7 @@ func (s *Store) SendPreflight(ctx context.Context, projectID, senderDomain strin
 		}
 	}
 	var domainName string
-	var domainSending, quotaExceeded bool
+	var domainSending, quotaExceeded, projectQuotaExceeded bool
 	var supRaw []byte
 	err := s.db.QueryRow(ctx, `
 		SELECT
@@ -73,6 +74,19 @@ func (s *Store) SendPreflight(ctx context.Context, projectID, senderDomain strin
 				WHERE p.id = $1
 			), false),
 			COALESCE((
+				SELECT CASE
+					WHEN $5 AND p.monthly_message_limit > 0 THEN (
+						SELECT count(*) FROM emails e
+						WHERE e.project_id = p.id
+						  AND e.mode = 'live'
+						  AND e.created_at >= date_trunc('month', now(), 'UTC')
+					) >= p.monthly_message_limit
+					ELSE false
+				END
+				FROM projects p
+				WHERE p.id = $1
+			), false),
+			COALESCE((
 				SELECT jsonb_agg(jsonb_build_object(
 					'id', s.id,
 					'project_id', s.project_id,
@@ -89,7 +103,7 @@ func (s *Store) SendPreflight(ctx context.Context, projectID, senderDomain strin
 				    OR (s.domain IS NOT NULL AND lower(s.domain) = ANY($4::text[])))
 			), '[]'::jsonb)`,
 		projectID, senderDomain, lowers, domains, live,
-	).Scan(&domainName, &domainSending, &quotaExceeded, &supRaw)
+	).Scan(&domainName, &domainSending, &quotaExceeded, &projectQuotaExceeded, &supRaw)
 	if err != nil {
 		return SendPreflight{}, fmt.Errorf("send preflight: %w", err)
 	}
@@ -108,10 +122,11 @@ func (s *Store) SendPreflight(ctx context.Context, projectID, senderDomain strin
 		})
 	}
 	return SendPreflight{
-		DomainName:       domainName,
-		DomainFound:      domainName != "",
-		DomainSending:    domainSending,
-		OrgQuotaExceeded: quotaExceeded,
-		Suppressions:     matchSuppressionEntries(addresses, rows),
+		DomainName:           domainName,
+		DomainFound:          domainName != "",
+		DomainSending:        domainSending,
+		OrgQuotaExceeded:     quotaExceeded,
+		ProjectQuotaExceeded: projectQuotaExceeded,
+		Suppressions:         matchSuppressionEntries(addresses, rows),
 	}, nil
 }

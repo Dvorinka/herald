@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/net/html"
 
+	"github.com/Dvorinka/herald/internal/htmllink"
 	"github.com/Dvorinka/herald/internal/optintoken"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -18,94 +19,6 @@ import (
 // provider handoff: the stored row keeps the sender's original HTML, and
 // retries re-derive the same links from the same tokens' claims (new
 // signatures per attempt are harmless — both verify).
-
-func isHTMLSpace(b byte) bool {
-	switch b {
-	case ' ', '\t', '\n', '\r', '\f':
-		return true
-	}
-	return false
-}
-
-// rewriteStartTagHref rewrites href attribute values on one start tag while
-// preserving every other byte (attribute order, quoting, case and entities
-// on untouched attributes). It handles double-, single-quoted and unquoted
-// values; rewrite receives the raw attribute value and returns either the
-// exact original bytes or a replacement.
-func rewriteStartTagHref(raw string, rewrite func(string) string) string {
-	if len(raw) < 2 || raw[0] != '<' {
-		return raw
-	}
-	i := 1
-	for i < len(raw) && !isHTMLSpace(raw[i]) && raw[i] != '>' && raw[i] != '/' {
-		i++
-	}
-	var b strings.Builder
-	last := 0
-	for i < len(raw) {
-		for i < len(raw) && isHTMLSpace(raw[i]) {
-			i++
-		}
-		if i >= len(raw) || raw[i] == '>' || raw[i] == '/' {
-			break
-		}
-		nameStart := i
-		for i < len(raw) && !isHTMLSpace(raw[i]) && raw[i] != '=' && raw[i] != '>' && raw[i] != '/' {
-			i++
-		}
-		nameEnd := i
-		if nameEnd == nameStart {
-			i++
-			continue
-		}
-		for i < len(raw) && isHTMLSpace(raw[i]) {
-			i++
-		}
-		if i >= len(raw) || raw[i] != '=' {
-			continue
-		}
-		i++ // '='
-		for i < len(raw) && isHTMLSpace(raw[i]) {
-			i++
-		}
-		if i >= len(raw) {
-			break
-		}
-		valStart, valEnd := i, i
-		if raw[i] == '"' || raw[i] == '\'' {
-			quote := raw[i]
-			valStart = i + 1
-			i++
-			for i < len(raw) && raw[i] != quote {
-				i++
-			}
-			valEnd = i
-			if i < len(raw) {
-				i++
-			}
-		} else {
-			for i < len(raw) && !isHTMLSpace(raw[i]) && raw[i] != '>' {
-				i++
-			}
-			valEnd = i
-		}
-		if !strings.EqualFold(raw[nameStart:nameEnd], "href") {
-			continue
-		}
-		oldVal := raw[valStart:valEnd]
-		newVal := rewrite(oldVal)
-		if newVal != oldVal {
-			b.WriteString(raw[last:valStart])
-			b.WriteString(newVal)
-			last = valEnd
-		}
-	}
-	if b.Len() == 0 {
-		return raw
-	}
-	b.WriteString(raw[last:])
-	return b.String()
-}
 
 // applyTracking strips the internal opt-out header and, when the project
 // opted in, rewrites links through the click redirect and appends the
@@ -154,7 +67,9 @@ func (w *Worker) applyTracking(ctx context.Context, e store.Email) store.Email {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return rawHref
 		}
-		if publicBase != "" && strings.HasPrefix(mHref, publicBase+"/t/") {
+		// Consent links must work without a redirect and never count as clicks.
+		if publicBase != "" && (strings.HasPrefix(mHref, publicBase+"/t/") ||
+			strings.HasPrefix(mHref, publicBase+"/unsubscribe/") || strings.HasPrefix(mHref, publicBase+"/preferences/")) {
 			return rawHref
 		}
 		if customBase != "" && strings.HasPrefix(mHref, customBase+"/t/") {
@@ -189,7 +104,7 @@ func (w *Worker) applyTracking(ctx context.Context, e store.Email) store.Email {
 			tag, _ := z.TagName()
 			switch strings.ToLower(string(tag)) {
 			case "a", "area":
-				b.WriteString(rewriteStartTagHref(raw, rewrite))
+				b.WriteString(htmllink.RewriteStartTag(raw, rewrite))
 			default:
 				b.WriteString(raw)
 			}

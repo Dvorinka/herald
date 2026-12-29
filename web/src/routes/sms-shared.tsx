@@ -1,10 +1,11 @@
 import { DateTimeField } from "@/components/ui/date-time-field";
 import { Select } from "@/components/ui/select";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
 import { useMe } from "@/api/queries/auth";
+import { CapCells } from "@/components/brand/devices";
 import { Status } from "@/components/brand/marks";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -36,22 +37,32 @@ export function useSmsSenders() {
   });
 }
 
-export function useSmsMessages(filters: { status?: string; senderId?: string; to?: string }) {
+/** Paged list of outbound SMS messages; `rows` flattens every loaded page. */
+export function useSmsMessages(filters: { status?: string; senderId?: string; q?: string }) {
   const project = useProject();
-  return useQuery({
-    queryKey: ["sms-messages", project, filters.status ?? "", filters.senderId ?? "", filters.to ?? ""],
-    queryFn: () => listSmsMessages(project, { status: filters.status, sender_id: filters.senderId, to: filters.to, limit: 50 }),
+  const query = useInfiniteQuery({
+    queryKey: ["sms-messages", project, filters.status ?? "", filters.senderId ?? "", filters.q ?? ""],
+    queryFn: ({ pageParam }) => listSmsMessages(project, { status: filters.status, sender_id: filters.senderId, q: filters.q, cursor: pageParam, limit: 50 }),
+    // SAFETY: widens the literal undefined to the optional cursor type; the first page has no cursor.
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
     staleTime: 5_000,
   });
+  return { ...query, rows: query.data?.pages.flatMap((p) => p.data) ?? [] };
 }
 
-export function useSmsInbound(filters: { senderId?: string; fromNumber?: string; action?: string }) {
+/** Paged list of inbound SMS messages; `rows` flattens every loaded page. */
+export function useSmsInbound(filters: { senderId?: string; q?: string; action?: string }) {
   const project = useProject();
-  return useQuery({
-    queryKey: ["sms-inbound", project, filters.senderId ?? "", filters.fromNumber ?? "", filters.action ?? ""],
-    queryFn: () => listSmsInbound(project, { sender_id: filters.senderId, from_number: filters.fromNumber, action: filters.action, limit: 50 }),
+  const query = useInfiniteQuery({
+    queryKey: ["sms-inbound", project, filters.senderId ?? "", filters.q ?? "", filters.action ?? ""],
+    queryFn: ({ pageParam }) => listSmsInbound(project, { sender_id: filters.senderId, q: filters.q, action: filters.action, cursor: pageParam, limit: 50 }),
+    // SAFETY: widens the literal undefined to the optional cursor type; the first page has no cursor.
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
     staleTime: 5_000,
   });
+  return { ...query, rows: query.data?.pages.flatMap((p) => p.data) ?? [] };
 }
 
 export const SMS_INBOUND_ACTIONS: { value: SmsInboundAction; label: string; status: string }[] = [
@@ -96,6 +107,32 @@ export function SmsStatusWord({ status }: { status: string }) {
   useLocale();
   const label = SMS_STATUSES.find((s) => s.value === status)?.label ?? status;
   return <Status status={status === "canceled" ? "canceled" : status}>{tText(label)}</Status>;
+}
+
+/** Shared SMS length, encoding, and segment meter with a Unicode capacity notice. */
+export function SmsMeter({ body }: { body: string }) {
+  useLocale();
+  const stats = measureSmsBody(body);
+  const segCap = Math.max(stats.perSegment, stats.units);
+  const showCap = stats.segments > 1 ? stats.segments * stats.perSegment : stats.perSegment;
+  return (
+    <div className="sms-meter" data-testid="sms-segment-meter">
+      <div className="sms-meter-top">
+        <span className="pill">{stats.encoding === "UCS-2" ? t("Unicode (UCS-2)") : "GSM-7"}</span>
+        <span className={stats.overLimit ? "text-gules-text" : undefined}>
+          {t("{chars} chars · {segments} segment(s)", { chars: stats.chars, segments: stats.segments })}
+          {stats.units > 0 && !stats.overLimit ? ` (${stats.remaining} ${t("left")})` : ""}
+        </span>
+      </div>
+      <CapCells used={Math.min(stats.units, segCap)} cap={showCap} n={24} />
+      {stats.encoding === "UCS-2" && (
+        <span className="text-xs text-fg-muted">{t("Accents or symbols switch SMS to Unicode, cutting each segment from 160 to 70 characters.")}</span>
+      )}
+      {stats.overLimit && (
+        <span className="text-xs text-gules-text">{t("Max 1,600 characters")}</span>
+      )}
+    </div>
+  );
 }
 
 export function senderName(senders: SmsSender[], id: string | null): string {
@@ -182,7 +219,7 @@ export function SendSmsDialog({
           <DialogTitle className="text-lg font-semibold">{replyTo ? t("Reply to SMS") : t("Send SMS")}</DialogTitle>
           <DialogDescription>
             {replyTo
-              ? t("Replying to {from} from {sender}. The recipient and sender are locked to this conversation.", { from: replyTo.from_number, sender: replySender?.name ?? replyTo.sender_id ?? "—" })
+              ? t("Replying to {from} from {sender}. The recipient and sender are locked to this conversation.", { from: replyTo.from_number, sender: replySender?.name ?? replyTo.sender_id ?? "-" })
               : t("herald hands the message to the chosen sender. Android devices send it from the phone's own number.")}
           </DialogDescription>
         </DialogHeader>

@@ -123,9 +123,11 @@ export const routes: Route[] = [
     if (!isObj(body)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
     const rawEmail = field(body, "email_address");
     const rawProps = field(body, "properties");
-    if (rawEmail === undefined && rawProps === undefined) {
-      throw new HttpError(400, "invalid_request", "Give email_address and/or properties to update.");
+    const optOut = field(body, "unsubscribed");
+    if (rawEmail === undefined && rawProps === undefined && optOut === undefined) {
+      throw new HttpError(400, "invalid_request", "Give email_address, properties and/or unsubscribed to update.");
     }
+    if (typeof optOut === "boolean") c.unsubscribed = optOut;
     if (rawEmail !== undefined) {
       const email = contactMailbox(rawEmail);
       if (!email) throw new HttpError(400, "invalid_request", "email_address must be a valid email address.");

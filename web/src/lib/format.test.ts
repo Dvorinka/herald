@@ -53,7 +53,7 @@ describe("formatRetention", () => {
     expect(formatRetention(1, true)).toBe("1 day");
     expect(formatRetention(0, true)).toBe("0 days");
     expect(formatRetention(30, false)).toBe("Removed");
-    expect(formatRetention(undefined, undefined)).toBe("—");
+    expect(formatRetention(undefined, undefined)).toBe("-");
   });
 });
 

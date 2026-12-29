@@ -5,13 +5,14 @@ import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
 import { useContacts, useContactTimeline, useCreateContact, useDeleteContact, useExportContacts, useImportContactsCsv, useUpdateContact } from "@/api/queries/contacts";
-import { Mark } from "@/components/brand/marks";
+import { Arms, Mark, Status } from "@/components/brand/marks";
+import { Mix } from "@/components/brand/mix";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { asProperties, parsePropertiesJson, patchProperties, propertiesOf, propertyColumns, propertyValueText } from "@/lib/contacts";
+import { asProperties, parsePropertiesJson, patchProperties, propertiesOf, columnTitle, contactName, propertyColumns, propertyMix, propertyValueText } from "@/lib/contacts";
 import { formatDateTime, formatNumber, formatRelative } from "@/lib/format";
 import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
@@ -129,7 +130,7 @@ function ContactFormDialog({
             <Label htmlFor="contact-properties">
               {t("Properties")} <span className="text-fg-subtle">{t("JSON, optional")}</span>
             </Label>
-            <textarea
+            <textarea data-slot="textarea"
               id="contact-properties"
               value={propsText}
               onChange={(e) => setPropsText(e.target.value)}
@@ -261,6 +262,30 @@ function ContactTimeline({ contact }: { contact: Contact }) {
   );
 }
 
+/** Whether broadcasts may reach this person at all, and the switch for it. */
+function OptOut({ contact }: { contact: Contact }) {
+  const update = useUpdateContact();
+  const [out, setOut] = useState(contact.unsubscribed ?? false);
+  const flip = async () => {
+    try {
+      const saved = await update.mutateAsync({ id: contact.id, body: { unsubscribed: !out } });
+      setOut(saved.unsubscribed ?? !out);
+      toast.success(out ? t("Contact can receive broadcasts again") : t("Contact unsubscribed from all broadcasts"));
+    } catch (err) {
+      toast.error(errorText(err));
+    }
+  };
+  return (
+    <section className="consent" data-out={out || undefined} data-testid="contact-consent">
+      <div>
+        <b><Status status={out ? "suppressed" : "enabled"}>{out ? t("Unsubscribed from all broadcasts") : t("Can receive broadcasts")}</Status></b>
+        <p>{out ? t("Resubscribe only when the person asked you to.") : t("Topics and suppressions still apply.")}</p>
+      </div>
+      <Button variant="secondary" size="sm" disabled={update.isPending} onClick={() => void flip()} data-testid="contact-opt-out">{out ? t("Resubscribe") : t("Unsubscribe")}</Button>
+    </section>
+  );
+}
+
 function ContactDetailDialog({
   contact,
   onClose,
@@ -306,6 +331,7 @@ function ContactDetailDialog({
               </dl>
             )}
           </section>
+          {contact && <OptOut contact={contact} />}
           <section aria-labelledby="contact-timeline-heading">
             <h3 id="contact-timeline-heading" className="mb-3 text-md font-semibold">{t("Timeline")}</h3>
             <p className="mb-3 text-sm text-fg-muted">{t("Events and emails for this contact, newest first.")}</p>
@@ -407,7 +433,7 @@ function ImportContactsDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         <div className="grid gap-4">
           <div className="field">
             <Label htmlFor="import-contacts-csv">{t("CSV")}</Label>
-            <textarea
+            <textarea data-slot="textarea"
               id="import-contacts-csv"
               value={text}
               onChange={(e) => edit(e.target.value)}
@@ -605,21 +631,26 @@ export default function Contacts() {
             <h2 id="contacts-heading">{t("Audience")}</h2>
             <span className="meta">{tn(rows.length, "{count} shown")}{q ? t(" matching") : ""}</span>
           </div>
+          {columns.length > 0 && (
+            <div className="mixes">
+              {columns.slice(0, 3).map((key) => <Mix key={key} title={columnTitle(key)} parts={propertyMix(rows, key)} />)}
+            </div>
+          )}
           <div style={{ opacity: contacts.isPlaceholderData ? 0.6 : 1 }}>
             <table className="table table-stack contacts" aria-label={t("Contacts")} data-testid="contacts-table">
               <colgroup>
-                <col style={{ width: 250 }} />
+                <col />
                 {columns.map((key) => (
-                  <col key={key} style={{ width: 140 }} />
+                  <col key={key} style={{ width: 130 }} />
                 ))}
                 <col style={{ width: 110 }} />
-                <col style={{ width: 204 }} />
+                <col style={{ width: 100 }} />
               </colgroup>
               <thead>
                 <tr>
-                  <th scope="col">{t("Email")}</th>
+                  <th scope="col">{t("Contact")}</th>
                   {columns.map((key) => (
-                    <th scope="col" key={key} data-sm="hide">{key}</th>
+                    <th scope="col" key={key} data-sm="hide" title={key}>{columnTitle(key)}</th>
                   ))}
                   <th scope="col" className="num" data-sm="hide">{t("Added")}</th>
                   <th scope="col" className="num" data-sm="end">
@@ -639,17 +670,20 @@ export default function Contacts() {
                       onMouseEnter={() => setSel(i)}
                     >
                       <td>
-                        <div className="two">
-                          <span className="mono" style={{ overflowWrap: "anywhere", whiteSpace: "normal" }}>{c.email_address}</span>
-                          <span className="s mono">{c.id}</span>
+                        <div className="who">
+                          <Arms name={c.email_address} />
+                          <div className="two">
+                            <span>{contactName(c) || c.email_address}</span>
+                            <span className="s flex items-center gap-2" title={c.id}>{contactName(c) !== "" && <span className="truncate">{c.email_address}</span>}{c.unsubscribed ? <Status status="suppressed">{t("Unsubscribed")}</Status> : contactName(c) === "" ? <span className="mono">{c.id}</span> : null}</span>
+                          </div>
                         </div>
                       </td>
                       {columns.map((key) => (
                         <td key={key} data-sm="hide">
                           {propertyValueText(props[key]) !== "" ? (
-                            <span title={propertyValueText(props[key])}>{propertyValueText(props[key])}</span>
+                            <span className="val" title={propertyValueText(props[key])}>{propertyValueText(props[key])}</span>
                           ) : (
-                            <span className="subtle">—</span>
+                            <span className="subtle">-</span>
                           )}
                         </td>
                       ))}
@@ -657,28 +691,33 @@ export default function Contacts() {
                         {formatRelative(c.created_at)}
                       </td>
                       <td className="num" data-sm="end">
-                        <span className="inline-flex gap-2">
+                        <span className="row-acts">
                           <Button
-                            variant="secondary"
-                            size="sm"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={t("Edit")}
+                            title={t("Edit")}
                             onClick={(e) => {
                               e.stopPropagation();
                               setEditing(c);
                             }}
                             data-testid={`edit-${c.id}`}
                           >
-                            <Pencil />{t("Edit")}
+                            <Pencil />
                           </Button>
                           <Button
-                            variant="danger"
-                            size="sm"
+                            variant="ghost"
+                            size="icon-sm"
+                            className="act-danger"
+                            aria-label={t("Delete")}
+                            title={t("Delete")}
                             onClick={(e) => {
                               e.stopPropagation();
                               setDeleting(c);
                             }}
                             data-testid={`delete-${c.id}`}
                           >
-                            <Trash2 />{t("Delete")}
+                            <Trash2 />
                           </Button>
                         </span>
                       </td>

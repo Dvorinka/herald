@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import type { Schemas } from "@/api/client";
 import { Button } from "@/components/ui/button";
@@ -6,6 +6,7 @@ import { formatHour, formatNumber } from "@/lib/format";
 import { intlLocale, t, useLocale } from "@/lib/i18n";
 
 import { Swatch } from "./devices";
+import { Terrain } from "./terrain";
 
 type Bucket = Schemas["Stats"]["buckets"][number];
 
@@ -18,46 +19,47 @@ export function niceMax(v: number): number {
   return step * p;
 }
 
-/** Catmull-Rom through the points, as cubic Beziers, clamped to the plot. */
-export function smoothPath(pts: [number, number][], floor = 100): string {
-  if (pts.length === 0) return "";
-  const [first] = pts;
-  let d = `M${first?.[0] ?? 0} ${first?.[1] ?? floor}`;
-  for (let k = 0; k < pts.length - 1; k++) {
-    const p0 = pts[k - 1] ?? pts[k], p1 = pts[k], p2 = pts[k + 1], p3 = pts[k + 2] ?? p2;
-    if (!p0 || !p1 || !p2 || !p3) continue;
-    const c1y = Math.min(floor, p1[1] + (p2[1] - p0[1]) / 6);
-    const c2y = Math.min(floor, p2[1] - (p3[1] - p1[1]) / 6);
-    d += ` C${(p1[0] + (p2[0] - p0[0]) / 6).toFixed(2)} ${c1y.toFixed(2)} ${(p2[0] - (p3[0] - p1[0]) / 6).toFixed(2)} ${c2y.toFixed(2)} ${p2[0].toFixed(2)} ${p2[1].toFixed(2)}`;
-  }
-  return d;
-}
-
 const stopped = (b: Bucket) => b.failed + b.suppressed;
 
-export function VolumeChart({ buckets, hourly }: { buckets: Bucket[]; hourly: boolean }) {
+/** The exceptions of each bucket as terrain layers, on one shared scale. */
+export function exceptionLayers(buckets: Bucket[], rows: number) {
+  return {
+    rows,
+    max: Math.max(rows / 2, ...buckets.map((b) => b.bounced + b.complained + stopped(b))),
+    layers: [
+      { tincture: "gules" as const, values: buckets.map((b) => b.bounced) },
+      { tincture: "purpure" as const, values: buckets.map((b) => b.complained) },
+      { tincture: "sable" as const, values: buckets.map(stopped) },
+    ],
+  };
+}
+
+export const bucketLabel = (b: Bucket, hourly: boolean): string =>
+  hourly ? formatHour(b.start) : new Date(b.start).toLocaleDateString(intlLocale(), { weekday: "short", day: "numeric" });
+
+export const peakIndex = (buckets: Bucket[]): number => buckets.reduce((best, b, i) => (b.sent > (buckets[best]?.sent ?? -1) ? i : best), 0);
+
+export function VolumeChart({ buckets, hourly, received }: { buckets: Bucket[]; hourly: boolean; received?: number }) {
   useLocale();
   const [hover, setHover] = useState<number | null>(null);
   const [asTable, setAsTable] = useState(false);
   const n = buckets.length;
-  const label = (b: Bucket) =>
-    hourly
-      ? formatHour(b.start)
-      : new Date(b.start).toLocaleDateString(intlLocale(), { weekday: "short", day: "numeric" });
-  const vMax = niceMax(Math.max(...buckets.map((b) => b.sent)));
-  const eMax = niceMax(Math.max(3, ...buckets.map((b) => b.bounced + b.complained + stopped(b))));
-  const pts = buckets.map((b, i): [number, number] => [((i + 0.5) / n) * 240, 100 - (b.sent / vMax) * 100]);
-  const line = smoothPath(pts);
-  const peakI = buckets.reduce((best, b, i) => (b.sent > (buckets[best]?.sent ?? -1) ? i : best), 0);
+  const label = (b: Bucket) => bucketLabel(b, hourly);
+  const vMax = niceMax(Math.max(0, ...buckets.map((b) => b.sent)));
+  const values = useMemo(() => buckets.map((b) => b.sent), [buckets]);
+  const below = useMemo(() => exceptionLayers(buckets, 12), [buckets]);
+  const peakI = peakIndex(buckets);
   const peak = buckets[peakI];
   const every = hourly ? 3 : n > 10 ? 5 : 1;
-  const hb = hover === null ? undefined : buckets[hover];
+  const shown = hover === null ? undefined : buckets[hover];
+  const sum = (f: (b: Bucket) => number) => buckets.reduce((a, b) => a + f(b), 0);
+  const read = (f: (b: Bucket) => number) => formatNumber(shown ? f(shown) : sum(f));
 
   return (
     <section className="section card" aria-labelledby="vol-title" data-testid="volume">
       <div className="card-head">
         <h2 id="vol-title">{hourly ? t("Sent per hour") : t("Sent per day")}</h2>
-        <span className="meta hidden sm:inline">{hourly ? t("volume above, what went wrong below, same hours") : t("volume above, what went wrong below, same days")}</span>
+        <span className="meta">{shown ? label(shown) : peak && peak.sent > 0 ? (hourly ? t("Peak {count} at {when}", { count: formatNumber(peak.sent), when: label(peak) }) : t("Peak {count} on {when}", { count: formatNumber(peak.sent), when: label(peak) })) : t("No emails sent")}</span>
         <div className="actions">
           <Button variant="ghost" size="sm" onClick={() => setAsTable((v) => !v)} aria-pressed={asTable}>
             {asTable ? t("Show as chart") : t("Show as table")}
@@ -93,68 +95,25 @@ export function VolumeChart({ buckets, hourly }: { buckets: Bucket[]; hourly: bo
           </table>
         </div>
       ) : (
-        <div className="relative max-sm:mt-10" onMouseLeave={() => setHover(null)}>
-          <div className="vol" style={{ height: 200 }}>
-            <div className="y"><span>{formatNumber(vMax)}</span><span>{formatNumber(vMax / 2)}</span><span>0</span></div>
-            <div className="plot" role="img" aria-label={peak ? t("Emails sent per {unit}, peak {peak} at {when}", { unit: hourly ? t("hour") : t("day"), peak: formatNumber(peak.sent), when: label(peak) }) : t("No emails sent")}>
-              <div className="g"><i /><i /><i /></div>
-              <svg className="area" viewBox="0 0 240 100" preserveAspectRatio="none" aria-hidden="true">
-                <path className="fill" d={`${line} L${pts.at(-1)?.[0] ?? 240} 100 L${pts[0]?.[0] ?? 0} 100 Z`} />
-                <path className="line" d={line} />
-              </svg>
-              {peak && peak.sent > 0 && (
-                <div className={`peak ${peakI + 0.5 > n * 0.5 ? "left" : ""}`} style={{ left: `${((peakI + 0.5) / n) * 100}%`, top: `${100 - (peak.sent / vMax) * 100}%` }} data-testid="peak">
-                  <span className="flag">{hourly ? t("Peak {count} at {when}", { count: formatNumber(peak.sent), when: label(peak) }) : t("Peak {count} on {when}", { count: formatNumber(peak.sent), when: label(peak) })}</span>
-                  <span className="pole" />
-                </div>
-              )}
-            </div>
+        <>
+          <div className="readout" data-testid="analytics-totals">
+            <span><small>{t("Sent")}</small><b>{read((b) => b.sent)}</b></span>
+            <span><small>{t("Delivered")}</small><b>{read((b) => b.delivered)}</b></span>
+            <span><small><Swatch tincture="gules" />{t("Bounced")}</small><b>{read((b) => b.bounced)}</b></span>
+            <span><small><Swatch tincture="purpure" />{t("Complained")}</small><b>{read((b) => b.complained)}</b></span>
+            <span><small><Swatch tincture="sable" />{t("Failed or suppressed")}</small><b>{read(stopped)}</b></span>
+            {received !== undefined && <span className="readout-in"><small>{t("Received")}</small><b>{formatNumber(received)}</b></span>}
           </div>
-          <div className="plot-label">
-            <span><b>{t("Exceptions")}</b></span>
-            <span className="row-3"><Swatch tincture="gules" />{t("Bounced")}</span>
-            <span className="row-3"><Swatch tincture="purpure" />{t("Complained")}</span>
-            <span className="row-3"><Swatch tincture="sable" />{t("Failed or suppressed")}</span>
+          <div className="land t-azure" role="img" aria-label={peak ? t("Emails sent per {unit}, peak {peak} at {when}", { unit: hourly ? t("hour") : t("day"), peak: formatNumber(peak.sent), when: label(peak) }) : t("No emails sent")}>
+            <span className="land-max" aria-hidden="true">{formatNumber(vMax)}</span>
+            <Terrain values={values} max={vMax} below={below} active={hover} onActive={setHover} />
           </div>
-          <div className="vol" style={{ height: 110 }}>
-            <div className="y"><span>{eMax}</span><span>{eMax / 2}</span><span>0</span></div>
-            <div className="plot" role="img" aria-label={hourly ? t("Exceptions per hour") : t("Exceptions per day")}>
-              <div className="g"><i /><i /><i /></div>
-              <div className="exc">
-                {buckets.map((b) => (
-                  <div className="col" key={b.start}>
-                    {b.bounced > 0 && <i className="tinct t-gules" style={{ height: `${(b.bounced / eMax) * 100}%` }} />}
-                    {b.complained > 0 && <i className="tinct t-purpure" style={{ height: `${(b.complained / eMax) * 100}%` }} />}
-                    {stopped(b) > 0 && <i className="tinct t-sable" style={{ height: `${(stopped(b) / eMax) * 100}%` }} />}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-          <div className="vol">
-            <div />
-            <div className="xlab">
-              {buckets.map((b, i) => (
-                <span key={b.start} className={i % (every * 2) === 0 ? undefined : "max-sm:invisible"}>{i % every === 0 ? label(b) : ""}</span>
-              ))}
-            </div>
-          </div>
-          <div className="hit" aria-hidden="true">
+          <div className="land-x" aria-hidden="true">
             {buckets.map((b, i) => (
-              <i key={b.start} onMouseEnter={() => setHover(i)} />
+              <span key={b.start} data-at={hover === i || undefined} className={i % (every * 2) === 0 ? undefined : "max-sm:invisible"}>{i % every === 0 ? label(b) : ""}</span>
             ))}
           </div>
-          {hb && hover !== null && (
-            <div className="tip on" style={{ left: `clamp(0px, calc(56px + ${((hover + 0.5) / n) * 100}% - 95px), calc(100% - 200px))`, top: 8 }}>
-              <div className="h">{label(hb)}</div>
-              <div className="r">{t("Sent")}<b>{formatNumber(hb.sent)}</b></div>
-              <div className="r"><Swatch tincture="argent" />{t("Delivered")}<b>{formatNumber(hb.delivered)}</b></div>
-              <div className="r"><Swatch tincture="gules" />{t("Bounced")}<b>{formatNumber(hb.bounced)}</b></div>
-              <div className="r"><Swatch tincture="purpure" />{t("Complained")}<b>{formatNumber(hb.complained)}</b></div>
-              <div className="r"><Swatch tincture="sable" />{t("Failed or suppressed")}<b>{formatNumber(stopped(hb))}</b></div>
-            </div>
-          )}
-        </div>
+        </>
       )}
     </section>
   );

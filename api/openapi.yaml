@@ -1581,7 +1581,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "429":
-          description: The organization monthly limit is exhausted (`org_quota_exceeded`).
+          description: The organization or project monthly limit is exhausted (`org_quota_exceeded` or `project_quota_exceeded`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1633,7 +1633,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "429":
-          description: New items would exceed the organization monthly limit (`org_quota_exceeded`). The batch is rolled back.
+          description: New items would exceed the organization or project monthly limit (`org_quota_exceeded` or `project_quota_exceeded`). The batch is rolled back.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -2214,6 +2214,29 @@ paths:
         - $ref: "#/components/parameters/Id"
       responses:
         "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-sources/{id}/test:
+    post:
+      tags: [inbound sources]
+      operationId: testInboundSource
+      summary: Probe an SES inbound source's S3 bucket access
+      description: >-
+        Requires the `inbound:admin` scope and a live key. Signs a HEAD bucket
+        request with the source's stored read-only AWS credentials and reports
+        whether the configured receipt bucket is reachable in its region. No
+        object is read or written. Other source types answer
+        `400 invalid_request`; deliver a test message to prove their path.
+      x-herald-since: v1.11
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Probe finished; `ok` is false when the bucket check failed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundSourceTestResult" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/inbound-sources/{id}/rotate-token:
@@ -3646,6 +3669,99 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Broadcast" }
         default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [contacts]
+      operationId: updateBroadcast
+      summary: Edit a draft or scheduled broadcast
+      description: >-
+        Omitted fields keep their value; `null` clears `segment_id`,
+        `topic_id`, `scheduled_at`, `utm` and `throttle_per_hour`. A broadcast
+        that has started answers `409 broadcast_state_conflict`.
+      x-herald-since: v1.10
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateBroadcastRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Broadcast" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/broadcasts/{id}/preflight:
+    get:
+      tags: [contacts]
+      operationId: preflightBroadcast
+      summary: Check a broadcast before it sends
+      description: >-
+        Requires `broadcasts:read` and `contacts:read`, because the sample is
+        rendered with a real contact's data. Reports who would receive the
+        broadcast, who is left out and why, and the legal, sender, content and
+        audience checks. Nothing is sent. `ready` is false when any check
+        fails; with `require_checks` on, starting then answers
+        `422 campaign_checks_failed`.
+      x-herald-since: v1.10
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BroadcastPreflight" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/broadcasts/{id}/insights:
+    get:
+      tags: [contacts]
+      operationId: getBroadcastInsights
+      summary: Engagement over time, by link and by mailbox provider
+      description: Automated opens and clicks are left out of every figure and counted in `bot_events`.
+      x-herald-since: v1.10
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BroadcastInsights" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/broadcasts/{id}/test:
+    post:
+      tags: [contacts]
+      operationId: testBroadcast
+      summary: Mail a test copy of a broadcast
+      description: >-
+        Sends the rendered message, with `[Test]` before the subject, to one to
+        five addresses. It uses the normal send path, so suppressions and
+        quotas apply. It never counts toward the broadcast's results, and its
+        unsubscribe links change nobody's consent.
+      x-herald-since: v1.10
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TestBroadcastRequest" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TestBroadcastResult" }
+        default: { $ref: "#/components/responses/Error" }
 
   /v1/broadcasts/{id}/start:
     post:
@@ -4174,13 +4290,16 @@ paths:
       summary: SMS messages in this project, newest first
       description: >-
         Requires the `sms:read` scope. Filters: status, sender_id, to
-        (E.164). Cursor/limit like the other lists.
+        (exact E.164), q (case-insensitive substring over the recipient
+        number, message body and sender name). Cursor/limit like the other
+        lists.
       x-herald-since: v1.0
       parameters:
         - $ref: "#/components/parameters/Project"
         - { name: status, in: query, schema: { type: string, enum: [queued, sending, sent, delivered, failed, suppressed, canceled] } }
         - { name: sender_id, in: query, schema: { type: string } }
         - { name: to, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string }, description: "Case-insensitive substring over recipient number, body and sender name." }
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
       responses:
@@ -4656,16 +4775,18 @@ paths:
       summary: Inbound SMS messages in this project, newest first
       description: >-
         Requires the `sms:read` scope. Filters: sender_id (the receiving
-        sender), from_number, action (opt_out, opt_in, ignored).
-        Cursor/limit like the other lists. Pass `wait=1..30` (with no
-        cursor) to long-poll until a matching inbound SMS arrives or the
-        window expires.
+        sender), from_number (exact originator), action (opt_out, opt_in,
+        ignored), q (case-insensitive substring over the originator number,
+        message body and sender name). Cursor/limit like the other lists.
+        Pass `wait=1..30` (with no cursor) to long-poll until a matching
+        inbound SMS arrives or the window expires.
       x-herald-since: v1.0
       parameters:
         - $ref: "#/components/parameters/Project"
         - { name: sender_id, in: query, schema: { type: string } }
         - { name: from_number, in: query, schema: { type: string } }
         - { name: action, in: query, schema: { type: string, enum: [opt_out, opt_in, ignored] } }
+        - { name: q, in: query, schema: { type: string }, description: "Case-insensitive substring over originator number, body and sender name." }
         - { name: wait, in: query, schema: { type: integer, minimum: 0, maximum: 30 }, description: "Optional long-poll hold in seconds (0..30) when the initial query is empty." }
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
@@ -9077,6 +9198,91 @@ paths:
               schema: { $ref: "#/components/schemas/RetentionSettings" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/settings/campaigns:
+    get:
+      tags: [settings]
+      operationId: getCampaignSettings
+      summary: This project's campaign compliance settings
+      description: Requires the `settings:admin` scope. The sender identity, footer, frequency cap and reputation guard applied to broadcasts.
+      x-herald-since: v1.10
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CampaignSettings" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [settings]
+      operationId: updateCampaignSettings
+      summary: Change this project's campaign compliance settings
+      description: Requires the `settings:admin` scope. At least one field is required; omitted fields keep their values.
+      x-herald-since: v1.10
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CampaignSettingsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CampaignSettings" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/settings/usage-limits:
+    get:
+      tags: [settings]
+      operationId: getUsageLimits
+      summary: This project's usage and spending limits
+      description: >-
+        Requires the `settings:admin` scope. Returns the project's monthly live
+        email cap, per-project daily SMS/voice caps and monthly usage alert
+        percentage. `0` disables that project limit (the instance and
+        organization limits still apply).
+      x-herald-since: v1.11
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UsageLimits" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [settings]
+      operationId: updateUsageLimits
+      summary: Change this project's usage and spending limits
+      description: >-
+        Requires the `settings:admin` scope. At least one field is required;
+        omitted fields keep their values. A project daily cap can only lower
+        the instance cap (the effective cap is the lower non-zero value). When
+        `usage_alert_percent` is over 0 and the project has alert email or
+        webhook targets, the alert evaluator fires one monthly usage alert per
+        episode when usage reaches that percentage of the configured project or
+        organization monthly limit.
+      x-herald-since: v1.11
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UsageLimitsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UsageLimits" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/settings/alert-thresholds:
     get:
       tags: [settings]
@@ -9764,6 +9970,8 @@ components:
               items: { type: string }
             org_monthly_limit: { type: ["integer", "null"] }
             org_monthly_used: { type: integer }
+            project_monthly_limit: { type: ["integer", "null"], description: "Project monthly live-email cap (v1.11); null when no project cap is configured." }
+            project_monthly_used: { type: integer, description: "Live emails created by this project this UTC month (v1.11)." }
 
     StatsRollups:
       type: object
@@ -10346,6 +10554,9 @@ components:
         properties:
           description: Free-form contact properties. Always a JSON object; keys are merged shallowly by PATCH.
           type: object
+        unsubscribed:
+          type: boolean
+          description: True when the contact opted out of every broadcast. It outranks topic subscriptions. Stored as the reserved `unsubscribed` property (v1.10).
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
@@ -10448,6 +10659,7 @@ components:
         properties:
           type: object
           description: Optional free-form properties object; omitted means `{}`.
+        unsubscribed: { type: boolean, description: Opt the contact out of every broadcast (v1.10). }
 
     UpdateContactRequest:
       type: object
@@ -10460,6 +10672,7 @@ components:
         properties:
           type: object
           description: Keys to set; a key with value null is removed.
+        unsubscribed: { type: boolean, description: Opt the contact out of every broadcast (v1.10). }
 
     ImportContactsRequest:
       type: object
@@ -10678,9 +10891,16 @@ components:
         delivered_count: { type: integer, minimum: 0 }
         bounced_count: { type: integer, minimum: 0 }
         complained_count: { type: integer, minimum: 0 }
-        unsubscribed_count: { type: integer, minimum: 0, description: Recipients who now hold an explicit unsubscribed row for any topic. }
+        unsubscribed_count: { type: integer, minimum: 0, description: Recipients who unsubscribed through this broadcast. }
         opened_count: { type: integer, minimum: 0, description: Human (non-bot) email.opened events across this broadcast's sends. }
         clicked_count: { type: integer, minimum: 0, description: Human (non-bot) email.clicked events across this broadcast's sends. }
+        unique_opened_count: { type: integer, minimum: 0, description: Emails opened at least once by a person (v1.10). }
+        unique_clicked_count: { type: integer, minimum: 0, description: Emails clicked at least once by a person (v1.10). }
+        utm: { $ref: "#/components/schemas/BroadcastUTM" }
+        throttle_per_hour: { type: [integer, "null"], minimum: 1, maximum: 1000000, description: "Most contacts to queue per hour, or null for as fast as possible (v1.10)." }
+        pause_reason:
+          type: [string, "null"]
+          description: Why herald paused the broadcast by itself - `org_quota_exceeded`, `project_quota_exceeded`, `complaint_rate`, `bounce_rate` or `checks_failed`. Null when a person paused it or it is not paused (v1.10).
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
@@ -10706,6 +10926,177 @@ components:
           type: string
           format: date-time
           description: Optional future start. Omit for a draft that waits for the start call.
+        utm: { $ref: "#/components/schemas/BroadcastUTM" }
+        throttle_per_hour: { type: [integer, "null"], minimum: 1, maximum: 1000000, description: "Most contacts to queue per hour, or null for as fast as possible (v1.10)." }
+
+    UpdateBroadcastRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        template_id: { type: string }
+        from: { type: string, maxLength: 320 }
+        segment_id: { type: [string, "null"] }
+        topic_id: { type: [string, "null"] }
+        scheduled_at: { type: [string, "null"], format: date-time }
+        utm: { $ref: "#/components/schemas/BroadcastUTM" }
+        throttle_per_hour: { type: [integer, "null"], minimum: 1, maximum: 1000000, description: "Most contacts to queue per hour, or null for as fast as possible (v1.10)." }
+
+    BroadcastUTM:
+      type: [object, "null"]
+      description: Campaign tags added to every web link that does not already carry them. Consent and preference links are never changed (v1.10).
+      properties:
+        source: { type: string, maxLength: 100 }
+        medium: { type: string, maxLength: 100 }
+        campaign: { type: string, maxLength: 100 }
+
+    CampaignCheck:
+      type: object
+      required: [id, group, level, message]
+      properties:
+        id: { type: string, description: Stable check name, for example `unsubscribe` or `sender_identity`. }
+        group: { type: string, enum: [legal, sender, content, audience] }
+        level: { type: string, enum: [pass, warn, fail] }
+        message: { type: string }
+
+    BroadcastPreflight:
+      type: object
+      required: [ready, audience, checks, sample]
+      properties:
+        ready: { type: boolean, description: False when any check fails. }
+        audience:
+          type: object
+          required: [matched, deliverable, suppressed, unsubscribed, frequency_capped, role_addresses]
+          properties:
+            matched: { type: integer, minimum: 0, description: Contacts in the segment and topic. }
+            deliverable: { type: integer, minimum: 0, description: Contacts who would receive it now. }
+            suppressed: { type: integer, minimum: 0 }
+            unsubscribed: { type: integer, minimum: 0 }
+            frequency_capped: { type: integer, minimum: 0 }
+            role_addresses: { type: integer, minimum: 0, description: Shared mailboxes such as info@ among the deliverable contacts. }
+        checks: { type: array, items: { $ref: "#/components/schemas/CampaignCheck" } }
+        sample:
+          description: The message as one matched contact would get it, footer included. Null when it cannot be rendered.
+          type: [object, "null"]
+          required: [subject, html, text]
+          properties:
+            subject: { type: string }
+            html: { type: [string, "null"] }
+            text: { type: [string, "null"] }
+
+    BroadcastInsights:
+      type: object
+      required: [bucket, timeline, links, domains, skipped, bot_events, tracking_enabled]
+      properties:
+        bucket: { type: string, enum: [hour, day] }
+        timeline:
+          type: array
+          items:
+            type: object
+            required: [start, delivered, opened, clicked]
+            properties:
+              start: { type: string, format: date-time }
+              delivered: { type: integer, minimum: 0 }
+              opened: { type: integer, minimum: 0 }
+              clicked: { type: integer, minimum: 0 }
+        links:
+          type: array
+          description: The most clicked links, at most 20.
+          items:
+            type: object
+            required: [url, clicks, unique_clicks]
+            properties:
+              url: { type: string }
+              clicks: { type: integer, minimum: 0 }
+              unique_clicks: { type: integer, minimum: 0 }
+        domains:
+          type: array
+          description: The largest recipient domains, at most 10.
+          items:
+            type: object
+            required: [domain, sent, delivered, bounced, complained, opened]
+            properties:
+              domain: { type: string }
+              sent: { type: integer, minimum: 0 }
+              delivered: { type: integer, minimum: 0 }
+              bounced: { type: integer, minimum: 0 }
+              complained: { type: integer, minimum: 0 }
+              opened: { type: integer, minimum: 0 }
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [reason, count]
+            properties:
+              reason: { type: string, enum: [suppressed, unsubscribed, frequency_cap, render_failed] }
+              count: { type: integer, minimum: 0 }
+        bot_events: { type: integer, minimum: 0, description: Automated opens and clicks left out of the other figures. }
+        tracking_enabled: { type: boolean, description: Whether this project tracks opens and clicks now. }
+
+    TestBroadcastRequest:
+      type: object
+      required: [to]
+      properties:
+        to: { type: array, minItems: 1, maxItems: 5, items: { type: string, format: email } }
+
+    TestBroadcastResult:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required: [to, email_id, status]
+            properties:
+              to: { type: string, format: email }
+              email_id: { type: string }
+              status: { type: string }
+
+    CampaignSettings:
+      type: object
+      required: [legal_name, postal_address, privacy_url, locale, frequency_cap, frequency_days, auto_footer, reputation_guard, require_checks]
+      properties:
+        legal_name: { type: string, maxLength: 200, description: Who the campaign legally comes from. }
+        postal_address: { type: string, maxLength: 500, description: Physical address shown in the footer. }
+        privacy_url: { type: string, maxLength: 2048, description: Privacy notice link. An empty string clears it. }
+        locale: { type: string, enum: [en, cs], description: Language of the footer and the preference page. }
+        frequency_cap: { type: integer, minimum: 0, maximum: 1000, description: Most broadcasts one contact receives within `frequency_days`; 0 means no cap. }
+        frequency_days: { type: integer, minimum: 1, maximum: 365 }
+        auto_footer: { type: boolean, description: Add the sender identity and any missing unsubscribe link to broadcasts. }
+        reputation_guard: { type: boolean, description: Pause a broadcast whose bounce or complaint rate passes the project's alert thresholds. }
+        require_checks: { type: boolean, description: Refuse to start a broadcast while a preflight check fails. }
+
+    UsageLimits:
+      type: object
+      required: [monthly_message_limit, sms_daily_limit, voice_daily_limit, usage_alert_percent]
+      properties:
+        monthly_message_limit: { type: integer, minimum: 0, maximum: 100000000, description: "Maximum live emails this project may create per UTC month; 0 disables the project cap." }
+        sms_daily_limit: { type: integer, minimum: 0, maximum: 100000, description: "Maximum SMS messages created per UTC day for this project; 0 uses the instance cap. The effective cap is the lower non-zero value." }
+        voice_daily_limit: { type: integer, minimum: 0, maximum: 100000, description: "Maximum live voice calls created per UTC day for this project; 0 uses the instance cap. The effective cap is the lower non-zero value." }
+        usage_alert_percent: { type: integer, minimum: 0, maximum: 100, description: "Fire a monthly usage alert when monthly live email usage reaches this percentage of the configured limit; 0 disables the alert." }
+
+    UsageLimitsUpdate:
+      type: object
+      properties:
+        monthly_message_limit: { type: integer, minimum: 0, maximum: 100000000 }
+        sms_daily_limit: { type: integer, minimum: 0, maximum: 100000 }
+        voice_daily_limit: { type: integer, minimum: 0, maximum: 100000 }
+        usage_alert_percent: { type: integer, minimum: 0, maximum: 100 }
+
+    CampaignSettingsUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        legal_name: { type: string, maxLength: 200, description: Who the campaign legally comes from. }
+        postal_address: { type: string, maxLength: 500, description: Physical address shown in the footer. }
+        privacy_url: { type: string, maxLength: 2048, description: Privacy notice link. An empty string clears it. }
+        locale: { type: string, enum: [en, cs], description: Language of the footer and the preference page. }
+        frequency_cap: { type: integer, minimum: 0, maximum: 1000, description: Most broadcasts one contact receives within `frequency_days`; 0 means no cap. }
+        frequency_days: { type: integer, minimum: 1, maximum: 365 }
+        auto_footer: { type: boolean, description: Add the sender identity and any missing unsubscribe link to broadcasts. }
+        reputation_guard: { type: boolean, description: Pause a broadcast whose bounce or complaint rate passes the project's alert thresholds. }
+        require_checks: { type: boolean, description: Refuse to start a broadcast while a preflight check fails. }
 
     TrackingSettings:
       type: object
@@ -10904,6 +11295,16 @@ components:
         port: { type: integer, minimum: 1, maximum: 65535 }
         username: { type: string, maxLength: 512 }
         credentials: { $ref: "#/components/schemas/InboundSourceCredentials" }
+
+    InboundSourceTestResult:
+      type: object
+      required: [id, type, ok, latency_ms]
+      properties:
+        id: { type: string }
+        type: { $ref: "#/components/schemas/InboundSourceType" }
+        ok: { type: boolean }
+        latency_ms: { type: integer }
+        detail: { type: string }
 
     InboundSourceTokenResponse:
       type: object

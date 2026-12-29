@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { ArrowUpRight, Plus } from "lucide-react";
+import { ArrowUpRight, KeyRound, Plus, Send, SquareTerminal } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { useApiKeys } from "@/api/queries/api-keys";
@@ -102,9 +102,19 @@ export default function Connect() {
         }
       />
 
+      <div className="flow wire-up" data-sel data-off={!latest || undefined}>
+        <div className="flow-line">
+          <div className="flow-step"><SquareTerminal aria-hidden="true" /><span>{t("Your agent")}</span><b>{selected.label}</b></div>
+          <div className="flow-wire"><span>MCP</span></div>
+          <div className="flow-step"><KeyRound aria-hidden="true" /><span>{t("Scoped token")}</span><b>{latest ? latest.name : t("not used yet")}</b></div>
+          <div className="flow-wire"><span>{latest?.last_mcp_at ? formatRelative(latest.last_mcp_at) : t("never")}</span></div>
+          <div className="flow-step"><Send aria-hidden="true" /><span>{t("Workspace")}</span><b className="mono">{project}</b></div>
+        </div>
+      </div>
+
       <section className="section min-w-0" aria-labelledby="connect-token-heading">
         <div className="section-head">
-          <h2 id="connect-token-heading"><span className="eyebrow-st mr-2">1</span>{t("Scoped token")}</h2>
+          <h2 id="connect-token-heading"><span className="phase-n" aria-hidden="true">1</span>{t("Scoped token")}</h2>
           <span className="meta">{t("Read-only by default")}</span>
         </div>
         {token ? (
@@ -128,7 +138,7 @@ export default function Connect() {
 
       <section className="section min-w-0" aria-labelledby="connect-config-heading">
         <div className="section-head min-w-0 flex-wrap">
-          <h2 id="connect-config-heading"><span className="eyebrow-st mr-2">2</span>{t("Client config")}</h2>
+          <h2 id="connect-config-heading"><span className="phase-n" aria-hidden="true">2</span>{t("Client config")}</h2>
           <span className="meta mono min-w-0 break-all">POST {origin}/mcp</span>
         </div>
         <Tabs
@@ -177,7 +187,7 @@ export default function Connect() {
 
       <section className="section min-w-0" aria-labelledby="connect-keys-heading">
         <div className="section-head">
-          <h2 id="connect-keys-heading"><span className="eyebrow-st mr-2">3</span>{t("Agent connections")}</h2>
+          <h2 id="connect-keys-heading"><span className="phase-n" aria-hidden="true">3</span>{t("Agent connections")}</h2>
           <span className="meta">{active.length === 1 ? t("1 active key") : t("{count} active keys", { count: formatNumber(active.length) })}</span>
         </div>
         {active.length === 0 ? (

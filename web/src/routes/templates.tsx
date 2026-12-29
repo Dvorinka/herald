@@ -1,6 +1,6 @@
 import { Select } from "@/components/ui/select";
 import { Eye, Plus, Send, Trash2 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime } from "@/lib/format";
-import { t, useLocale } from "@/lib/i18n";
+import { t, tn, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 import { blocksComplete, blocksFromHTML, blocksFromStored, blocksToStored, htmlFromBlocks, textFromBlocks, type TemplateBlock } from "@/lib/template-blocks";
 import { diffTemplateVersions, type DiffLine } from "@/lib/template-diff";
@@ -41,6 +41,15 @@ export function templateVariableNames(parts: readonly (string | null | undefined
     }
   }
   return out;
+}
+
+/** A stored body with the typed values in place. Untyped placeholders stay as written; only the server renders the real thing. */
+export function fillDraft(html: string, values: Record<string, string>): string {
+  return html.replace(PLACEHOLDER, (whole, raw: string | undefined, name: string | undefined) => {
+    const v = values[raw ?? name ?? ""];
+    if (!v) return whole;
+    return raw ? v : v.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+  });
 }
 
 const errText = (err: unknown) => (err instanceof ApiError ? `${err.message} (${err.code})` : t("The request failed."));
@@ -138,7 +147,7 @@ function Editor({ template }: { template: Template }) {
     <section className="card" aria-label={t("Edit template")} data-testid="template-editor">
       <div className="card-head">
         <h2>{t("Edit")}</h2>
-        <span className="meta">{t("Saving appends version {version}; earlier versions never change.", { version: template.version + 1 })}</span>
+        <span className="meta">{t("Saving creates version {version}. Earlier versions stay immutable so past sends remain reproducible.", { version: template.version + 1 })}</span>
       </div>
       <form className="grid gap-4" onSubmit={(e) => void save(e)} id="template-editor-form">
         <div className="field">
@@ -491,7 +500,7 @@ function CompareVersions({ versions, currentVersion }: { versions: TemplateVersi
   );
 }
 
-function Detail({ summaryId }: { summaryId: string }) {
+function Detail({ summaryId, switcher }: { summaryId: string; switcher: ReactNode }) {
   useLocale();
   const project = useProject();
   const navigate = useNavigate();
@@ -579,12 +588,17 @@ function Detail({ summaryId }: { summaryId: string }) {
         }
       />
 
+      {switcher}
+
       <div className="grid items-start gap-8 xl:grid-cols-2">
         <Editor key={`${template.id}-${template.version}`} template={template} />
 
         <section className="card" aria-label={t("Preview")} data-testid="template-preview-panel">
           <div className="card-head">
-            <h2>{t("Preview")}</h2>
+            <h2 className="flex items-center gap-2">
+              {t("Preview")}
+              <span className="pill">{tn(varNames.length, "{count} variable")}</span>
+            </h2>
             <span className="meta">{t("Version {version}. Rendering creates no email.", { version: effectiveVersion })}</span>
           </div>
           <div className="grid gap-4">
@@ -595,25 +609,46 @@ function Detail({ summaryId }: { summaryId: string }) {
               </p>
             )}
             {rendered ? (
-              <div>
-                <p className="mb-3 font-medium" data-testid="rendered-subject">
-                  {rendered.subject}
-                </p>
-                <div className="row mb-3 flex-wrap">
+              <div className="grid gap-3">
+                <div className="row flex-wrap">
                   <Seg label={t("Width")} value={width} onChange={setWidth} options={[{ value: "desktop", label: t("Desktop") }, { value: "mobile", label: t("Mobile") }]} />
                   <Seg label={t("Part")} value={part} onChange={setPart} options={[{ value: "html", label: t("HTML") }, { value: "text", label: t("Plain text") }]} />
                   <span className="ml-auto text-xs text-fg-subtle">{t("Sandboxed. Remote images and scripts blocked.")}</span>
                 </div>
-                {part === "html" && rendered.html ? (
-                  <iframe title={t("Template preview")} sandbox="" srcDoc={PREVIEW_CSP + rendered.html} className="mail-frame" style={{ width: width === "mobile" ? 390 : "100%" }} data-testid="template-preview" />
-                ) : (
-                  <pre className="code whitespace-pre-wrap" data-testid="template-preview-text">
-                    {rendered.text ?? t("This version has no plain-text part.")}
-                  </pre>
-                )}
+                <div className="letter">
+                  <div className="letter-subject">
+                    <span>{t("Subject")}</span>
+                    <b data-testid="rendered-subject">{rendered.subject}</b>
+                  </div>
+                  {part === "html" && rendered.html ? (
+                    <iframe title={t("Template preview")} sandbox="" srcDoc={PREVIEW_CSP + rendered.html} className="mail-frame" style={{ width: width === "mobile" ? 375 : "100%" }} data-testid="template-preview" />
+                  ) : (
+                    <pre className="letter-text" data-testid="template-preview-text">
+                      {rendered.text ?? t("This version has no plain-text part.")}
+                    </pre>
+                  )}
+                </div>
               </div>
             ) : (
-              <p className="text-sm text-fg-subtle">{t("Fill the variables and render a preview. Nothing is sent.")}</p>
+              <div className="grid gap-3">
+                {/* MJML only becomes HTML on the server, so there is nothing to draft. */}
+                {selected?.html && selected.format === "html" && (
+                  <>
+                    <div className="row flex-wrap">
+                      <Seg label={t("Width")} value={width} onChange={setWidth} options={[{ value: "desktop", label: t("Desktop") }, { value: "mobile", label: t("Mobile") }]} />
+                      <span className="ml-auto text-xs text-fg-subtle">{t("Draft view")}</span>
+                    </div>
+                    <div className="letter">
+                      <div className="letter-subject">
+                        <span>{t("Subject")}</span>
+                        <b>{selected.subject ? fillDraft(selected.subject, values) : "-"}</b>
+                      </div>
+                      <iframe title={t("Draft view")} sandbox="" srcDoc={PREVIEW_CSP + fillDraft(selected.html, values)} className="mail-frame" style={{ width: width === "mobile" ? 375 : "100%", height: 380 }} />
+                    </div>
+                  </>
+                )}
+                <p className="text-sm text-fg-subtle">{selected?.html && selected.format === "html" ? t("Your draft with the values you typed. Render it to see exactly what herald would send.") : t("Fill the variables and render a preview. Nothing is sent.")}</p>
+              </div>
             )}
             <div>
               <Button variant="secondary" onClick={() => void runPreview()} disabled={preview.isPending} data-testid="template-preview-btn">
@@ -653,7 +688,7 @@ function Detail({ summaryId }: { summaryId: string }) {
                       {v.version === template.version && <span className="subtle">{" "}{t("current")}</span>}
                     </td>
                     <td className="trunc">{v.subject}</td>
-                    <td className="mono subtle">{v.variables.map((n) => `{{${n}}}`).join(" ") || "—"}</td>
+                    <td className="mono subtle">{v.variables.map((n) => `{{${n}}}`).join(" ") || "-"}</td>
                     <td className="num subtle">{formatDateTime(v.created_at)}</td>
                   </tr>
                 ))}
@@ -731,6 +766,28 @@ export default function Templates() {
     </Button>
   );
 
+  const switcher = (
+    <nav className="switcher" aria-label={t("Templates")}>
+      {list.map((x) => (
+        <button
+          key={x.id}
+          type="button"
+          className="chip"
+          aria-pressed={x.id === id}
+          onClick={() => void navigate(`/p/${project}/templates/${x.id}`, { replace: true })}
+          data-testid="template-chip"
+        >
+          {x.name}
+          <span className="sub">v{x.version}</span>
+        </button>
+      ))}
+      <button type="button" className="chip add" onClick={() => setCreating(true)} data-testid="template-new-chip">
+        <Plus size={16} />
+        {t("New template")}
+      </button>
+    </nav>
+  );
+
   return (
     <div data-testid="templates">
       {list.length === 0 ? (
@@ -742,29 +799,10 @@ export default function Templates() {
         </>
       ) : (
         <>
-          <nav className="switcher" aria-label={t("Templates")}>
-            {list.map((x) => (
-              <button
-                key={x.id}
-                type="button"
-                className="chip"
-                aria-pressed={x.id === id}
-                onClick={() => void navigate(`/p/${project}/templates/${x.id}`, { replace: true })}
-                data-testid="template-chip"
-              >
-                {x.name}
-                <span className="sub">v{x.version}</span>
-              </button>
-            ))}
-            <button type="button" className="chip add" onClick={() => setCreating(true)} data-testid="template-new-chip">
-              <Plus size={16} />
-              {t("New template")}
-            </button>
-          </nav>
           {id && list.some((x) => x.id === id) ? (
-            <Detail key={id} summaryId={id} />
+            <Detail key={id} summaryId={id} switcher={switcher} />
           ) : id ? (
-            <ErrorState error={new Error(t("This template is not in this project."))} />
+            <>{switcher}<ErrorState error={new Error(t("This template is not in this project."))} /></>
           ) : list[0] ? (
             <Navigate to={list[0].id} replace />
           ) : null}

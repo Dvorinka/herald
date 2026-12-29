@@ -1,33 +1,26 @@
 import { RotateCw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router";
+import { useParams } from "react-router";
 import { toast } from "sonner";
 
 import { useQuery } from "@tanstack/react-query";
 import { useEvents } from "@/api/queries/events";
 import { useCancelVoiceCall, useVoiceCall, useVoiceSenders } from "@/api/queries/voice";
+import { AudioPlayer } from "@/components/audio-player";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { CurlButton, ErrorState, Loading, PageHead } from "@/components/common";
+import { Crumb } from "@/components/detail";
 import { Timeline } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatDateTime, formatTime } from "@/lib/format";
 import { t, tn, useLocale } from "@/lib/i18n";
+import { done, end, pend } from "@/lib/journey";
 import { useFirstTime } from "@/lib/motion";
 import { useProject } from "@/lib/project";
 import { fetchVoiceRecording, type VoiceCall } from "@/lib/voice";
 import { durationLabel, useVoiceRole, canSendVoice, voiceErrorText, voiceSenderName } from "./voice-shared";
-
-const done = (key: string, label: string, status: string, meta?: string): JourneyStep => ({
-  key, label, status, state: "done", ...(meta ? { meta } : {}),
-});
-const pend = (key: string, label: string): JourneyStep => ({
-  key, label, status: "pending", state: "pending",
-});
-const end = (key: string, label: string, status: string, tincture: JourneyStep["tincture"], meta?: string): JourneyStep => ({
-  key, label, status, state: "terminal", ...(tincture ? { tincture } : {}), ...(meta ? { meta } : {}),
-});
 
 /** The journey of one voice call, from its status and timestamps (ui.md section 3.4). */
 export function voiceJourney(call: VoiceCall): JourneyStep[] {
@@ -163,22 +156,18 @@ export default function VoiceCallDetail() {
 
   return (
     <div className="grid gap-5">
-      <nav className="text-sm text-fg-subtle">
-        <Link className="link inline-flex min-h-6 items-center" to={`/p/${project}/voice`} data-testid="voice-back">{t("Voice calls")}</Link>
-        {" / "}
-        <span className="font-mono">{call.id}</span>
-      </nav>
       <PageHead
         title={call.to}
         sub={
           <div className="head-meta">
-            <span>{t("From")} <b className="font-mono">{call.from || "—"}</b></span>
+            <span>{t("From")} <b className="font-mono">{call.from || "-"}</b></span>
             <span>{t("Sender")} <b>{voiceSenderName(senders, call.sender_id)}</b></span>
             <span>{t("Created")} <b>{formatDateTime(call.created_at)}</b></span>
           </div>
         }
         eyebrow={
           <>
+            <Crumb to={`/p/${project}/voice`} label={t("Voice calls")} id={call.id} testId="voice-back" />
             <span className={`pill t-${call.status === "failed" ? "gules" : call.status === "completed" ? "vert" : call.status === "busy" || call.status === "no_answer" ? "or" : "azure"}`}>
               {t("Voice call")} · {call.status}
             </span>
@@ -209,8 +198,8 @@ export default function VoiceCallDetail() {
               <div className="grid gap-3">
                 <p className="whitespace-pre-wrap text-sm" data-testid="voice-script">{call.tts_text}</p>
                 <div className="grid grid-cols-2 gap-3 text-xs text-fg-subtle">
-                  <span>{t("Voice")}: <b className="text-fg">{call.tts_voice || "—"}</b></span>
-                  <span>{t("Language")}: <b className="text-fg">{call.tts_language || "—"}</b></span>
+                  <span>{t("Voice")}: <b className="text-fg">{call.tts_voice || "-"}</b></span>
+                  <span>{t("Language")}: <b className="text-fg">{call.tts_language || "-"}</b></span>
                 </div>
               </div>
             ) : call.audio_url ? (
@@ -243,9 +232,7 @@ export default function VoiceCallDetail() {
               <p className="text-sm text-fg-subtle">{t("Loading recording…")}</p>
             ) : (
               <div className="grid gap-3">
-                <audio controls src={recording.url} className="w-full" data-testid="voice-recording">
-                  <track kind="captions" label={t("Call recording")} />
-                </audio>
+                <AudioPlayer src={recording.url} label={t("Call recording")} testId="voice-recording" />
                 <div className="flex flex-wrap items-center gap-2">
                   <a className="link inline-flex min-h-6 items-center text-sm" href={recording.url} download={`call-${call.id}.mp3`} data-testid="voice-recording-download">
                     {t("Download recording")}
@@ -283,23 +270,23 @@ export default function VoiceCallDetail() {
             <dt>{t("To")}</dt>
             <dd className="font-mono">{call.to}</dd>
             <dt>{t("From")}</dt>
-            <dd className="font-mono">{call.from || "—"}</dd>
+            <dd className="font-mono">{call.from || "-"}</dd>
             <dt>{t("Sender")}</dt>
             <dd>{voiceSenderName(senders, call.sender_id)}</dd>
             <dt>{t("Attempts")}</dt>
             <dd className="tabular">{call.attempts}</dd>
             <dt>{t("Provider call id")}</dt>
-            <dd><span className="mono trunc">{call.provider_call_id ?? "—"}</span></dd>
+            <dd><span className="mono trunc">{call.provider_call_id ?? "-"}</span></dd>
             <dt>{t("Duration")}</dt>
             <dd className="tabular">{durationLabel(call.duration_seconds)}</dd>
             <dt>{t("Scheduled")}</dt>
-            <dd className="tabular">{call.scheduled_at ? formatDateTime(call.scheduled_at) : "—"}</dd>
+            <dd className="tabular">{call.scheduled_at ? formatDateTime(call.scheduled_at) : "-"}</dd>
             <dt>{t("Started")}</dt>
-            <dd className="tabular">{call.started_at ? formatDateTime(call.started_at) : "—"}</dd>
+            <dd className="tabular">{call.started_at ? formatDateTime(call.started_at) : "-"}</dd>
             <dt>{t("Answered")}</dt>
-            <dd className="tabular">{call.answered_at ? formatDateTime(call.answered_at) : "—"}</dd>
+            <dd className="tabular">{call.answered_at ? formatDateTime(call.answered_at) : "-"}</dd>
             <dt>{t("Ended")}</dt>
-            <dd className="tabular">{call.ended_at ? formatDateTime(call.ended_at) : "—"}</dd>
+            <dd className="tabular">{call.ended_at ? formatDateTime(call.ended_at) : "-"}</dd>
             <dt>{t("Updated")}</dt>
             <dd className="tabular">{formatDateTime(call.updated_at)}</dd>
             {call.last_error && (

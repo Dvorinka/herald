@@ -311,6 +311,10 @@ func (h *handlers) resendCreateBroadcast(c *gin.Context) {
 		return
 	}
 	if req.Send && scheduledAt == nil {
+		if rerr := h.campaignGate(c.Request.Context(), projectID, b.ID, "start"); rerr != nil {
+			resendFail(c, rerr.status, rerr.code, rerr.msg)
+			return
+		}
 		started, _, err := h.store.TransitionBroadcast(c.Request.Context(), projectID, b.ID, "start", actorOf(c))
 		if err != nil {
 			h.log.ErrorContext(c.Request.Context(), "resend start broadcast", "error", err)
@@ -596,6 +600,10 @@ func (h *handlers) resendSendBroadcast(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"id": b.ID})
+		return
+	}
+	if rerr := h.campaignGate(ctx, projectID, id, "start"); rerr != nil {
+		resendFail(c, rerr.status, rerr.code, rerr.msg)
 		return
 	}
 	b, _, err := h.store.TransitionBroadcast(ctx, projectID, id, "start", actorOf(c))

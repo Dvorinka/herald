@@ -24,6 +24,42 @@ export const routes: Route[] = [
     s.retention = next;
     return [200, s.retention];
   }],
+  ["GET", /^\/v1\/settings\/campaigns$/, (_m, req) => [200, storeFor(req).campaign]],
+  ["PATCH", /^\/v1\/settings\/campaigns$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    if (!isObj(body) || Object.keys(body).length === 0) throw new HttpError(400, "invalid_request", "Give at least one campaign setting to change.");
+    const privacy = field(body, "privacy_url");
+    if (typeof privacy === "string" && privacy !== "" && !/^https?:\/\/[^/]+/.test(privacy)) throw new HttpError(400, "invalid_request", "privacy_url must be an http or https URL.");
+    s.campaign = { ...s.campaign, ...body };
+    return [200, s.campaign];
+  }],
+  ["GET", /^\/v1\/settings\/usage-limits$/, (_m, req) => [200, storeFor(req).usageLimits]],
+  ["PATCH", /^\/v1\/settings\/usage-limits$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    if (!isObj(body) || Object.keys(body).length === 0) throw new HttpError(400, "invalid_request", "Give at least one usage limit to change.");
+    const checks = [
+      ["monthly_message_limit", 100000000],
+      ["sms_daily_limit", 100000],
+      ["voice_daily_limit", 100000],
+      ["usage_alert_percent", 100],
+    ] as const;
+    const next = { ...s.usageLimits };
+    let changed = false;
+    for (const [key, limit] of checks) {
+      const v = field(body, key);
+      if (v === undefined) continue;
+      if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > limit) {
+        throw new HttpError(400, "invalid_request", "monthly_message_limit must be 0 to 100000000, sms_daily_limit and voice_daily_limit must be 0 to 100000, and usage_alert_percent must be 0 to 100.");
+      }
+      next[key] = v;
+      changed = true;
+    }
+    if (!changed) throw new HttpError(400, "invalid_request", "Give at least one usage limit to change.");
+    s.usageLimits = next;
+    return [200, s.usageLimits];
+  }],
   ["GET", /^\/v1\/settings\/tracking$/, (_m, req) => [200, storeFor(req).tracking]],
   ["PATCH", /^\/v1\/settings\/tracking$/, async (_m, req) => {
     const s = storeFor(req);

@@ -48,17 +48,17 @@ export default function Login() {
   return (
     <AuthShell title={t("Sign in to herald")} sub={t("Your mail, your instance. Sign in to continue.")}>
       <h1>{t("Sign in")}</h1>
-      <p className="lead">{t("Sessions are per person: whoever signs in sees only the projects their role lets them open.")}</p>
+      <p className="lead">{t("Sign in with your herald account to open the workspaces your role grants access to.")}</p>
       <form className="mt-10 grid max-w-md gap-5" onSubmit={(e) => void submit(e)} noValidate>
-        <div className="grid gap-2">
+        <div className="field">
           <Label htmlFor="login-email">{t("Email")}</Label>
           <Input id="login-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" spellCheck={false} data-testid="login-email" />
         </div>
-        <div className="grid gap-2">
+        <div className="field">
           <Label htmlFor="login-password">{t("Password")}</Label>
           <Input id="login-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" data-testid="login-password" />
         </div>
-        <div className="grid gap-2">
+        <div className="field">
           <Label htmlFor="login-totp">{t("Authenticator or recovery code")}</Label>
           <Input id="login-totp" type="text" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} autoComplete="one-time-code" spellCheck={false} placeholder={t("123456 or a recovery code")} data-testid="login-totp" />
           <p className="text-sm text-fg-muted">{t("Only needed if you turned on authenticator sign-in.")}</p>

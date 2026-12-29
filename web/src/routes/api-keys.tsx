@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { ApiError, type Schemas } from "@/api/client";
 import { useApiKeys, useCreateApiKey, useRevokeApiKey } from "@/api/queries/api-keys";
 import { Status } from "@/components/brand/marks";
+import { KeyArt } from "@/components/brand/key-art";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -133,7 +134,7 @@ export function CreateKeyDialog({ open, onOpenChange, defaultScopes = ["read"], 
                 <p className="field-help">{t("Legacy bundles keep their original rights. Or pick exact per-resource actions below; a key then gets only those.")}</p>
                 <div className="grid gap-2">
                   {SCOPES.map((scope) => (
-                    <div key={scope.value} className="flex items-start gap-3 rounded-md border border-border-strong px-3 py-2 text-sm has-checked:border-fg has-checked:bg-bg-hover">
+                    <div key={scope.value} className="pick">
                       <input id={`scope-${scope.value}`} type="checkbox" className="mt-1 size-4 accent-current" checked={scopes.includes(scope.value)} onChange={() => toggle(scope.value)} data-testid={`scope-${scope.value}`} />
                       <Label htmlFor={`scope-${scope.value}`} className="grid gap-0.5 font-normal">
                         <span className="font-medium">{tText(scope.label)}</span>
@@ -146,9 +147,9 @@ export function CreateKeyDialog({ open, onOpenChange, defaultScopes = ["read"], 
                   {SCOPE_GROUPS.map((group) => (
                     <fieldset key={group.resource} className="grid gap-2">
                       <legend className="text-sm font-medium">{tText(group.label)}</legend>
-                      <div className="flex flex-wrap gap-2">
+                      <div className="picks">
                         {group.scopes.map((scope) => (
-                          <div key={scope.value} className="flex items-start gap-2 rounded-md border border-border-strong px-2.5 py-1.5 text-sm has-checked:border-fg has-checked:bg-bg-hover">
+                          <div key={scope.value} className="pick">
                             <input id={`scope-${scope.value}`} type="checkbox" className="mt-1 size-4 accent-current" checked={scopes.includes(/* SAFETY: scope.value only comes from lib/scopes.ts vocabulary, all members of the spec scope enum. */ scope.value as Scope)} onChange={() => toggle(/* SAFETY: same invariant as checked above; scope.value is only ever a lib/scopes.ts vocabulary value. */ scope.value as Scope)} data-testid={`scope-${scope.value}`} />
                             <Label htmlFor={`scope-${scope.value}`} className="grid gap-0.5 font-normal">
                               <span className="font-medium">{tText(scope.label)} <span className="mono text-xs text-fg-muted">{scope.value}</span></span>
@@ -162,7 +163,7 @@ export function CreateKeyDialog({ open, onOpenChange, defaultScopes = ["read"], 
                 </div>
                 {scopes.length === 0 && <p className="field-help text-gules-text">{t("Choose at least one scope.")}</p>}
               </fieldset>
-              <div className="grid gap-2">
+              <div className="field">
                 <Label htmlFor="key-expiry">{t("Expires")}</Label>
                 <Select
                   id="key-expiry"
@@ -177,7 +178,7 @@ export function CreateKeyDialog({ open, onOpenChange, defaultScopes = ["read"], 
                   <option value="1y">{t("In 1 year")}</option>
                 </Select>
               </div>
-              <div className="grid gap-2">
+              <div className="field">
                 <Label htmlFor="key-cidrs">{t("Allowed client IPs / CIDRs (optional)")}</Label>
                 <Input id="key-cidrs" value={cidrsText} onChange={(e) => setCidrsText(e.target.value)} placeholder="203.0.113.0/24, 198.51.100.7" spellCheck={false} data-testid="key-cidrs" aria-describedby="key-cidrs-hint" />
                 <p id="key-cidrs-hint" className="field-help">{t("Comma-separated CIDR prefixes or IPs. Empty allows any IP. Enforced on the HTTP API.")}</p>
@@ -260,7 +261,7 @@ export default function ApiKeys() {
     <>
       <PageHead
         title={t("API keys")}
-        sub={t("Credentials applications use to call the public API. Plaintext keys are shown once; herald stores only hashes.")}
+        sub={t("Scoped credentials for apps and agents calling the public API. Plaintext keys appear once; herald stores only hashes.")}
         actions={
           <>
             <CurlButton path="/v1/api-keys" />
@@ -278,49 +279,34 @@ export default function ApiKeys() {
             <h2 id="api-keys-heading">{t("Keys")}</h2>
             <span className="meta">{tn(activeCount, "{count} active")}{list.length - activeCount > 0 ? t(", {count} revoked", { count: formatNumber(list.length - activeCount) }) : ""}</span>
           </div>
-          <table className="table table-stack" aria-label={t("API keys")} data-testid="api-keys-table">
-            <colgroup>
-              <col style={{ width: 52 }} />
-              <col />
-              <col style={{ width: 150 }} />
-              <col style={{ width: 190 }} />
-              <col style={{ width: 130 }} />
-              <col style={{ width: 116 }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <th scope="col">{t("Status")}</th>
-                <th scope="col">{t("Name and prefix")}</th>
-                <th scope="col" data-sm="hide">{t("Scopes")}</th>
-                <th scope="col" data-sm="hide">{t("Created")}</th>
-                <th scope="col" className="num" data-sm="hide">{t("Last used")}</th>
-                <th scope="col" className="num" data-sm="end"><span className="sr-only">{t("Actions")}</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.map((key) => (
-                <tr key={key.id} data-testid="api-key-row">
-                  <td><Status status={active(key) ? "enabled" : "disabled"}>{key.revoked_at ? t("Revoked") : expired(key) ? t("Expired") : t("Active")}</Status></td>
-                  <td>
-                    <div className="two">
-                      <span>{key.name}</span>
-                      <span className="s mono" title={key.id}>{key.prefix}…{key.expires_at ? ` · ${t("expires {date}", { date: formatRelative(key.expires_at) })}` : ""}{(key.allowed_cidrs?.length ?? 0) > 0 ? ` · ${t("{count} IP ranges", { count: formatNumber(key.allowed_cidrs?.length ?? 0) })}` : ""}</span>
-                    </div>
-                  </td>
-                  <td data-sm="hide">{scopeTags(key.scopes)}</td>
-                  <td className="subtle" data-sm="hide" title={key.created_at}>{formatRelative(key.created_at)}</td>
-                  <td className="num subtle" data-sm="hide" title={key.last_used_at ?? t("Never used")}>{key.last_used_at ? formatRelative(key.last_used_at) : t("Never")}</td>
-                  <td className="num" data-sm="end">
-                    {active(key) && (
-                      <Button variant="danger" size="sm" onClick={() => setRevoking(key)} data-testid={`revoke-${key.id}`}>
-                        <Trash2 />{t("Revoke")}
-                      </Button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ul className="keyring" aria-label={t("API keys")} data-testid="api-keys-table">
+            {list.toSorted((a, b) => Number(active(b)) - Number(active(a))).map((key) => (
+              <li key={key.id} className="keycard" data-testid="api-key-row" data-dead={!active(key) || undefined}>
+                <div className="key-plate">
+                  <KeyArt id={key.id} name={key.name} dead={!active(key)} />
+                  <Status status={active(key) ? "enabled" : "disabled"}>{key.revoked_at ? t("Revoked") : expired(key) ? t("Expired") : t("Active")}</Status>
+                </div>
+                <div className="key-body">
+                  <h3>{key.name}</h3>
+                  <p className="mono" title={key.id}>{key.prefix}…</p>
+                  {scopeTags(key.scopes)}
+                  {(key.expires_at || (key.allowed_cidrs?.length ?? 0) > 0) && (
+                    <p className="key-note">
+                      {[key.expires_at ? t("expires {date}", { date: formatRelative(key.expires_at) }) : "", (key.allowed_cidrs?.length ?? 0) > 0 ? t("{count} IP ranges", { count: formatNumber(key.allowed_cidrs?.length ?? 0) }) : ""].filter(Boolean).join(", ")}
+                    </p>
+                  )}
+                </div>
+                <div className="key-foot">
+                  <span title={key.last_used_at ?? t("Never used")}>{key.last_used_at ? t("Used {when}", { when: formatRelative(key.last_used_at) }) : t("Never used")}</span>
+                  {active(key) && (
+                    <Button variant="ghost" size="sm" className="act-danger" onClick={() => setRevoking(key)} data-testid={`revoke-${key.id}`}>
+                      <Trash2 />{t("Revoke")}
+                    </Button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
           <div className="list-foot">
             <span><KeyRound size={14} /> {t("Keys are project-scoped. The admin scope passes every scope check.")}</span>
           </div>

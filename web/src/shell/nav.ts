@@ -279,6 +279,42 @@ export function activeNavKey(relPath: string, groups: NavGroup[]): string | unde
   return best?.key;
 }
 
+/** Human label for a detail page's kind, keyed by the matched nav section. */
+export function detailTitleKey(section: string): string | undefined {
+  switch (section) {
+    case "emails": return "Email";
+    case "inbound": return "Inbound message";
+    case "broadcasts": return "Broadcast";
+    case "triggers": return "Trigger";
+    case "webhooks": return "Webhook";
+    case "domains": return "Domain";
+    case "providers": return "Provider";
+    case "providers/inbound": return "Inbound source";
+    case "templates": return "Template";
+    case "organizations": return "Organization";
+    case "segments": return "Segment";
+    case "verifications": return "Verification";
+    case "playground": return "Playground";
+    case "voice": return "Voice call";
+    case "voice/senders": return "Voice senders";
+    case "voice/inbound": return "Inbound voice calls";
+    case "sms": return "SMS message";
+    case "sms/conversations": return "SMS conversations";
+    case "sms/senders": return "SMS senders";
+    case "sms/templates": return "SMS templates";
+    case "sms/broadcasts": return "SMS broadcasts";
+    case "sms/inbound": return "Inbound SMS";
+    case "push": return "Push message";
+    case "push/subscriptions": return "Push subscriptions";
+    case "push/senders": return "Push senders";
+    case "projects": return "Project";
+    case "routes": return "Route";
+    case "contacts": return "Contact";
+    case "events": return "Event";
+    default: return undefined;
+  }
+}
+
 /** Ids open their detail page: em_ -> emails, in_ -> inbound, bc_ -> broadcasts, trg_ -> triggers, sg_ -> segments, src_ -> providers (Inbound tab). Contacts have no detail page; ct_ opens the list. */
 export function routeForId(id: string): string | null {
   if (/^em_[A-Za-z0-9]{4,}$/.test(id)) return `emails/${id}`;

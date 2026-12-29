@@ -141,6 +141,7 @@ export interface SmsInboundMessage {
 export interface SmsInboundFilters {
   sender_id?: string;
   from_number?: string;
+  q?: string;
   action?: string;
   cursor?: string;
   limit?: number;
@@ -150,6 +151,7 @@ export interface SmsMessageFilters {
   status?: string;
   sender_id?: string;
   to?: string;
+  q?: string;
   cursor?: string;
   limit?: number;
 }
@@ -517,6 +519,7 @@ export async function listSmsMessages(project: string, filters: SmsMessageFilter
   if (filters.status) qs.set("status", filters.status);
   if (filters.sender_id) qs.set("sender_id", filters.sender_id);
   if (filters.to) qs.set("to", filters.to);
+  if (filters.q) qs.set("q", filters.q);
   if (filters.cursor) qs.set("cursor", filters.cursor);
   qs.set("limit", String(filters.limit ?? 50));
   return listOf(await request<SmsList<SmsMessage> | SmsMessage[]>(project, "GET", `/v1/sms/messages?${qs.toString()}`));
@@ -534,6 +537,7 @@ export async function listSmsInbound(project: string, filters: SmsInboundFilters
   const qs = new URLSearchParams();
   if (filters.sender_id) qs.set("sender_id", filters.sender_id);
   if (filters.from_number) qs.set("from_number", filters.from_number);
+  if (filters.q) qs.set("q", filters.q);
   if (filters.action) qs.set("action", filters.action);
   if (filters.cursor) qs.set("cursor", filters.cursor);
   qs.set("limit", String(filters.limit ?? 50));

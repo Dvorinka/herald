@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { activeNavKey, hubForPath, NAV, navGroups, routeForId } from "./nav";
+import { activeNavKey, detailTitleKey, hubForPath, NAV, navGroups, routeForId } from "./nav";
 
 describe("navGroups", () => {
   it("hides the Instance group for single-workspace accounts", () => {
@@ -76,6 +76,18 @@ describe("hubForPath", () => {
   it("shows the Mail sandbox tab only in Test mode", () => {
     expect(hubForPath("sandbox", false)).toBeNull();
     expect(hubForPath("sandbox", true)).toMatchObject({ hub: { key: "mail" }, tab: { key: "sandbox" } });
+  });
+});
+
+describe("detailTitleKey", () => {
+  it("names every detail page kind instead of showing its raw id", () => {
+    expect(detailTitleKey("emails")).toBe("Email");
+    expect(detailTitleKey("inbound")).toBe("Inbound message");
+    expect(detailTitleKey("broadcasts")).toBe("Broadcast");
+    expect(detailTitleKey("sms")).toBe("SMS message");
+    expect(detailTitleKey("sms/conversations")).toBe("SMS conversations");
+    expect(detailTitleKey("organizations")).toBe("Organization");
+    expect(detailTitleKey("provider")).toBeUndefined();
   });
 });
 

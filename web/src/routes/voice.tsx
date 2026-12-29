@@ -6,6 +6,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { useCreateVoiceCall, useVoiceCalls, useVoiceSenders } from "@/api/queries/voice";
+import { Recent } from "@/components/brand/recent";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -16,6 +17,7 @@ import { formatRelative } from "@/lib/format";
 import { t, tText, useLocale } from "@/lib/i18n";
 import { modeSuffix, useMode } from "@/lib/mode";
 import { useProject } from "@/lib/project";
+import { statusOf } from "@/lib/status";
 import { createVoiceCallBody, normalizeE164, voiceCallKind, type VoiceSender } from "@/lib/voice";
 import { VOICE_STATUSES, VoiceStatusWord, canSendVoice, durationLabel, useVoiceRole, voiceErrorText, voiceSenderName } from "./voice-shared";
 
@@ -255,6 +257,7 @@ export default function VoiceCalls() {
         </p>
       )}
 
+      <Recent label={t("Recent calls")} items={rows.map((r) => ({ id: r.id, status: r.status, title: `${r.to}: ${statusOf(r.status).label}`, to: `/p/${project}/voice/${r.id}` }))} />
       <div className="filterbar">
         <div className="facets flex flex-wrap gap-1" role="group" aria-label={t("Status")}>
           <button type="button" className="chip" aria-pressed={status === ""} onClick={() => setFilter("status", "")} data-testid="voice-facet-all">

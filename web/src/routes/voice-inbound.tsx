@@ -3,6 +3,7 @@ import { Search } from "lucide-react";
 import { useState } from "react";
 
 import { useVoiceInbound, useVoiceInboundCall, useVoiceSenders } from "@/api/queries/voice";
+import { Recent } from "@/components/brand/recent";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Status } from "@/components/brand/marks";
 import { Button } from "@/components/ui/button";
@@ -35,14 +36,14 @@ function InboundDialog({ id, onClose }: { id: string | null; onClose: () => void
               <div><dt>{t("From")}</dt><dd className="font-mono">{call.from_number}</dd></div>
               <div><dt>{t("To")}</dt><dd className="font-mono">{call.to_number}</dd></div>
               <div><dt>{t("Sender")}</dt><dd>{voiceSenderName(senders.data?.data ?? [], call.sender_id)}</dd></div>
-              <div><dt>{t("Provider call id")}</dt><dd className="font-mono trunc">{call.provider_call_id ?? "—"}</dd></div>
+              <div><dt>{t("Provider call id")}</dt><dd className="font-mono trunc">{call.provider_call_id ?? "-"}</dd></div>
               <div><dt>{t("Duration")}</dt><dd className="tabular">{durationLabel(call.duration_seconds)}</dd></div>
-              <div><dt>{t("Digits")}</dt><dd className="font-mono">{call.digits ?? "—"}</dd></div>
+              <div><dt>{t("Digits")}</dt><dd className="font-mono">{call.digits ?? "-"}</dd></div>
               <div><dt>{t("Received")}</dt><dd className="tabular">{formatDateTime(call.created_at)}</dd></div>
               <div>
                 <dt>{t("Recording URL")}</dt>
                 <dd className="break-all font-mono text-xs">
-                  {call.recording_url ? <a className="link" href={call.recording_url} target="_blank" rel="noreferrer">{call.recording_url}</a> : "—"}
+                  {call.recording_url ? <a className="link" href={call.recording_url} target="_blank" rel="noreferrer">{call.recording_url}</a> : "-"}
                 </dd>
               </div>
             </dl>
@@ -79,6 +80,15 @@ export default function VoiceInbound() {
       <PageHead
         title={t("Inbound voice calls")}
         sub={t("Inbound calls reported by your voice providers and bridges, with digits, duration and recording references.")}
+        actions={<CurlButton path="/v1/voice/inbound" />}
+      />
+      <Recent
+        label={t("Recent calls")}
+        items={rows.map((c) => ({
+          id: c.id,
+          status: c.status === "completed" ? "completed" : c.status === "no_answer" ? "no_answer" : c.status === "busy" ? "busy" : c.status === "failed" ? "failed" : "received",
+          title: `${c.from_number} -> ${c.to_number}`,
+        }))}
       />
       <div className="filterbar">
         <Select
@@ -122,7 +132,7 @@ export default function VoiceInbound() {
         </Empty>
       ) : (
         <div className="card card-flush overflow-hidden">
-          <table className="table table-stack" aria-label={t("Inbound voice calls")} data-testid="voice-inbound-table">
+          <table className="table table-stack voice-in-table" aria-label={t("Inbound voice calls")} data-testid="voice-inbound-table">
             <thead>
               <tr>
                 <th scope="col">{t("Status")}</th>
@@ -154,7 +164,7 @@ export default function VoiceInbound() {
                     </span>
                   </td>
                   <td className="font-mono text-sm" data-sm="hide">{c.to_number}</td>
-                  <td className="font-mono text-sm" data-sm="hide">{c.digits ?? "—"}</td>
+                  <td className="font-mono text-sm" data-sm="hide">{c.digits ?? "-"}</td>
                   <td className="num" data-sm="hide">{durationLabel(c.duration_seconds)}</td>
                   <td title={c.created_at}>{formatRelative(c.created_at)}</td>
                 </tr>

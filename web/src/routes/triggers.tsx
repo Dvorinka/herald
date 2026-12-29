@@ -1,6 +1,6 @@
-import { Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { Mail, Pencil, Plus, Search, Trash2, UserRound, X, Zap } from "lucide-react";
 import { useMemo, useRef, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 
 import type { Schemas } from "@/api/client";
@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SwitchButton } from "@/components/ui/switch";
 import { filterObjectToRows, filterRowsToObject, formatDelay, type FilterRow } from "@/lib/audience";
 import { formatNumber, formatRelative } from "@/lib/format";
 import { t, tn, useLocale } from "@/lib/i18n";
@@ -25,12 +26,6 @@ export function triggerSummary(trig: Trigger, templates: Schemas["TemplateSummar
   const entries = Object.entries(filter);
   const when = entries.length > 0 ? t(" and {conditions}", { conditions: entries.map(([k, v]) => t("{key} is {value}", { key: k, value: typeof v === "string" ? v : JSON.stringify(v) })).join(", ") }) : "";
   return `${t("When {event} arrives", { event: trig.event_name })}${when}${t(", wait {delay}, then send {template}", { delay: formatDelay(trig.delay_seconds), template: templateName(templates, trig.template_id) })}`;
-}
-
-function SwitchButton({ checked, onToggle, label, testId }: { checked: boolean; onToggle: () => void; label: string; testId: string }) {
-  return (
-    <button type="button" role="switch" aria-checked={checked} aria-label={label} className={`switch ${checked ? "on" : ""}`} onClick={(e) => { e.stopPropagation(); onToggle(); }} data-testid={testId} />
-  );
 }
 
 export function TriggerDialog({ trigger, templates, topics, onClose }: { trigger: Trigger | "new" | null; templates: Schemas["TemplateSummary"][]; topics: Schemas["Topic"][]; onClose: () => void }) {
@@ -262,7 +257,7 @@ export default function Triggers() {
     <>
       <PageHead
         title={t("Triggers")}
-        sub={t("When an app event arrives, herald sends one template to that contact. Firings are listed on each trigger.")}
+        sub={t("Automate one follow-up email per event. Rules run once per matching contact and record every firing on the trigger detail page.")}
         actions={
           <>
             <CurlButton path="/v1/triggers" />
@@ -298,56 +293,35 @@ export default function Triggers() {
             <h2 id="triggers-heading">{t("Rules")}</h2>
             <span className="meta">{tn(shown.length, "{count} shown")}</span>
           </div>
-          <table className="table table-stack" aria-label={t("Triggers")} data-testid="triggers-table">
-            <colgroup>
-              <col style={{ width: 110 }} />
-              <col />
-              <col style={{ width: 120 }} className="hide-sm" />
-              <col style={{ width: 110 }} className="hide-sm" />
-              <col style={{ width: 245 }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <th scope="col">{t("State")}</th>
-                <th scope="col">{t("Rule")}</th>
-                <th scope="col" data-sm="hide">{t("Delay")}</th>
-                <th scope="col" data-sm="hide">{t("Topic")}</th>
-                <th scope="col" className="num" data-sm="end">
-                  <span className="sr-only">{t("Actions")}</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((trig, i) => (
-                <tr key={trig.id} aria-selected={i === sel} onClick={() => void navigate(`/p/${project}/triggers/${trig.id}`)} onMouseEnter={() => setSel(i)} data-testid="trigger-row">
-                  <td>
-                    <Status status={trig.enabled ? "enabled" : "disabled"} />
-                  </td>
-                  <td>
-                    <div className="two">
-                      <span>{trig.name}</span>
-                      <span className="s">{triggerSummary(trig, templates)}</span>
-                    </div>
-                  </td>
-                  <td data-sm="hide">{formatDelay(trig.delay_seconds)}</td>
-                  <td className="subtle" data-sm="hide">{trig.topic_id ? topicName(topics, trig.topic_id) : t("Any")}</td>
-                  <td className="num" data-sm="end">
-                    <span className="inline-flex flex-wrap items-center justify-end gap-1">
-                      <SwitchButton checked={trig.enabled} onToggle={() => void toggle(trig)} label={trig.enabled ? t("Disable {name}", { name: trig.name }) : t("Enable {name}", { name: trig.name })} testId={`trigger-toggle-${trig.id}`} />
-                      <Button variant="secondary" size="sm" onClick={(e) => { e.stopPropagation(); setDialog(trig); }} data-testid={`edit-trigger-${trig.id}`}>
-                        <Pencil />{t("Edit")}
-                      </Button>
-                      <Button variant="danger" size="sm" onClick={(e) => { e.stopPropagation(); setDeleting(trig); }} data-testid={`delete-trigger-${trig.id}`}>
-                        <Trash2 />{t("Delete")}
-                      </Button>
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ul className="flows" aria-label={t("Triggers")} data-testid="triggers-table">
+            {shown.map((trig, i) => (
+              <li key={trig.id} className="flow" data-off={!trig.enabled || undefined} data-sel={i === sel || undefined} data-testid="trigger-row">
+                <div className="flow-head">
+                  <Status status={trig.enabled ? "enabled" : "disabled"} />
+                  <h3><Link to={`/p/${project}/triggers/${trig.id}`} onFocus={() => setSel(i)} aria-description={triggerSummary(trig, templates)}>{trig.name}</Link></h3>
+                  <span className="acts items-center">
+                    <SwitchButton checked={trig.enabled} onToggle={() => void toggle(trig)} label={trig.enabled ? t("Disable {name}", { name: trig.name }) : t("Enable {name}", { name: trig.name })} testId={`trigger-toggle-${trig.id}`} />
+                    <Button variant="ghost" size="icon-sm" aria-label={t("Edit")} onClick={() => setDialog(trig)} data-testid={`edit-trigger-${trig.id}`}><Pencil /></Button>
+                    <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} onClick={() => setDeleting(trig)} data-testid={`delete-trigger-${trig.id}`}><Trash2 /></Button>
+                  </span>
+                </div>
+                <div className="flow-line">
+                  <div className="flow-step">
+                    <Zap aria-hidden="true" /><span>{t("When event arrives")}</span><b className="mono">{trig.event_name}</b>
+                    {filterObjectToRows(trig.filter).filter((f) => f.key !== "").map((f) => <em key={f.key}>{t("{key} is {value}", { key: f.key, value: f.value })}</em>)}
+                  </div>
+                  <div className="flow-wire"><span>{trig.delay_seconds > 0 ? t("wait {delay}", { delay: formatDelay(trig.delay_seconds) }) : t("right away")}</span></div>
+                  <div className="flow-step">
+                    <Mail aria-hidden="true" /><span>{t("Send template")}</span><b>{templateName(templates, trig.template_id)}</b>
+                  </div>
+                  <div className="flow-wire"><span>{trig.topic_id ? topicName(topics, trig.topic_id) : t("any topic")}</span></div>
+                  <div className="flow-step"><UserRound aria-hidden="true" /><span>{t("Recipient")}</span><b>{t("Matching contact")}</b></div>
+                </div>
+              </li>
+            ))}
+          </ul>
           <div className="list-foot">
-            <span>{t("{count} enabled · last change {when}", { count: formatNumber(rows.filter((x) => x.enabled).length), when: rows[0] ? formatRelative(rows[0].updated_at) : "—" })}</span>
+            <span>{t("{count} enabled · last change {when}", { count: formatNumber(rows.filter((x) => x.enabled).length), when: rows[0] ? formatRelative(rows[0].updated_at) : "-" })}</span>
           </div>
         </section>
       )}

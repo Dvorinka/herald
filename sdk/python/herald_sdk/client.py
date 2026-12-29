@@ -170,6 +170,10 @@ class HeraldClient:
     def rotate_inbound_source_token(self, source_id: str) -> dict:
         return self._request("POST", f"/v1/inbound-sources/{urllib.parse.quote(source_id, safe='')}/rotate-token")
 
+    def test_inbound_source(self, source_id: str) -> dict:
+        """Probe an SES inbound source's S3 bucket access."""
+        return self._request("POST", f"/v1/inbound-sources/{urllib.parse.quote(source_id, safe='')}/test")
+
     def get_email_attachment(self, email_id: str, index: int) -> bytes:
         return self._request("GET", f"/v1/emails/{urllib.parse.quote(email_id, safe='')}/attachments/{index}", raw=True)
 
@@ -260,6 +264,36 @@ class HeraldClient:
     def get_broadcast(self, broadcast_id: str) -> dict:
         return self._request("GET", f"/v1/broadcasts/{urllib.parse.quote(broadcast_id, safe='')}")
 
+    def create_broadcast(self, req: dict) -> dict:
+        return self._request("POST", "/v1/broadcasts", req)
+
+    def update_broadcast(self, broadcast_id: str, req: dict) -> dict:
+        """Change a broadcast that has not started; None clears an optional field."""
+        return self._request("PATCH", f"/v1/broadcasts/{urllib.parse.quote(broadcast_id, safe='')}", req)
+
+    def preflight_broadcast(self, broadcast_id: str) -> dict:
+        """Who it would reach and every campaign check. Sends nothing."""
+        return self._request("GET", f"/v1/broadcasts/{urllib.parse.quote(broadcast_id, safe='')}/preflight")
+
+    def get_broadcast_insights(self, broadcast_id: str) -> dict:
+        return self._request("GET", f"/v1/broadcasts/{urllib.parse.quote(broadcast_id, safe='')}/insights")
+
+    def test_broadcast(self, broadcast_id: str, to: list[str]) -> dict:
+        """Send the rendered broadcast to these addresses only."""
+        return self._request("POST", f"/v1/broadcasts/{urllib.parse.quote(broadcast_id, safe='')}/test", {"to": to})
+
+    def start_broadcast(self, broadcast_id: str) -> dict:
+        return self._request("POST", f"/v1/broadcasts/{urllib.parse.quote(broadcast_id, safe='')}/start", {})
+
+    def pause_broadcast(self, broadcast_id: str) -> dict:
+        return self._request("POST", f"/v1/broadcasts/{urllib.parse.quote(broadcast_id, safe='')}/pause", {})
+
+    def resume_broadcast(self, broadcast_id: str) -> dict:
+        return self._request("POST", f"/v1/broadcasts/{urllib.parse.quote(broadcast_id, safe='')}/resume", {})
+
+    def cancel_broadcast(self, broadcast_id: str) -> dict:
+        return self._request("POST", f"/v1/broadcasts/{urllib.parse.quote(broadcast_id, safe='')}/cancel", {})
+
     # -- stats / search / audit / providers -------------------------------
     def get_retention_settings(self) -> dict:
         return self._request("GET", "/v1/settings/retention")
@@ -272,6 +306,18 @@ class HeraldClient:
 
     def update_alert_thresholds(self, req: dict) -> dict:
         return self._request("PATCH", "/v1/settings/alert-thresholds", req)
+
+    def get_campaign_settings(self) -> dict:
+        return self._request("GET", "/v1/settings/campaigns")
+
+    def update_campaign_settings(self, req: dict) -> dict:
+        return self._request("PATCH", "/v1/settings/campaigns", req)
+
+    def get_usage_limits(self) -> dict:
+        return self._request("GET", "/v1/settings/usage-limits")
+
+    def update_usage_limits(self, req: dict) -> dict:
+        return self._request("PATCH", "/v1/settings/usage-limits", req)
 
     def get_stats(self, params: dict | None = None) -> dict:
         return self._request("GET", "/v1/stats", params=params)

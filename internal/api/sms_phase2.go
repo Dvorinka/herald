@@ -723,13 +723,18 @@ func (h *handlers) sendSMSBroadcast(c *gin.Context) {
 			return
 		}
 	}
-	if h.smsDailyCap > 0 {
+	dailyCap, err := h.store.EffectiveSMSDailyCap(ctx, projectID, h.smsDailyCap)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the SMS daily cap. Try again shortly.")
+		return
+	}
+	if dailyCap > 0 {
 		today, err := h.store.CountSMSMessagesSince(ctx, projectID, time.Now().UTC().Truncate(24*time.Hour))
 		if err != nil {
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the SMS daily cap. Try again shortly.")
 			return
 		}
-		if today+len(recips) > h.smsDailyCap {
+		if today+len(recips) > dailyCap {
 			fail(c, http.StatusTooManyRequests, "daily_cap_reached", smsDailyCapMessage)
 			return
 		}

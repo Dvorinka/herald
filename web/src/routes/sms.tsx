@@ -4,11 +4,13 @@ import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { Recent } from "@/components/brand/recent";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatRelative } from "@/lib/format";
 import { t, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
+import { statusOf } from "@/lib/status";
 import { SMS_STATUSES, SendSmsDialog, SmsStatusWord, canSendSms, senderName, useProjectRole, useSmsMessages, useSmsSenders } from "./sms-shared";
 
 export default function SmsMessages() {
@@ -20,22 +22,23 @@ export default function SmsMessages() {
   const [params, setParams] = useSearchParams();
   const status = params.get("status") ?? "";
   const senderId = params.get("sender_id") ?? "";
-  const to = params.get("to") ?? "";
-  const [search, setSearch] = useState(to);
+  const q = params.get("q") ?? params.get("to") ?? "";
+  const [search, setSearch] = useState(q);
   const [sendOpen, setSendOpen] = useState(false);
   const senders = useSmsSenders();
   const messages = useSmsMessages({
     status: status || undefined,
     senderId: senderId || undefined,
-    to: to || undefined,
+    q: q || undefined,
   });
-  const rows = messages.data?.data ?? [];
+  const rows = messages.rows;
   const senderRows = senders.data?.data ?? [];
 
   const setFilter = (k: string, v: string) => {
     const next = new URLSearchParams(params);
     if (v) next.set(k, v);
     else next.delete(k);
+    if (k === "q") next.delete("to");
     setParams(next, { replace: true });
   };
 
@@ -43,7 +46,7 @@ export default function SmsMessages() {
     <div className="grid gap-5">
       <PageHead
         title={t("SMS")}
-        sub={t("Text messages herald sent, and the senders that carry them.")}
+        sub={t("Outbound text messages across carriers and Android gateways, checked against opt-out lists before handoff.")}
         actions={
           <>
             <CurlButton method="POST" path="/v1/sms/messages" body={{ to: "+420 777 000 111", body: "hello" }} />
@@ -59,6 +62,7 @@ export default function SmsMessages() {
         </p>
       )}
 
+      <Recent label={t("Recent messages")} items={rows.map((r) => ({ id: r.id, status: r.status, title: `${r.to}: ${statusOf(r.status).label}`, to: `/p/${project}/sms/${r.id}` }))} />
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-1" role="group" aria-label={t("Status")}>
           <button type="button" className="chip" aria-pressed={status === ""} onClick={() => setFilter("status", "")} data-testid="sms-facet-all">
@@ -93,16 +97,16 @@ export default function SmsMessages() {
           className="relative ms-auto"
           onSubmit={(e) => {
             e.preventDefault();
-            setFilter("to", search.trim());
+            setFilter("q", search.trim());
           }}
         >
           <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-fg-subtle" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={t("Search by number")}
-            aria-label={t("Search by number")}
-            className="w-56 ps-9"
+            placeholder={t("Search by number or message")}
+            aria-label={t("Search by number or message")}
+            className="w-64 ps-9"
             data-testid="sms-search-to"
           />
         </form>
@@ -128,6 +132,14 @@ export default function SmsMessages() {
       ) : (
         <div className="card card-flush overflow-x-auto">
           <table className="table table-stack sms-table" aria-label={t("SMS messages")} data-testid="sms-messages-table">
+            <colgroup>
+              <col style={{ width: 130 }} />
+              <col style={{ width: 170 }} />
+              <col />
+              <col style={{ width: 170 }} />
+              <col style={{ width: 100 }} />
+              <col style={{ width: 130 }} />
+            </colgroup>
             <thead>
               <tr>
                 <th scope="col">{t("Status")}</th>
@@ -164,6 +176,13 @@ export default function SmsMessages() {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+      {messages.hasNextPage && (
+        <div className="flex justify-center">
+          <Button variant="secondary" onClick={() => void messages.fetchNextPage()} disabled={messages.isFetchingNextPage} data-testid="sms-load-more">
+            {messages.isFetchingNextPage ? t("Loading") : t("Load more")}
+          </Button>
         </div>
       )}
 

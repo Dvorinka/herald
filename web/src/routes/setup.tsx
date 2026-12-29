@@ -81,13 +81,15 @@ function AddDomain({ onAdded }: { onAdded: (id: string) => void }) {
     <>
       <h1>{t("Add the domain you send from")}</h1>
       <p className="lead">{t("A subdomain like mail.example.com keeps this mail's reputation apart from your main domain. herald lists the DNS records to publish next.")}</p>
-      <form className="mt-10 grid max-w-md gap-2" onSubmit={(e) => void submit(e)} noValidate>
-        <Label htmlFor="domain">{t("Domain")}</Label>
-        <div className="flex gap-2">
+      <form className="askbar mt-8" onSubmit={(e) => void submit(e)} noValidate>
+        <div className="field">
+          <Label htmlFor="domain">{t("Domain")}</Label>
           <Input id="domain" value={name} onChange={(e) => setName(e.target.value)} placeholder="mail.example.com" autoComplete="off" spellCheck={false} aria-invalid={error !== null} aria-describedby={error ? "domain-error" : undefined} data-testid="domain-input" />
+        </div>
+        <div className="actions">
           <Button type="submit" disabled={create.isPending} data-testid="add-domain">{create.isPending ? t("Adding") : t("Add domain")}</Button>
         </div>
-        {error && <p id="domain-error" className="text-sm text-gules-text" role="alert">{error}</p>}
+        {error && <p id="domain-error" className="field-help text-gules-text" role="alert">{error}</p>}
       </form>
       {waiting.length > 0 && (
         <div className="mt-10">
@@ -231,13 +233,15 @@ function TestSend({ domainId, onBack }: { domainId: string; onBack: () => void }
           : t("A real email from {name}, sent through your provider like any API call. Watch it land.", { name: name || t("your domain") })}
       </p>
       {!sentId ? (
-        <form className="mt-10 grid max-w-md gap-2" onSubmit={(e) => void submit(e)}>
-          <Label htmlFor="to">{t("Send to")}</Label>
-          <div className="flex gap-2">
+        <form className="askbar mt-8" onSubmit={(e) => void submit(e)}>
+          <div className="field">
+            <Label htmlFor="to">{t("Send to")}</Label>
             <Input id="to" type="email" value={to} onChange={(e) => setTo(e.target.value)} placeholder={me.data?.user.email ?? "you@example.com"} data-testid="test-to" />
+          </div>
+          <div className="actions">
             <Button type="submit" disabled={send.isPending || !name || !target} data-testid="send-test-email"><Send />{send.isPending ? t("Sending") : t("Send")}</Button>
           </div>
-          {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
+          {error && <p className="field-help text-gules-text" role="alert">{error}</p>}
         </form>
       ) : (
         <div className="mt-10" aria-live="polite" data-testid="test-status">
@@ -305,7 +309,7 @@ function SetupFlow() {
         </div>
         <div className="ob-inner">
           <div className="ob-count">{t("Step {page} of {total}", { page, total: steps.length })}</div>
-          <div className="mb-4 flex justify-end"><LocaleSwitcher /></div>
+          <div className="ob-lang"><LocaleSwitcher /></div>
           {stage === "domain" && <AddDomain onAdded={(id) => go({ domain: id })} />}
           {stage === "dns" && domainId && <Records id={domainId} onBack={() => go({})} onContinue={() => go({ domain: domainId, step: "send" })} />}
           {stage === "send" && domainId && <TestSend domainId={domainId} onBack={() => go({ domain: domainId })} />}

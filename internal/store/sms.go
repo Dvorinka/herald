@@ -490,7 +490,11 @@ func (s *Store) CreateSMSMessage(ctx context.Context, in CreateSMSInput) (SMSMes
 			return existing, true, nil
 		}
 	}
-	if in.DailyCap > 0 {
+	dailyCap, err := dailyCapTx(ctx, tx, in.ProjectID, "sms_daily_limit", in.DailyCap)
+	if err != nil {
+		return SMSMessage{}, false, err
+	}
+	if dailyCap > 0 {
 		dayStart := time.Now().UTC().Truncate(24 * time.Hour)
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "sms_daily|"+in.ProjectID+"|"+dayStart.Format("2006-01-02")); err != nil {
 			return SMSMessage{}, false, fmt.Errorf("lock sms daily cap: %w", err)
@@ -499,7 +503,7 @@ func (s *Store) CreateSMSMessage(ctx context.Context, in CreateSMSInput) (SMSMes
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM sms_messages WHERE project_id = $1 AND created_at >= $2`, in.ProjectID, dayStart).Scan(&today); err != nil {
 			return SMSMessage{}, false, fmt.Errorf("count sms daily cap: %w", err)
 		}
-		if today >= in.DailyCap {
+		if today >= dailyCap {
 			return SMSMessage{}, false, ErrSMSDailyLimit
 		}
 	}
@@ -613,6 +617,9 @@ type SMSFilter struct {
 	Status   string
 	SenderID string
 	To       string
+	// Q is a case-insensitive substring match over the number, body and
+	// sender name.
+	Q string
 }
 
 func (s *Store) ListSMSMessages(ctx context.Context, projectID string, f SMSFilter, cursor string, limit int) ([]SMSMessage, string, error) {
@@ -632,6 +639,12 @@ func (s *Store) ListSMSMessages(ctx context.Context, projectID string, f SMSFilt
 	if f.To != "" {
 		args = append(args, f.To)
 		where += fmt.Sprintf(" AND to_number = $%d", len(args))
+	}
+	if f.Q != "" {
+		args = append(args, likeContains(f.Q))
+		n := len(args)
+		where += fmt.Sprintf(` AND (to_number ILIKE $%d OR body ILIKE $%d OR EXISTS (
+			SELECT 1 FROM sms_senders s WHERE s.id = sms_messages.sender_id AND s.project_id = $1 AND s.name ILIKE $%d))`, n, n, n)
 	}
 	if cursor != "" {
 		var exists bool

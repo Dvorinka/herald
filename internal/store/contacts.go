@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +25,24 @@ type Contact struct {
 	Properties   json.RawMessage
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+}
+
+// ContactUnsubscribedProp is the reserved contact property that holds the
+// project-wide marketing opt-out. Resend-compatible clients already write it;
+// it outranks every topic subscription.
+const ContactUnsubscribedProp = "unsubscribed"
+
+// contactOptedOutSQL tests that property on contacts c. Text forms count
+// because CSV imports store every value as a string.
+const contactOptedOutSQL = `lower(coalesce(c.properties->>'unsubscribed', '')) IN ('true', '1', 'yes')`
+
+// Unsubscribed reports the project-wide marketing opt-out.
+func (c Contact) Unsubscribed() bool {
+	switch strings.ToLower(FlattenProperties(c.Properties)[ContactUnsubscribedProp]) {
+	case "true", "1", "yes":
+		return true
+	}
+	return false
 }
 
 const contactColumns = `id, project_id, email_address, properties, created_at, updated_at`
@@ -190,7 +209,11 @@ func (s *Store) ListAllContacts(ctx context.Context, projectID, q string) ([]Con
 // UpdateContact merges properties shallowly (a nil JSON value removes the
 // key; the caller passes the already-decoded patch) and may change the
 // address. props is nil when the caller sent no properties patch.
-func (s *Store) UpdateContact(ctx context.Context, projectID, contactID string, email *string, props map[string]json.RawMessage, actor EventActor) (Contact, error) {
+//
+// Changing the opt-out property also writes contact.unsubscribed or
+// contact.subscribed with scope "all"; consent carries extra event detail
+// such as the method and the broadcast that prompted it.
+func (s *Store) UpdateContact(ctx context.Context, projectID, contactID string, email *string, props map[string]json.RawMessage, actor EventActor, consent ...map[string]any) (Contact, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return Contact{}, err
@@ -203,6 +226,7 @@ func (s *Store) UpdateContact(ctx context.Context, projectID, contactID string, 
 	if err != nil {
 		return Contact{}, fmt.Errorf("read contact: %w", err)
 	}
+	wasOut := c.Unsubscribed()
 	if email != nil {
 		c.EmailAddress = *email
 	}
@@ -235,10 +259,37 @@ func (s *Store) UpdateContact(ctx context.Context, projectID, contactID string, 
 	if _, err := insertEventActorTx(ctx, tx, projectID, "contact.updated", "contact", c.ID, contactEventData(c), actor); err != nil {
 		return Contact{}, err
 	}
+	if isOut := c.Unsubscribed(); isOut != wasOut {
+		status := "subscribed"
+		if isOut {
+			status = "unsubscribed"
+		}
+		data := map[string]any{"scope": "all", "status": status}
+		for _, extra := range consent {
+			for k, v := range extra {
+				data[k] = v
+			}
+		}
+		if _, err := insertEventActorTx(ctx, tx, projectID, "contact."+status, "contact", c.ID, data, actor); err != nil {
+			return Contact{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Contact{}, fmt.Errorf("commit contact update: %w", err)
 	}
 	return c, nil
+}
+
+// SetContactOptOut records or clears the project-wide marketing opt-out. It
+// is a no-op when the contact is already in that state.
+func (s *Store) SetContactOptOut(ctx context.Context, projectID, contactID string, out bool, actor EventActor, consent map[string]any) error {
+	c, err := s.GetContact(ctx, projectID, contactID)
+	if err != nil || c.Unsubscribed() == out {
+		return err
+	}
+	_, err = s.UpdateContact(ctx, projectID, contactID, nil,
+		map[string]json.RawMessage{ContactUnsubscribedProp: json.RawMessage(strconv.FormatBool(out))}, actor, consent)
+	return err
 }
 
 func (s *Store) DeleteContact(ctx context.Context, projectID, contactID string, actor EventActor) error {
@@ -455,6 +506,7 @@ func (s *Store) EraseContact(ctx context.Context, projectID, contactID string, p
 		SELECT 1 FROM subscriptions WHERE contact_id = $1 AND status = 'unsubscribed')`, contactID).Scan(&optedOut); err != nil {
 		return EraseResult{}, fmt.Errorf("read contact consent: %w", err)
 	}
+	optedOut = optedOut || c.Unsubscribed()
 	var supExists bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM suppressions WHERE project_id = $1 AND lower(address) = lower($2))`, projectID, c.EmailAddress).Scan(&supExists); err != nil {

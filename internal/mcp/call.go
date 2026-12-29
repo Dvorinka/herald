@@ -1139,7 +1139,7 @@ func (s *Server) uiURL(op *surface.Operation, action, path string, structured ma
 		}
 	}
 	switch action {
-	case "get", "update", "delete", "cancel", "resend", "verify", "records", "health_history", "mta_sts", "attachment", "replies", "deliveries", "timeline", "export", "erase":
+	case "get", "update", "delete", "cancel", "resend", "verify", "records", "health_history", "mta_sts", "attachment", "replies", "deliveries", "timeline", "export", "erase", "preflight", "insights", "test":
 		if id != "" {
 			route += "/" + url.PathEscape(id)
 		}

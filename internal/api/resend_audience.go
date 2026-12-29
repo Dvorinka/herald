@@ -21,7 +21,7 @@ import (
 const (
 	resendFirstNameProp    = "first_name"
 	resendLastNameProp     = "last_name"
-	resendUnsubscribedProp = "unsubscribed"
+	resendUnsubscribedProp = store.ContactUnsubscribedProp
 )
 
 func resendReservedProp(key string) bool {
@@ -172,10 +172,7 @@ func resendContactIdentity(c store.Contact) (first, last *string, unsubscribed b
 			last = &s
 		}
 	}
-	if raw, ok := props[resendUnsubscribedProp]; ok {
-		_ = json.Unmarshal(raw, &unsubscribed)
-	}
-	return first, last, unsubscribed
+	return first, last, c.Unsubscribed()
 }
 
 func resendContactSummaryJSON(c store.Contact, unsubOverride *bool) gin.H {
@@ -453,6 +450,9 @@ func (h *handlers) resendAddAudienceContact(c *gin.Context) {
 		resendFail(c, rerr.status, rerr.code, rerr.msg)
 		return
 	}
+	// Leaving one audience is not leaving all marketing: the flag maps to
+	// this audience's subscription below, not to the project-wide opt-out.
+	delete(patch, resendUnsubscribedProp)
 	propsRaw, _ := json.Marshal(patch)
 	ct, err := h.store.FindOrCreateContactByEmail(ctx, projectID, email, propsRaw, actorOf(c))
 	if err != nil {
@@ -534,9 +534,12 @@ func (h *handlers) resendUpdateAudienceContact(c *gin.Context) {
 		resendFail(c, http.StatusBadRequest, "invalid_request", "Send at least one of first_name, last_name, unsubscribed or properties.")
 		return
 	}
-	if _, err := h.store.UpdateContact(ctx, projectID, ct.ID, nil, patch, actorOf(c)); err != nil {
-		resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the contact. Try again shortly.")
-		return
+	delete(patch, resendUnsubscribedProp) // audience-scoped; see resendAddAudienceContact
+	if len(patch) > 0 {
+		if _, err := h.store.UpdateContact(ctx, projectID, ct.ID, nil, patch, actorOf(c)); err != nil {
+			resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the contact. Try again shortly.")
+			return
+		}
 	}
 	if req.Unsubscribed != nil {
 		status := "subscribed"

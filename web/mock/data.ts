@@ -1,6 +1,7 @@
 // Dev-only fixtures for the mock API (web/mock/plugin.ts). Fictional data only:
 // example.com / example.net / example.org recipients, acme.test domains.
 // Never imported by src/, never shipped.
+import { PINNED_ID, defaultCampaignSettings, pinnedStats } from "./campaigns.ts";
 import { createHash } from "node:crypto";
 
 import { measureSmsBody } from "../src/lib/sms-segments.ts";
@@ -79,7 +80,7 @@ export interface ProjectStore {
   dmarc: S["DmarcReport"][];
   tlsrpt: S["TlsrptReport"][];
   /** Mock-only credential store for inbound sources: never returned, only credentials_set. */
-  inboundSourceCreds: Map<string, { password?: string; oauth_client_id?: string; oauth_client_secret?: string; oauth_refresh_token?: string; oauth_provider?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string; signing_key?: string; public_key?: string; webhook_username?: string; webhook_password?: string; access_token?: string; mailbox_id?: string; account_id?: string }>;
+  inboundSourceCreds: Map<string, { password?: string; oauth_client_id?: string; oauth_client_secret?: string; oauth_refresh_token?: string; oauth_provider?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string; topic_arn?: string; bucket_name?: string; signing_key?: string; public_key?: string; webhook_username?: string; webhook_password?: string; access_token?: string; mailbox_id?: string; account_id?: string }>;
   templates: TemplateRecord[];
   suppressions: S["Suppression"][];
   contacts: S["Contact"][];
@@ -97,6 +98,8 @@ export interface ProjectStore {
   triggers: S["Trigger"][];
   thresholds: S["AlertThresholds"];
   retention: S["RetentionSettings"];
+  campaign: S["CampaignSettings"];
+  usageLimits: S["UsageLimits"];
   tracking: S["TrackingSettings"];
   members: S["Member"][];
   invites: S["Invite"][];
@@ -561,14 +564,20 @@ export function stats(store: ProjectStore, range: S["StatsRange"], domain?: stri
       sent: sent.length, delivered: sent.filter((m) => m.status === "delivered").length,
       failed: messages.filter((m) => m.status === "failed").length,
       segments: sent.reduce((n, m) => n + measureSmsBody(m.body).segments, 0),
-      today_sent: store.smsMessages.filter((m) => Date.parse(m.created_at) >= today).length, daily_cap: 5000,
+      today_sent: store.smsMessages.filter((m) => Date.parse(m.created_at) >= today).length,
+      daily_cap: store.usageLimits.sms_daily_limit > 0 ? Math.min(5000, store.usageLimits.sms_daily_limit) : 5000,
     },
     voice: {
       dialed: calls.filter((c) => c.started_at).length, completed: calls.filter((c) => c.status === "completed").length,
       failed: calls.filter((c) => ["busy", "failed", "no_answer"].includes(c.status)).length,
-      today_dialed: store.voiceCalls.filter((c) => c.mode === "live" && c.started_at && Date.parse(c.started_at) >= today).length, daily_cap: 500,
+      today_dialed: store.voiceCalls.filter((c) => c.mode === "live" && c.started_at && Date.parse(c.started_at) >= today).length,
+      daily_cap: store.usageLimits.voice_daily_limit > 0 ? Math.min(500, store.usageLimits.voice_daily_limit) : 500,
     },
-    limits: { allowed_destination_prefixes: [], org_monthly_limit: null, org_monthly_used: 0 },
+    limits: {
+      allowed_destination_prefixes: [], org_monthly_limit: null, org_monthly_used: 0,
+      project_monthly_limit: store.usageLimits.monthly_message_limit > 0 ? store.usageLimits.monthly_message_limit : null,
+      project_monthly_used: store.emails.filter((e) => e.mode === "live" && Date.parse(e.created_at) >= Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).length,
+    },
     totals,
     received,
     thresholds: { bounce_rate: store.thresholds.bounce_rate, complaint_rate: store.thresholds.complaint_rate },
@@ -1476,6 +1485,8 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     extraRecipients: new Map(),
     outcomes: new Map(),
     thresholds: { bounce_rate: 0.02, complaint_rate: 0.001, alert_emails: [], alert_webhook_url: "" },
+    campaign: defaultCampaignSettings(),
+    usageLimits: { monthly_message_limit: 0, sms_daily_limit: 0, voice_daily_limit: 0, usage_alert_percent: 0 },
     retention: { inbound_days: 90, outbound_days: 30 },
     tracking: { tracking_enabled: false, tracking_domain: null, tracking_domain_status: "unset", tracking_domain_checked_at: null, tracking_target_host: "mail.example.com" },
     members: [],
@@ -1606,11 +1617,13 @@ export interface BroadcastStats {
   unsubscribed_count: number;
   opened_count: number;
   clicked_count: number;
+  unique_opened_count: number;
+  unique_clicked_count: number;
 }
 
 /** Live stats derived from the broadcast's sends and their emails, as in broadcastStats. */
 export function broadcastStatsOf(store: ProjectStore, broadcastId: string): BroadcastStats {
-  const st: BroadcastStats = { recipient_count: 0, suppressed_count: 0, failed_count: 0, pending_count: 0, sent_count: 0, delivered_count: 0, bounced_count: 0, complained_count: 0, unsubscribed_count: 0, opened_count: 0, clicked_count: 0 };
+  const st: BroadcastStats = { recipient_count: 0, suppressed_count: 0, failed_count: 0, pending_count: 0, sent_count: 0, delivered_count: 0, bounced_count: 0, complained_count: 0, unsubscribed_count: 0, opened_count: 0, clicked_count: 0, unique_opened_count: 0, unique_clicked_count: 0 };
   const sends = store.broadcastSends.filter((s) => s.broadcast_id === broadcastId);
   const unsubscribedIds = new Set(
     sends.map((s) => s.contact_id).filter((cid) => store.subscriptions.some((sub) => sub.contact_id === cid && sub.status === "unsubscribed")),
@@ -1647,7 +1660,7 @@ export function broadcastStatsOf(store: ProjectStore, broadcastId: string): Broa
 }
 
 export function broadcastOut(store: ProjectStore, b: S["Broadcast"]): S["Broadcast"] {
-  return { ...b, ...broadcastStatsOf(store, b.id) };
+  return { utm: null, throttle_per_hour: null, pause_reason: null, ...b, ...(pinnedStats(b.id) ?? broadcastStatsOf(store, b.id)) };
 }
 
 /** Segment conditions intersected with an explicit topic subscription. */
@@ -1660,7 +1673,7 @@ export function broadcastAudience(store: ProjectStore, segmentId: string | null 
   });
 }
 
-function isSuppressed(store: ProjectStore, email: string): boolean {
+export function isSuppressed(store: ProjectStore, email: string): boolean {
   const domain = email.split("@")[1] ?? "";
   return store.suppressions.some((s) => s.address === email || s.domain === domain);
 }
@@ -1671,7 +1684,7 @@ export function fanOut(store: ProjectStore, b: S["Broadcast"]) {
   const tpl = tplRec ? templateSummary(tplRec) : undefined;
   for (const c of broadcastAudience(store, b.segment_id, b.topic_id)) {
     if (store.broadcastSends.some((s) => s.broadcast_id === b.id && s.contact_id === c.id)) continue;
-    if (isSuppressed(store, c.email_address)) {
+    if (c.unsubscribed || isSuppressed(store, c.email_address)) {
       store.broadcastSends.push({ broadcast_id: b.id, contact_id: c.id, email_id: null, status: "suppressed" });
       continue;
     }
@@ -1859,6 +1872,7 @@ function seedAudience(store: ProjectStore) {
   if (sent[1]) flip(sent[1], "complained");
   if (sent[2]) flip(sent[2], "sent");
 
+  store.broadcasts.push({ ...done, id: PINNED_ID, name: "Autumn pricing update", utm: { source: "herald", medium: "email", campaign: "autumn-pricing" }, throttle_per_hour: 9000, created_at: iso(T0 - 9 * DAY), updated_at: iso(T0 - 8 * DAY) });
   store.broadcasts.push({
     id: newId("bc_"),
     name: "January billing update",

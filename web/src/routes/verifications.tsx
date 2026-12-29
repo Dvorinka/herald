@@ -1,19 +1,22 @@
-import { Copy, Plus, Search, ShieldCheck, X } from "lucide-react";
+import { Copy, Mail, MessageSquare, Phone, Plus, Search, ShieldCheck, X } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
 import { useCancelVerification, useCheckVerification, useCreateVerification, useVerifications } from "@/api/queries/verifications";
+import { Pips } from "@/components/brand/devices";
 import { Status } from "@/components/brand/marks";
+import { Recent } from "@/components/brand/recent";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { formatNumber, formatRelative } from "@/lib/format";
+import { formatRelative } from "@/lib/format";
 import { t, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
+import { statusOf } from "@/lib/status";
 import { routeForId } from "@/shell/nav";
 
 type Verification = Schemas["Verification"];
@@ -295,7 +298,7 @@ export default function Verifications() {
     <div className="grid gap-5">
       <PageHead
         title={t("Verifications")}
-        sub={t("One-time codes delivered over email, SMS, or voice with burst caps, salted HMAC digests, and lockout tracking.")}
+        sub={t("One-time codes sent over email, SMS, or voice. Stored as salted HMAC digests with rate caps and attempt lockouts.")}
         actions={
           <>
             <CurlButton method="POST" path="/v1/verifications" body={{ channel: "email", to: "alice@example.com", from: "auth@mail.example.com" }} />
@@ -307,8 +310,10 @@ export default function Verifications() {
         }
       />
 
+      <Recent label={t("Recent challenges")} items={rows.map((r) => ({ id: r.id, status: r.status, title: r.to }))} />
+
       {lastTest?.test_code && (
-        <div className="card flex flex-wrap items-center justify-between gap-3 border-l-4 border-l-[var(--or)] p-4" data-testid="ver-test-code-banner">
+        <div className="card flex flex-wrap items-center justify-between gap-3 p-4" data-testid="ver-test-code-banner">
           <div className="grid gap-0.5 text-sm">
             <div className="font-medium">{t("Test-mode verification code")}</div>
             <div className="text-fg-muted">
@@ -382,32 +387,43 @@ export default function Verifications() {
           {t("Send a one-time code over email, SMS, or voice to inspect attempts, expiry, and linked message deliveries.")}
         </Empty>
       ) : (
-        <div className="card overflow-x-auto">
-          <table className="w-full min-w-[700px] border-collapse text-sm" data-testid="verifications-table">
+        <div className="card card-flush overflow-x-auto">
+          <table className="table table-stack sm-head" aria-label={t("Verifications")} data-testid="verifications-table">
+            <colgroup>
+              <col style={{ width: 120 }} />
+              <col />
+              <col style={{ width: 100 }} />
+              <col style={{ width: 190 }} />
+              <col style={{ width: 130 }} />
+              <col style={{ width: 200 }} />
+            </colgroup>
             <thead>
-              <tr className="border-b border-border text-left text-xs font-medium text-fg-subtle">
-                <th scope="col" className="px-4 py-2.5 font-medium">{t("Status")}</th>
-                <th scope="col" className="px-4 py-2.5 font-medium">{t("Channel")}</th>
-                <th scope="col" className="px-4 py-2.5 font-medium">{t("Recipient")}</th>
-                <th scope="col" className="px-4 py-2.5 font-medium">{t("Attempts")}</th>
-                <th scope="col" className="px-4 py-2.5 font-medium">{t("Message")}</th>
-                <th scope="col" className="px-4 py-2.5 font-medium">{t("Expires")}</th>
-                <th scope="col" className="px-4 py-2.5 text-right font-medium">{t("Actions")}</th>
+              <tr>
+                <th scope="col">{t("Status")}</th>
+                <th scope="col">{t("Recipient")}</th>
+                <th scope="col">{t("Attempts")}</th>
+                <th scope="col">{t("Message")}</th>
+                <th scope="col">{t("Expires")}</th>
+                <th scope="col"><span className="sr-only">{t("Actions")}</span></th>
               </tr>
             </thead>
             <tbody>
               {rows.map((v) => {
                 const msgPath = v.message_id ? routeForId(v.message_id) : null;
                 return (
-                  <tr key={v.id} className="border-b border-border last:border-0" data-testid={`ver-row-${v.id}`}>
-                    <td className="px-4 py-3"><Status status={v.status} /></td>
-                    <td className="px-4 py-3 uppercase text-xs font-medium tracking-wide text-fg-muted">{v.channel}</td>
-                    <td className="px-4 py-3">
-                      <div className="font-medium">{v.to}</div>
-                      <div className="mono text-xs text-fg-subtle">{v.id}</div>
+                  <tr key={v.id} data-testid={`ver-row-${v.id}`}>
+                    <td><Status status={v.status} /></td>
+                    <td>
+                      <span className="who">
+                        <span className="ch-dot" aria-hidden="true">{v.channel === "email" ? <Mail /> : v.channel === "sms" ? <MessageSquare /> : <Phone />}</span>
+                        <span className="two">
+                          <span>{v.to}</span>
+                          <span className="s">{v.channel === "email" ? t("Email") : v.channel === "sms" ? t("SMS") : t("Voice")} · <span className="mono">{v.id}</span></span>
+                        </span>
+                      </span>
                     </td>
-                    <td className="px-4 py-3 num">{formatNumber(v.attempts)} / {formatNumber(v.max_attempts)}</td>
-                    <td className="px-4 py-3 mono text-xs">
+                    <td className="tabular" data-sm="hide"><Pips used={v.attempts} max={v.max_attempts} tincture={statusOf(v.status).tincture} /></td>
+                    <td className="mono truncate text-xs" data-sm="hide">
                       {v.message_id ? (
                         msgPath ? (
                           <Link className="link" to={`/p/${project}/${msgPath}`}>{v.message_id}</Link>
@@ -418,10 +434,10 @@ export default function Verifications() {
                         <span className="text-fg-subtle">-</span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-fg-muted num">
+                    <td className="subtle" data-sm="when">
                       {v.verified_at ? formatRelative(v.verified_at) : formatRelative(v.expires_at)}
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="num" data-sm={v.status === "pending" ? "row" : "hide"}>
                       {v.status === "pending" ? (
                         <div className="inline-flex items-center gap-2">
                           <Button variant="secondary" size="sm" onClick={() => setChecking(v)} data-testid={`ver-check-btn-${v.id}`}>

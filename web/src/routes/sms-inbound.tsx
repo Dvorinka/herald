@@ -3,7 +3,8 @@ import { Reply, Search } from "lucide-react";
 import { Fragment, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
-import { Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { Recent } from "@/components/brand/recent";
+import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatRelative } from "@/lib/format";
@@ -35,13 +36,13 @@ function InboundDetail({ message, canReply, onReply }: { message: SmsInboundMess
         <dt>{t("From")}</dt>
         <dd className="font-mono">{message.from_number}</dd>
         <dt>{t("To number")}</dt>
-        <dd className="font-mono">{message.to_number ?? "—"}</dd>
+        <dd className="font-mono">{message.to_number ?? "-"}</dd>
         <dt>{t("Keyword")}</dt>
-        <dd>{message.keyword ?? "—"}</dd>
+        <dd>{message.keyword ?? "-"}</dd>
         <dt>{t("Provider message id")}</dt>
-        <dd className="font-mono">{message.provider_message_id ?? "—"}</dd>
+        <dd className="font-mono">{message.provider_message_id ?? "-"}</dd>
         <dt>{t("Suppressions")}</dt>
-        <dd className="font-mono">{message.suppression_id ?? "—"}</dd>
+        <dd className="font-mono">{message.suppression_id ?? "-"}</dd>
         <dt>{t("Received")}</dt>
         <dd title={message.received_at}>{formatRelative(message.received_at)}</dd>
       </dl>
@@ -69,23 +70,24 @@ export default function SmsInbound() {
   const [params, setParams] = useSearchParams();
   const action = params.get("action") ?? "";
   const senderId = params.get("sender_id") ?? "";
-  const fromNumber = params.get("from_number") ?? "";
-  const [search, setSearch] = useState(fromNumber);
+  const q = params.get("q") ?? params.get("from_number") ?? "";
+  const [search, setSearch] = useState(q);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [detail, setDetail] = useState<SmsInboundMessage | null>(null);
   const senders = useSmsSenders();
   const inbound = useSmsInbound({
     action: action || undefined,
     senderId: senderId || undefined,
-    fromNumber: fromNumber || undefined,
+    q: q || undefined,
   });
-  const rows = inbound.data?.data ?? [];
+  const rows = inbound.rows;
   const senderRows = senders.data?.data ?? [];
 
   const setFilter = (k: string, v: string) => {
     const next = new URLSearchParams(params);
     if (v) next.set(k, v);
     else next.delete(k);
+    if (k === "q") next.delete("from_number");
     setParams(next, { replace: true });
   };
 
@@ -104,8 +106,13 @@ export default function SmsInbound() {
     <div className="grid gap-5">
       <PageHead
         title={t("Inbound SMS")}
-        sub={t("Text messages herald received, and the actions they triggered.")}
+        sub={t("Text messages received on your senders. Opt-out keywords automatically suppress the sender number before future sends.")}
+        actions={<CurlButton path="/v1/sms/inbound" />}
       />
+      <Recent label={t("Recent messages")} items={rows.map((r) => {
+          const a = SMS_INBOUND_ACTIONS.find((x) => x.value === r.action);
+          return { id: r.id, status: a?.status ?? "received", title: r.from_number, ...(a ? { word: tText(a.label) } : {}) };
+        })} />
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-1" role="group" aria-label={t("Action")}>
@@ -141,16 +148,16 @@ export default function SmsInbound() {
           className="relative ms-auto"
           onSubmit={(e) => {
             e.preventDefault();
-            setFilter("from_number", search.trim());
+            setFilter("q", search.trim());
           }}
         >
           <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-fg-subtle" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={t("Search by number")}
-            aria-label={t("Search by number")}
-            className="w-56 ps-9"
+            placeholder={t("Search by number or message")}
+            aria-label={t("Search by number or message")}
+            className="w-64 ps-9"
             data-testid="sms-inbound-search-from"
           />
         </form>
@@ -167,14 +174,22 @@ export default function SmsInbound() {
       ) : (
         <div className="card card-flush overflow-hidden">
           <table className="table table-stack" aria-label={t("Inbound SMS")} data-testid="sms-inbound-table">
+            <colgroup>
+              <col style={{ width: 150 }} />
+              <col style={{ width: 170 }} />
+              <col />
+              <col style={{ width: 120 }} />
+              <col style={{ width: 160 }} />
+              <col style={{ width: 130 }} />
+            </colgroup>
             <thead>
               <tr>
-                <th>{t("Action")}</th>
-                <th>{t("From")}</th>
-                <th>{t("Message")}</th>
-                <th>{t("Keyword")}</th>
-                <th>{t("Sender")}</th>
-                <th>{t("Received")}</th>
+                <th scope="col">{t("Action")}</th>
+                <th scope="col">{t("From")}</th>
+                <th scope="col">{t("Message")}</th>
+                <th scope="col">{t("Keyword")}</th>
+                <th scope="col">{t("Sender")}</th>
+                <th scope="col">{t("Received")}</th>
               </tr>
             </thead>
             <tbody>
@@ -197,7 +212,7 @@ export default function SmsInbound() {
                         {m.to_number && <span className="s font-mono">→ {m.to_number}</span>}
                       </span>
                     </td>
-                    <td>{m.keyword ? <span className="chip" data-testid="sms-inbound-keyword">{m.keyword}</span> : "—"}</td>
+                    <td>{m.keyword ? <span className="chip" data-testid="sms-inbound-keyword">{m.keyword}</span> : "-"}</td>
                     <td>{senderName(senderRows, m.sender_id)}</td>
                     <td title={m.received_at}>{formatRelative(m.received_at)}</td>
                   </tr>
@@ -216,6 +231,16 @@ export default function SmsInbound() {
               ))}
             </tbody>
           </table>
+          <div className="list-foot">
+            <span>{t("Ignored means no STOP or START keyword matched; the message stays available in Conversations for manual reply.")}</span>
+          </div>
+        </div>
+      )}
+      {inbound.hasNextPage && (
+        <div className="flex justify-center">
+          <Button variant="secondary" onClick={() => void inbound.fetchNextPage()} disabled={inbound.isFetchingNextPage} data-testid="sms-inbound-load-more">
+            {inbound.isFetchingNextPage ? t("Loading") : t("Load more")}
+          </Button>
         </div>
       )}
 

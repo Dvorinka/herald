@@ -637,7 +637,6 @@ func TestMCPStreamableHTTPDashboardSessionAndResendLimitation(t *testing.T) {
 	}{
 		{"domains", map[string]any{"action": "get", "id": "d_missing"}},
 		{"emails", map[string]any{"action": "update", "id": "em_missing", "scheduled_at": "2030-01-01T00:00:00Z", "confirm": true}},
-		{"broadcasts", map[string]any{"action": "update", "id": "bc_missing", "name": "Renamed", "confirm": true}},
 	} {
 		tr := sessionTool(tc.name, tc.args)
 		if !tr.IsError || len(tr.Content) == 0 {

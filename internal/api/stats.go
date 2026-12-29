@@ -73,6 +73,14 @@ func (h *handlers) getStats(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read sending stats. Try again shortly.")
 		return
 	}
+	usageLimits, err := h.store.GetUsageLimits(c.Request.Context(), keyOf(c).ProjectID)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "read usage limits", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read usage limits. Try again shortly.")
+		return
+	}
+	smsDailyCap := store.EffectiveDailyCap(h.smsDailyCap, usageLimits.SMSDailyLimit)
+	voiceDailyCap := store.EffectiveDailyCap(h.voiceDailyCap, usageLimits.VoiceDailyLimit)
 	prefixes := h.allowedDestPrefixes
 	if prefixes == nil {
 		prefixes = []string{}
@@ -98,7 +106,7 @@ func (h *handlers) getStats(c *gin.Context) {
 			"failed":     smsStats.Failed,
 			"segments":   smsStats.Segments,
 			"today_sent": smsStats.TodaySent,
-			"daily_cap":  h.smsDailyCap,
+			"daily_cap":  smsDailyCap,
 		}
 	}
 	if include.Voice {
@@ -107,15 +115,28 @@ func (h *handlers) getStats(c *gin.Context) {
 			"completed":    voiceStats.Completed,
 			"failed":       voiceStats.Failed,
 			"today_dialed": voiceStats.TodayDialed,
-			"daily_cap":    h.voiceDailyCap,
+			"daily_cap":    voiceDailyCap,
 		}
 	}
 	if include.Limits {
-		body["limits"] = gin.H{
+		projectUsage, usageErr := h.store.ProjectMonthlyUsage(c.Request.Context(), keyOf(c).ProjectID)
+		if usageErr != nil {
+			h.log.ErrorContext(c.Request.Context(), "read project monthly usage", "error", usageErr)
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read usage limits. Try again shortly.")
+			return
+		}
+		limits := gin.H{
 			"allowed_destination_prefixes": prefixes,
 			"org_monthly_limit":            orgQuota.Limit,
 			"org_monthly_used":             orgQuota.Used,
+			"project_monthly_used":         projectUsage.Used,
 		}
+		if projectUsage.Limit != nil {
+			limits["project_monthly_limit"] = *projectUsage.Limit
+		} else {
+			limits["project_monthly_limit"] = nil
+		}
+		body["limits"] = limits
 	}
 	if filter.GroupBy != "" {
 		groups := make([]gin.H, 0, len(stats.Groups))

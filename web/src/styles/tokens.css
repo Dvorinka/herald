@@ -7,6 +7,7 @@
 :root {
   /* Type */
   --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Schibsted Grotesk Variable", "Schibsted Grotesk", var(--font-sans); /* drawn for newspapers: headings and figures */
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --font-features: "cv05" 1, "cv08" 1; /* l with tail, I with serifs: addresses stay unambiguous */
 
@@ -70,6 +71,7 @@
   --bg-hover: #f4f4f4;
   --bg-selected: #ededed;
   --bg-inverse: #111111;
+  --field: #f5f5f5; --field-hover: #efefef; --field-edge: #e2e2e2;
   --fg: #111111;
   --fg-muted: #5c5c5c;
   --fg-subtle: #6b6b6b;
@@ -105,15 +107,18 @@
   --row: var(--row-compact);
 }
 @media (max-width: 760px) {
+  :root { --gutter: 16px; }
   :root[data-density="compact"] {
     --row: 56px;
   }
 }
 
 /* Dark: a peer, not an inversion. public/theme.js always sets data-theme before first paint. */
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+.sable {
   color-scheme: dark;
   --bg: #111111; --bg-sunken: #0c0c0c; --bg-raised: #181818; --bg-hover: #1c1c1c; --bg-selected: #262626; --bg-inverse: #ededed;
+  --field: #1b1b1b; --field-hover: #212121; --field-edge: #2e2e2e;
   --fg: #ededed; --fg-muted: #a6a6a6; --fg-subtle: #8c8c8c; --fg-faint: #5e5e5e; --fg-inverse: #111111;
   --border: #232323; --border-strong: #6e6e6e; --ring: #ededed; --overlay: rgb(0 0 0 / 0.6);
   --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.08), 0 16px 40px -12px rgb(0 0 0 / 0.7);

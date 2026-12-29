@@ -1,17 +1,19 @@
 import { Select } from "@/components/ui/select";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, MessageSquareText, Plus, Search, Send } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { ArrowLeft, Plus, Search, Send } from "lucide-react";
+import { m } from "motion/react";
+import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
-import { Status } from "@/components/brand/marks";
+import { Arms, Status } from "@/components/brand/marks";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { formatDateTime, formatRelative } from "@/lib/format";
+import { formatDateTime, formatRelative, isToday } from "@/lib/format";
 import { t, tn, useLocale } from "@/lib/i18n";
+import { springLayout } from "@/lib/motion";
 import { useProject } from "@/lib/project";
 import { createSmsMessage, getSmsConversation, listSmsConversations, measureSmsBody, type SmsConversationItem, type SmsConversationSummary } from "@/lib/sms";
 import { SendSmsDialog, SmsInboundActionWord, SmsStatusWord, canSendSms, errorText, senderName, useProjectRole, useSmsSenders } from "./sms-shared";
@@ -32,54 +34,53 @@ function SegmentCounter({ body }: { body: string }) {
   );
 }
 
-function ConversationBubble({
-  item,
-  project,
-  senders,
-}: {
-  item: SmsConversationItem;
-  project: string;
-  senders: ReturnType<typeof useSmsSenders>["data"];
-}) {
+const dayOf = (iso: string) => new Date(iso).toDateString();
+
+/** "Today", else the date written out. */
+function DayMark({ iso }: { iso: string }) {
   useLocale();
-  const outbound = item.direction === "outbound";
+  return <li className="day">{isToday(iso) ? t("Today") : formatDateTime(iso).replace(/,?\s+\d{1,2}:\d{2}.*$/, "")}</li>;
+}
+
+function Message({ item, project, senders }: { item: SmsConversationItem; project: string; senders: ReturnType<typeof useSmsSenders>["data"] }) {
+  useLocale();
+  const out = item.direction === "outbound";
+  const tone = item.last_error || item.status === "failed" ? " fail" : item.status === "canceled" || item.status === "suppressed" ? " dead" : "";
   return (
-    <li className={`flex ${outbound ? "justify-end" : "justify-start"}`} data-testid="sms-conv-message" data-direction={item.direction}>
-      <div
-        className={`grid max-w-[85%] gap-1.5 rounded-2xl border px-4 py-3 text-sm ${
-          outbound ? "border-border-strong bg-bg-raised" : "border-border bg-bg-sunken"
-        }`}
-      >
-        <div className="flex flex-wrap items-center gap-2 text-xs text-fg-subtle">
-          <span className="font-medium text-fg">{outbound ? t("Outbound") : t("Inbound")}</span>
-          <span>{senderName(senders?.data ?? [], item.sender_id)}</span>
-          <span title={formatDateTime(item.created_at)}>{formatRelative(item.created_at)}</span>
-        </div>
-        <p className="whitespace-pre-wrap break-words text-fg">{item.body}</p>
-        {item.media_urls.length > 0 && (
-          <div className="grid gap-0.5 text-xs">
-            {item.media_urls.map((u) => (
-              <a key={u} className="link break-all font-mono" href={u} target="_blank" rel="noreferrer">{u}</a>
-            ))}
-          </div>
-        )}
-        {item.last_error && <p className="text-xs text-gules-text">{item.last_error}</p>}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs">
-          {outbound && item.status ? (
-            <SmsStatusWord status={item.status} />
-          ) : item.action ? (
-            <SmsInboundActionWord action={item.action} />
-          ) : (
-            <span />
-          )}
-          {outbound ? (
-            <Link className="link font-mono" to={`/p/${project}/sms/${item.id}`}>{item.id}</Link>
-          ) : item.keyword ? (
-            <span className="chip">{item.keyword}</span>
-          ) : null}
-        </div>
+    <li className={`msg${out ? " out" : ""}${tone}`} data-testid="sms-conv-message" data-direction={item.direction}>
+      <span className="sr-only">{out ? t("Outbound") : t("Inbound")}</span>
+      <p className="say">{item.body}</p>
+      {item.media_urls.map((u) => <a key={u} className="link mt-1 font-mono text-xs break-all" href={u} target="_blank" rel="noreferrer">{u}</a>)}
+      <div className="under">
+        {out && item.status ? <SmsStatusWord status={item.status} /> : item.action ? <SmsInboundActionWord action={item.action} /> : null}
+        {item.last_error && <span className="text-gules-text">{item.last_error}</span>}
+        <span title={formatDateTime(item.created_at)}>{formatRelative(item.created_at)}</span>
+        {out ? <Link to={`/p/${project}/sms/${item.id}`} title={`${senderName(senders?.data ?? [], item.sender_id)}, ${item.id}`}>{t("Details")}</Link> : item.keyword ? <span className="val">{item.keyword}</span> : null}
       </div>
     </li>
+  );
+}
+
+/** The messages under day marks, opened at the newest one. */
+function Thread({ messages, project, senders }: { messages: SmsConversationItem[]; project: string; senders: ReturnType<typeof useSmsSenders>["data"] }) {
+  useLocale();
+  const box = useRef<HTMLDivElement>(null);
+  const last = messages.at(-1)?.id;
+  useEffect(() => { if (last) box.current?.scrollTo({ top: box.current.scrollHeight }); }, [last]);
+  return (
+    <div className="convo-body" ref={box}>
+      <ol className="thread" aria-label={t("Conversation messages")} data-testid="sms-conv-thread">
+        {messages.map((item, i) => {
+          const prev = messages[i - 1];
+          return (
+            <Fragment key={item.id}>
+              {(!prev || dayOf(prev.created_at) !== dayOf(item.created_at)) && <DayMark iso={item.created_at} />}
+              <Message item={item} project={project} senders={senders} />
+            </Fragment>
+          );
+        })}
+      </ol>
+    </div>
   );
 }
 
@@ -120,6 +121,7 @@ export default function SmsConversations() {
   });
 
   const activeSummary = conversations.find((c) => c.peer_number === activePeer) ?? null;
+  const suppressed = detailQuery.data?.suppressed ?? activeSummary?.suppressed ?? false;
   const stats = measureSmsBody(replyBody);
   const defaultReplySender =
     replySenderId ||
@@ -215,125 +217,79 @@ export default function SmsConversations() {
           {t("Send a message or receive an inbound SMS reply to start a conversation thread.")}
         </Empty>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[340px_1fr]" data-testid="sms-conversations-layout">
-          <div className={`card card-flush overflow-hidden ${selectedPeer ? "hidden lg:block" : "block"}`}>
-            <ul className="divide-y divide-border" aria-label={t("Conversations")} data-testid="sms-conversations-list">
-              {conversations.map((conv) => {
-                const active = conv.peer_number === activePeer;
-                return (
-                  <li key={conv.peer_number}>
-                    <button
-                      type="button"
-                      className={`grid w-full gap-1 px-4 py-3 text-left transition-colors hover:bg-bg-hover ${
-                        active ? "bg-bg-selected shadow-[inset_3px_0_0_var(--fg)]" : ""
-                      }`}
-                      onClick={() => setSelectedPeer(conv.peer_number)}
-                      aria-current={active ? "true" : undefined}
-                      data-testid="sms-conv-row"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate font-mono text-sm font-medium text-fg">{conv.peer_number}</span>
-                        <span className="shrink-0 text-xs text-fg-subtle">{formatRelative(conv.last_at)}</span>
-                      </div>
-                      <p className="truncate text-xs text-fg-muted">
-                        <span className="font-medium text-fg-subtle">{conv.last_direction === "inbound" ? t("In") : t("Out")}:</span>{" "}
-                        {conv.last_body}
-                      </p>
-                      <div className="flex items-center justify-between gap-2 text-xs text-fg-subtle">
-                        <span className="tabular-nums">{tn(conv.message_count, "{count} message")}</span>
-                        {conv.suppressed ? (
-                          <Status status="suppressed">{t("Opted out")}</Status>
-                        ) : (
-                          <span>{senderName(senderRows, conv.sender_id)}</span>
-                        )}
-                      </div>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
+        <div className="convo" data-testid="sms-conversations-layout">
+          <ul className={`convo-list ${selectedPeer ? "hidden lg:block" : "block"}`} aria-label={t("Conversations")} data-testid="sms-conversations-list">
+            {conversations.map((conv) => {
+              const active = conv.peer_number === activePeer;
+              return (
+                <li key={conv.peer_number}>
+                  <button type="button" className="convo-row" onClick={() => setSelectedPeer(conv.peer_number)} aria-current={active ? "true" : undefined} data-testid="sms-conv-row">
+                    {active && <m.span layoutId="convo-thumb" className="thumb" transition={springLayout} />}
+                    <Arms name={conv.peer_number} />
+                    <span className="grid min-w-0 gap-0.5">
+                      <span className="top"><b>{conv.peer_number}</b><time dateTime={conv.last_at}>{formatRelative(conv.last_at)}</time></span>
+                      <span className="last">{conv.last_direction === "outbound" && <span className="text-fg-subtle">{t("You")}: </span>}{conv.last_body}</span>
+                      <span className="sub">{conv.suppressed ? <Status status="suppressed">{t("Opted out")}</Status> : `${senderName(senderRows, conv.sender_id)}, ${tn(conv.message_count, "{count} message")}`}</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
 
-          <div className={`card flex min-w-0 flex-col gap-4 ${selectedPeer ? "flex" : "hidden lg:flex"}`} data-testid="sms-conversation-pane">
+          <div className={`convo-pane ${selectedPeer ? "grid" : "hidden lg:grid"}`} data-testid="sms-conversation-pane">
             {activePeer ? (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="lg:hidden"
-                      onClick={() => setSelectedPeer(null)}
-                      data-testid="sms-conv-back"
-                    >
-                      <ArrowLeft className="size-4" /> {t("Back")}
-                    </Button>
-                    <MessageSquareText className="size-4 shrink-0 text-fg-subtle" aria-hidden="true" />
-                    <h2 className="truncate font-mono text-base font-semibold">{activePeer}</h2>
-                    {(detailQuery.data?.suppressed ?? activeSummary?.suppressed) && (
-                      <Status status="suppressed">{t("Opted out")}</Status>
-                    )}
+                <div className="convo-head">
+                  <Button variant="ghost" size="icon-sm" className="lg:hidden" aria-label={t("Back")} onClick={() => setSelectedPeer(null)} data-testid="sms-conv-back"><ArrowLeft /></Button>
+                  <Arms name={activePeer} />
+                  <div className="min-w-0">
+                    <h2>{activePeer}</h2>
+                    <p>{activeSummary ? `${tn(activeSummary.message_count, "{count} message")}, ${senderName(senderRows, activeSummary.sender_id)}` : ""}</p>
                   </div>
-                  <Link className="link text-xs" to={`/p/${project}/suppressions`}>
-                    {t("Manage suppressions")}
-                  </Link>
+                  <span className="ms-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-sm">
+                    {suppressed && <Status status="suppressed">{t("Opted out")}</Status>}
+                    <Link className="link text-xs" to={`/p/${project}/suppressions`}>{t("Manage suppressions")}</Link>
+                  </span>
                 </div>
-
-                {(detailQuery.data?.suppressed ?? activeSummary?.suppressed) && (
-                  <div className="notice t-argent" data-testid="sms-conv-suppressed-notice">
-                    <div className="title">{t("This number is suppressed")}</div>
-                    <div className="text">{t("Outbound replies will be recorded as suppressed and never handed to a provider until the number opts back in.")}</div>
-                  </div>
-                )}
 
                 {detailQuery.isError ? (
                   <ErrorState error={detailQuery.error} retry={() => void detailQuery.refetch()} />
                 ) : detailQuery.isPending ? (
-                  <Loading rows={4} />
+                  <div className="p-6"><Loading rows={4} /></div>
                 ) : (
-                  <ol className="grid max-h-[520px] gap-3 overflow-y-auto pe-1" aria-label={t("Conversation messages")} data-testid="sms-conv-thread">
-                    {detailQuery.data.messages.map((item) => (
-                      <ConversationBubble key={item.id} item={item} project={project} senders={senders.data} />
-                    ))}
-                  </ol>
+                  <Thread messages={detailQuery.data.messages} project={project} senders={senders.data} />
                 )}
 
-                <form className="grid gap-3 border-t border-border pt-3" onSubmit={(e) => void submitReply(e)}>
-                  <Textarea
-                    value={replyBody}
-                    onChange={(e) => setReplyBody(e.target.value)}
-                    placeholder={t("Write a reply...")}
-                    aria-label={t("Reply message")}
-                    rows={3}
-                    disabled={!canSend || enabledSenders.length === 0}
-                    data-testid="sms-conv-reply-input"
-                  />
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <Select
-                        className="h-9 rounded-md border border-border bg-bg px-3 text-sm"
-                        value={defaultReplySender}
-                        onChange={(e) => setReplySenderId(e.target.value)}
-                        aria-label={t("Reply sender")}
-                        disabled={!canSend || enabledSenders.length === 0}
-                        data-testid="sms-conv-reply-sender"
-                      >
-                        {enabledSenders.map((s) => (
-                          <option key={s.id} value={s.id}>{s.name}</option>
-                        ))}
+                <div className="pt-3">
+                  {suppressed && (
+                    <p className="mx-6 mb-3 text-sm text-fg-muted" data-testid="sms-conv-suppressed-notice">
+                      <b className="font-semibold text-fg">{t("This number is suppressed")}.</b> {t("Outbound replies will be recorded as suppressed and never handed to a provider until the number opts back in.")}
+                    </p>
+                  )}
+                  <form className="composer" onSubmit={(e) => void submitReply(e)}>
+                    <Textarea
+                      value={replyBody}
+                      onChange={(e) => setReplyBody(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit(); }}
+                      placeholder={t("Write a reply...")}
+                      aria-label={t("Reply message")}
+                      rows={2}
+                      disabled={!canSend || enabledSenders.length === 0}
+                      data-testid="sms-conv-reply-input"
+                    />
+                    <div className="bar">
+                      <Select value={defaultReplySender} onChange={(e) => setReplySenderId(e.target.value)} aria-label={t("Reply sender")} disabled={!canSend || enabledSenders.length === 0} data-testid="sms-conv-reply-sender">
+                        {enabledSenders.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                       </Select>
-                      <SegmentCounter body={replyBody} />
+                      {replyBody !== "" && <SegmentCounter body={replyBody} />}
+                      <Button type="submit" size="sm" className="ms-auto" disabled={!canSend || sending || !replyBody.trim() || stats.overLimit || enabledSenders.length === 0} data-testid="sms-conv-reply-send">
+                        <Send className="size-4" /> {sending ? t("Sending…") : t("Send reply")}
+                      </Button>
                     </div>
-                    <Button
-                      type="submit"
-                      disabled={!canSend || sending || !replyBody.trim() || stats.overLimit || enabledSenders.length === 0}
-                      data-testid="sms-conv-reply-send"
-                    >
-                      <Send className="size-4" /> {sending ? t("Sending…") : t("Send reply")}
-                    </Button>
-                  </div>
-                  {replyError && <p className="text-sm text-gules-text" role="alert">{replyError}</p>}
-                </form>
+                    {replyError && <p className="px-4 pb-3 text-sm text-gules-text" role="alert">{replyError}</p>}
+                  </form>
+                </div>
               </>
             ) : (
               <Empty title={t("Select a conversation")}>{t("Pick a phone number on the left to inspect its history and reply.")}</Empty>

@@ -6,26 +6,12 @@ import { toast } from "sonner";
 import type { EventStreamState } from "@/api/queries/events";
 import { ApiError } from "@/api/client";
 import { QuietTrumpet } from "@/components/brand/marks";
+export { PageHead } from "@/components/brand/banner";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { springLayout } from "@/lib/motion";
 import { t, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
-
-export function PageHead({ title, sub, actions, eyebrow }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; eyebrow?: ReactNode }) {
-  return (
-    <>
-      {eyebrow && <div className="eyebrow-st">{eyebrow}</div>}
-      <div className="page-head">
-        <div className="min-w-0">
-          <h1>{title}</h1>
-          {sub && <div className="sub">{sub}</div>}
-        </div>
-        {actions && <div className="actions">{actions}</div>}
-      </div>
-    </>
-  );
-}
 
 /** Segmented control; the thumb moves between options (layoutId). */
 export function Seg<T extends string>({ value, options, onChange, label, wrap = false }: { value: T; options: { value: T; label: ReactNode }[]; onChange: (v: T) => void; label: string; wrap?: boolean }) {
@@ -61,8 +47,9 @@ export function Tabs<T extends string>({ value, tabs, onChange, label, idPrefix 
     if (rect.right > bounds.right) list.scrollLeft += rect.right - bounds.right;
   }, [selected]);
   const onKey = (e: KeyboardEvent, i: number) => {
-    const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
     if (!d) return;
+    e.preventDefault();
     const next = (i + d + tabs.length) % tabs.length;
     const tab = tabs[next];
     if (tab) onChange(tab.value);
@@ -100,10 +87,12 @@ export function Tabs<T extends string>({ value, tabs, onChange, label, idPrefix 
 export function Empty({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
   return (
     <div className="empty" data-testid="empty">
+      <div className="empty-copy">
+        <h2>{title}</h2>
+        <div className="empty-t">{children}</div>
+        {action}
+      </div>
       <QuietTrumpet />
-      <h2>{title}</h2>
-      <p>{children}</p>
-      {action}
     </div>
   );
 }

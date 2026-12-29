@@ -25,7 +25,8 @@ import {
   warmupFormFrom,
   warmupFormValid,
 } from "./providers";
-import { templateVariableNames } from "./templates";
+import { bitting } from "../components/brand/key-art";
+import { fillDraft, templateVariableNames } from "./templates";
 import { fuseDays, slots } from "./webhooks";
 import { acceptInviteBody } from "./invite-accept";
 import { eventTypeParam } from "./events";
@@ -292,6 +293,17 @@ describe("inboundSources", () => {
 describe("templates", () => {
   it("lists variables in first-use order across subject, html and text", () => {
     expect(templateVariableNames(["Hi {{name}}", "{{amount}} and {{ name }}", "{{{link}}} {{amount}}"])).toEqual(["name", "amount", "link"]);
+  });
+
+  it("fills typed draft values safely and leaves untyped placeholders intact", () => {
+    expect(fillDraft("<p>{{name}} {{{raw}}} {{missing}}</p>", { name: "<Ada & Co>", raw: "<b>ok</b>" })).toBe("<p>&lt;Ada &amp; Co&gt; <b>ok</b> {{missing}}</p>");
+  });
+
+  it("cuts deterministic 9-tooth keys within range 1 to 4", () => {
+    const a = bitting("key_alpha1");
+    expect(a).toEqual(bitting("key_alpha1"));
+    expect(a).toHaveLength(9);
+    expect(a.every((d) => d >= 1 && d <= 4)).toBe(true);
   });
 
   it("escapes double braces in html, inserts triple braces and text parts raw", () => {
@@ -573,7 +585,7 @@ describe("inboundRoutes", () => {
       .toBe("to a@b.example · subject contains “invoice” · has header X-Route");
     const eps = [{ id: "we_1", url: "https://hooks.example/x", description: "Ops hook", events: [], status: "enabled" as const, waiting: 0, created_at: "2026-12-01T10:00:00Z" }];
     expect(actionSummary(route(), eps)).toBe("Webhook → Ops hook");
-    expect(actionSummary(route({ action: "drop", action_config: {} }), eps)).toBe("Drop — stored, no event");
+    expect(actionSummary(route({ action: "drop", action_config: {} }), eps)).toBe("Drop, no event");
   });
 });
 
@@ -653,7 +665,7 @@ describe("tlsrpt helpers", () => {
   });
 
   it("labels the reporting period by its calendar dates and totals failures across reports", () => {
-    expect(tlsrptPeriodLabel(report)).toBe("2026-12-11 – 2026-12-12");
+    expect(tlsrptPeriodLabel(report)).toBe("2026-12-11 - 2026-12-12");
     expect(tlsrptFailureTotal([report, { ...report, failure_count: 1 }])).toBe(5);
     expect(tlsrptFailureTotal([])).toBe(0);
   });

@@ -4,6 +4,11 @@
 @import "./styles/fonts.css";
 @import "./styles/tokens.css";
 @import "./styles/herald.css" layer(components);
+@import "./styles/arms.css" layer(components);
+@import "./styles/controls.css";
+@import "./styles/surfaces.css";
+@import "./styles/charts.css";
+@import "./styles/objects.css";
 
 /* `.table` is herald's component class (herald.css); Tailwind's `table` utility would
    override its phone stacking from the utilities layer. */
@@ -13,7 +18,7 @@
 
 /* herald tokens as Tailwind utilities (bg-bg-sunken, text-fg-muted, text-gules-text, rounded-xl, text-sm ...) */
 @theme inline {
-  --font-heading: var(--font-sans);
+  --font-heading: var(--font-display);
 
   --text-2xs: 11px;  --text-2xs--line-height: 16px;
   --text-xs: 12px;   --text-xs--line-height: 18px;
@@ -48,6 +53,7 @@
   --color-fg-faint: var(--fg-faint);
   --color-fg-inverse: var(--fg-inverse);
   --color-border-strong: var(--border-strong);
+  --color-field-edge: var(--field-edge);
   --color-hero-bg: var(--hero-bg);
   --color-hero-fg: var(--hero-fg);
   --color-hero-muted: var(--hero-muted);

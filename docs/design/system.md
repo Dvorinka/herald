@@ -206,22 +206,29 @@ and two measures on different scales get two charts, never two axes.
 
 | Series | Fill | Notes |
 |---|---|---|
-| Volume (sent per hour) | 2 px ink line over a 7% `fg` area, peak flag | Its own chart, 0 to the rounded maximum |
+| Volume (sent per hour) | **Terrain**: 5-6 px cells, solid along the top edge, thinning towards the ground by the ordered matrix | Its own scale, 0 to the rounded maximum |
 | Delivered (`chart-base`) | `#8F8F8F` / `#6B6B6B`, plain | 3.2 : 1 / 3.5 : 1 against `bg` |
 | Bounced | gules, vertical hatch | |
 | Complained | purpure, -45° hatch | |
 | Failed or suppressed | sable crosshatch | Texture, not a hue |
 | Awaiting feedback | `bg-selected` + `border-strong` outline | |
 
-- **Sent per hour** is an ink line (2 px, Catmull-Rom smoothed, non-scaling
-  stroke) over a faint area, with the one notable point marked by a peak flag
-  instead of a hover hunt. Below it,
-  **Exceptions** is a separate bar chart (bounced, complained, failed) on its
-  own 0-30 scale, aligned to the same hours. One y-axis each.
-- **Rates against a limit** (bounce rate, complaint rate) are tick gauges with
-  the alert threshold as a long ink tick.
-- **Parts of a whole** (outcomes, broadcast audience) are hatched meters with a
-  legend that carries the numbers.
+- **One cell, everywhere.** Every chart is built from the same square cell the
+  call is drawn with. No smooth areas, no hairline charts, no library look.
+  `web/src/lib/cells.ts` has the matrix, the sampling and the sharing of cells
+  between parts (a part that happened at all always gets one cell).
+- **Sent per hour** is a terrain. Exceptions (bounced, complained, failed) hang
+  below the ground line on their own scale, aligned to the same hours. Pointer
+  or arrow keys move the readout; at rest it names the peak.
+- **Rates against a limit** (bounce rate, complaint rate) are cell gauges with
+  the alert threshold as a long ink tick. A cap (SMS per day, warm-up) is a row
+  of cells that fills and turns or from 80%.
+- **Parts of a whole** (outcomes, audience, suppressions, providers) are cell
+  meters with a legend that carries the numbers.
+- **The latest items** on a list screen are one strip of cells, newest on the
+  right, each a link, with a tally of how they ended.
+- **Settings with a limit** show what the typed number does in an ink panel
+  beside the form: days kept, distance to an alert, one minute of requests.
 - **Activity over time per item** (webhook deliveries, the email pulse) is a
   tick strip: one tick per interval or message, tincture per outcome,
   `bg-selected` for "nothing happened".
@@ -276,14 +283,18 @@ hatching; none needs a chart library.
 | Device | What it shows | Used on |
 |---|---|---|
 | **Hero** ("proclamation") | An ink card with the call radiating from the glyph, one 72 px figure and up to four facts | Overview |
-| **The call** | Ordered (Bayer 8 × 8) dither on `<canvas>`, concentric wavefronts from the bell of the mark inside a cone at the mark's -9° pose, fading with distance; drawn in CSS `color` | Overview hero, onboarding rail. Nowhere else |
+| **The call** | Ordered (Bayer 8 × 8) dither on `<canvas>`, concentric wavefronts from the bell of the mark inside a cone at the mark's -9° pose, fading with distance; drawn in CSS `color` | Overview hero, onboarding rail, section banners |
+| **Section banner** | Every page head: a shield with the page's icon, the section's tincture, the call at the right and the section's line of partition as its lower edge. Mail is azure and wavy, Audience purpure and engrailed, Channels vert and indented, Deliverability or and embattled, the rest sable and potenty. Gules is never a section colour: red only means failure | Every page |
+| **Ink frame** | The sidebar uses the dark tokens in both themes (`.sable`); the page is an inset rounded sheet on it | App shell |
+| **Figure tiles** | A row of figures, each on its own tincture's hatching | Analytics, broadcast detail |
+| **Ticket** | A summary aside with a perforated edge that repeats what is about to happen | Campaign composer, broadcast detail |
 | **Blazon** | A coat of arms generated from the project name: one of ten divisions (per pale, per fess, per bend, quarterly, per chevron, chief, pale, per saltire, cross, bend), ink on paper, a third of them crosshatched. Deterministic (FNV-1a), so a project keeps its arms | Project switcher, project lists |
 | **Pennant nav** | The active sidebar item is cut as a swallowtail pennant (`clip-path`), the same shape as tags | Sidebar |
 | **Peak flag** | An ink pennant on a pole marking a chart's one notable point, with its value written on it | Sent per hour |
 | **Bordure** | A border of the seven tincture hatches, one cell each | System sheet hero, the docs |
 | **Quiet trumpet** | The glyph at rest in `fg-subtle`, its call drawn as dashed arcs that have not sounded yet | Empty states |
 | **Journey** | Milestones of one message on a line; the terminal node is larger and hatched in its tincture; unreached steps are dashed | Email detail, inbound detail |
-| **Notice** | A plain-language diagnosis: title, one or two sentences, actions; tinted background with a 10 px hatched edge band. One per page | Email and inbound detail, webhooks, broadcast |
+| **Notice** | A plain-language diagnosis: title, one or two sentences, actions; tinted background with a dithered corner. One per page | Email and inbound detail, webhooks, broadcast |
 | **Seal** | A ring split into one segment per required item; done segments hatched, missing ones dashed; the count in the middle | Domains, onboarding |
 | **Gauge** | A half circle of 44 ticks; filled ticks in the tincture, the threshold as a long ink tick | Overview rates |
 | **Hatched meter** | Parts of a whole, 40-48 px tall, legend with numbers | Overview outcomes, broadcast audience |
@@ -291,6 +302,14 @@ hatching; none needs a chart library.
 | **Fuse** | A countdown split into days, the remaining time hatched in or, an ink flag at the end | Webhook auto-disable |
 | **Retry ladder** | Every attempt of a delivery as a node on a line, with the backoff under it | Webhook inspector |
 | **Pennant tag** | `key=value` tags cut as swallowtail pennants (`clip-path`) | Lists, details |
+| **Key art** | API keys drawn as physical keys: the bow carries the owner's blazon and the teeth are deterministically cut from the key id (`bitting`). Revoked or expired keys render snapped and muted | API keys |
+| **Dispatch map** | Animated Bézier connections linking domains to outbound providers (or inbound sources to destinations), highlighting fallback links and hovering routes | Providers (outbound and inbound) |
+| **Rings** | Concentric cell rings representing campaign reach stages (delivered, opened, clicked), newest stage inside | Broadcasts |
+| **Score** | Multi-lane musical staff of events grouped by source, newest on the right, playable via pointer or arrow keys | Event log |
+| **Unit card** | Equipment card for transports, senders, push devices, SMS templates, and warm-up schedules: icon bay, mono address/formula, optional meter, facts list, and actions footer | Providers, inbound sources, warm-up, SMS/push/voice senders, push subscriptions, SMS templates |
+| **Warm-up ramp** | 14-step cell staircase climbing from `initial_cap` to `max_cap`, highlighting today's step and fill level | Direct delivery warm-up |
+| **Pips** | Small discrete cells showing attempts used out of a compact allowance | Verifications |
+| **Delivery-order strip** | Four-step precedence flow highlighting the active layer (`Per request`, `Sending domain`, `Project default`, `Instance fallback`) | Settings -> Project |
 
 Rules: at most one hero, seal, fuse or journey per screen; notices sit under
 the page head; the dither is decoration, carries `aria-hidden` and appears only
@@ -298,8 +317,8 @@ in the overview hero and the onboarding rail.
 
 ## 6. Type
 
-**Inter** for the interface, **IBM Plex Mono** for literal machine values.
-Both are SIL OFL 1.1, self-hosted (latin + latin-ext subsets for Czech, which
+**Schibsted Grotesk** for headings and figures, **Inter** for the interface,
+**IBM Plex Mono** for literal machine values. All are SIL OFL 1.1, self-hosted (latin + latin-ext subsets for Czech, which
 v1.0 i18n targets), no font CDN.
 
 - Inter matches the wordmark (Inter 700, -2/92 tracking, `-0.022em`), so the
@@ -500,6 +519,11 @@ ui.md.
 | Command palette | `Command` in `Dialog` | Id detection (`em_`, `in_`, `evt_`, `whk_`), grouped results, actions with shortcuts |
 | Button | `Button` | Pill; primary (ink), secondary, ghost, danger; sizes sm / md / lg; on-ink variants; press scale |
 | Segmented control | `ToggleGroup` | Ranges, Live/Test, viewport |
+| Field | `Label` + control | Filled box with the label inside it, 60 px; the edge goes ink on focus. Number fields carry their own stepper |
+| One-line form | custom (`.askbar`) | Fields and the button in one framed row; stacks on phones |
+| Plaque | custom | The facts of a record as one row of cells, copy where it helps |
+| Side rail | `Tabs` in `.railed` | More than six tabs stand beside the panel from 1024 px |
+| Audio player | custom | Waveform of cells drawn from the recording, never the browser's bar |
 | Input, search | `Input` | Query tokens rendered as chips (`domain:mail.acme.test`) |
 | Select | `Select`, `Combobox` (`Popover` + `Command`) | Inline label (*Segment*, *Topic*) |
 | Filter chip | `Toggle` | Status facet with mark and count; pressed is inverse ink |
@@ -511,15 +535,15 @@ ui.md.
 | Copy button | `Button` (ghost, icon) | Copy → check cross-fade, `aria-live` "Copied" |
 | Tabs | `Tabs` | Underline style, counts, state in URL |
 | Hero | custom | Section 5 |
-| Dither canvas | custom (`<canvas>`, about 120 lines, no dependency) | The call; overview hero and onboarding rail only |
+| Dither canvas | custom (`<canvas>`, no dependency) | The call: section banners, sign-in and onboarding rail |
 | Blazon | custom (SVG) | Section 5; generated from the project name |
 | Peak flag | custom (CSS) | Section 5 |
 | Journey | custom | Done, current, terminal (hatched), not reached (dashed); vertical on phones |
 | Event timeline | custom | Rail + marks, summary first, event type in subtle mono, raw response block, quiet attempts, late-event note |
-| Notice | `Alert` | Tincture tint, hatched edge band, title, text, actions; one per page |
+| Notice | `Alert` | Tincture tint with a dithered corner, never a coloured bar on the left edge, title, text, actions; one per page |
 | Seal, gauge, fuse, retry ladder | custom (SVG / CSS) | Section 5 |
-| Hatched meter, tick strip | custom (CSS) | Section 3.4 |
-| Chart | hand SVG | Section 3.4; tooltip via `Tooltip`/`HoverCard` |
+| Cell meter, recent strip | custom (CSS) | Section 3.4 |
+| Chart | custom (`<canvas>`) | Section 3.4; readout follows pointer and arrow keys |
 | Raw viewer | custom | Line numbers, header-key emphasis, highlighted lines, go to line, byte-identical pill |
 | MIME tree | custom | Indented parts with connectors, size, per-part mark, failing part highlighted |
 | Code block | custom | JSON, headers, cURL; copy |
@@ -532,7 +556,7 @@ ui.md.
 | Empty / loading / error | custom + `Skeleton` | Empty states show the quiet trumpet and point at the next action |
 | Keyboard hint | `Kbd` | |
 | Switch, checkbox, radio | `Switch`, `Checkbox`, `RadioGroup` | Radio cards for schedule choice |
-| Tooltip, hover card | `Tooltip`, `HoverCard` | Absolute timestamps on hover, id previews |
+| Tooltip, hover card | `Tooltip`, `HoverCard` | Absolute timestamps on hover, id previews. `TitleTips` draws every `title`, so the browser never does |
 | Code editor | CodeMirror 6 (MIT) | Templates (v0.2), routes (v0.4); not shadcn |
 
 Dependencies beyond shadcn/ui and Radix: `lucide-react` (ISC), TanStack

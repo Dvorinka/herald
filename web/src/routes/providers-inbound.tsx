@@ -1,19 +1,22 @@
 import { Select } from "@/components/ui/select";
-import { Plus, RotateCw, Trash2, Pencil } from "lucide-react";
+import { Inbox, Mail, PlugZap, Plus, RotateCw, Server, Trash2, Pencil, Webhook } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import type { Schemas } from "@/api/client";
-import { useCreateInboundSource, useDeleteInboundSource, useInboundSources, useRotateInboundSourceToken, useUpdateInboundSource } from "@/api/queries/providers";
+import { useCreateInboundSource, useDeleteInboundSource, useInboundSources, useRotateInboundSourceToken, useTestInboundSource, useUpdateInboundSource } from "@/api/queries/providers";
 import { CopyButton } from "@/components/brand/copy-button";
+import { DispatchMap, type MapLink, type MapNode } from "@/components/brand/dispatch-map";
+import { Status } from "@/components/brand/marks";
 import { Empty, ErrorState, Loading, Seg } from "@/components/common";
+import { UnitCard } from "@/components/unit-card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { formatRelative } from "@/lib/format";
+import { formatNumber, formatRelative } from "@/lib/format";
 import { t, tn, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 
@@ -194,7 +197,7 @@ function InboundTokenDialog({ token, title, sourceId, type, onClose }: { token: 
           </div>
           {type === "ses" ? (
             <p className="text-sm text-fg-muted">
-              {t("In AWS SES, configure a Receipt Rule with an S3 action pointing to your bucket and notify an SNS topic. Subscribe this exact HTTPS URL to the SNS topic; herald verifies the SNS signature and auto-confirms the subscription.")}
+              {t("In AWS SES, create a Receipt Rule with an S3 action writing to your bucket and an SNS action notifying your topic. Subscribe this exact HTTPS URL to the topic; herald verifies the SNS signature and auto-confirms. Pin the topic ARN and bucket in the source, then use Test to check S3 access.")}
             </p>
           ) : type === "push" ? (
             <p className="text-sm text-fg-muted">
@@ -273,14 +276,14 @@ function InboundSourceDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="inbound-source-dialog">
+      <DialogContent className="flex max-h-[85vh] flex-col gap-5 overflow-hidden rounded-[20px] p-6 sm:max-w-lg" data-testid="inbound-source-dialog">
         <DialogHeader>
           <DialogTitle className="text-lg font-semibold">{editing ? t("Edit {name}", { name: source?.name ?? "" }) : t("Add an inbound source")}</DialogTitle>
           <DialogDescription>
             {t("Credentials are encrypted with the instance key and write-only: herald never returns them after this.")}
           </DialogDescription>
         </DialogHeader>
-        <form id="inbound-source-form" className="grid gap-4" onSubmit={(e) => void submit(e)}>
+        <form id="inbound-source-form" className="grid min-h-0 flex-1 gap-4 overflow-y-auto pe-1" onSubmit={(e) => void submit(e)}>
           <Field id="inbound-source-name" label={t("Name")}>
             <Input id="inbound-source-name" required maxLength={120} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Cloudflare Worker push" data-testid="inbound-source-name" />
           </Field>
@@ -452,7 +455,7 @@ function InboundSourceDialog({
           )}
           {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
         </form>
-        <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+        <DialogFooter className="mx-0 mb-0 shrink-0 rounded-none border-t border-border bg-transparent p-0 pt-4">
           <Button variant="secondary" onClick={onClose}>{t("Cancel")}</Button>
           <Button type="submit" form="inbound-source-form" disabled={!canSubmit} data-testid={editing ? "save-inbound-source-submit" : "create-inbound-source-submit"}>
             {pending ? t("Saving") : editing ? t("Save changes") : t("Add source")}
@@ -516,6 +519,8 @@ export function InboundSourcesTab({
   const { id } = useParams();
   const sources = useInboundSources();
   const rotate = useRotateInboundSourceToken();
+  const testSource = useTestInboundSource();
+  const [testingId, setTestingId] = useState<string | null>(null);
   const [creatingLocal, setCreatingLocal] = useState(false);
   const [editing, setEditing] = useState<InboundSource | null>(null);
   const [deleting, setDeleting] = useState<InboundSource | null>(null);
@@ -524,7 +529,39 @@ export function InboundSourcesTab({
 
   const list = sources.data?.data ?? [];
   const domainName = (src: InboundSource) => domains.find((d) => d.id === src.domain_id)?.name;
+  const sourceIcon = (type: InboundSourceType) => {
+    if (TOKEN_BEARING.has(type)) return <Webhook />;
+    if (type === "smtp") return <Server />;
+    if (type === "imap" || type === "jmap") return <Inbox />;
+    return <Mail />;
+  };
+  const wholeProjectNode: MapNode = { id: "whole-project", name: t("Whole project"), note: t("Unscoped inbound mail"), status: "received" };
+  const mapTargets: MapNode[] = [];
+  const mapLinks: MapLink[] = [];
+  for (const src of list) {
+    const targetId = src.domain_id && domainName(src) ? src.domain_id : wholeProjectNode.id;
+    if (!mapTargets.some((n) => n.id === targetId)) {
+      if (targetId === wholeProjectNode.id) mapTargets.push(wholeProjectNode);
+      else {
+        const d = domains.find((x) => x.id === targetId);
+        if (d) mapTargets.push({ id: d.id, name: d.name, note: d.receiving ? t("Receiving") : t("Domain"), status: d.status });
+      }
+    }
+    mapLinks.push({ from: src.id, to: targetId });
+  }
   const onToken = (token: string, src: InboundSource) => setTokenDialog({ token, title: t("{name} token", { name: src.name }), sourceId: src.id, type: src.type });
+
+  const onTest = (src: InboundSource) => {
+    setTestingId(src.id);
+    testSource.mutate(src.id, {
+      onSuccess: (res) => {
+        if (res.ok) toast.success(t("Connection succeeded"), { description: res.detail ?? t("{name} - {latency} ms", { name: src.name, latency: formatNumber(res.latency_ms) }) });
+        else toast.error(t("Connection failed"), { description: res.detail ?? t("{name} could not be reached.", { name: src.name }) });
+      },
+      onError: (err) => toast.error(t("Connection test failed"), { description: errText(err) }),
+      onSettled: () => setTestingId(null),
+    });
+  };
 
   const onRotate = async (src: InboundSource) => {
     try {
@@ -561,70 +598,60 @@ export function InboundSourcesTab({
           {t("A push source gives one pusher its own token and endpoint; SMTP, provider and IMAP sources hold the encrypted configuration their transports use to deliver mail into this project.")}
         </Empty>
       ) : (
-        <section className="section" aria-labelledby="inbound-sources-heading">
-          <div className="section-head">
-            <h2 id="inbound-sources-heading">{t("Inbound sources")}</h2>
-            <span className="meta">{tn(list.length, "{count} configured")}</span>
-          </div>
-          <table className="table table-stack" aria-label={t("Inbound sources")} data-testid="inbound-sources-table">
-            <colgroup>
-              <col />
-              <col style={{ width: 90 }} />
-              <col style={{ width: 150 }} />
-              <col style={{ width: 190 }} />
-              <col style={{ width: 100 }} />
-              <col style={{ width: 320 }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <th scope="col">{t("Source")}</th>
-                <th scope="col">{t("Type")}</th>
-                <th scope="col" data-sm="hide">{t("Domain")}</th>
-                <th scope="col" data-sm="hide">{t("Routing")}</th>
-                <th scope="col" data-sm="hide">{t("Credentials")}</th>
-                <th scope="col" className="num" data-sm="end"><span className="sr-only">{t("Actions")}</span></th>
-              </tr>
-            </thead>
-            <tbody>
+        <>
+          <DispatchMap
+            from={list.map((src) => ({ id: src.id, name: src.name, note: src.type.toUpperCase(), status: src.enabled ? "ok" : "disabled" }))}
+            to={mapTargets}
+            links={mapLinks}
+            busy={null}
+            fromLabel={t("Inbound sources")}
+            toLabel={t("Destinations")}
+            ariaLabel={t("Which inbound source delivers into which domain")}
+          />
+          <section className="section" aria-labelledby="inbound-sources-heading">
+            <div className="section-head">
+              <h2 id="inbound-sources-heading">{t("Inbound sources")}</h2>
+              <span className="meta">{tn(list.length, "{count} configured")}</span>
+            </div>
+            <ul className="units" aria-label={t("Inbound sources")} data-testid="inbound-sources-table">
               {list.map((src) => (
-                <tr key={src.id} data-testid="inbound-source-row">
-                  <td>
-                    <div className="two">
-                      <span>{src.name}</span>
-                      <span className="s mono" title={src.id}>{src.id}</span>
-                    </div>
-                  </td>
-                  <td>
-                    <div className="two">
-                      <span className="tag">{src.type.toUpperCase()}</span>
-                      {!src.enabled && <span className="s subtle">{t("Disabled")}</span>}
-                    </div>
-                  </td>
-                  <td data-sm="hide">{domainName(src) ?? <span className="subtle">{t("Whole project")}</span>}</td>
-                  <td data-sm="hide">
-                    <div className="two">
-                      <span className="mono subtle">{inboundSummary(src)}</span>
-                      <span className="s subtle">{src.last_used_at ? t("Used {when}", { when: formatRelative(src.last_used_at) }) : t("Never used")}</span>
-                    </div>
-                  </td>
-                  <td data-sm="hide">{src.type === "push" ? <span className="subtle">{t("Token")}</span> : src.credentials_set ? <span className="tag">{t("Set")}</span> : <span className="subtle">{t("Not set")}</span>}</td>
-                  <td className="num" data-sm="end">
-                    <span className="flex justify-end gap-2">
+                <UnitCard
+                  key={src.id}
+                  testId="inbound-source-row"
+                  icon={sourceIcon(src.type)}
+                  name={src.name}
+                  kind={src.type.toUpperCase()}
+                  figure={inboundSummary(src)}
+                  id={src.id}
+                  off={!src.enabled}
+                  state={<Status status={src.enabled ? "ok" : "disabled"}>{src.enabled ? t("Enabled") : t("Disabled")}</Status>}
+                  facts={[
+                    { k: t("Domain"), v: domainName(src) ?? t("Whole project") },
+                    { k: t("Credentials"), v: src.type === "push" ? t("Token") : src.credentials_set ? t("Set") : t("Not set") },
+                    { k: t("Last used"), v: src.last_used_at ? formatRelative(src.last_used_at) : t("Never used") },
+                  ]}
+                  acts={
+                    <>
+                      {src.type === "ses" && (
+                        <Button variant="secondary" size="sm" onClick={() => onTest(src)} disabled={testingId === src.id} aria-label={t("Test connection for {name}", { name: src.name })} title={t("Check S3 bucket access with the stored credentials")} data-testid={`test-inbound-${src.id}`}><PlugZap />{t("Test")}</Button>
+                      )}
                       {TOKEN_BEARING.has(src.type) && (
                         <Button variant="secondary" size="sm" onClick={() => void onRotate(src)} aria-label={t("Rotate token for {name}", { name: src.name })} title={t("Rotate token - the old token stops working at once")} data-testid={`rotate-${src.id}`}><RotateCw />{t("Rotate")}</Button>
                       )}
-                      <Button variant="secondary" size="sm" onClick={() => setEditing(src)} data-testid={`edit-${src.id}`}><Pencil />{t("Edit")}</Button>
-                      <Button variant="danger" size="sm" onClick={() => setDeleting(src)} data-testid={`delete-${src.id}`}><Trash2 />{t("Delete")}</Button>
-                    </span>
-                  </td>
-                </tr>
+                      <span className="acts">
+                        <Button variant="ghost" size="icon-sm" aria-label={t("Edit")} title={t("Edit")} onClick={() => setEditing(src)} data-testid={`edit-${src.id}`}><Pencil /></Button>
+                        <Button variant="ghost" size="icon-sm" className="act-danger" aria-label={t("Delete")} title={t("Delete")} onClick={() => setDeleting(src)} data-testid={`delete-${src.id}`}><Trash2 /></Button>
+                      </span>
+                    </>
+                  }
+                />
               ))}
-            </tbody>
-          </table>
-          <div className="list-foot">
-            <span>{t("A push source receives raw mail at ")}<code className="font-mono">POST /v1/inbound-sources/{"{id}"}/push</code>{t(" with its token as a bearer credential. SMTP, provider and IMAP sources hold encrypted configuration for their transports.")}</span>
-          </div>
-        </section>
+            </ul>
+            <div className="list-foot">
+              <span>{t("A push source receives raw mail at ")}<code className="font-mono">POST /v1/inbound-sources/{"{id}"}/push</code>{t(" with its token as a bearer credential. SMTP, provider and IMAP sources hold encrypted configuration for their transports.")}</span>
+            </div>
+          </section>
+        </>
       )}
       {(creating || creatingLocal) && (
         <InboundSourceDialog key="new" source={null} domains={domains} open onClose={closeCreating} onToken={onToken} />

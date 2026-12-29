@@ -7,7 +7,10 @@ import { toast } from "sonner";
 import { ApiError, type Schemas } from "@/api/client";
 import { useMe } from "@/api/queries/auth";
 import { useAddOrganizationMember, useAssignOrganizationProject, useCreateOrganization, useOrganization, useOrganizations, useRemoveOrganizationMember, useUnassignOrganizationProject, useUpdateOrganizationQuota } from "@/api/queries/organizations";
+import { CopyButton } from "@/components/brand/copy-button";
+import { Arms } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { Crumb, Plaque } from "@/components/detail";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -39,7 +42,7 @@ function OrgList({ project }: { project: string }) {
     create.mutate(name.trim(), {
       onSuccess: (org) => {
         setName("");
-        toast.success(t("Organization created"), { description: t("{name} — you are its owner.", { name: org.name }) });
+        toast.success(t("Organization created"), { description: t("{name} - you are its owner.", { name: org.name }) });
       },
       onError: fail(t("Could not create the organization")),
     });
@@ -58,14 +61,15 @@ function OrgList({ project }: { project: string }) {
           </Empty>
         ) : (
           list.map((o) => (
-            <div className="card" data-testid="organization-row" key={o.id}>
+            <div className="card record" data-testid="organization-row" key={o.id}>
+              <div className="record-plate"><Arms name={o.name} /></div>
               <div className="min-w-0">
                 <div className="eyebrow-st">
                   <Link className="link inline-flex min-h-6 items-center font-semibold" to={`/p/${project}/organizations/${o.id}`}>{o.name}</Link>
                   <span className="pill capitalize">{tText(o.role)}</span>
                   <span className="subtle text-sm">{t("created {when}", { when: created(o.created_at) })}</span>
                 </div>
-                <p className="subtle mono mt-1 text-sm">{o.id}</p>
+                <p className="subtle mono mt-1 inline-flex items-center gap-1 text-sm">{o.id}<CopyButton value={o.id} label={t("Copy organization id")} /></p>
               </div>
               <div className="actions">
                 <Link to={`/p/${project}/organizations/${o.id}`} className={buttonVariants({ variant: "secondary", size: "sm" })}>
@@ -78,17 +82,17 @@ function OrgList({ project }: { project: string }) {
       </div>
       <section className="section" aria-label={t("New organization")}>
         <div className="section-head"><h2>{t("New organization")}</h2></div>
-        <form onSubmit={submit} className="card grid gap-3" data-testid="create-organization-form">
-          <div className="grid gap-1.5">
+        <form onSubmit={submit} className="askbar" data-testid="create-organization-form">
+          <div className="field">
             <Label htmlFor="org-name">{t("Name")}</Label>
-            <Input id="org-name" data-testid="org-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme Agency" maxLength={120} className="max-w-md" aria-invalid={name !== "" && !orgNameValid(name)} />
-            {name !== "" && !orgNameValid(name) && <p role="alert" className="text-sm text-fg-muted">{t("Name must be 1 to 120 characters.")}</p>}
+            <Input id="org-name" data-testid="org-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme Agency" maxLength={120} aria-invalid={name !== "" && !orgNameValid(name)} />
           </div>
-          <div>
+          <div className="actions">
             <Button type="submit" disabled={!orgNameValid(name) || create.isPending} data-testid="create-organization">
               <Plus size={16} /> {t("Create organization")}
             </Button>
           </div>
+          {name !== "" && !orgNameValid(name) && <p role="alert" className="field-help">{t("Name must be 1 to 120 characters.")}</p>}
         </form>
       </section>
     </>
@@ -100,7 +104,8 @@ function OrgProjectRow({ orgId, project: p, manage }: { orgId: string; project: 
   const unassign = useUnassignOrganizationProject(orgId);
   const [confirm, setConfirm] = useState(false);
   return (
-    <div className="card" data-testid="org-project-row">
+    <div className="card record" data-testid="org-project-row">
+      <div className="record-plate"><Arms name={p.slug} /></div>
       <div className="min-w-0">
         <div className="eyebrow-st">
           <span className="font-mono text-sm">{p.slug}</span>
@@ -151,7 +156,7 @@ function OrgMemberRow({ orgId, member, callerRole, selfId }: { orgId: string; me
       </td>
       <td data-label={t("Role")} className="capitalize">{tText(member.role)}</td>
       <td data-label={t("Joined")} data-sm="hide" className="whitespace-nowrap">
-        {member.joined_at ? <time title={member.joined_at}>{formatRelative(member.joined_at)}</time> : "—"}
+        {member.joined_at ? <time title={member.joined_at}>{formatRelative(member.joined_at)}</time> : "-"}
       </td>
       <td data-label="">
         {manage &&
@@ -241,20 +246,20 @@ function OrgDetail({ id }: { id: string }) {
 
   return (
     <>
-      <p className="subtle text-sm">
-        <Link className="link" to={`/p/${project}/organizations`}>{t("Organizations")}</Link>
-      </p>
-      <PageHead title={org.name} sub={t("Grouped projects and members for {org}. Organization membership grants no project access — project members decide that.", { org: org.name })} />
-      <dl className="kv" data-testid="org-info">
-        <div><dt>{t("Name")}</dt><dd>{org.name}</dd></div>
-        <div><dt>{t("Organization ID")}</dt><dd className="mono">{org.id}</dd></div>
-        <div><dt>{t("Your role")}</dt><dd className="capitalize">{tText(org.role)}</dd></div>
-        <div><dt>{t("Created")}</dt><dd>{created(org.created_at)}</dd></div>
-        <div><dt>{t("Monthly message limit")}</dt><dd>{org.monthly_message_limit ? formatNumber(org.monthly_message_limit) : t("Unlimited")}</dd></div>
-      </dl>
+      <PageHead title={org.name} eyebrow={<Crumb to={`/p/${project}/organizations`} label={t("Organizations")} id={org.id} />} sub={t("Grouped projects and members for {org}. Organization membership grants no project access - project members decide that.", { org: org.name })} />
+      <Plaque
+        label={t("Organization")}
+        testId="org-info"
+        facts={[
+          { k: t("Name"), v: org.name },
+          { k: t("Your role"), v: <span className="capitalize">{tText(org.role)}</span> },
+          { k: t("Created"), v: created(org.created_at) },
+          { k: t("Monthly message limit"), v: org.monthly_message_limit ? formatNumber(org.monthly_message_limit) : t("Unlimited") },
+        ]}
+      />
       {manage && (
         <form
-          className="card mt-3 flex flex-wrap items-end gap-3"
+          className="askbar mt-3"
           data-testid="org-quota-form"
           onSubmit={(e) => {
             e.preventDefault();
@@ -266,7 +271,7 @@ function OrgDetail({ id }: { id: string }) {
             });
           }}
         >
-          <div className="grid min-w-56 flex-1 gap-1.5">
+          <div className="field">
             <Label htmlFor="org-quota-limit">{t("Monthly message limit (0 = unlimited)")}</Label>
             <Input id="org-quota-limit" inputMode="numeric" value={quotaText ?? String(org.monthly_message_limit ?? 0)} onChange={(e) => setQuotaText(e.target.value)} data-testid="org-quota-limit" />
           </div>
@@ -291,8 +296,8 @@ function OrgDetail({ id }: { id: string }) {
           available.length === 0 ? (
             <p className="subtle mt-3 text-sm" data-testid="org-projects-none-left">{t("Every project you can see is already grouped here.")}</p>
           ) : (
-            <form onSubmit={onAssign} className="card mt-3 flex flex-wrap items-end gap-3" data-testid="assign-project-form">
-              <div className="grid min-w-64 flex-1 gap-1.5">
+            <form onSubmit={onAssign} className="askbar mt-3" data-testid="assign-project-form">
+              <div className="field">
                 <Label htmlFor="assign-project">{t("Group a project")}</Label>
                 <Select id="assign-project" className={roleSelectClass} data-testid="assign-project" value={assignId} onChange={(e) => setChoice(e.target.value)}>
                   {available.map((p) => (
@@ -327,11 +332,10 @@ function OrgDetail({ id }: { id: string }) {
           </table>
         )}
         {manage ? (
-          <form onSubmit={onAddMember} className="grid gap-3" data-testid="add-org-member-form">
+          <form onSubmit={onAddMember} className="askbar mt-3" data-testid="add-org-member-form">
             <div className="field">
               <Label htmlFor="org-member-email">{t("Add by email")}</Label>
               <Input id="org-member-email" data-testid="org-member-email" type="email" autoComplete="off" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
-              <span className="field-help">{t("The person needs a herald account with that email. Adding an existing member re-roles them.")}</span>
             </div>
             <div className="field">
               <Label htmlFor="org-member-role">{t("Role")}</Label>
@@ -355,6 +359,7 @@ function OrgDetail({ id }: { id: string }) {
                 {addMember.isPending ? t("Adding…") : t("Add member")}
               </Button>
             </div>
+            <p className="field-help">{t("The person needs a herald account with that email. Adding an existing member re-roles them.")}</p>
           </form>
         ) : (
           <p className="sub" data-testid="org-members-admin-only">{t("Only organization owners and admins can add or remove members.")}</p>
@@ -373,7 +378,7 @@ export default function Organizations() {
     <>
       <PageHead
         title={t("Organizations")}
-        sub={t("Grouping above projects, for agencies and teams. An organization changes no access on its own: project members still decide who opens a project.")}
+        sub={t("Group workspaces for agencies or teams. Membership here does not grant access to individual projects.")}
         actions={<CurlButton path="/v1/organizations" />}
       />
       <OrgList project={project} />

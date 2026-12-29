@@ -1,12 +1,13 @@
-import { ArrowLeft, Pencil } from "lucide-react";
+import { Pencil } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { useTopics, useTrigger, useTriggerFirings, useUpdateTrigger } from "@/api/queries/audience";
 import { useTemplates } from "@/api/queries/templates";
 import { Mark, Status } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, errorText } from "@/components/common";
+import { Crumb, Plaque } from "@/components/detail";
 import { templateName, topicName } from "@/components/pickers";
 import { Button } from "@/components/ui/button";
 import { formatDateTime, formatRelative } from "@/lib/format";
@@ -49,13 +50,8 @@ export default function TriggerDetail() {
 
   return (
     <>
-      <p className="text-sm">
-        <Link className="link inline-flex items-center gap-1" to={`/p/${project}/triggers`}>
-          <ArrowLeft size={14} /> {t("Triggers")}
-        </Link>
-      </p>
       <PageHead
-        eyebrow={<Status status={trig.enabled ? "enabled" : "disabled"} />}
+        eyebrow={<><Crumb to={`/p/${project}/triggers`} label={t("Triggers")} id={trig.id} /><Status status={trig.enabled ? "enabled" : "disabled"} /></>}
         title={trig.name}
         sub={triggerSummary(trig, templates)}
         actions={
@@ -70,20 +66,16 @@ export default function TriggerDetail() {
           </>
         }
       />
-      <dl className="dl max-w-2xl">
-        <dt>{t("Event")}</dt>
-        <dd><span className="mono">{trig.event_name}</span></dd>
-        <dt>{t("Template")}</dt>
-        <dd>{templateName(templates, trig.template_id)}</dd>
-        <dt>{t("From")}</dt>
-        <dd><span className="mono">{trig.from}</span></dd>
-        <dt>{t("Topic")}</dt>
-        <dd>{trig.topic_id ? topicName(topics, trig.topic_id) : t("Send regardless of topic")}</dd>
-        <dt>{t("Created")}</dt>
-        <dd title={trig.created_at}>{formatDateTime(trig.created_at)}</dd>
-        <dt>{t("Trigger id")}</dt>
-        <dd><span className="mono">{trig.id}</span></dd>
-      </dl>
+      <Plaque
+        label={t("Details")}
+        facts={[
+          { k: t("Event"), v: trig.event_name, copy: trig.event_name },
+          { k: t("Template"), v: templateName(templates, trig.template_id) },
+          { k: t("From"), v: trig.from, title: trig.from },
+          { k: t("Topic"), v: trig.topic_id ? topicName(topics, trig.topic_id) : t("Send regardless of topic") },
+          { k: t("Created"), v: formatDateTime(trig.created_at) },
+        ]}
+      />
 
       <section className="section" aria-labelledby="firings-heading">
         <div className="section-head">

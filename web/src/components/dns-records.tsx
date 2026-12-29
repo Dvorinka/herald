@@ -38,7 +38,7 @@ export function DnsRecords({ records }: { records: Rec[] }) {
           <div className="min-w-0">
             <div className="val"><code>{r.value}</code><CopyButton value={r.value} label={t("Copy {purpose} value", { purpose: r.purpose })} /></div>
             {r.state === "missing" && <div className="note">{t("Nothing at this name yet.")}</div>}
-            {r.state === "error" && <div className="note">{t("Herald could not look this name up — a resolver problem on this instance, not a missing record. Check DNS again shortly.")}</div>}
+            {r.state === "error" && <div className="note">{t("Herald could not look this name up - a resolver problem on this instance, not a missing record. Check DNS again shortly.")}</div>}
             {r.state === "mismatch" && r.found && (
               <>
                 <dl className="diff">

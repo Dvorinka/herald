@@ -561,6 +561,9 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 		if live && preflight.OrgQuotaExceeded {
 			return store.Email{}, false, &requestError{status: http.StatusTooManyRequests, code: "org_quota_exceeded", msg: "The monthly message limit for this organization is exhausted."}
 		}
+		if live && preflight.ProjectQuotaExceeded {
+			return store.Email{}, false, &requestError{status: http.StatusTooManyRequests, code: "project_quota_exceeded", msg: "The monthly message limit for this project is exhausted."}
+		}
 	} else {
 		if rerr := h.senderDomainGate(ctx, projectID, mode, req.From); rerr != nil {
 			return store.Email{}, false, rerr
@@ -573,6 +576,14 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 			}
 			if over {
 				return store.Email{}, false, &requestError{status: http.StatusTooManyRequests, code: "org_quota_exceeded", msg: "The monthly message limit for this organization is exhausted."}
+			}
+			over, err = h.store.ProjectQuotaExceeded(ctx, projectID)
+			if err != nil {
+				h.log.ErrorContext(ctx, "check project quota", "error", err)
+				return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check the project quota. Try again shortly."}
+			}
+			if over {
+				return store.Email{}, false, &requestError{status: http.StatusTooManyRequests, code: "project_quota_exceeded", msg: "The monthly message limit for this project is exhausted."}
 			}
 		}
 	}

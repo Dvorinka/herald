@@ -1,7 +1,7 @@
+import { Clock, KeyRound, Plus, RotateCw, Send, Trash2 } from "lucide-react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { DateTimeField } from "@/components/ui/date-time-field";
 import { Select } from "@/components/ui/select";
-import { Clock, KeyRound, RotateCw, Send, Trash2 } from "lucide-react";
-import { Fragment, useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
@@ -266,7 +266,7 @@ function BulkReplayDialog({ ep, open, onOpenChange }: { ep: Endpoint; open: bool
       {
         onSuccess: (r) => {
           toast.success(tn(r.replayed, "Replayed {count} delivery"), {
-            description: r.truncated ? t("{matched} matched in all — run it again to drain the rest.", { matched: formatNumber(r.matched) }) : undefined,
+            description: r.truncated ? t("{matched} matched in all - run it again to drain the rest.", { matched: formatNumber(r.matched) }) : undefined,
           });
           onOpenChange(false);
         },
@@ -283,7 +283,7 @@ function BulkReplayDialog({ ep, open, onOpenChange }: { ep: Endpoint; open: bool
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4">
-          <div className="grid gap-2">
+          <div className="field">
             <Label htmlFor="bulk-replay-status">{t("Status")}</Label>
             <Select id="bulk-replay-status" className={selectCls} value={status} onChange={(e) => setStatus(e.target.value)} data-testid="bulk-replay-status">
               <option value="failed">{t("Failed")}</option>
@@ -293,7 +293,7 @@ function BulkReplayDialog({ ep, open, onOpenChange }: { ep: Endpoint; open: bool
               <option value="">{t("Any status")}</option>
             </Select>
           </div>
-          <div className="grid gap-2">
+          <div className="field">
             <Label htmlFor="bulk-replay-since">{t("Created since")} <span className="subtle">{t("(optional)")}</span></Label>
             <DateTimeField id="bulk-replay-since" value={since} onChange={(e) => setSince(e.target.value)} data-testid="bulk-replay-since" />
           </div>
@@ -306,7 +306,7 @@ function BulkReplayDialog({ ep, open, onOpenChange }: { ep: Endpoint; open: bool
                   : t("Could not count matching deliveries.")
                 : matched === 0
                   ? t("No deliveries match.")
-                  : `${tn(matched, "{count} delivery matches")}${preview.data?.truncated ? t(" — the oldest 100 replay now; run it again for the rest.") : "."}`}
+                  : `${tn(matched, "{count} delivery matches")}${preview.data?.truncated ? t(" - the oldest 100 replay now; run it again for the rest.") : "."}`}
           </p>
         </div>
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
@@ -352,11 +352,11 @@ function EndpointForm({ initial, onDone }: { initial?: Endpoint; onDone: (secret
   const busy = create.isPending || update.isPending;
   return (
     <form onSubmit={submit} className="card grid gap-4 p-5" data-testid="endpoint-form">
-      <div className="grid gap-2">
+      <div className="field">
         <Label htmlFor="ep-url">{t("URL")}</Label>
         <Input id="ep-url" type="url" required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://your-app.example.com/herald/webhooks" data-testid="endpoint-url" />
       </div>
-      <div className="grid gap-2">
+      <div className="field">
         <Label htmlFor="ep-desc">{t("Description")} <span className="subtle">{t("(optional)")}</span></Label>
         <Input id="ep-desc" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={1024} placeholder="Production events" data-testid="endpoint-description" />
       </div>
@@ -386,7 +386,7 @@ function SecretNotice({ secret }: { secret: string }) {
   useLocale();
   return (
     <div className="notice t-or" role="alert" data-testid="secret-notice">
-      <div className="title"><KeyRound size={16} /> {t("Signing secret — copy it now, it will not be shown again")}</div>
+      <div className="title"><KeyRound size={16} /> {t("Signing secret - copy it now, it will not be shown again")}</div>
       <div className="mt-2 flex items-center gap-2">
         <pre className="code min-w-0 flex-1 break-all">{secret}</pre>
         <CopyButton value={secret} label={t("Copy signing secret")} />
@@ -396,7 +396,7 @@ function SecretNotice({ secret }: { secret: string }) {
   );
 }
 
-function EndpointView({ ep }: { ep: Endpoint }) {
+function EndpointView({ ep, switcher }: { ep: Endpoint; switcher: ReactNode }) {
   useLocale();
   const deliveries = useDeliveries(ep.id);
   const test = useTestWebhook();
@@ -505,6 +505,7 @@ function EndpointView({ ep }: { ep: Endpoint }) {
           </>
         }
       />
+      {switcher}
       {secret && <SecretNotice secret={secret} />}
       <BulkReplayDialog ep={ep} open={bulkReplay} onOpenChange={setBulkReplay} />
       {editing && <EndpointForm initial={ep} onDone={() => setEditing(false)} />}
@@ -616,24 +617,24 @@ export default function Webhooks() {
     if (first && !creating && !newSecret) return <Navigate to={first.id} replace />;
   }
   const ep = list.find((e) => e.id === id) ?? (!id && (creating || newSecret) ? list[0] : undefined);
-  return (
+  const switcher = (
     <>
-      {list.length > 1 && (
-        <nav className="switcher" aria-label={t("Endpoints")}>
-          {list.map((e) => (
-            <button key={e.id} type="button" className="chip" aria-pressed={e.id === id} onClick={() => void navigate(`/p/${project}/webhooks/${e.id}`, { replace: true })} data-testid="endpoint-chip">
-              <Mark status={e.status} label="" />
-              {e.description || new URL(e.url).host}
-            </button>
-          ))}
-        </nav>
-      )}
-      <div className="mb-4 flex justify-end">
-        <Button variant="secondary" onClick={() => setCreating((v) => !v)} aria-expanded={creating} data-testid="new-endpoint">{t("New endpoint")}</Button>
-      </div>
+      <nav className="switcher" aria-label={t("Endpoints")}>
+        {list.map((e) => (
+          <button key={e.id} type="button" className="chip" aria-pressed={e.id === id} onClick={() => void navigate(`/p/${project}/webhooks/${e.id}`, { replace: true })} data-testid="endpoint-chip">
+            <Mark status={e.status} label="" />
+            {e.description || new URL(e.url).host}
+          </button>
+        ))}
+        <button type="button" className="chip add" onClick={() => setCreating((v) => !v)} aria-expanded={creating} data-testid="new-endpoint"><Plus size={16} />{t("New endpoint")}</button>
+      </nav>
       {newSecret && <SecretNotice secret={newSecret} />}
       {creating && <EndpointForm onDone={(s) => { setCreating(false); clearNew(); if (s) setNewSecret(s); }} />}
-      {ep ? <EndpointView key={ep.id} ep={ep} /> : <ErrorState error={new Error(t("This endpoint is not in this project."))} />}
+    </>
+  );
+  return (
+    <>
+      {ep ? <EndpointView key={ep.id} ep={ep} switcher={switcher} /> : <>{switcher}<ErrorState error={new Error(t("This endpoint is not in this project."))} /></>}
     </>
   );
 }

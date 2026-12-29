@@ -119,6 +119,14 @@ type InboundSourceTokenResponse struct {
 	TokenPrefix string `json:"token_prefix"`
 }
 
+type InboundSourceTestResult struct {
+	ID        string `json:"id"`
+	Type      string `json:"type"`
+	OK        bool   `json:"ok"`
+	LatencyMS int64  `json:"latency_ms"`
+	Detail    string `json:"detail,omitempty"`
+}
+
 func (c *Client) ListInboundSources(ctx context.Context) (InboundSourceList, error) {
 	var out InboundSourceList
 	err := c.do(ctx, http.MethodGet, "/v1/inbound-sources", nil, nil, &out)
@@ -150,6 +158,13 @@ func (c *Client) DeleteInboundSource(ctx context.Context, id string) error {
 func (c *Client) RotateInboundSourceToken(ctx context.Context, id string) (InboundSourceTokenResponse, error) {
 	var out InboundSourceTokenResponse
 	err := c.do(ctx, http.MethodPost, "/v1/inbound-sources/"+url.PathEscape(id)+"/rotate-token", nil, nil, &out)
+	return out, err
+}
+
+// TestInboundSource probes an SES inbound source's S3 bucket access.
+func (c *Client) TestInboundSource(ctx context.Context, id string) (InboundSourceTestResult, error) {
+	var out InboundSourceTestResult
+	err := c.do(ctx, http.MethodPost, "/v1/inbound-sources/"+url.PathEscape(id)+"/test", nil, nil, &out)
 	return out, err
 }
 
@@ -460,10 +475,116 @@ func (c *Client) DeleteContact(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodDelete, "/v1/contacts/"+url.PathEscape(id), nil, nil, nil)
 }
 
+// BroadcastUTM tags the links of a broadcast for web analytics.
+type BroadcastUTM struct {
+	Source   string `json:"source,omitempty"`
+	Medium   string `json:"medium,omitempty"`
+	Campaign string `json:"campaign,omitempty"`
+}
+
 type Broadcast struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Status string `json:"status"`
+	ID                 string        `json:"id"`
+	Name               string        `json:"name"`
+	TemplateID         string        `json:"template_id"`
+	From               string        `json:"from"`
+	SegmentID          *string       `json:"segment_id"`
+	TopicID            *string       `json:"topic_id"`
+	Status             string        `json:"status"`
+	Warning            *string       `json:"warning"`
+	PauseReason        *string       `json:"pause_reason"`
+	ScheduledAt        *string       `json:"scheduled_at"`
+	UTM                *BroadcastUTM `json:"utm"`
+	ThrottlePerHour    *int          `json:"throttle_per_hour"`
+	RecipientCount     int           `json:"recipient_count"`
+	SuppressedCount    int           `json:"suppressed_count"`
+	FailedCount        int           `json:"failed_count"`
+	PendingCount       int           `json:"pending_count"`
+	SentCount          int           `json:"sent_count"`
+	DeliveredCount     int           `json:"delivered_count"`
+	BouncedCount       int           `json:"bounced_count"`
+	ComplainedCount    int           `json:"complained_count"`
+	UnsubscribedCount  int           `json:"unsubscribed_count"`
+	UniqueOpenedCount  int           `json:"unique_opened_count"`
+	UniqueClickedCount int           `json:"unique_clicked_count"`
+	CreatedAt          time.Time     `json:"created_at"`
+	UpdatedAt          time.Time     `json:"updated_at"`
+}
+
+type CreateBroadcastRequest struct {
+	Name            string        `json:"name"`
+	TemplateID      string        `json:"template_id"`
+	From            string        `json:"from"`
+	SegmentID       string        `json:"segment_id,omitempty"`
+	TopicID         string        `json:"topic_id,omitempty"`
+	ScheduledAt     string        `json:"scheduled_at,omitempty"`
+	UTM             *BroadcastUTM `json:"utm,omitempty"`
+	ThrottlePerHour *int          `json:"throttle_per_hour,omitempty"`
+}
+
+// UpdateBroadcastRequest holds the draft fields to change, by JSON name. A nil
+// value clears an optional field; a field left out keeps its value.
+type UpdateBroadcastRequest map[string]any
+
+type CampaignCheck struct {
+	ID      string `json:"id"`
+	Group   string `json:"group"`
+	Level   string `json:"level"`
+	Message string `json:"message"`
+}
+
+type BroadcastPreflight struct {
+	Ready    bool `json:"ready"`
+	Audience struct {
+		Matched         int `json:"matched"`
+		Deliverable     int `json:"deliverable"`
+		Suppressed      int `json:"suppressed"`
+		Unsubscribed    int `json:"unsubscribed"`
+		FrequencyCapped int `json:"frequency_capped"`
+		RoleAddresses   int `json:"role_addresses"`
+	} `json:"audience"`
+	Checks []CampaignCheck `json:"checks"`
+	Sample *struct {
+		Subject string  `json:"subject"`
+		HTML    *string `json:"html"`
+		Text    *string `json:"text"`
+	} `json:"sample"`
+}
+
+type BroadcastInsights struct {
+	Bucket   string `json:"bucket"`
+	Timeline []struct {
+		Start     time.Time `json:"start"`
+		Delivered int       `json:"delivered"`
+		Opened    int       `json:"opened"`
+		Clicked   int       `json:"clicked"`
+	} `json:"timeline"`
+	Links []struct {
+		URL          string `json:"url"`
+		Clicks       int    `json:"clicks"`
+		UniqueClicks int    `json:"unique_clicks"`
+	} `json:"links"`
+	Domains []struct {
+		Domain     string `json:"domain"`
+		Sent       int    `json:"sent"`
+		Delivered  int    `json:"delivered"`
+		Bounced    int    `json:"bounced"`
+		Complained int    `json:"complained"`
+		Opened     int    `json:"opened"`
+	} `json:"domains"`
+	Skipped []struct {
+		Reason string `json:"reason"`
+		Count  int    `json:"count"`
+	} `json:"skipped"`
+	BotEvents       int  `json:"bot_events"`
+	TrackingEnabled bool `json:"tracking_enabled"`
+}
+
+type TestBroadcastResult struct {
+	Data []struct {
+		To      string `json:"to"`
+		EmailID string `json:"email_id"`
+		Status  string `json:"status"`
+	} `json:"data"`
 }
 
 type BroadcastList struct {
@@ -479,6 +600,132 @@ func (c *Client) ListBroadcasts(ctx context.Context) (BroadcastList, error) {
 func (c *Client) GetBroadcast(ctx context.Context, id string) (Broadcast, error) {
 	var out Broadcast
 	err := c.do(ctx, http.MethodGet, "/v1/broadcasts/"+url.PathEscape(id), nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) CreateBroadcast(ctx context.Context, req CreateBroadcastRequest) (Broadcast, error) {
+	var out Broadcast
+	err := c.do(ctx, http.MethodPost, "/v1/broadcasts", req, nil, &out)
+	return out, err
+}
+
+// UpdateBroadcast changes a broadcast that has not started.
+func (c *Client) UpdateBroadcast(ctx context.Context, id string, req UpdateBroadcastRequest) (Broadcast, error) {
+	var out Broadcast
+	err := c.do(ctx, http.MethodPatch, "/v1/broadcasts/"+url.PathEscape(id), req, nil, &out)
+	return out, err
+}
+
+// PreflightBroadcast reports who a broadcast would reach and every campaign check. It sends nothing.
+func (c *Client) PreflightBroadcast(ctx context.Context, id string) (BroadcastPreflight, error) {
+	var out BroadcastPreflight
+	err := c.do(ctx, http.MethodGet, "/v1/broadcasts/"+url.PathEscape(id)+"/preflight", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) GetBroadcastInsights(ctx context.Context, id string) (BroadcastInsights, error) {
+	var out BroadcastInsights
+	err := c.do(ctx, http.MethodGet, "/v1/broadcasts/"+url.PathEscape(id)+"/insights", nil, nil, &out)
+	return out, err
+}
+
+// TestBroadcast sends the rendered broadcast to the given addresses only.
+func (c *Client) TestBroadcast(ctx context.Context, id string, to []string) (TestBroadcastResult, error) {
+	var out TestBroadcastResult
+	err := c.do(ctx, http.MethodPost, "/v1/broadcasts/"+url.PathEscape(id)+"/test", map[string]any{"to": to}, nil, &out)
+	return out, err
+}
+
+// StartBroadcast sends a draft to its real audience.
+func (c *Client) StartBroadcast(ctx context.Context, id string) (Broadcast, error) {
+	var out Broadcast
+	err := c.do(ctx, http.MethodPost, "/v1/broadcasts/"+url.PathEscape(id)+"/start", map[string]any{}, nil, &out)
+	return out, err
+}
+
+// PauseBroadcast holds the recipients that have not been queued yet.
+func (c *Client) PauseBroadcast(ctx context.Context, id string) (Broadcast, error) {
+	var out Broadcast
+	err := c.do(ctx, http.MethodPost, "/v1/broadcasts/"+url.PathEscape(id)+"/pause", map[string]any{}, nil, &out)
+	return out, err
+}
+
+// ResumeBroadcast continues a paused broadcast.
+func (c *Client) ResumeBroadcast(ctx context.Context, id string) (Broadcast, error) {
+	var out Broadcast
+	err := c.do(ctx, http.MethodPost, "/v1/broadcasts/"+url.PathEscape(id)+"/resume", map[string]any{}, nil, &out)
+	return out, err
+}
+
+// CancelBroadcast stops a broadcast for good.
+func (c *Client) CancelBroadcast(ctx context.Context, id string) (Broadcast, error) {
+	var out Broadcast
+	err := c.do(ctx, http.MethodPost, "/v1/broadcasts/"+url.PathEscape(id)+"/cancel", map[string]any{}, nil, &out)
+	return out, err
+}
+
+// CampaignSettings is the sender identity and protection every broadcast of a project uses.
+type CampaignSettings struct {
+	LegalName       string `json:"legal_name"`
+	PostalAddress   string `json:"postal_address"`
+	PrivacyURL      string `json:"privacy_url"`
+	Locale          string `json:"locale"`
+	FrequencyCap    int    `json:"frequency_cap"`
+	FrequencyDays   int    `json:"frequency_days"`
+	AutoFooter      bool   `json:"auto_footer"`
+	ReputationGuard bool   `json:"reputation_guard"`
+	RequireChecks   bool   `json:"require_checks"`
+}
+
+type CampaignSettingsUpdate struct {
+	LegalName       *string `json:"legal_name,omitempty"`
+	PostalAddress   *string `json:"postal_address,omitempty"`
+	PrivacyURL      *string `json:"privacy_url,omitempty"`
+	Locale          *string `json:"locale,omitempty"`
+	FrequencyCap    *int    `json:"frequency_cap,omitempty"`
+	FrequencyDays   *int    `json:"frequency_days,omitempty"`
+	AutoFooter      *bool   `json:"auto_footer,omitempty"`
+	ReputationGuard *bool   `json:"reputation_guard,omitempty"`
+	RequireChecks   *bool   `json:"require_checks,omitempty"`
+}
+
+func (c *Client) GetCampaignSettings(ctx context.Context) (CampaignSettings, error) {
+	var out CampaignSettings
+	err := c.do(ctx, http.MethodGet, "/v1/settings/campaigns", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) UpdateCampaignSettings(ctx context.Context, req CampaignSettingsUpdate) (CampaignSettings, error) {
+	var out CampaignSettings
+	err := c.do(ctx, http.MethodPatch, "/v1/settings/campaigns", req, nil, &out)
+	return out, err
+}
+
+// UsageLimits are the project's monthly email cap, daily SMS/voice caps and
+// monthly usage alert percentage (all 0 mean disabled / instance default).
+type UsageLimits struct {
+	MonthlyMessageLimit int `json:"monthly_message_limit"`
+	SMSDailyLimit       int `json:"sms_daily_limit"`
+	VoiceDailyLimit     int `json:"voice_daily_limit"`
+	UsageAlertPercent   int `json:"usage_alert_percent"`
+}
+
+type UsageLimitsUpdate struct {
+	MonthlyMessageLimit *int `json:"monthly_message_limit,omitempty"`
+	SMSDailyLimit       *int `json:"sms_daily_limit,omitempty"`
+	VoiceDailyLimit     *int `json:"voice_daily_limit,omitempty"`
+	UsageAlertPercent   *int `json:"usage_alert_percent,omitempty"`
+}
+
+func (c *Client) GetUsageLimits(ctx context.Context) (UsageLimits, error) {
+	var out UsageLimits
+	err := c.do(ctx, http.MethodGet, "/v1/settings/usage-limits", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) UpdateUsageLimits(ctx context.Context, req UsageLimitsUpdate) (UsageLimits, error) {
+	var out UsageLimits
+	err := c.do(ctx, http.MethodPatch, "/v1/settings/usage-limits", req, nil, &out)
 	return out, err
 }
 
