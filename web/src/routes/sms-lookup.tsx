@@ -1,37 +1,18 @@
-import { Select } from "@/components/ui/select";
-import { Globe, ShieldCheck } from "lucide-react";
+import { CheckCircle2, CircleAlert, Copy, Radar } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import { Link } from "react-router";
 
-import { Status } from "@/components/brand/marks";
 import { CurlButton, PageHead } from "@/components/common";
-import { Plaque } from "@/components/detail";
+import { Picker } from "@/components/pickers";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { t, useLocale } from "@/lib/i18n";
+import { t, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
-import { lookupSmsNumber, type SmsLookupResult } from "@/lib/sms";
+import { checkPhoneFormat, lookupSmsNumber, type SmsLookupResult } from "@/lib/sms";
 import { errorText, useSmsSenders } from "./sms-shared";
 
-const EXAMPLES = ["+1 415 555 0132", "+420 777 000 111", "+44 20 7946 0958"] as const;
-
-function inspectDraft(raw: string) {
-  const trimmed = raw.trim();
-  const compact = trimmed.replace(/[\s().-]+/g, "");
-  const hasPlus = compact.startsWith("+");
-  const digits = compact.replace(/^\+/, "");
-  const digitsOnly = /^\d+$/.test(digits);
-  const lengthOk = digits.length >= 8 && digits.length <= 15;
-  return {
-    empty: trimmed === "",
-    hasPlus,
-    digitsOnly,
-    lengthOk,
-    digitCount: digits.length,
-    normalized: hasPlus && digitsOnly ? `+${digits}` : compact,
-    valid: hasPlus && digitsOnly && lengthOk,
-  };
-}
+const EXAMPLES = ["+420 778 701 838", "+1 415 555 0132", "+44 20 7946 0958"] as const;
 
 export default function SmsLookup() {
   useLocale();
@@ -42,15 +23,30 @@ export default function SmsLookup() {
   const [result, setResult] = useState<SmsLookupResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState("");
   const senderRows = (senders.data?.data ?? []).filter((s) => s.kind === "twilio" || s.kind === "telnyx");
-  const draft = inspectDraft(number);
+  const check = checkPhoneFormat(number);
+  const effectiveSenderId = senderId || senderRows[0]?.id || "";
+
+  const changeNumber = (value: string) => {
+    setNumber(value);
+    setResult(null);
+    setError(null);
+  };
+
+  const changeSender = (value: string) => {
+    setSenderId(value);
+    setResult(null);
+    setError(null);
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!check.valid) return;
     setError(null);
     setBusy(true);
     try {
-      setResult(await lookupSmsNumber(project, number, senderId || undefined));
+      setResult(await lookupSmsNumber(project, number, effectiveSenderId || undefined));
     } catch (err) {
       setError(errorText(err));
       setResult(null);
@@ -59,91 +55,153 @@ export default function SmsLookup() {
     }
   };
 
+  const copyE164 = async () => {
+    if (!check.e164) return;
+    try {
+      await navigator.clipboard.writeText(check.e164);
+      setCopied(check.e164);
+      window.setTimeout(() => setCopied(""), 1500);
+    } catch {
+      // clipboard unavailable: keep the value on screen
+    }
+  };
+
+  const senderOptions = senderRows.map((s) => ({ id: s.id, label: `${s.name} (${s.kind})` }));
+  const hasCarrierSender = senderRows.length > 0;
+
   return (
     <div className="grid gap-5">
       <PageHead
         title={t("SMS number lookup")}
-        sub={t("Check E.164 formatting offline for free, or query Twilio/Telnyx to catch landlines and VoIP before paying to send.")}
-        actions={<CurlButton method="POST" path="/v1/sms/lookup" body={{ number: number || "+14155550132" }} />}
+        sub={t("Validate an E.164 number, or look up its carrier through a Twilio or Telnyx sender.")}
+        actions={<CurlButton method="POST" path="/v1/sms/lookup" body={{ number: number || "+14155550132", ...(effectiveSenderId ? { sender_id: effectiveSenderId } : {}) }} />}
       />
-      <form className="askbar" onSubmit={(e) => void submit(e)} data-testid="sms-lookup-form">
-        <div className="field">
-          <Label htmlFor="sms-lookup-number">{t("Phone number")}</Label>
-          <Input id="sms-lookup-number" required value={number} onChange={(e) => setNumber(e.target.value)} placeholder="+1 415 555 0132" data-testid="sms-lookup-number" />
-        </div>
-        <div className="field">
-          <Label htmlFor="sms-lookup-sender">{t("Carrier lookup sender (optional)")}</Label>
-          <Select id="sms-lookup-sender" className="h-10 rounded-md border border-border-strong bg-bg px-3 text-sm outline-none focus-visible:border-fg" value={senderId} onChange={(e) => setSenderId(e.target.value)} data-testid="sms-lookup-sender">
-            <option value="">{t("Validation only (offline)")}</option>
-            {senderRows.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.kind})</option>)}
-          </Select>
-        </div>
-        <Button type="submit" disabled={busy} data-testid="sms-lookup-submit">{busy ? t("Checking…") : t("Look up")}</Button>
-      </form>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs text-fg-subtle">{t("Try an example:")}</span>
-        {EXAMPLES.map((ex) => (
-          <button key={ex} type="button" className="chip font-mono text-xs" onClick={() => setNumber(ex)}>
-            {ex}
-          </button>
-        ))}
-      </div>
-
-      {!draft.empty && (
-        <section className="lookup-anatomy" aria-label={t("Live format check")}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm font-medium">{t("Live format check")}</span>
-            <Status status={draft.valid ? "ok" : "pending"}>
-              {draft.valid ? t("Looks valid") : t("Needs E.164 format")}
-            </Status>
+      <div className="grid gap-5 lg:grid-cols-2">
+        <form className="card grid content-start gap-4 p-5" onSubmit={(e) => void submit(e)} data-testid="sms-lookup-form">
+          <div className="field">
+            <Label htmlFor="sms-lookup-number">{t("Phone number")}</Label>
+            <Input
+              id="sms-lookup-number"
+              required
+              value={number}
+              onChange={(e) => changeNumber(e.target.value)}
+              placeholder="+420 778 701 838"
+              inputMode="tel"
+              autoComplete="tel"
+              data-testid="sms-lookup-number"
+            />
           </div>
-          <div className="lookup-checks">
-            <span><Status status={draft.hasPlus ? "ok" : "failed"}>{t("Starts with +")}</Status></span>
-            <span><Status status={draft.digitsOnly && draft.digitCount > 0 ? "ok" : "failed"}>{t("Digits only after +")}</Status></span>
-            <span><Status status={draft.lengthOk ? "ok" : "failed"}>{t("{count} digits (need 8-15)", { count: draft.digitCount })}</Status></span>
-            {draft.normalized && <span className="mono text-fg">{draft.normalized}</span>}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-fg-muted">{t("Try an example:")}</span>
+            {EXAMPLES.map((ex) => (
+              <button
+                key={ex}
+                type="button"
+                className="rounded-full border border-border-strong bg-bg px-2.5 py-1 font-mono text-xs text-fg-muted transition-colors hover:border-fg hover:text-fg"
+                onClick={() => changeNumber(ex)}
+                data-testid="sms-lookup-example"
+              >
+                {ex}
+              </button>
+            ))}
           </div>
+          <div className="field">
+            <Label htmlFor="sms-lookup-sender">{t("Carrier lookup sender (optional)")}</Label>
+            <Picker
+              id="sms-lookup-sender"
+              value={effectiveSenderId}
+              onChange={changeSender}
+              options={senderOptions}
+              noneLabel={t("Validation only (offline)")}
+              testId="sms-lookup-sender"
+            />
+            <p className="mt-1 text-xs text-fg-muted">
+              {hasCarrierSender
+                ? t("Pick a Twilio or Telnyx sender to add carrier and line type. Leave validation only to keep the lookup free and offline.")
+                : t("No Twilio or Telnyx sender is configured in this project, so only offline validation is available.")}
+              {!hasCarrierSender && (
+                <>
+                  {" "}
+                  <Link className="link" to={`/p/${project}/sms/senders`}>{t("Open SMS senders")}</Link>
+                </>
+              )}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button type="submit" disabled={busy || !check.valid} className="w-fit" data-testid="sms-lookup-submit">
+              <Radar size={14} aria-hidden="true" />
+              {busy ? t("Looking up...") : t("Look up")}
+            </Button>
+            {effectiveSenderId && <span className="text-xs text-fg-muted">{t("Carrier lookup is a paid API call")}</span>}
+          </div>
+        </form>
+
+        <section className="card grid content-start gap-3 p-5" aria-labelledby="sms-lookup-check-title" data-testid="sms-lookup-check">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 id="sms-lookup-check-title" className="text-sm font-semibold">{t("Live format check")}</h2>
+              <p className="text-xs text-fg-muted">{t("Instant and free. Spaces, hyphens and brackets are normalized; nothing leaves the browser.")}</p>
+            </div>
+            {number.trim() !== "" && (
+              <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${check.valid ? "border-success/35 bg-success-subtle text-success" : "border-gules/35 bg-gules-subtle text-gules-text"}`}>
+                {check.valid ? <CheckCircle2 size={13} aria-hidden="true" /> : <CircleAlert size={13} aria-hidden="true" />}
+                {check.valid ? t("Looks valid") : t("Not valid yet")}
+              </span>
+            )}
+          </div>
+          <dl className="grid gap-2 text-sm" data-testid="sms-lookup-checks">
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-fg-muted">{t("Starts with +")}</dt>
+              <dd className="font-medium">{check.startsPlus && check.e164 ? t("Yes") : t("No")}</dd>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-fg-muted">{t("Digits only after +")}</dt>
+              <dd className="font-medium">{check.digitsOnly && check.startsPlus ? t("Yes") : t("No")}</dd>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-fg-muted">{t("Digits (need 8-15)")}</dt>
+              <dd className="font-medium tabular-nums">{check.digits}</dd>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-fg-muted">{t("Deliverable format")}</dt>
+              <dd className="flex min-w-0 items-center gap-1.5 font-mono text-xs">
+                <span className="truncate">{check.e164 || "—"}</span>
+                {check.e164 && (
+                  <button type="button" onClick={() => void copyE164()} className="rounded p-1 text-fg-muted hover:bg-bg-hover hover:text-fg" aria-label={t("Copy E.164 number")}>
+                    <Copy size={13} aria-hidden="true" />
+                  </button>
+                )}
+              </dd>
+            </div>
+          </dl>
+          {copied && <p className="text-xs text-success">{t("Copied {number}", { number: copied })}</p>}
+          {number.trim() !== "" && !check.valid && check.reason && (
+            <p className="rounded-lg border border-gules/30 bg-gules-subtle px-3 py-2 text-xs text-gules-text" data-testid="sms-lookup-format-error">
+              {tText(check.reason)}
+            </p>
+          )}
         </section>
-      )}
+      </div>
 
       {error && <p className="text-sm text-gules-text" role="alert" data-testid="sms-lookup-error">{error}</p>}
-
       {result && (
-        <div className="grid gap-4" data-testid="sms-lookup-result">
-          <div className="lookup-verdict">
-            <Status status={result.valid ? "ok" : "fail"}>{result.valid ? t("Deliverable format") : t("Invalid number")}</Status>
-            <span className="big-num">{result.e164 ?? result.input}</span>
-            <span className="flex flex-wrap gap-2">
-              {result.line_type && <span className="pill">{result.line_type}</span>}
-              {result.carrier && <span className="pill">{result.carrier}</span>}
-            </span>
+        <section className="card grid max-w-2xl gap-2.5 p-5 text-sm" aria-label={t("Lookup result")} data-testid="sms-lookup-result">
+          <div className="mb-1 flex items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold">{t("Lookup result")}</h2>
+            <span className="rounded-full border border-border-strong px-2 py-0.5 font-mono text-xs">{result.source}</span>
           </div>
-          <Plaque
-            label={t("Result")}
-            facts={[
-              { k: t("Valid"), v: <Status status={result.valid ? "ok" : "fail"}>{result.valid ? t("Yes") : t("No")}</Status> },
-              { k: t("E.164"), v: result.e164 ?? "-", ...(result.e164 ? { copy: result.e164 } : {}) },
-              { k: t("Country code"), v: result.country_code ?? "-" },
-              { k: t("Carrier"), v: result.carrier ?? "-" },
-              { k: t("Line type"), v: result.line_type ?? "-" },
-              { k: t("Source"), v: result.source },
-            ]}
-          />
-          {result.reason && <p className="text-sm text-fg-muted">{result.reason}</p>}
-        </div>
+          <div className="flex justify-between gap-4"><span className="text-fg-muted">{t("Valid")}</span><strong className="tabular-nums">{result.valid ? t("Yes") : t("No")}</strong></div>
+          <div className="flex justify-between gap-4"><span className="text-fg-muted">{t("E.164")}</span><span className="font-mono text-xs tabular-nums">{result.e164 ?? "—"}</span></div>
+          <div className="flex justify-between gap-4"><span className="text-fg-muted">{t("Country code")}</span><span className="tabular-nums">{result.country_code ?? "—"}</span></div>
+          <div className="flex justify-between gap-4"><span className="text-fg-muted">{t("Carrier")}</span><span>{result.carrier ?? "—"}</span></div>
+          <div className="flex justify-between gap-4"><span className="text-fg-muted">{t("Line type")}</span><span>{result.line_type ?? "—"}</span></div>
+          <div className="flex justify-between gap-4"><span className="text-fg-muted">{t("Source")}</span><span className="font-mono text-xs">{result.source}</span></div>
+          {result.source === "validation" && hasCarrierSender && (
+            <p className="pt-1 text-xs text-fg-muted">{t("Choose a Twilio or Telnyx sender to add carrier and line type from the live lookup.")}</p>
+          )}
+          {result.reason && <p className="pt-1 text-fg-subtle">{result.reason}</p>}
+        </section>
       )}
-
-      <div className="lookup-modes" aria-label={t("Lookup modes")}>
-        <div className="lookup-mode">
-          <div className="flex items-center gap-2"><ShieldCheck size={16} aria-hidden="true" /><b>{t("Offline syntax check")}</b></div>
-          <p>{t("Instant and free. Normalizes spaces and hyphens to E.164 and verifies length and country prefix with zero external calls.")}</p>
-        </div>
-        <div className="lookup-mode">
-          <div className="flex items-center gap-2"><Globe size={16} aria-hidden="true" /><b>{t("Carrier lookup")}</b></div>
-          <p>{t("Uses a configured Twilio or Telnyx sender to report carrier and line type, helping you skip landlines and invalid numbers before sending.")}</p>
-        </div>
-      </div>
     </div>
   );
 }

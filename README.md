@@ -20,7 +20,7 @@ event.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/hero-showcase-dark.webp">
-  <img src="assets/hero-showcase-light.webp" alt="herald v1.6.0 studio showcase: Overview, Two-Way SMS Conversations, and mobile email timeline">
+  <img src="assets/hero-showcase-light.webp" alt="herald v1.12 studio showcase: Overview, Two-Way SMS Conversations, and mobile email timeline">
 </picture>
 
 ## Why herald
@@ -100,8 +100,8 @@ counter, and seven configurable sender kinds with copyable webhook URLs.
 </picture>
 
 **04 - Deliverability and Costs.** Live SPF, DKIM, DMARC, and return-path DNS
-verification paired with an editable cost estimator powered by real
-`/v1/stats?group_by=provider` volumes.
+verification paired with automatic email and SMS volume, manual monthly
+costs, a cost-over-time chart and Invico reference rates.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/web/showcase/webhooks-palette-dark.webp">

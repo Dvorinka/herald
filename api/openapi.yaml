@@ -1224,6 +1224,96 @@ paths:
               schema: { $ref: "#/components/schemas/StatsRollups" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/costs:
+    get:
+      tags: [stats]
+      operationId: getCosts
+      summary: Automatic email and SMS usage plus manual monthly cost entries
+      description: >-
+        Requires the `stats:read` scope. Returns the provider usage counts
+        behind the Costs screen for the selected range, grouped by provider
+        kind for email and sender kind for SMS, plus the project's manual
+        monthly cost entries and per-bucket counts for charting. Rates are
+        editable assumptions kept by clients; this endpoint never invents a
+        price.
+      x-herald-since: v1.12
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: range
+          in: query
+          schema: { $ref: "#/components/schemas/StatsRange" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CostOverview" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/costs/entries:
+    post:
+      tags: [stats]
+      operationId: createCostEntry
+      summary: Add a manual monthly cost entry
+      description: Requires the `settings:admin` scope.
+      x-herald-since: v1.12
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CostEntryRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CostEntry" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/costs/entries/{id}:
+    patch:
+      tags: [stats]
+      operationId: updateCostEntry
+      summary: Update a manual monthly cost entry
+      description: Requires the `settings:admin` scope.
+      x-herald-since: v1.12
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CostEntryRequest" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CostEntry" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [stats]
+      operationId: deleteCostEntry
+      summary: Delete a manual monthly cost entry
+      description: Requires the `settings:admin` scope.
+      x-herald-since: v1.12
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Deleted
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/dmarc/reports:
     get:
       tags: [dmarc]
@@ -9988,6 +10078,79 @@ components:
             org_monthly_used: { type: integer }
             project_monthly_limit: { type: ["integer", "null"], description: "Project monthly live-email cap (v1.11); null when no project cap is configured." }
             project_monthly_used: { type: integer, description: "Live emails created by this project this UTC month (v1.11)." }
+
+    CostEntryRequest:
+      type: object
+      required: [label, amount_usd]
+      properties:
+        label: { type: string, minLength: 1, maxLength: 80 }
+        category: { type: string, enum: [hosting, provider, software, domain, other], default: other }
+        amount_usd: { type: number, minimum: 0, maximum: 1000000, description: Monthly cost in USD }
+    CostEntry:
+      type: object
+      required: [id, label, category, amount_usd, created_at, updated_at]
+      properties:
+        id: { type: string, examples: [cst_01JE6X2M8Q] }
+        label: { type: string }
+        category: { type: string }
+        amount_usd: { type: number }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CostOverview:
+      type: object
+      required: [range, email, sms, manual_entries, manual_monthly_total, buckets]
+      properties:
+        range: { $ref: "#/components/schemas/StatsRange" }
+        email:
+          type: object
+          required: [messages, delivered, groups]
+          properties:
+            messages: { type: integer }
+            delivered: { type: integer }
+            groups:
+              type: array
+              items:
+                type: object
+                required: [key, messages, delivered]
+                properties:
+                  key: { type: string, description: Provider kind (ses, smtp, sesv2, ...) }
+                  messages: { type: integer }
+                  delivered: { type: integer }
+                  bounced: { type: integer }
+                  complained: { type: integer }
+                  failed: { type: integer }
+                  suppressed: { type: integer }
+        sms:
+          type: object
+          required: [messages, delivered, groups]
+          properties:
+            messages: { type: integer }
+            delivered: { type: integer }
+            groups:
+              type: array
+              items:
+                type: object
+                required: [key, messages, delivered]
+                properties:
+                  key: { type: string, description: SMS sender kind (sns, twilio, telnyx, ...) }
+                  messages: { type: integer }
+                  delivered: { type: integer }
+        manual_entries:
+          type: array
+          items: { $ref: "#/components/schemas/CostEntry" }
+        manual_monthly_total: { type: number }
+        buckets:
+          type: array
+          description: One bucket per hour (24h) or day (7d, 30d), oldest first.
+          items:
+            type: object
+            required: [start, email_sent, email_delivered, sms_messages, sms_delivered]
+            properties:
+              start: { type: string, format: date-time }
+              email_sent: { type: integer }
+              email_delivered: { type: integer }
+              sms_messages: { type: integer }
+              sms_delivered: { type: integer }
 
     StatsRollups:
       type: object

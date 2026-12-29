@@ -33,6 +33,7 @@ interface Shot {
 
 const SCREENS: Shot[] = [
   { name: "overview", path: `${P}/overview`, ready: "attn-card" },
+  { name: "analytics", path: `${P}/analytics`, ready: "analytics-totals" },
   { name: "emails", path: `${P}/emails`, ready: "emails-table" },
   { name: "email", path: `${P}/emails/em_2xK9fQ7mRw4k`, ready: "timeline" },
   { name: "inbound-message", path: `${P}/inbound/in_5Tg8wQ2nHk3c`, ready: "notice" },
@@ -61,6 +62,7 @@ const SCREENS: Shot[] = [
   },
   { name: "sms-conversations", path: `${P}/sms/conversations`, ready: "sms-conversations-layout" },
   { name: "sms-senders", path: `${P}/sms/senders`, ready: "sms-senders-table" },
+  { name: "sms-lookup", path: `${P}/sms/lookup`, ready: "sms-lookup-form" },
   { name: "voice", path: `${P}/voice`, ready: "voice-calls-table" },
   { name: "voice-senders", path: `${P}/voice/senders`, ready: "voice-senders-table" },
   { name: "voice-inbound", path: `${P}/voice/inbound`, ready: "voice-inbound-table" },

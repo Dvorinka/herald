@@ -636,6 +636,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/costs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Automatic email and SMS usage plus manual monthly cost entries
+         * @description Requires the `stats:read` scope. Returns the provider usage counts behind the Costs screen for the selected range, grouped by provider kind for email and sender kind for SMS, plus the project's manual monthly cost entries and per-bucket counts for charting. Rates are editable assumptions kept by clients; this endpoint never invents a price.
+         */
+        get: operations["getCosts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/costs/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a manual monthly cost entry
+         * @description Requires the `settings:admin` scope.
+         */
+        post: operations["createCostEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/costs/entries/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a manual monthly cost entry
+         * @description Requires the `settings:admin` scope.
+         */
+        delete: operations["deleteCostEntry"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a manual monthly cost entry
+         * @description Requires the `settings:admin` scope.
+         */
+        patch: operations["updateCostEntry"];
+        trace?: never;
+    };
     "/v1/dmarc/reports": {
         parameters: {
             query?: never;
@@ -5606,6 +5670,65 @@ export interface components {
                 /** @description Live emails created by this project this UTC month (v1.11). */
                 project_monthly_used?: number;
             };
+        };
+        CostEntryRequest: {
+            label: string;
+            /**
+             * @default other
+             * @enum {string}
+             */
+            category: "hosting" | "provider" | "software" | "domain" | "other";
+            /** @description Monthly cost in USD */
+            amount_usd: number;
+        };
+        CostEntry: {
+            /** @example cst_01JE6X2M8Q */
+            id: string;
+            label: string;
+            category: string;
+            amount_usd: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CostOverview: {
+            range: components["schemas"]["StatsRange"];
+            email: {
+                messages: number;
+                delivered: number;
+                groups: {
+                    /** @description Provider kind (ses */
+                    key: string;
+                    messages: number;
+                    delivered: number;
+                    bounced?: number;
+                    complained?: number;
+                    failed?: number;
+                    suppressed?: number;
+                }[];
+            };
+            sms: {
+                messages: number;
+                delivered: number;
+                groups: {
+                    /** @description SMS sender kind (sns */
+                    key: string;
+                    messages: number;
+                    delivered: number;
+                }[];
+            };
+            manual_entries: components["schemas"]["CostEntry"][];
+            manual_monthly_total: number;
+            /** @description One bucket per hour (24h) or day (7d, 30d), oldest first. */
+            buckets: {
+                /** Format: date-time */
+                start: string;
+                email_sent: number;
+                email_delivered: number;
+                sms_messages: number;
+                sms_delivered: number;
+            }[];
         };
         StatsRollups: {
             /** Format: date */
@@ -10688,6 +10811,114 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatsRollups"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCosts: {
+        parameters: {
+            query?: {
+                range?: components["schemas"]["StatsRange"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostOverview"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createCostEntry: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CostEntryRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostEntry"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteCostEntry: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateCostEntry: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CostEntryRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostEntry"];
                 };
             };
             default: components["responses"]["Error"];

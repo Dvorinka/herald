@@ -35,6 +35,16 @@ export function useStats(range: Schemas["StatsRange"], filter: { domain?: string
   });
 }
 
+export function useCosts(range: Schemas["StatsRange"]) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "costs", range],
+    queryFn: () => unwrap(api.GET("/v1/costs", { params: { header: scoped(p), query: { range } } })),
+    placeholderData: keepPreviousData,
+    refetchInterval: LIVE,
+  });
+}
+
 export function useDmarcSummary(range: Schemas["StatsRange"], domain?: string) {
   const p = useProject();
   return useQuery({

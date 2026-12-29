@@ -115,6 +115,39 @@ export interface SmsLookupResult {
   reason?: string;
 }
 
+export interface PhoneFormatCheck {
+  e164: string;
+  digits: number;
+  startsPlus: boolean;
+  digitsOnly: boolean;
+  valid: boolean;
+  reason?: string;
+}
+
+/** Mirror of the server's normalizeE164 with a live, inspectable breakdown for the lookup screen. */
+export function checkPhoneFormat(raw: string): PhoneFormatCheck {
+  let s = raw.trim().replace(/[\s().-]/g, "");
+  if (s.startsWith("00")) s = "+" + s.slice(2);
+  const startsPlus = s.startsWith("+");
+  const body = startsPlus ? s.slice(1) : s;
+  const digitsOnly = /^[0-9]+$/.test(body);
+  const digits = body.length;
+  const valid = startsPlus && digitsOnly && digits >= 8 && digits <= 15 && /^[1-9]/.test(body);
+  let reason: string | undefined;
+  if (!startsPlus) reason = "Start with + and the country calling code.";
+  else if (!digitsOnly) reason = "Use digits only after +.";
+  else if (digits < 8 || digits > 15) reason = "A phone number needs 8 to 15 digits.";
+  else if (body.startsWith("0")) reason = "The country calling code cannot start with 0.";
+  return {
+    e164: startsPlus && digitsOnly ? `+${body}` : "",
+    digits,
+    startsPlus,
+    digitsOnly,
+    valid,
+    ...(reason ? { reason } : {}),
+  };
+}
+
 export interface SmsList<T> {
   data: T[];
   next_cursor?: string | null;

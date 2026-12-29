@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"github.com/nyaruka/phonenumbers"
 
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/render"
@@ -466,7 +467,7 @@ func (h *handlers) lookupSMSNumber(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"input": raw, "valid": false, "e164": nil, "country_code": nil, "carrier": nil, "line_type": nil, "source": "validation", "reason": "not a valid E.164 number"})
 		return
 	}
-	out := gin.H{"input": raw, "valid": true, "e164": number, "country_code": nil, "carrier": nil, "line_type": nil, "source": "validation"}
+	out := gin.H{"input": raw, "valid": true, "e164": number, "country_code": nullString(lookupCountryCode(number)), "carrier": nil, "line_type": nil, "source": "validation"}
 	if req.SenderID == nil || strings.TrimSpace(*req.SenderID) == "" {
 		c.JSON(http.StatusOK, out)
 		return
@@ -521,6 +522,23 @@ func (h *handlers) lookupSMSNumber(c *gin.Context) {
 		out["reason"] = "the carrier lookup did not recognize this number"
 	}
 	c.JSON(http.StatusOK, out)
+}
+
+// lookupCountryCode derives the ISO 3166-1 alpha-2 country from an E.164
+// number offline, matching the country_code shape Twilio/Telnyx return.
+func lookupCountryCode(number string) string {
+	pn, err := phonenumbers.Parse(number, "ZZ")
+	if err != nil || pn == nil {
+		return ""
+	}
+	return phonenumbers.GetRegionCodeForNumber(pn)
+}
+
+func nullString(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 // --- SMS broadcasts ---

@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  checkPhoneFormat,
   createSmsMessageBody,
   createSmsSenderBody,
   measureSmsBody,
@@ -167,5 +168,20 @@ describe("smsWebhookUrls", () => {
       note: expect.stringContaining("Ed25519"),
     });
     expect(smsWebhookUrls("https://mail.example.com", { id: "smsnd_2", kind: "android" })).toBeNull();
+  });
+});
+
+describe("checkPhoneFormat", () => {
+  it("normalizes separators and leading 00 like the server", () => {
+    expect(checkPhoneFormat("+420 778 701 838")).toMatchObject({ valid: true, e164: "+420778701838", digits: 12, startsPlus: true, digitsOnly: true });
+    expect(checkPhoneFormat("00420 777 000 111")).toMatchObject({ valid: true, e164: "+420777000111" });
+    expect(checkPhoneFormat("+1 (415) 555-0132")).toMatchObject({ valid: true, e164: "+14155550132" });
+  });
+
+  it("explains invalid input", () => {
+    expect(checkPhoneFormat("420778701838")).toMatchObject({ valid: false, startsPlus: false });
+    expect(checkPhoneFormat("+420 7787O1838")).toMatchObject({ valid: false, digitsOnly: false });
+    expect(checkPhoneFormat("+1234567")).toMatchObject({ valid: false, reason: expect.stringContaining("8 to 15") });
+    expect(checkPhoneFormat("+0123456789")).toMatchObject({ valid: false, reason: expect.stringContaining("cannot start with 0") });
   });
 });

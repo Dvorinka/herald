@@ -197,8 +197,8 @@ func TestSMSBatchBroadcastAndLookup(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"valid":false`) {
 		t.Fatalf("invalid lookup: %d %s", rec.Code, rec.Body)
 	}
-	rec = jsonRequest(t, r, "POST", "/v1/sms/lookup", key, map[string]any{"number": "+1 415 555 0132"}, nil)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"e164":"+14155550132"`) {
+	rec = jsonRequest(t, r, "POST", "/v1/sms/lookup", key, map[string]any{"number": "+420 778 701 838"}, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"e164":"+420778701838"`) || !strings.Contains(rec.Body.String(), `"country_code":"CZ"`) || !strings.Contains(rec.Body.String(), `"source":"validation"`) {
 		t.Fatalf("offline lookup: %d %s", rec.Code, rec.Body)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

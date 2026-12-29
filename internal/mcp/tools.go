@@ -879,14 +879,14 @@ func toolMetaDefs() map[string]toolMeta {
 	})
 	add("analytics", toolMeta{
 		Title:       "Stats and rollups",
-		Description: "Read sending outcomes and daily event rollups over a range.",
+		Description: "Stats, rollups, costs and manual cost entries.",
 		Example:     map[string]any{"action": "stats", "range": "7d"},
 		Props: map[string]any{
 			"range":    sString("Range like 24h, 7d, 30d."),
-			"from":     sString("Range start RFC3339."),
-			"to":       sString("Range end RFC3339."),
-			"domain":   sString("Sender domain filter."),
-			"tag":      sString("Tag key=value filter."),
+			"from":     sString("RFC3339 start."),
+			"to":       sString("RFC3339 end."),
+			"domain":   sString("Sender domain."),
+			"tag":      sString("tag=value."),
 			"group_by": sString("Grouping dimension (day, domain, provider, tag, status)."),
 			"limit":    pLimit(),
 			"cursor":   pCursor(),

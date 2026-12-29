@@ -279,11 +279,15 @@ export const SCREENS = [
   { id: "overview", file: "overview", label: "Overview", desc: "Volume, delivery rates and what needs attention, with the call coming out of the mark." },
   { id: "email", file: "email", label: "One email", desc: "A message as a journey, with the provider's answer in plain words above the raw response." },
   { id: "inbound", file: "inbound-raw", label: "Inbound", desc: "The raw message, byte for byte, checked against the SHA-256 herald stored when it arrived." },
+  { id: "analytics", file: "analytics", label: "Analytics", desc: "Delivery, opens, clicks and bounce or complaint trends, broken down by provider, template, topic or domain." },
   { id: "domains", file: "domains", label: "Domains", desc: "The DNS records to publish, checked live until every one is found." },
   { id: "webhooks", file: "webhooks", label: "Webhooks", desc: "A failing endpoint gets a countdown. herald keeps retrying and drops nothing meanwhile." },
   { id: "palette", file: "palette", label: "Command palette", desc: "Every screen and action from the keyboard, each one named after the API call it makes." },
   { id: "sms", file: "sms-conversations", label: "SMS", desc: "Two-way SMS threads grouped by number, with suppression guard, GSM-7/UCS-2 segment counter and inline reply." },
-  { id: "costs", file: "costs", label: "Costs", desc: "Real provider volumes multiplied by editable per-1,000 rates, compared side by side against hosted API examples." },
+  { id: "sms-senders", file: "sms-senders", label: "SMS senders", desc: "Seven sender kinds from one window: Twilio, Telnyx, Plivo, Vonage, SNS, HTTP or an Android device." },
+  { id: "sms-lookup", file: "sms-lookup", label: "Number lookup", desc: "Offline E.164 validation with a live format check, or carrier and line type through a Twilio or Telnyx sender." },
+  { id: "costs", file: "costs", label: "Costs", desc: "Automatic email and SMS volume, editable rates, manual monthly costs, a cost-over-time chart and Invico reference prices." },
+  { id: "setup", file: "setup", label: "Setup", desc: "A guided path from the first domain to a delivered test message, with every DNS record explained." },
   { id: "phone", file: "phones", label: "On a phone", desc: "Composed for a 390 px screen, not squeezed onto one." },
 ] as const;
 
@@ -367,3 +371,9 @@ export const COST_SOURCE_NOTE =
 
 export const COST_DIRECT_NOTE =
   "Direct delivery or your own SMTP relay adds no per-message fee. The server and the time to run it are still real costs; this counts only the per-message bill.";
+
+/** Invico's own production provider list prices (SES email, SNS SMS Czechia), checked 2026-12-29. */
+export const INVICO_EMAIL_RATE_PER_THOUSAND = 0.10;
+export const INVICO_SMS_RATE_PER_MESSAGE = 0.06609;
+export const INVICO_MAIL_VOLUMES = [10_000, 100_000, 1_000_000] as const;
+export const INVICO_SMS_VOLUMES = [100, 1_000, 5_000] as const;

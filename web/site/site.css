@@ -757,3 +757,15 @@ section h2 { font-size: var(--h2); line-height: 1.02; font-weight: 640; letter-s
   .close canvas.call { opacity: 0.45; }
   .foot-grid { padding-bottom: 48px; }
 }
+
+/* Invico reference costs under the estimator */
+.invico-costs { grid-column: 1 / -1; }
+.invico-costs .cost-head { display: grid; gap: 8px; }
+.invico-costs h3 { font-size: 20px; letter-spacing: -0.02em; }
+.invico-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+.invico-cols h4 { font-size: 14px; font-weight: 600; margin: 0 0 10px; }
+.invico-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.invico-table th, .invico-table td { padding: 8px 0; border-bottom: 1px solid var(--border); text-align: left; }
+.invico-table th:last-child, .invico-table td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.invico-table thead th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fg-subtle); font-weight: 600; }
+@media (max-width: 720px) { .invico-cols { grid-template-columns: minmax(0, 1fr); } }
