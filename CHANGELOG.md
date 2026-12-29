@@ -6,6 +6,28 @@ follows the additive-only compatibility policy in
 
 ## [Unreleased]
 
+## [v1.12.1] - 2026-12-30
+
+### Fixed
+- Live email sends require `From` and `Reply-To` domains owned by the
+  caller's project in a verified, sending-enabled state
+  (`422 domain_not_owned`, `422 domain_not_verified`,
+  `422 domain_sending_disabled`); test-mode sandbox sends remain exempt.
+- Sending-domain names are normalized (trimmed, lowercase, trailing dot
+  removed, IDNA labels converted to punycode) and globally unique across
+  projects, rejecting cross-tenant duplicate claims with `409 domain_exists`.
+- `POST /resend/emails/batch` shares its first item's `Idempotency-Key`
+  namespace with single sends, so retries replay across routes and changed
+  payloads conflict instead of double-sending.
+- Double opt-in confirmation tokens are single-use and bound to the pending
+  subscription transition, rejecting replays after confirmation or
+  unsubscribe while fresh opt-in requests still confirm normally.
+- Confirming TOTP enrollment, rotating recovery codes and disabling TOTP
+  revoke every other live session (the current session stays signed in) and
+  append durable `auth.totp.*` audit records.
+- Daily-cap SMS and voice deferral tests assert the next UTC-day boundary,
+  removing a last-hour-before-UTC-midnight CI failure.
+
 ## [v1.11.0] - 2026-12-29
 
 ### Added
