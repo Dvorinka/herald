@@ -239,6 +239,7 @@ func ParseResendEvent(raw []byte, svixID string) ([]Event, bool, error) {
 		putIfSet(data, "timestamp", d.Open.Timestamp)
 		putIfSet(data, "client_ip", d.Open.IPAddress)
 		putIfSet(data, "user_agent", d.Open.UserAgent)
+		MarkProviderMachine(data, d.Open.UserAgent, nil)
 		return []Event{e}, true, nil
 	case "email.clicked":
 		e := base()
@@ -251,6 +252,7 @@ func ParseResendEvent(raw []byte, svixID string) ([]Event, bool, error) {
 		putIfSet(data, "timestamp", d.Click.Timestamp)
 		putIfSet(data, "client_ip", d.Click.IPAddress)
 		putIfSet(data, "user_agent", d.Click.UserAgent)
+		MarkProviderMachine(data, d.Click.UserAgent, nil)
 		return []Event{e}, true, nil
 	}
 	return nil, false, nil

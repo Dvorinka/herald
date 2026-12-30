@@ -7,6 +7,11 @@ follows the additive-only compatibility policy in
 ## [Unreleased]
 
 ### Added
+- Mailgun Inbox Placement runner (`HERALD_MAILGUN_INBOX_*`): periodic seed
+  tests stored as `seed` deliverability snapshots with inbox/spam/missing
+  breakdown and optional seed list; unified provider machine-open flags
+  (`bot`/`machine_kind`) for Mailgun, SendGrid, Postmark, and Resend opens and
+  clicks.
 - Multiple sending addresses per project (`/v1/senders`) with default fallback
   on `POST /v1/emails`, live domain verification status, dashboard management,
   and quick-pick sender chips in the test-email dialog.

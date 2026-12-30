@@ -101,20 +101,21 @@ func VerifySendGridSignature(raw []byte, timestamp, signature, publicKey string)
 // and (when herald set it) custom_args.herald_email_id. Bounce adds
 // status and reason; click adds url.
 type sendgridEvent struct {
-	Event       string            `json:"event"`
-	Email       string            `json:"email"`
-	Timestamp   int64             `json:"timestamp"`
-	SGEventID   string            `json:"sg_event_id"`
-	SGMessageID string            `json:"sg_message_id"`
-	Category    string            `json:"category"`
-	Categories  []string          `json:"categories"`
-	CustomArgs  map[string]string `json:"custom_args"`
-	Status      string            `json:"status"`
-	Reason      string            `json:"reason"`
-	Type        string            `json:"type"`
-	URL         string            `json:"url"`
-	UserAgent   string            `json:"useragent"`
-	IP          string            `json:"ip"`
+	Event         string            `json:"event"`
+	Email         string            `json:"email"`
+	Timestamp     int64             `json:"timestamp"`
+	SGEventID     string            `json:"sg_event_id"`
+	SGMessageID   string            `json:"sg_message_id"`
+	Category      string            `json:"category"`
+	Categories    []string          `json:"categories"`
+	CustomArgs    map[string]string `json:"custom_args"`
+	Status        string            `json:"status"`
+	Reason        string            `json:"reason"`
+	Type          string            `json:"type"`
+	URL           string            `json:"url"`
+	UserAgent     string            `json:"useragent"`
+	IP            string            `json:"ip"`
+	SGMachineOpen any               `json:"sg_machine_open"`
 }
 
 // ParseSendGridEvents turns one SendGrid Event Webhook body (a JSON
@@ -268,6 +269,7 @@ func normalizeSendGridEvent(ev sendgridEvent) (Event, bool) {
 		if ev.IP != "" {
 			data["ip"] = ev.IP
 		}
+		MarkProviderMachine(data, ev.UserAgent, ev.SGMachineOpen)
 		return e, true
 	case "click":
 		e := base()
@@ -283,6 +285,7 @@ func normalizeSendGridEvent(ev sendgridEvent) (Event, bool) {
 		if ev.IP != "" {
 			data["ip"] = ev.IP
 		}
+		MarkProviderMachine(data, ev.UserAgent, ev.SGMachineOpen)
 		return e, true
 	}
 	return Event{}, false

@@ -16,6 +16,7 @@ import (
 
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/dnscheck"
+	"github.com/Dvorinka/herald/internal/feedback"
 	"github.com/Dvorinka/herald/internal/optintoken"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -26,37 +27,10 @@ var trackingPixel = func() []byte {
 	return b
 }()
 
-var botUAMarkers = []string{
-	"bot", "crawler", "spider", "preview", "scanner", "headless",
-	"monitor", "pingdom", "uptimerobot", "googleimageproxy", "yandex",
-}
-
 // machineKind classifies obvious automation (mail scanners, link previewers,
-// monitoring, privacy proxies) from the User-Agent, using Mailgun-style
-// vocabulary: "apple" (Mail Privacy Protection, UA exactly Mozilla/5.0),
-// "gmail" (GoogleImageProxy), "generic" (other bots or a missing UA), or ""
-// for a presumed human. It is a heuristic, documented as such: sophisticated
-// prefetch that looks like a real client is counted as human; obvious bots
-// are flagged, never silently dropped.
-func machineKind(ua string) string {
-	trimmed := strings.TrimSpace(ua)
-	if trimmed == "" {
-		return "generic"
-	}
-	lower := strings.ToLower(trimmed)
-	if strings.Contains(lower, "googleimageproxy") || strings.Contains(lower, "ggpht.com") {
-		return "gmail"
-	}
-	if strings.EqualFold(trimmed, "Mozilla/5.0") {
-		return "apple"
-	}
-	for _, m := range botUAMarkers {
-		if strings.Contains(lower, m) {
-			return "generic"
-		}
-	}
-	return ""
-}
+// monitoring, privacy proxies) from the User-Agent using the shared
+// feedback.MachineKind heuristic (see internal/feedback/classify.go).
+func machineKind(ua string) string { return feedback.MachineKind(ua) }
 
 func isBotUA(ua string) bool { return machineKind(ua) != "" }
 

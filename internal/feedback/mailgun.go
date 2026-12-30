@@ -82,10 +82,17 @@ type mailgunEvent struct {
 			IPAddress string `json:"ip"`
 			UserAgent string `json:"user-agent"`
 		} `json:"click"`
-		ClientIP      string         `json:"client-ip"`
-		UserAgent     string         `json:"user-agent"`
-		ClientOS      string         `json:"client-os"`
-		ClientName    string         `json:"client-name"`
+		ClientIP   string `json:"client-ip"`
+		UserAgent  string `json:"user-agent"`
+		ClientOS   string `json:"client-os"`
+		ClientName string `json:"client-name"`
+		ClientInfo struct {
+			Bot        any    `json:"bot"`
+			UserAgent  string `json:"user-agent"`
+			ClientOS   string `json:"client-os"`
+			ClientName string `json:"client-name"`
+			ClientIP   string `json:"client-ip"`
+		} `json:"client-info"`
 		UserVariables map[string]any `json:"user-variables"`
 	} `json:"event-data"`
 }
@@ -184,10 +191,12 @@ func ParseMailgunEvent(raw []byte) ([]Event, bool, error) {
 		e := base()
 		e.Kind = "opened"
 		e.Detail = "The provider reported an open"
-		putIfSet(data, "user_agent", firstNonEmpty(d.UserAgent, ""))
-		putIfSet(data, "client_os", d.ClientOS)
-		putIfSet(data, "client_name", d.ClientName)
-		putIfSet(data, "client_ip", d.ClientIP)
+		ua := firstNonEmpty(d.UserAgent, d.ClientInfo.UserAgent)
+		putIfSet(data, "user_agent", ua)
+		putIfSet(data, "client_os", firstNonEmpty(d.ClientOS, d.ClientInfo.ClientOS))
+		putIfSet(data, "client_name", firstNonEmpty(d.ClientName, d.ClientInfo.ClientName))
+		putIfSet(data, "client_ip", firstNonEmpty(d.ClientIP, d.ClientInfo.ClientIP))
+		MarkProviderMachine(data, ua, d.ClientInfo.Bot)
 		return []Event{e}, true, nil
 	case "clicked":
 		e := base()
@@ -198,10 +207,12 @@ func ParseMailgunEvent(raw []byte) ([]Event, bool, error) {
 			data["original_link"] = url
 			data["url"] = url
 		}
-		putIfSet(data, "user_agent", firstNonEmpty(d.Click.UserAgent, d.UserAgent))
-		putIfSet(data, "client_ip", firstNonEmpty(d.Click.IPAddress, d.ClientIP))
-		putIfSet(data, "client_os", d.ClientOS)
-		putIfSet(data, "client_name", d.ClientName)
+		ua := firstNonEmpty(d.Click.UserAgent, d.UserAgent, d.ClientInfo.UserAgent)
+		putIfSet(data, "user_agent", ua)
+		putIfSet(data, "client_ip", firstNonEmpty(d.Click.IPAddress, d.ClientIP, d.ClientInfo.ClientIP))
+		putIfSet(data, "client_os", firstNonEmpty(d.ClientOS, d.ClientInfo.ClientOS))
+		putIfSet(data, "client_name", firstNonEmpty(d.ClientName, d.ClientInfo.ClientName))
+		MarkProviderMachine(data, ua, d.ClientInfo.Bot)
 		return []Event{e}, true, nil
 	}
 	return nil, false, nil

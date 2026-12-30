@@ -52,6 +52,7 @@ import (
 	"github.com/Dvorinka/herald/internal/graphpoll"
 	imapSource "github.com/Dvorinka/herald/internal/imap"
 	"github.com/Dvorinka/herald/internal/jmppoll"
+	"github.com/Dvorinka/herald/internal/mailguninbox"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/outbox"
 	"github.com/Dvorinka/herald/internal/postmaster"
@@ -578,6 +579,9 @@ type background struct {
 	// postmasterWorker is nil unless Google Postmaster OAuth credentials
 	// are configured; it imports deliverability snapshots daily.
 	postmasterWorker *postmaster.Worker
+	// mailgunInboxWorker is nil unless Mailgun Inbox Placement credentials
+	// are configured; it runs periodic seed-placement tests.
+	mailgunInboxWorker *mailguninbox.Worker
 }
 
 func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
@@ -612,7 +616,15 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 		postmasterWorker = postmaster.NewWorker(st, pc, slog.Default(),
 			postmaster.WithInterval(cfg.postmasterPollInterval), postmaster.WithLookbackDays(cfg.postmasterLookbackDays))
 	}
-	return background{store: st, secret: key, keyring: kr, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, mxHost: mxHost, dnsblDomainZones: cfg.dnsblDomainZones, dnsblIPZones: cfg.dnsblIPZones, inboundMaxBytes: cfg.inboundMaxBytes, smsDailyCap: cfg.smsDailyCap, voiceDailyCap: cfg.voiceDailyCap, vapid: vapidConfigFrom(cfg), pushClient: pushClient, voiceClient: voiceClient, postmasterWorker: postmasterWorker}, nil
+	var mailgunInboxWorker *mailguninbox.Worker
+	if cfg.mailgunInboxAPIKey != "" {
+		mc := mailguninbox.NewClient(cfg.mailgunInboxAPIKey, cfg.mailgunInboxBaseURL,
+			mailguninbox.WithHTTPClient(guard.HTTPClient(60*time.Second)))
+		mailgunInboxWorker = mailguninbox.NewWorker(st, mc, slog.Default(),
+			mailguninbox.WithFrom(cfg.mailgunInboxFrom), mailguninbox.WithSubject(cfg.mailgunInboxSubject),
+			mailguninbox.WithSeedList(cfg.mailgunInboxSeedList), mailguninbox.WithInterval(cfg.mailgunInboxInterval))
+	}
+	return background{store: st, secret: key, keyring: kr, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, mxHost: mxHost, dnsblDomainZones: cfg.dnsblDomainZones, dnsblIPZones: cfg.dnsblIPZones, inboundMaxBytes: cfg.inboundMaxBytes, smsDailyCap: cfg.smsDailyCap, voiceDailyCap: cfg.voiceDailyCap, vapid: vapidConfigFrom(cfg), pushClient: pushClient, voiceClient: voiceClient, postmasterWorker: postmasterWorker, mailgunInboxWorker: mailgunInboxWorker}, nil
 }
 
 // backgroundLoops is how many background goroutines start runs:
@@ -623,12 +635,17 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 // endpoint reports it.
 const backgroundLoops = 13
 
-// loopCount includes the optional Postmaster poller when configured.
+// loopCount includes the optional Postmaster poller and Mailgun inbox
+// placement runner when configured.
 func (b background) loopCount() int {
+	n := backgroundLoops
 	if b.postmasterWorker != nil {
-		return backgroundLoops + 1
+		n++
 	}
-	return backgroundLoops
+	if b.mailgunInboxWorker != nil {
+		n++
+	}
+	return n
 }
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
@@ -687,6 +704,9 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 	go voiceworker.New(b.store, b.secret, log, voiceworker.WithKeyring(b.keyring), voiceworker.WithPublicURL(b.publicURL), voiceworker.WithHTTPClient(b.voiceClient), voiceworker.WithGuard(b.guard), voiceworker.WithDailyCap(b.voiceDailyCap)).Run(ctx)
 	if b.postmasterWorker != nil {
 		go b.postmasterWorker.Run(ctx)
+	}
+	if b.mailgunInboxWorker != nil {
+		go b.mailgunInboxWorker.Run(ctx)
 	}
 }
 
