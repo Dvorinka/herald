@@ -10,9 +10,12 @@ Also built: per-domain tracking overrides and tracking host, CAA visibility on
 tracking-domain verification, SMS delivery_unknown reconciliation, dashboard
 tracked-links and deliverability-snapshot views, and live Google Postmaster
 Tools API v2 polling (env OAuth credentials; daily snapshots idempotent).
-Not built: automated seed-list placement runner (snapshot import is
-implemented; live Mailgun Inbox Placement needs Optimize access and a verified
-custom sending domain).
+Also built: unified provider machine-open flags (`bot` / `machine_kind` from
+Mailgun `client-info.bot`, SendGrid `sg_machine_open`, Postmark and Resend user
+agents) and an automated Mailgun Inbox Placement runner
+(`HERALD_MAILGUN_INBOX_*` env credentials; periodic seed test stored as a
+`seed` deliverability snapshot). Live Mailgun placement still needs Optimize
+access and a verified custom sending domain.
 
 ## 1. Verdict in one page
 
@@ -83,7 +86,7 @@ custom sending domain).
 | Segments | `internal/store/audience.go` | conditions on `email.opened`/`email.clicked` exclude bot-flagged events (`coalesce(ev.data->>'bot','false') <> 'true'`) |
 | Broadcast insights | `internal/store/campaign_insights.go` | timeline delivered/opened/clicked (bot excluded), top 20 links with unique clicks, top 10 mailbox-provider domains, skipped reasons, `bot_events`, `tracking_enabled` |
 | Stats | `internal/store/stats.go` | aggregates sent/delivered/bounced/complained/failed/suppressed/inbound.received only; `GroupBy` in domain/tag/provider/template/topic; opened/clicked absent |
-| Provider feedback ingest | `internal/feedback/{resend,mailgun,postmark,sendgrid,brevo,mailjet,sparkpost,scaleway,cloudflare,ses}.go` | parses provider delivery/bounce/complaint/open/click webhooks into events; Postmark exposes `opened_at`/`clicked_at`/`clicked_link`; no unified bot flag (Mailgun `client-info.bot` and SendGrid `sg_machine_open` are not normalised yet) |
+| Provider feedback ingest | `internal/feedback/{resend,mailgun,postmark,sendgrid,brevo,mailjet,sparkpost,scaleway,cloudflare,ses}.go` | parses provider delivery/bounce/complaint/open/click webhooks into events; Postmark exposes `opened_at`/`clicked_at`/`clicked_link`; Mailgun `client-info.bot`, SendGrid `sg_machine_open`, and Postmark/Resend user agents normalize into `bot` + `machine_kind` |
 | SMS DLR | `internal/api/sms_webhooks.go`, `internal/store/sms.go` | Twilio/Vonage/Plivo/Telnyx/HTTP webhooks; sticky statuses; generic http + Android gateway stay `sent`; Twilio 30006/30007/21610/21614 and Vonage 3/4/9 create suppressions |
 | Push | `internal/api/push.go`, `push_senders.go` | Web Push (VAPID) and FCM senders; no engagement events |
 | Voice | `internal/api/voice.go`, events `voice.*` examples | provider call status only; no transcription or DTMF events found |
@@ -495,6 +498,10 @@ Herald has no DMARC/TLS-RPT/Postmaster code today. New optional module
    (renders email, sends to seed list), `GET` results with inbox/spam per
    provider, SPF/DKIM/DMARC results
    ([Mailgun API](https://documentation.mailgun.com/docs/inboxready/inbox-placement-ir)).
+   Implemented as an operator opt-in background runner in
+   `internal/mailguninbox`: POST `/v4/inbox/tests`, poll the result, and store
+   the aggregate inbox/spam/missing breakdown as a `seed` report; the sender
+   domain must exist in a Herald project.
 6. **Blocklist monitoring**: check sending IP/domain against public DNSBLs
    (Spamhaus, Barracuda) and surface hits; low-risk, aggregate.
 
@@ -747,6 +754,11 @@ These are either impossible or were explicitly "not planned yet" in `ROADMAP.md`
    live data still requires each sending domain to be registered and verified
    in Postmaster Tools under the authorized Google account (the initial
    `contact.dvorak@gmail.com` setup currently has no registered domains).
+   The v2 API also exposes `domains.create`, `getVerificationToken` and
+   `verify` (TXT/CNAME) for automated registration, but those write methods
+   require the broader `https://www.googleapis.com/auth/postmaster` scope; the
+   current poller token is read-only (`postmaster.traffic.readonly` +
+   `postmaster.domain`).
 2. Current FCC "revoke all" waiver status: DA 25-312 set 11 Apr 2026, later
    waivers reported by secondary sources; verify from FCC primary source before
    advising US SMS customers.

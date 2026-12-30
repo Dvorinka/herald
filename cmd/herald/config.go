@@ -75,6 +75,13 @@ type config struct {
 	postmasterPollInterval time.Duration // HERALD_POSTMASTER_POLL_INTERVAL, default 6h
 	postmasterLookbackDays int           // HERALD_POSTMASTER_LOOKBACK_DAYS, default 7
 
+	mailgunInboxAPIKey   string        // HERALD_MAILGUN_INBOX_API_KEY, never logged
+	mailgunInboxBaseURL  string        // HERALD_MAILGUN_INBOX_BASE_URL, default https://api.mailgun.net
+	mailgunInboxFrom     string        // HERALD_MAILGUN_INBOX_FROM
+	mailgunInboxSubject  string        // HERALD_MAILGUN_INBOX_SUBJECT
+	mailgunInboxSeedList string        // HERALD_MAILGUN_INBOX_SEED_LIST
+	mailgunInboxInterval time.Duration // HERALD_MAILGUN_INBOX_INTERVAL, default 24h
+
 	dnsblDomainZones []string // HERALD_DNSBL_DOMAIN_ZONES: comma-separated override, "none" disables (nil = defaults)
 	dnsblIPZones     []string // HERALD_DNSBL_IP_ZONES: comma-separated override, "none" disables (nil = defaults)
 
@@ -199,6 +206,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 		postmasterClientID:      strings.TrimSpace(getenv("HERALD_POSTMASTER_CLIENT_ID")),
 		postmasterClientSecret:  getenv("HERALD_POSTMASTER_CLIENT_SECRET"),
 		postmasterRefreshToken:  getenv("HERALD_POSTMASTER_REFRESH_TOKEN"),
+		mailgunInboxAPIKey:      getenv("HERALD_MAILGUN_INBOX_API_KEY"),
+		mailgunInboxBaseURL:     strings.TrimRight(strings.TrimSpace(getenv("HERALD_MAILGUN_INBOX_BASE_URL")), "/"),
+		mailgunInboxFrom:        strings.TrimSpace(getenv("HERALD_MAILGUN_INBOX_FROM")),
+		mailgunInboxSubject:     strings.TrimSpace(getenv("HERALD_MAILGUN_INBOX_SUBJECT")),
+		mailgunInboxSeedList:    strings.TrimSpace(getenv("HERALD_MAILGUN_INBOX_SEED_LIST")),
 		dnsblDomainZones:        splitZones(getenv("HERALD_DNSBL_DOMAIN_ZONES")),
 		dnsblIPZones:            splitZones(getenv("HERALD_DNSBL_IP_ZONES")),
 		webhookPrivateAllowlist: getenv("HERALD_WEBHOOK_PRIVATE_ALLOWLIST"),
@@ -244,6 +256,24 @@ func loadConfig(getenv func(string) string) (config, error) {
 			return config{}, fmt.Errorf("HERALD_POSTMASTER_LOOKBACK_DAYS %q is not an integer between 1 and 90", v)
 		}
 		c.postmasterLookbackDays = n
+	}
+	mailgunInboxSet := c.mailgunInboxAPIKey != ""
+	if mailgunInboxSet != (c.mailgunInboxFrom != "") {
+		return config{}, errors.New("HERALD_MAILGUN_INBOX_API_KEY and HERALD_MAILGUN_INBOX_FROM must be set together")
+	}
+	if c.mailgunInboxBaseURL == "" {
+		c.mailgunInboxBaseURL = "https://api.mailgun.net"
+	}
+	if u, err := url.Parse(c.mailgunInboxBaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return config{}, fmt.Errorf("HERALD_MAILGUN_INBOX_BASE_URL %q is not an http(s) URL", c.mailgunInboxBaseURL)
+	}
+	c.mailgunInboxInterval = 24 * time.Hour
+	if v := strings.TrimSpace(getenv("HERALD_MAILGUN_INBOX_INTERVAL")); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < time.Minute {
+			return config{}, fmt.Errorf("HERALD_MAILGUN_INBOX_INTERVAL %q is not a duration of at least 1m", v)
+		}
+		c.mailgunInboxInterval = d
 	}
 	if (c.mxTLSCertFile == "") != (c.mxTLSKeyFile == "") {
 		return config{}, errors.New("HERALD_SMTP_MX_TLS_CERT_FILE and HERALD_SMTP_MX_TLS_KEY_FILE must be set together")

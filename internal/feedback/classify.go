@@ -98,3 +98,73 @@ func ClassifySESBounce(bounceType, bounceSubType string) Class {
 	}
 	return ClassUnknown
 }
+
+// botUAMarkers matches obvious automation user agents: mail scanners, link
+// previewers, monitoring and privacy proxies. It is intentionally a
+// heuristic, never an absolute human/bot verdict.
+var botUAMarkers = []string{
+	"bot", "crawler", "spider", "preview", "scanner", "headless",
+	"monitor", "pingdom", "uptimerobot", "googleimageproxy", "yandex",
+}
+
+// MachineKind classifies obvious automation using Mailgun-style vocabulary:
+// "apple" (Mail Privacy Protection's stripped Mozilla/5.0 UA), "gmail"
+// (GoogleImageProxy), "generic" (other bots or a missing UA), or "" for a
+// presumed human.
+func MachineKind(ua string) string {
+	trimmed := strings.TrimSpace(ua)
+	if trimmed == "" {
+		return "generic"
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.Contains(lower, "googleimageproxy") || strings.Contains(lower, "ggpht.com") {
+		return "gmail"
+	}
+	if strings.EqualFold(trimmed, "Mozilla/5.0") {
+		return "apple"
+	}
+	for _, m := range botUAMarkers {
+		if strings.Contains(lower, m) {
+			return "generic"
+		}
+	}
+	return ""
+}
+
+func machineHintKind(hint any) string {
+	switch v := hint.(type) {
+	case string:
+		switch s := strings.ToLower(strings.TrimSpace(v)); s {
+		case "", "false", "no", "none", "0":
+			return ""
+		case "true", "yes", "1":
+			return "generic"
+		case "apple", "gmail", "generic":
+			return s
+		default:
+			return "generic"
+		}
+	case bool:
+		if v {
+			return "generic"
+		}
+	}
+	return ""
+}
+
+// MarkProviderMachine stores the unified machine-open classification on
+// provider feedback event data: an explicit provider flag wins, otherwise a
+// present user agent is classified. Unlike the tracking pixel, a missing
+// user agent alone is not treated as a bot because providers sometimes omit
+// it on genuine opens.
+func MarkProviderMachine(data map[string]any, ua string, hint any) {
+	kind := machineHintKind(hint)
+	ua = strings.TrimSpace(ua)
+	if kind == "" && ua != "" {
+		kind = MachineKind(ua)
+	}
+	data["bot"] = kind != ""
+	if kind != "" {
+		data["machine_kind"] = kind
+	}
+}

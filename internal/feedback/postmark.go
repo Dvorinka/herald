@@ -111,6 +111,7 @@ func ParsePostmarkEvent(raw []byte) ([]Event, bool, error) {
 		if ev.Client != "" {
 			data["client"] = ev.Client
 		}
+		MarkProviderMachine(data, ev.UserAgent, nil)
 		return []Event{e}, true, nil
 	case "Click":
 		e := base()
@@ -129,6 +130,7 @@ func ParsePostmarkEvent(raw []byte) ([]Event, bool, error) {
 		if ev.UserAgent != "" {
 			data["user_agent"] = ev.UserAgent
 		}
+		MarkProviderMachine(data, ev.UserAgent, nil)
 		return []Event{e}, true, nil
 	}
 	return nil, false, nil
