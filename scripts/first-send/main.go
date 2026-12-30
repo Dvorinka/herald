@@ -83,8 +83,21 @@ func run(ctx context.Context, getenv func(string) string, stdout, stderr io.Writ
 		return err
 	}
 
+	domain := fmt.Sprintf("fs-%d.herald.test", time.Now().UnixNano())
+	fmt.Fprintf(stdout, "registering sending domain %s...\n", domain)
+	domainID, err := createDomain(ctx, client, apiURL, key, domain)
+	if err != nil {
+		return err
+	}
+	// Local smoke fixture only: herald.test has no public DNS records, so
+	// mark the just-created domain verified in this throwaway Compose DB.
+	sql := fmt.Sprintf("UPDATE domains SET status = 'verified' WHERE id = '%s'", strings.ReplaceAll(domainID, "'", "''"))
+	if _, errOut, err := runOutput(ctx, root, env, "docker", append(compose, "exec", "-T", "db", "psql", "-U", "herald", "-d", "herald", "-c", sql)...); err != nil {
+		return commandError("mark first-send domain verified", "", errOut, err)
+	}
+
 	fmt.Fprintln(stdout, "sending first email through POST /v1/emails...")
-	emailID, err := sendEmail(ctx, client, apiURL, key, slug)
+	emailID, err := sendEmail(ctx, client, apiURL, key, slug, domain)
 	if err != nil {
 		return err
 	}
@@ -254,9 +267,38 @@ type sendEmailRequest struct {
 	Tags    map[string]string `json:"tags,omitempty"`
 }
 
-func sendEmail(ctx context.Context, client *http.Client, apiURL, key, slug string) (string, error) {
+func createDomain(ctx context.Context, client *http.Client, apiURL, key, name string) (string, error) {
+	body, err := json.Marshal(map[string]any{"name": name})
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL+"/v1/domains", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("POST /v1/domains: %w", err)
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusCreated {
+		return "", fmt.Errorf("POST /v1/domains returned %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(respBody, &created); err != nil || created.ID == "" {
+		return "", fmt.Errorf("POST /v1/domains returned invalid JSON: %s", strings.TrimSpace(string(respBody)))
+	}
+	return created.ID, nil
+}
+
+func sendEmail(ctx context.Context, client *http.Client, apiURL, key, slug, domain string) (string, error) {
 	body, err := json.Marshal(sendEmailRequest{
-		From:    "Herald Smoke <smoke@herald.test>",
+		From:    "Herald Smoke <smoke@" + domain + ">",
 		To:      []string{"sink@example.com"},
 		Subject: "herald first-send smoke",
 		Text:    "Credential-free Compose first-send proof.",

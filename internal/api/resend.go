@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/domainname"
 	"github.com/Dvorinka/herald/internal/messageid"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -212,9 +213,14 @@ func (r resendSendEmailRequest) toHerald() (sendEmailRequest, *requestError) {
 }
 
 // batchIdemKey derives a per-position idempotency key from the batch's
-// Idempotency-Key, so a retried batch dedupes message-by-message exactly
-// like a retried single send.
+// Idempotency-Key. Position 0 uses the raw key so /resend/emails/batch and
+// single sends (/v1/emails, /resend/emails, /v1/emails/batch items) share
+// one idempotency namespace; later positions get a deterministic suffix so
+// a retried batch still dedupes message-by-message.
 func batchIdemKey(key string, i int) string {
+	if i == 0 {
+		return key
+	}
 	sum := sha256.Sum256([]byte(key))
 	return fmt.Sprintf("batch:%x:%d", sum, i)
 }
@@ -659,9 +665,9 @@ func (h *handlers) resendCreateDomain(c *gin.Context) {
 		resendFail(c, rerr.status, rerr.code, rerr.msg)
 		return
 	}
-	name := strings.ToLower(strings.TrimSpace(req.Name))
-	if !domainName.MatchString(name) {
-		resendFail(c, http.StatusBadRequest, "invalid_domain", "name must be a lowercase DNS domain such as example.com.")
+	name, ok := domainname.Normalize(req.Name)
+	if !ok {
+		resendFail(c, http.StatusBadRequest, "invalid_domain", "name must be a valid DNS domain such as example.com.")
 		return
 	}
 	var region *string

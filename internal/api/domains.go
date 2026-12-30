@@ -21,6 +21,7 @@ import (
 
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/dnscheck"
+	"github.com/Dvorinka/herald/internal/domainname"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -319,7 +320,7 @@ func (h *handlers) insertDomain(ctx context.Context, projectID, name, providerNa
 	}
 	d, err := h.store.CreateDomain(ctx, projectID, name, &providerName, providerID, region, sealed, publicKey, actor)
 	if errors.Is(err, store.ErrExists) {
-		return store.Domain{}, &requestError{status: http.StatusConflict, code: "domain_exists", msg: "That domain is already registered in this project."}
+		return store.Domain{}, &requestError{status: http.StatusConflict, code: "domain_exists", msg: "That domain is already registered."}
 	}
 	if err != nil {
 		return store.Domain{}, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not create the domain. Try again shortly."}
@@ -333,11 +334,12 @@ func (h *handlers) createDomain(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid domain JSON.")
 		return
 	}
-	req.Name = strings.ToLower(strings.TrimSpace(req.Name))
-	if !domainName.MatchString(req.Name) {
-		fail(c, http.StatusBadRequest, "invalid_domain", "name must be a lowercase DNS domain such as example.com.")
+	normalized, ok := domainname.Normalize(req.Name)
+	if !ok {
+		fail(c, http.StatusBadRequest, "invalid_domain", "name must be a valid DNS domain such as example.com.")
 		return
 	}
+	req.Name = normalized
 	projectID := keyOf(c).ProjectID
 	var selected *store.Provider
 	var chain []string

@@ -54,7 +54,8 @@ binary (`herald migrate up`).
 ## Cutting a release
 
 1. Land changes on `main`; confirm `just check` is green.
-2. Push a tag `vX.Y.Z`. Do not move a published tag; publish `vX.Y.Z+1` instead.
-3. The workflow publishes the GitHub release, binaries, and signed image.
-4. Smoke the artifacts: run the binary's `herald version`, pull the image,
+2. Add the release's `CHANGELOG.md` section (and merge it through a PR).
+3. Push a tag `vX.Y.Z`. Do not move a published tag; publish `vX.Y.Z+1` instead.
+4. The workflow publishes the GitHub release, binaries, and signed image.
+5. Smoke the artifacts: run the binary's `herald version`, pull the image,
    `herald migrate up` against a scratch Postgres, send one email.

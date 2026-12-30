@@ -371,7 +371,9 @@ paths:
       description: >-
         Requires a current authenticator code or one unused recovery code in
         the request body. Clears the TOTP secret and every recovery code;
-        the user must enroll again to turn TOTP back on.
+        the user must enroll again to turn TOTP back on. Every other live
+        session of the account is revoked (the current session is kept) and
+        an `auth.totp.disabled` audit record is appended.
       x-herald-since: v0.2
       security:
         - session: []
@@ -409,7 +411,9 @@ paths:
       summary: Confirm enrollment and enable authenticator-app TOTP
       description: >-
         Verifies a current code from the pending secret, enables TOTP, and
-        returns eight one-time recovery codes shown once. A wrong code is
+        returns eight one-time recovery codes shown once. Every other live
+        session of the account is revoked (the current session is kept) and
+        an `auth.totp.enabled` audit record is appended. A wrong code is
         `400 invalid_totp_code` and leaves enrollment pending.
       x-herald-since: v0.2
       security:
@@ -453,7 +457,9 @@ paths:
       description: >-
         Requires a current authenticator code or one unused recovery code in
         the request body. Invalidates every previous recovery code and
-        returns eight new ones shown once.
+        returns eight new ones shown once. Every other live session of the
+        account is revoked (the current session is kept) and an
+        `auth.totp.recovery_codes_regenerated` audit record is appended.
       x-herald-since: v0.2
       security:
         - session: []
@@ -1605,11 +1611,13 @@ paths:
         email is still validated, suppression-checked, persisted and evented
         (`email.test`), but it is never handed to a provider: the response
         status is `test` and the email appears only in the sandbox
-        (`GET /v1/emails?mode=test`). With a live key, a send whose `from`
-        domain is registered in this project with sending disabled
-        (`sending: false`, v0.2) is refused with
-        `422 domain_sending_disabled` and no email is created; senders on
-        unregistered domains are unaffected. An attachment sent by `url` is fetched
+        (`GET /v1/emails?mode=test`), and its `from` and `reply_to` domains
+        are not required to be registered. With a live key, the `from` and
+        every `reply_to` domain must be a verified, sending-enabled domain
+        owned by this project: an unregistered or foreign domain is
+        `422 domain_not_owned`, a pending/failing domain is
+        `422 domain_not_verified`, and a domain with `sending: false` is
+        `422 domain_sending_disabled`; refused sends create no email. An attachment sent by `url` is fetched
         once at acceptance (10 second timeout, at most 5 redirects,
         http/https only, SSRF-guarded like webhook URLs); the fetched bytes
         are stored with the email, so later sends and idempotent replays
@@ -1638,10 +1646,12 @@ paths:
         - name: Idempotency-Key
           in: header
           description: >-
-            Unique per project for 24 hours. The comparison uses the canonical
-            effective payload, not raw JSON bytes: recipient order,
-            recipient-address case and duplicate recipient entries do not
-            matter; omitted and empty `cc`, `bcc`, `headers` or `tags` are
+            Unique per project for 24 hours, shared with `POST /resend/emails`,
+            per-item `idempotency_key` values on `POST /v1/emails/batch`, and
+            the first item of `POST /resend/emails/batch`. The comparison uses
+            the canonical effective payload, not raw JSON bytes: recipient
+            order, recipient-address case and duplicate recipient entries do
+            not matter; omitted and empty `cc`, `bcc`, `headers` or `tags` are
             equivalent; empty `html`, `text` or `reply_to` is the same as
             omitted. The same effective payload returns the original email
             with `200` and the same id. A changed effective payload returns
@@ -1687,9 +1697,10 @@ paths:
         /v1/emails`: validation, per-recipient suppression before handoff,
         and scheduling, including per-item `template_id` rendering and `topic_id`
         unsubscribe filtering. Valid items are created in one transaction; an item
-        that fails validation, idempotency, the sender-domain sending gate
-        (`422 domain_sending_disabled` per item, as in single sends) or
-        suppression checks never blocks its neighbours. Results are returned in request order: a
+        that fails validation, idempotency, the sender-domain gate
+        (`422 domain_not_owned`, `domain_not_verified` or
+        `domain_sending_disabled` per item, as in single sends, for `from`
+        and `reply_to`) or suppression checks never blocks its neighbours. Results are returned in request order: a
         created or replayed item carries `id`, `status` and `message_id`.
         A duplicate Message-ID is a per-item `message_id_exists` error, and
         a rejected item carries `error` with the same `code`/`message`
@@ -3611,14 +3622,16 @@ paths:
       description: >-
         Marks the subscription `pending` and sends the contact a
         confirmation email rendered from the given template (variables:
-        `email`, `topic`, `confirm_url`). Following the emailed link sets
-        the subscription to `subscribed`. Requires `HERALD_PUBLIC_URL` on
-        the instance to build the confirmation link (`422
-        public_url_not_configured` when unset). Re-requesting while
-        pending re-sends; requesting when already subscribed answers
-        `409 already_subscribed`. Public pages (confirmation, preference
-        center, one-click unsubscribe) live outside `/v1` — see
-        docs/api.md.
+        `email`, `topic`, `confirm_url`). Following the emailed link once
+        while the subscription is pending sets it to `subscribed`; the
+        confirmation token is single-use and replaying it after confirmation
+        or after an unsubscribe is rejected with the invalid-link page and
+        changes nothing. Requires `HERALD_PUBLIC_URL` on the instance to
+        build the confirmation link (`422 public_url_not_configured` when
+        unset). Re-requesting while pending re-sends; requesting when already
+        subscribed answers `409 already_subscribed`. Public pages
+        (confirmation, preference center, one-click unsubscribe) live outside
+        `/v1` — see docs/api.md.
       x-herald-since: v0.3
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -4263,6 +4276,10 @@ paths:
       operationId: createDomain
       summary: Add a sending domain
       description: >-
+        Domain names are normalized (trimmed, lowercase, trailing dot removed,
+        IDNA labels converted to punycode) and globally unique across
+        projects: a name already registered by any project answers `409
+        domain_exists` without creating a row or DKIM key.
         `provider_id` selects a provider row in this project (v0.2); its type
         becomes the domain's provider and its credentials deliver the domain's
         mail, whatever the instance default is. Without it, a `provider` naming
@@ -4290,6 +4307,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Domain" }
+        "409":
+          description: Another project already owns this domain name (`domain_exists`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/domains/{id}:
@@ -7667,7 +7689,9 @@ paths:
         topic is `400 invalid_request`). `attachments` map onto herald's
         send attachments: Resend's `content` is herald's base64 `content`
         and Resend's `path` is herald's fetched `url`, under herald's
-        per-email limits.
+        per-email limits. Live sends require `from` and `reply_to` domains
+        owned by this project and verified (and sending-enabled), as on
+        `POST /v1/emails`; test-mode keys stay sandbox-only.
         `headers` may carry a caller-supplied `Message-ID` (matched
         case-insensitively): it is validated as a canonical RFC 5322
         Message-ID in angle brackets, removed from the custom headers, and
@@ -7735,11 +7759,15 @@ paths:
       description: >-
         Resend's `POST /emails/batch`: a JSON array of send requests, one
         response id per accepted message in the same order. Requires the
-        `send` scope. Herald's own `POST /v1/emails/batch` is a separate v0.2
-        slice; until it lands this endpoint accepts each message through the
-        same path as `POST /resend/emails`, including the custom
-        `headers.Message-ID` handling (`400 invalid_message_id` on a
-        malformed value, `409 message_id_exists` on a duplicate).
+        `send` scope. Each message runs through the same path as
+        `POST /resend/emails`, including the custom `headers.Message-ID`
+        handling (`400 invalid_message_id` on a malformed value, `409
+        message_id_exists` on a duplicate). The batch `Idempotency-Key`
+        shares the single-send namespace for the first item (so replaying
+        that item through `POST /v1/emails` or `POST /resend/emails` returns
+        the same email, and a changed payload conflicts), while later items
+        use deterministic per-position keys so a retried batch dedupes
+        message-by-message.
       x-herald-since: proposed
       security:
         - apiKey: []
@@ -7747,7 +7775,10 @@ paths:
         - name: Idempotency-Key
           in: header
           required: false
-          description: Same semantics as `POST /resend/emails`.
+          description: >-
+            Same semantics as `POST /resend/emails`; the first item uses the
+            raw key in the shared single-send namespace and later items use
+            deterministic per-position keys.
           schema: { type: string, maxLength: 256 }
       requestBody:
         required: true
@@ -9270,7 +9301,12 @@ paths:
       tags: [templates]
       operationId: testSendTemplate
       summary: Render a template and queue a real email
-      description: Requires the `send` scope. Runs the normal send path, suppression checks included.
+      description: >-
+        Requires the `send` scope. Runs the normal send path, including the
+        live sender-domain ownership/verification gate on `from` and
+        `reply_to` (`422 domain_not_owned`, `domain_not_verified` or
+        `domain_sending_disabled`; test-mode keys are sandbox-exempt) and
+        suppression checks.
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"

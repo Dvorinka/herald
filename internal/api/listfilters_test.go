@@ -51,6 +51,8 @@ func sendFrom(t *testing.T, h http.Handler, key, from, subject string) string {
 func TestListEmailsFromAndDomainFilters(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)
+	ensureTestDomain(t, d, projectIDBySlug(t, d, "acme"), "mail.acme.test")
+	ensureTestDomain(t, d, projectIDBySlug(t, d, "acme"), "other.example")
 	r := New(d)
 
 	acme := sendFrom(t, r, key, "Acme Billing <billing@mail.acme.test>", "Acme sender")

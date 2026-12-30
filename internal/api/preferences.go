@@ -215,9 +215,15 @@ func (h *handlers) confirmOptIn(c *gin.Context) {
 			[]byte(publicPage("Link no longer valid", "<h1>This link is no longer valid</h1>")))
 		return
 	}
-	if _, err := h.store.SetSubscription(ctx, claims.ProjectID, claims.ContactID, claims.TopicID, "subscribed", store.EventActor{}, consentDetail(claims, "double_opt_in")); err != nil {
-		c.Data(http.StatusBadRequest, "text/html; charset=utf-8",
-			[]byte(publicPage("Link no longer valid", "<h1>This link is no longer valid</h1>")))
+	if _, err := h.store.ConfirmPendingSubscription(ctx, claims.ProjectID, claims.ContactID, claims.TopicID, store.EventActor{}, consentDetail(claims, "double_opt_in")); err != nil {
+		if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrSubscriptionNotPending) {
+			c.Data(http.StatusBadRequest, "text/html; charset=utf-8",
+				[]byte(publicPage("Link no longer valid", "<h1>This link is no longer valid</h1>")))
+			return
+		}
+		h.log.ErrorContext(ctx, "confirm opt-in", "error", err)
+		c.Data(http.StatusServiceUnavailable, "text/html; charset=utf-8",
+			[]byte(publicPage("Unavailable", "<h1>Confirmation is unavailable right now</h1><p class=\"note\">Open the link again in a moment.</p>")))
 		return
 	}
 	// Confirming is a fresh, explicit yes, so it outranks an older opt-out.

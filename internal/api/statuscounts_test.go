@@ -32,6 +32,8 @@ func TestListEmailsStatusCounts(t *testing.T) {
 	pool := testdb.New(t)
 	d := deps(pool)
 	key := projectAndKey(t, d)
+	ensureTestDomain(t, d, projectIDBySlug(t, d, "acme"), "mail.acme.test")
+	ensureTestDomain(t, d, projectIDBySlug(t, d, "acme"), "other.example")
 	r := New(d)
 
 	acmeSent := sendFrom(t, r, key, "Acme Billing <billing@mail.acme.test>", "Acme one")

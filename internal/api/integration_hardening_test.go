@@ -122,6 +122,7 @@ func TestBatchEnforcesOrgMonthlyQuota(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ensureTestDomain(t, d, proj.ID, "example.com")
 	u, err := d.Store.BootstrapUser(ctx, "Quota User", "quota@example.com", "pw", proj.ID)
 	if err != nil {
 		t.Fatal(err)

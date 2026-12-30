@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Dvorinka/herald/internal/domainname"
 	"github.com/Dvorinka/herald/internal/id"
 )
 
@@ -78,6 +79,11 @@ const domainColumns = `id, project_id, name, status, sending, receiving, provide
 	tracking_open, tracking_click, tracking_plaintext, tracking_metadata, tracking_require_consent, tracking_domain, tracking_domain_status, tracking_domain_checked_at`
 
 func (s *Store) CreateDomain(ctx context.Context, projectID, name string, provider, providerID, region *string, privateEncrypted []byte, publicKey *string, actors ...EventActor) (Domain, error) {
+	normalized, ok := domainname.Normalize(name)
+	if !ok {
+		return Domain{}, fmt.Errorf("create domain: invalid domain name %q", name)
+	}
+	name = normalized
 	d := Domain{ID: id.New("dom"), ProjectID: projectID, Name: name, Status: "pending", Sending: true, Receiving: true,
 		Provider: provider, ProviderID: providerID, ProviderChain: []string{}, Region: region, DKIMSelector: "herald", DKIMPrivateEncrypted: privateEncrypted, DKIMPublicKey: publicKey, MtaStsMode: "off", Blocklisted: []string{}}
 	tx, err := s.db.Begin(ctx)

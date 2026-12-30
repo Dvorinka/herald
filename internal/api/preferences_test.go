@@ -497,3 +497,120 @@ func TestProjectBrandingPreferenceCenter(t *testing.T) {
 		t.Fatalf("cleared page not back to default: %s", html)
 	}
 }
+
+func TestOptInConfirmTokenIsSingleUseAndRejectsAfterUnsubscribe(t *testing.T) {
+	ctx := context.Background()
+	sk := testSecretKey()
+	d := deps(testdb.New(t))
+	d.SecretKey = sk
+	d.PublicURL = "https://mail.example.com"
+	proj, _, key, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	topic, err := d.Store.CreateTopic(ctx, proj.ID, "Newsletter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, err := d.Store.CreateContact(ctx, proj.ID, "ada@example.com", nil, store.EventActor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := "Confirm for {{topic}}: {{confirm_url}}"
+	tpl, err := d.Store.CreateTemplate(ctx, proj.ID, "confirm", "Confirm", nil, &body, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+
+	rec := jsonRequest(t, r, "POST", "/v1/contacts/"+ct.ID+"/subscriptions/"+topic.ID+"/optin-request", key,
+		map[string]any{"template_id": tpl.ID, "from": "news@example.com"}, nil)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("optin request: %d %s", rec.Code, rec.Body)
+	}
+	var text *string
+	if err := d.DB.QueryRow(ctx, `SELECT text FROM emails WHERE project_id = $1`, proj.ID).Scan(&text); err != nil || text == nil {
+		t.Fatalf("confirmation email: %v", err)
+	}
+	idx := strings.Index(*text, "https://mail.example.com/optin/confirm/")
+	if idx < 0 {
+		t.Fatalf("confirm url missing in %q", *text)
+	}
+	confirmURL := strings.Fields((*text)[idx:])[0]
+
+	confirm := func(want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest("GET", confirmURL, nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("confirm GET: %d %s, want %d", w.Code, w.Body, want)
+		}
+		return w
+	}
+	statusOf := func() string {
+		t.Helper()
+		subs, err := d.Store.ListSubscriptions(ctx, proj.ID, ct.ID)
+		if err != nil || len(subs) != 1 {
+			t.Fatalf("subscriptions %+v (%v)", subs, err)
+		}
+		return subs[0].Status
+	}
+	confirm(http.StatusOK)
+	if got := statusOf(); got != "subscribed" {
+		t.Fatalf("after confirm status = %q, want subscribed", got)
+	}
+	// Replaying the same token after it was consumed must fail.
+	if w := confirm(http.StatusBadRequest); !strings.Contains(w.Body.String(), "no longer valid") {
+		t.Fatalf("replay page %q", w.Body.String())
+	}
+	if got := statusOf(); got != "subscribed" {
+		t.Fatalf("after replay status = %q, want subscribed", got)
+	}
+
+	// Unsubscribe through the one-click endpoint, then replay the old confirm
+	// token: it must not flip the subscription back.
+	unsubTok := optintoken.Mint(sk[:], time.Hour, optintoken.Claims{
+		Purpose: optintoken.PurposeContact, ProjectID: proj.ID, ContactID: ct.ID, TopicID: topic.ID,
+	})
+	req := httptest.NewRequest("POST", "/unsubscribe/"+unsubTok, nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("one-click unsubscribe: %d %s", w.Code, w.Body)
+	}
+	if got := statusOf(); got != "unsubscribed" {
+		t.Fatalf("after unsubscribe status = %q, want unsubscribed", got)
+	}
+	confirm(http.StatusBadRequest)
+	if got := statusOf(); got != "unsubscribed" {
+		t.Fatalf("replay after unsubscribe changed status to %q, want unsubscribed", got)
+	}
+	var subscribedEvents int
+	if err := d.DB.QueryRow(ctx, `SELECT count(*) FROM events WHERE project_id = $1 AND type = 'contact.subscribed' AND subject_id = $2`, proj.ID, ct.ID).Scan(&subscribedEvents); err != nil {
+		t.Fatal(err)
+	}
+	if subscribedEvents != 1 {
+		t.Fatalf("contact.subscribed events = %d, want 1", subscribedEvents)
+	}
+
+	// A fresh opt-in request can still confirm with its own token after the
+	// prior unsubscribe (new pending state).
+	rec = jsonRequest(t, r, "POST", "/v1/contacts/"+ct.ID+"/subscriptions/"+topic.ID+"/optin-request", key,
+		map[string]any{"template_id": tpl.ID, "from": "news@example.com"}, nil)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("second optin request: %d %s", rec.Code, rec.Body)
+	}
+	if err := d.DB.QueryRow(ctx, `SELECT text FROM emails WHERE project_id = $1 ORDER BY created_at DESC LIMIT 1`, proj.ID).Scan(&text); err != nil || text == nil {
+		t.Fatalf("second confirmation email: %v", err)
+	}
+	idx = strings.Index(*text, "https://mail.example.com/optin/confirm/")
+	if idx < 0 {
+		t.Fatalf("second confirm url missing in %q", *text)
+	}
+	confirmURL = strings.Fields((*text)[idx:])[0]
+	confirm(http.StatusOK)
+	if got := statusOf(); got != "subscribed" {
+		t.Fatalf("after second confirm status = %q, want subscribed", got)
+	}
+}

@@ -17,6 +17,11 @@ import (
 // subscription writes; both answer 404 with different messages.
 var ErrTopicNotFound = errors.New("topic not found")
 
+// ErrSubscriptionNotPending means a double opt-in confirmation arrived after
+// the subscription already left the pending state (confirmed, unsubscribed or
+// replaced), so replaying an old token cannot change consent again.
+var ErrSubscriptionNotPending = errors.New("subscription is not pending")
+
 // Topic is a named subscription topic (newsletter, product updates, ...).
 // Consent is per contact per topic; see subscriptions.
 type Topic struct {
@@ -273,6 +278,54 @@ func (s *Store) SetSubscription(ctx context.Context, projectID, contactID, topic
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Subscription{}, fmt.Errorf("commit subscription: %w", err)
+	}
+	return sub, nil
+}
+
+// ConfirmPendingSubscription atomically promotes a pending subscription to
+// subscribed and writes the contact.subscribed consent event. A token is only
+// valid while the row is still pending, so replaying it after confirmation or
+// after an unsubscribe fails without changing state.
+func (s *Store) ConfirmPendingSubscription(ctx context.Context, projectID, contactID, topicID string, actor EventActor, consent map[string]any) (Subscription, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Subscription{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var status string
+	err = tx.QueryRow(ctx, `
+		SELECT s.status
+		FROM subscriptions s
+		JOIN contacts c ON c.id = s.contact_id
+		JOIN topics t ON t.id = s.topic_id
+		WHERE s.contact_id = $1 AND s.topic_id = $2
+		  AND c.project_id = $3 AND t.project_id = $3
+		FOR UPDATE OF s`, contactID, topicID, projectID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Subscription{}, ErrNotFound
+	}
+	if err != nil {
+		return Subscription{}, fmt.Errorf("read pending subscription: %w", err)
+	}
+	if status != "pending" {
+		return Subscription{}, ErrSubscriptionNotPending
+	}
+	sub := Subscription{ContactID: contactID, TopicID: topicID, Status: "subscribed"}
+	if err := tx.QueryRow(ctx, `
+		UPDATE subscriptions SET status = 'subscribed', updated_at = now()
+		WHERE contact_id = $1 AND topic_id = $2
+		RETURNING updated_at`, contactID, topicID).Scan(&sub.UpdatedAt); err != nil {
+		return Subscription{}, fmt.Errorf("confirm subscription: %w", err)
+	}
+	data := map[string]any{"topic_id": topicID, "status": "subscribed"}
+	for k, v := range consent {
+		data[k] = v
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "contact.subscribed", "contact", contactID, data, actor); err != nil {
+		return Subscription{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Subscription{}, fmt.Errorf("commit subscription confirmation: %w", err)
 	}
 	return sub, nil
 }

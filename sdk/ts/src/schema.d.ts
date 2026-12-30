@@ -160,7 +160,7 @@ export interface paths {
         post: operations["enrollTotp"];
         /**
          * Turn off authenticator-app TOTP for the signed-in user
-         * @description Requires a current authenticator code or one unused recovery code in the request body. Clears the TOTP secret and every recovery code; the user must enroll again to turn TOTP back on.
+         * @description Requires a current authenticator code or one unused recovery code in the request body. Clears the TOTP secret and every recovery code; the user must enroll again to turn TOTP back on. Every other live session of the account is revoked (the current session is kept) and an `auth.totp.disabled` audit record is appended.
          */
         delete: operations["disableTotp"];
         options?: never;
@@ -179,7 +179,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm enrollment and enable authenticator-app TOTP
-         * @description Verifies a current code from the pending secret, enables TOTP, and returns eight one-time recovery codes shown once. A wrong code is `400 invalid_totp_code` and leaves enrollment pending.
+         * @description Verifies a current code from the pending secret, enables TOTP, and returns eight one-time recovery codes shown once. Every other live session of the account is revoked (the current session is kept) and an `auth.totp.enabled` audit record is appended. A wrong code is `400 invalid_totp_code` and leaves enrollment pending.
          */
         post: operations["confirmTotp"];
         delete?: never;
@@ -199,7 +199,7 @@ export interface paths {
         put?: never;
         /**
          * Replace the signed-in user's TOTP recovery codes
-         * @description Requires a current authenticator code or one unused recovery code in the request body. Invalidates every previous recovery code and returns eight new ones shown once.
+         * @description Requires a current authenticator code or one unused recovery code in the request body. Invalidates every previous recovery code and returns eight new ones shown once. Every other live session of the account is revoked (the current session is kept) and an `auth.totp.recovery_codes_regenerated` audit record is appended.
          */
         post: operations["regenerateTotpRecoveryCodes"];
         delete?: never;
@@ -795,7 +795,7 @@ export interface paths {
         put?: never;
         /**
          * Queue an email
-         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Since v0.2 a send may instead name `template_id` (with optional `template_version` and `variables`): the template provides the bodies and, unless `subject` overrides it, the subject. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). With a test-mode key (`hk_test_...`, v0.2) the email is still validated, suppression-checked, persisted and evented (`email.test`), but it is never handed to a provider: the response status is `test` and the email appears only in the sandbox (`GET /v1/emails?mode=test`). With a live key, a send whose `from` domain is registered in this project with sending disabled (`sending: false`, v0.2) is refused with `422 domain_sending_disabled` and no email is created; senders on unregistered domains are unaffected. An attachment sent by `url` is fetched once at acceptance (10 second timeout, at most 5 redirects, http/https only, SSRF-guarded like webhook URLs); the fetched bytes are stored with the email, so later sends and idempotent replays never refetch. A blocked or invalid `url` fails with `400 invalid_attachment_url`; an origin error, timeout or non-2xx response fails with `502 attachment_fetch_failed` and creates no email. Custom headers cannot override reserved transport headers (such as `From`, `To`, `Subject`, `Date`, `Message-ID`, or `DKIM-Signature`). Set a caller-owned Message-ID with the top-level `message_id` field; a malformed value is `400 invalid_message_id`. A duplicate `message_id` within the same project (without a matching `Idempotency-Key`) returns `409 message_id_exists`. Raw-MIME transports (`ses`, `sesv2`, `smtp`, `direct`, `gmail`, `msgraph`) submit the Message-ID to the provider. Providers such as SES can replace it before delivery. Use tags or the Herald id for tracking. `List-Unsubscribe` (RFC 2369: a comma-separated list of `<absolute-uri>` values) and `List-Unsubscribe-Post` (RFC 8058: `List-Unsubscribe=One-Click`; the legacy `List-Unsubscribe=One` is accepted too) pass through verbatim to the provider handoff when well-formed and are rejected with `400 invalid_header` otherwise; herald never generates them.
+         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Since v0.2 a send may instead name `template_id` (with optional `template_version` and `variables`): the template provides the bodies and, unless `subject` overrides it, the subject. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). With a test-mode key (`hk_test_...`, v0.2) the email is still validated, suppression-checked, persisted and evented (`email.test`), but it is never handed to a provider: the response status is `test` and the email appears only in the sandbox (`GET /v1/emails?mode=test`), and its `from` and `reply_to` domains are not required to be registered. With a live key, the `from` and every `reply_to` domain must be a verified, sending-enabled domain owned by this project: an unregistered or foreign domain is `422 domain_not_owned`, a pending/failing domain is `422 domain_not_verified`, and a domain with `sending: false` is `422 domain_sending_disabled`; refused sends create no email. An attachment sent by `url` is fetched once at acceptance (10 second timeout, at most 5 redirects, http/https only, SSRF-guarded like webhook URLs); the fetched bytes are stored with the email, so later sends and idempotent replays never refetch. A blocked or invalid `url` fails with `400 invalid_attachment_url`; an origin error, timeout or non-2xx response fails with `502 attachment_fetch_failed` and creates no email. Custom headers cannot override reserved transport headers (such as `From`, `To`, `Subject`, `Date`, `Message-ID`, or `DKIM-Signature`). Set a caller-owned Message-ID with the top-level `message_id` field; a malformed value is `400 invalid_message_id`. A duplicate `message_id` within the same project (without a matching `Idempotency-Key`) returns `409 message_id_exists`. Raw-MIME transports (`ses`, `sesv2`, `smtp`, `direct`, `gmail`, `msgraph`) submit the Message-ID to the provider. Providers such as SES can replace it before delivery. Use tags or the Herald id for tracking. `List-Unsubscribe` (RFC 2369: a comma-separated list of `<absolute-uri>` values) and `List-Unsubscribe-Post` (RFC 8058: `List-Unsubscribe=One-Click`; the legacy `List-Unsubscribe=One` is accepted too) pass through verbatim to the provider handoff when well-formed and are rejected with `400 invalid_header` otherwise; herald never generates them.
          */
         post: operations["sendEmail"];
         delete?: never;
@@ -815,7 +815,7 @@ export interface paths {
         put?: never;
         /**
          * Queue up to 100 emails in one transaction
-         * @description Each item is an independent email with the same rules as `POST /v1/emails`: validation, per-recipient suppression before handoff, and scheduling, including per-item `template_id` rendering and `topic_id` unsubscribe filtering. Valid items are created in one transaction; an item that fails validation, idempotency, the sender-domain sending gate (`422 domain_sending_disabled` per item, as in single sends) or suppression checks never blocks its neighbours. Results are returned in request order: a created or replayed item carries `id`, `status` and `message_id`. A duplicate Message-ID is a per-item `message_id_exists` error, and a rejected item carries `error` with the same `code`/`message` shape as the single-send error envelope. Per-item idempotency uses the item's `idempotency_key` field with the same canonical-payload comparison as the `Idempotency-Key` header on single sends.
+         * @description Each item is an independent email with the same rules as `POST /v1/emails`: validation, per-recipient suppression before handoff, and scheduling, including per-item `template_id` rendering and `topic_id` unsubscribe filtering. Valid items are created in one transaction; an item that fails validation, idempotency, the sender-domain gate (`422 domain_not_owned`, `domain_not_verified` or `domain_sending_disabled` per item, as in single sends, for `from` and `reply_to`) or suppression checks never blocks its neighbours. Results are returned in request order: a created or replayed item carries `id`, `status` and `message_id`. A duplicate Message-ID is a per-item `message_id_exists` error, and a rejected item carries `error` with the same `code`/`message` shape as the single-send error envelope. Per-item idempotency uses the item's `idempotency_key` field with the same canonical-payload comparison as the `Idempotency-Key` header on single sends.
          */
         post: operations["sendEmailsBatch"];
         delete?: never;
@@ -1823,7 +1823,7 @@ export interface paths {
         put?: never;
         /**
          * Start double opt-in for one contact and topic
-         * @description Marks the subscription `pending` and sends the contact a confirmation email rendered from the given template (variables: `email`, `topic`, `confirm_url`). Following the emailed link sets the subscription to `subscribed`. Requires `HERALD_PUBLIC_URL` on the instance to build the confirmation link (`422 public_url_not_configured` when unset). Re-requesting while pending re-sends; requesting when already subscribed answers `409 already_subscribed`. Public pages (confirmation, preference center, one-click unsubscribe) live outside `/v1` — see docs/api.md.
+         * @description Marks the subscription `pending` and sends the contact a confirmation email rendered from the given template (variables: `email`, `topic`, `confirm_url`). Following the emailed link once while the subscription is pending sets it to `subscribed`; the confirmation token is single-use and replaying it after confirmation or after an unsubscribe is rejected with the invalid-link page and changes nothing. Requires `HERALD_PUBLIC_URL` on the instance to build the confirmation link (`422 public_url_not_configured` when unset). Re-requesting while pending re-sends; requesting when already subscribed answers `409 already_subscribed`. Public pages (confirmation, preference center, one-click unsubscribe) live outside `/v1` — see docs/api.md.
          */
         post: operations["requestContactOptIn"];
         delete?: never;
@@ -2248,7 +2248,7 @@ export interface paths {
         put?: never;
         /**
          * Add a sending domain
-         * @description `provider_id` selects a provider row in this project (v0.2); its type becomes the domain's provider and its credentials deliver the domain's mail, whatever the instance default is. Without it, a `provider` naming anything but the instance's configured outbound provider is a 422 `provider_mismatch` (the v0.1 rule), and a `provider_id` that names no provider in this project is a 400 `invalid_provider_id`. SES domains use provider-managed DKIM, so herald stores no DKIM key for them. `provider_chain` (v0.5, §4.3) optionally lists up to five provider rows in failover order, first entry primary (it selects that row exactly as `provider_id` would, and the two fields must agree when both are sent); duplicate ids are dropped, order preserved. On a transient, provider-side failure the outbox tries the next entry in the same claim; hard rejections never fail over.
+         * @description Domain names are normalized (trimmed, lowercase, trailing dot removed, IDNA labels converted to punycode) and globally unique across projects: a name already registered by any project answers `409 domain_exists` without creating a row or DKIM key. `provider_id` selects a provider row in this project (v0.2); its type becomes the domain's provider and its credentials deliver the domain's mail, whatever the instance default is. Without it, a `provider` naming anything but the instance's configured outbound provider is a 422 `provider_mismatch` (the v0.1 rule), and a `provider_id` that names no provider in this project is a 400 `invalid_provider_id`. SES domains use provider-managed DKIM, so herald stores no DKIM key for them. `provider_chain` (v0.5, §4.3) optionally lists up to five provider rows in failover order, first entry primary (it selects that row exactly as `provider_id` would, and the two fields must agree when both are sent); duplicate ids are dropped, order preserved. On a transient, provider-side failure the outbox tries the next entry in the same claim; hard rejections never fail over.
          */
         post: operations["createDomain"];
         delete?: never;
@@ -4478,7 +4478,7 @@ export interface paths {
         put?: never;
         /**
          * Send an email (Resend shape)
-         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — a `template` with only an alias — are rejected with `422 unsupported_option` rather than silently dropped. `reply_to` takes one address or a list; herald stores the joined RFC 5322 header value and returns the bare addresses on reads. `topic_id` names a herald subscription topic: recipients explicitly unsubscribed from it are dropped at acceptance (unknown topic is `400 invalid_request`). `attachments` map onto herald's send attachments: Resend's `content` is herald's base64 `content` and Resend's `path` is herald's fetched `url`, under herald's per-email limits. `headers` may carry a caller-supplied `Message-ID` (matched case-insensitively): it is validated as a canonical RFC 5322 Message-ID in angle brackets, removed from the custom headers, and stored as the email's `message_id` (returned on email reads and written to the sent MIME header). A malformed value returns `400 invalid_message_id`; a duplicate within the project returns `409 message_id_exists`. When absent, herald derives the Message-ID from the email id and sender domain.
+         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — a `template` with only an alias — are rejected with `422 unsupported_option` rather than silently dropped. `reply_to` takes one address or a list; herald stores the joined RFC 5322 header value and returns the bare addresses on reads. `topic_id` names a herald subscription topic: recipients explicitly unsubscribed from it are dropped at acceptance (unknown topic is `400 invalid_request`). `attachments` map onto herald's send attachments: Resend's `content` is herald's base64 `content` and Resend's `path` is herald's fetched `url`, under herald's per-email limits. Live sends require `from` and `reply_to` domains owned by this project and verified (and sending-enabled), as on `POST /v1/emails`; test-mode keys stay sandbox-only. `headers` may carry a caller-supplied `Message-ID` (matched case-insensitively): it is validated as a canonical RFC 5322 Message-ID in angle brackets, removed from the custom headers, and stored as the email's `message_id` (returned on email reads and written to the sent MIME header). A malformed value returns `400 invalid_message_id`; a duplicate within the project returns `409 message_id_exists`. When absent, herald derives the Message-ID from the email id and sender domain.
          */
         post: operations["resendSendEmail"];
         delete?: never;
@@ -4498,7 +4498,7 @@ export interface paths {
         put?: never;
         /**
          * Send up to 100 emails at once (Resend shape)
-         * @description Resend's `POST /emails/batch`: a JSON array of send requests, one response id per accepted message in the same order. Requires the `send` scope. Herald's own `POST /v1/emails/batch` is a separate v0.2 slice; until it lands this endpoint accepts each message through the same path as `POST /resend/emails`, including the custom `headers.Message-ID` handling (`400 invalid_message_id` on a malformed value, `409 message_id_exists` on a duplicate).
+         * @description Resend's `POST /emails/batch`: a JSON array of send requests, one response id per accepted message in the same order. Requires the `send` scope. Each message runs through the same path as `POST /resend/emails`, including the custom `headers.Message-ID` handling (`400 invalid_message_id` on a malformed value, `409 message_id_exists` on a duplicate). The batch `Idempotency-Key` shares the single-send namespace for the first item (so replaying that item through `POST /v1/emails` or `POST /resend/emails` returns the same email, and a changed payload conflicts), while later items use deterministic per-position keys so a retried batch dedupes message-by-message.
          */
         post: operations["resendSendBatch"];
         delete?: never;
@@ -5216,7 +5216,7 @@ export interface paths {
         put?: never;
         /**
          * Render a template and queue a real email
-         * @description Requires the `send` scope. Runs the normal send path, suppression checks included.
+         * @description Requires the `send` scope. Runs the normal send path, including the live sender-domain ownership/verification gate on `from` and `reply_to` (`422 domain_not_owned`, `domain_not_verified` or `domain_sending_disabled`; test-mode keys are sandbox-exempt) and suppression checks.
          */
         post: operations["testSendTemplate"];
         delete?: never;
@@ -11414,7 +11414,7 @@ export interface operations {
             header?: {
                 /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
                 "Herald-Project"?: components["parameters"]["Project"];
-                /** @description Unique per project for 24 hours. The comparison uses the canonical effective payload, not raw JSON bytes: recipient order, recipient-address case and duplicate recipient entries do not matter; omitted and empty `cc`, `bcc`, `headers` or `tags` are equivalent; empty `html`, `text` or `reply_to` is the same as omitted. The same effective payload returns the original email with `200` and the same id. A changed effective payload returns `409 idempotency_conflict`. */
+                /** @description Unique per project for 24 hours, shared with `POST /resend/emails`, per-item `idempotency_key` values on `POST /v1/emails/batch`, and the first item of `POST /resend/emails/batch`. The comparison uses the canonical effective payload, not raw JSON bytes: recipient order, recipient-address case and duplicate recipient entries do not matter; omitted and empty `cc`, `bcc`, `headers` or `tags` are equivalent; empty `html`, `text` or `reply_to` is the same as omitted. The same effective payload returns the original email with `200` and the same id. A changed effective payload returns `409 idempotency_conflict`. */
                 "Idempotency-Key"?: string;
             };
             path?: never;
@@ -14416,6 +14416,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Domain"];
+                };
+            };
+            /** @description Another project already owns this domain name (`domain_exists`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             default: components["responses"]["Error"];
@@ -18084,7 +18093,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Same semantics as `POST /resend/emails`. */
+                /** @description Same semantics as `POST /resend/emails`; the first item uses the raw key in the shared single-send namespace and later items use deterministic per-position keys. */
                 "Idempotency-Key"?: string;
             };
             path?: never;

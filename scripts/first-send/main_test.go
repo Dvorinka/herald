@@ -88,7 +88,7 @@ func TestSendEmailPostsExpectedRequest(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
-		if body.Subject != "herald first-send smoke" || len(body.To) != 1 || body.To[0] != "sink@example.com" {
+		if body.Subject != "herald first-send smoke" || len(body.To) != 1 || body.To[0] != "sink@example.com" || !strings.Contains(body.From, "@herald.test>") {
 			t.Fatalf("unexpected email body: %+v", body)
 		}
 		w.WriteHeader(http.StatusAccepted)
@@ -96,7 +96,7 @@ func TestSendEmailPostsExpectedRequest(t *testing.T) {
 	}))
 	defer server.Close()
 
-	id, err := sendEmail(context.Background(), server.Client(), server.URL, "hk_test_key", "first-send-test")
+	id, err := sendEmail(context.Background(), server.Client(), server.URL, "hk_test_key", "first-send-test", "herald.test")
 	if err != nil {
 		t.Fatal(err)
 	}
