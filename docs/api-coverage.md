@@ -4,11 +4,11 @@
 
 Every operation in [api/openapi.yaml](../api/openapi.yaml) has a decision: a CLI command, an MCP task tool and action, or an explicit reason it is deliberately excluded from agent surfaces. [internal/surface/coverage.yaml](../internal/surface/coverage.yaml) is the source of truth; `TestAPICoverageComplete` and `go run ./scripts/surface_docs --check` fail CI when a new API operation lacks a decision.
 
-- API operations: **350**
-- Non-excluded operations: **283**
-- CLI decisions: **283** (mapping to **233** unique CLI commands)
+- API operations: **354**
+- Non-excluded operations: **287**
+- CLI decisions: **287** (mapping to **237** unique CLI commands)
 - MCP decisions: **270** (mapping to **222** unique tool/action pairs)
-- MCP-excluded operations: **13**
+- MCP-excluded operations: **17**
 - Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **67**
 
 Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with the native or compatibility capability where one exists; they are not additional distinct reachable operations. Three Resend-only operations (`resendGetDomain`, `resendUpdateBroadcast`, `resendUpdateEmail`) route through `/resend/*` with API-key auth only, so dashboard sessions cannot call them; `resendGetReceivedEmailAttachment` is CLI-shared with native `getInboundAttachment` and MCP-excluded because agent surfaces use the native binary attachment action. All other CLI/MCP traffic speaks the native `/v1` contract.
@@ -52,6 +52,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `createSMSSender` | POST | `/v1/sms/senders` | `herald sms senders create` | `sms_senders` / `create` |  |
 | `createSMSTemplate` | POST | `/v1/sms/templates` | `herald sms templates create` | `sms_templates` / `create` |  |
 | `createSegment` | POST | `/v1/segments` | `herald segments create` | `segments` / `create` |  |
+| `createSender` | POST | `/v1/senders` | `herald senders create` | excluded: Managed via dashboard/CLI; keeps MCP tool catalog within budget. |  |
 | `createSuppression` | POST | `/v1/suppressions` | `herald suppressions add` | `suppressions` / `add` |  |
 | `createTemplate` | POST | `/v1/templates` | `herald templates create` | `templates` / `create` |  |
 | `createTopic` | POST | `/v1/topics` | `herald topics create` | `topics` / `create` |  |
@@ -76,6 +77,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `deleteSMSSender` | DELETE | `/v1/sms/senders/{id}` | `herald sms senders delete` | `sms_senders` / `delete` |  |
 | `deleteSMSTemplate` | DELETE | `/v1/sms/templates/{id}` | `herald sms templates delete` | `sms_templates` / `delete` |  |
 | `deleteSegment` | DELETE | `/v1/segments/{id}` | `herald segments delete` | `segments` / `delete` |  |
+| `deleteSender` | DELETE | `/v1/senders/{id}` | `herald senders delete` | excluded: Managed via dashboard/CLI; keeps MCP tool catalog within budget. |  |
 | `deleteSuppression` | DELETE | `/v1/suppressions/{id}` | `herald suppressions remove` | `suppressions` / `remove` |  |
 | `deleteTemplate` | DELETE | `/v1/templates/{id}` | `herald templates delete` | `templates` / `delete` |  |
 | `deleteTopic` | DELETE | `/v1/topics/{id}` | `herald topics delete` | `topics` / `delete` |  |
@@ -190,6 +192,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `listSMSTemplates` | GET | `/v1/sms/templates` | `herald sms templates list` | `sms_templates` / `list` |  |
 | `listSegmentContacts` | GET | `/v1/segments/{id}/contacts` | `herald segments contacts` | `segments` / `contacts` |  |
 | `listSegments` | GET | `/v1/segments` | `herald segments list` | `segments` / `list` |  |
+| `listSenders` | GET | `/v1/senders` | `herald senders list` | excluded: Managed via dashboard/CLI; keeps MCP tool catalog within budget. |  |
 | `listSuppressions` | GET | `/v1/suppressions` | `herald suppressions list` | `suppressions` / `list` |  |
 | `listTemplateVersions` | GET | `/v1/templates/{id}/versions` | `herald templates versions` | `templates` / `versions` |  |
 | `listTemplates` | GET | `/v1/templates` | `herald templates list` | `templates` / `list` |  |
@@ -352,6 +355,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `updateSMSSender` | PATCH | `/v1/sms/senders/{id}` | `herald sms senders update` | `sms_senders` / `update` |  |
 | `updateSMSTemplate` | PATCH | `/v1/sms/templates/{id}` | `herald sms templates update` | `sms_templates` / `update` |  |
 | `updateSegment` | PATCH | `/v1/segments/{id}` | `herald segments update` | `segments` / `update` |  |
+| `updateSender` | PATCH | `/v1/senders/{id}` | `herald senders update` | excluded: Managed via dashboard/CLI; keeps MCP tool catalog within budget. |  |
 | `updateTemplate` | PATCH | `/v1/templates/{id}` | `herald templates update` | `templates` / `update` |  |
 | `updateTopic` | PATCH | `/v1/topics/{id}` | `herald topics update` | `topics` / `update` |  |
 | `updateTrigger` | PATCH | `/v1/triggers/{id}` | `herald triggers update` | `triggers` / `update` |  |

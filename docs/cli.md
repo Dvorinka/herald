@@ -235,6 +235,10 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald segments list` | GET | `/v1/segments` | List segments |
 | `herald segments preview` | POST | `/v1/segments/preview` | Preview a segment definition |
 | `herald segments update` | PATCH | `/v1/segments/{id}` | Update a segment's name and/or definition |
+| `herald senders create` | POST | `/v1/senders` | Add a sending address to this project |
+| `herald senders delete` | DELETE | `/v1/senders/{id}` | Delete a sending address |
+| `herald senders list` | GET | `/v1/senders` | List configured sending addresses for this project |
+| `herald senders update` | PATCH | `/v1/senders/{id}` | Update a sending address |
 | `herald sms batch` | POST | `/v1/sms/batch` | Queue up to 100 SMS messages |
 | `herald sms cancel` | POST | `/v1/sms/messages/{id}/cancel` | Cancel a queued or scheduled SMS message |
 | `herald sms get` | GET | `/v1/sms/messages/{id}` | One SMS message |

@@ -231,10 +231,14 @@ export const routes: Route[] = [
     const body = await readJson(req);
     const bounce = isObj(body) ? field(body, "bounce_rate") : undefined;
     const complaint = isObj(body) ? field(body, "complaint_rate") : undefined;
+    const minSample = isObj(body) ? field(body, "min_sample_size") : undefined;
     const emails = isObj(body) ? field(body, "alert_emails") : undefined;
     const webhook = isObj(body) ? field(body, "alert_webhook_url") : undefined;
-    if (bounce === undefined && complaint === undefined && emails === undefined && webhook === undefined) throw new HttpError(400, "invalid_request", "bounce_rate, complaint_rate, alert_emails and/or alert_webhook_url are required.");
+    if (bounce === undefined && complaint === undefined && minSample === undefined && emails === undefined && webhook === undefined) throw new HttpError(400, "invalid_request", "bounce_rate, complaint_rate, min_sample_size, alert_emails and/or alert_webhook_url are required.");
     if (!validRate(bounce) || !validRate(complaint)) throw new HttpError(400, "invalid_request", "Alert rates must be greater than 0 and at most 1.");
+    if (minSample !== undefined && (typeof minSample !== "number" || !Number.isInteger(minSample) || minSample < 1 || minSample > 100000)) {
+      throw new HttpError(400, "invalid_request", "min_sample_size must be between 1 and 100000.");
+    }
     // Delivery targets mirror the server: plain addresses, lowercased and
     // deduplicated (at most 20), and an http(s) webhook URL ("" clears).
     let nextEmails: string[] | undefined;
@@ -256,6 +260,7 @@ export const routes: Route[] = [
     }
     if (typeof bounce === "number") s.thresholds.bounce_rate = bounce;
     if (typeof complaint === "number") s.thresholds.complaint_rate = complaint;
+    if (typeof minSample === "number") s.thresholds.min_sample_size = minSample;
     if (nextEmails !== undefined) s.thresholds.alert_emails = nextEmails;
     if (nextWebhook !== undefined) s.thresholds.alert_webhook_url = nextWebhook;
     return [200, s.thresholds];

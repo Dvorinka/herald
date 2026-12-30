@@ -1,12 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Download, RotateCw } from "lucide-react";
+import { Download, Plug, RotateCw } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
+import { useDomains } from "@/api/queries/domains";
 import { useEvents, useLiveDetail } from "@/api/queries/events";
-import { inboundAttachmentQuery, inboundRawQuery, useInbound, useInboundList, useInboundRaw, useReprocessInbound, type RawMessage } from "@/api/queries/inbound";
+import { inboundAttachmentQuery, inboundRawQuery, useCreateInboundAddress, useInbound, useInboundAddresses, useInboundList, useInboundRaw, useReprocessInbound, type RawMessage } from "@/api/queries/inbound";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { Mark, Status } from "@/components/brand/marks";
@@ -344,6 +346,10 @@ export default function InboundMessage() {
   const [downloading, setDownloading] = useState(false);
   const [downloadingFile, setDownloadingFile] = useState<string | null>(null);
   const [allFields, setAllFields] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
+  const domains = useDomains();
+  const addresses = useInboundAddresses();
+  const createAddress = useCreateInboundAddress();
 
   if (msg.isError) return <ErrorState error={msg.error} retry={() => void msg.refetch()} />;
   if (!msg.data) return <Loading rows={4} />;
@@ -351,6 +357,20 @@ export default function InboundMessage() {
   const evs = events.data?.data ?? [];
   const s = statusOf(m.status);
   const files = m.parts.filter((p) => p.filename);
+  const targetAddress = (m.recipients[0] ?? m.to[0] ?? "").toLowerCase();
+  const targetDomain = targetAddress.includes("@") ? targetAddress.slice(targetAddress.lastIndexOf("@") + 1) : "";
+  const matchedDomain = (domains.data?.data ?? []).find((d) => d.name.toLowerCase() === targetDomain);
+  const addressRegistered = (addresses.data?.data ?? []).some((a) => a.address.toLowerCase() === targetAddress);
+
+  const registerTargetAddress = async () => {
+    if (!targetAddress) return;
+    try {
+      await createAddress.mutateAsync({ address: targetAddress });
+      toast.success(t("Inbound address registered"), { description: targetAddress });
+    } catch (err) {
+      toast.error(t("Could not register address"), { description: err instanceof ApiError ? err.message : t("The request failed.") });
+    }
+  };
 
   const download = async () => {
     setDownloading(true);
@@ -412,6 +432,10 @@ export default function InboundMessage() {
         actions={
           <>
             <CurlButton path={`/v1/inbound/${m.id}`} />
+            <Button variant="secondary" onClick={() => setConnectOpen(true)} data-testid="inbound-connect-action">
+              <Plug />
+              {t("Connect & route")}
+            </Button>
             <Button variant="secondary" onClick={() => void download()} disabled={downloading || !m.raw_present} title={!m.raw_present ? t("Raw message removed by retention policy.") : undefined} data-testid="download-eml">
               <Download />
               {t("Download .eml")}
@@ -504,7 +528,13 @@ export default function InboundMessage() {
             <dd>{formatBytes(m.size_bytes)}{files.length > 0 ? t(", {files}", { files: tn(files.length, "{count} file") }) : ""}</dd>
             {m.pusher_api_key_id && (<><dt>{t("Pusher")}</dt><dd>{m.pusher_api_key_name ? <span className="trunc">{m.pusher_api_key_name}</span> : <span className="mono trunc">{m.pusher_api_key_id}</span>}<CopyButton value={m.pusher_api_key_id} label={t("Copy pusher API key id")} /></dd></>)}
             <dt>{t("Route")}</dt>
-            <dd>{m.route ?? <span className="subtle">{t("none yet")}</span>}</dd>
+            <dd>
+              {m.route ?? (
+                <button type="button" className="link text-left" onClick={() => setConnectOpen(true)}>
+                  {t("Set up route")}
+                </button>
+              )}
+            </dd>
             <dt>{t("Raw retention")}</dt>
             <dd className="tabular">{formatRetention(m.raw_retention_days, m.raw_present)}</dd>
             <dt>{t("Checks")}</dt>
@@ -541,6 +571,53 @@ export default function InboundMessage() {
           </button>
         </aside>
       </div>
+      <Dialog open={connectOpen} onOpenChange={setConnectOpen}>
+        <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="inbound-connect-dialog">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-semibold">{t("Connect & route this email")}</DialogTitle>
+            <DialogDescription>
+              {targetAddress
+                ? t("Turn {address} into a managed inbound address, verify its domain, and route future messages to a webhook or mailbox.", { address: targetAddress })
+                : t("Connect this message's recipient address to a domain, route, or webhook.")}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3">
+            {targetAddress && (
+              <div className="card flex flex-wrap items-center justify-between gap-2 p-3">
+                <div className="min-w-0">
+                  <div className="text-xs text-fg-subtle">{t("Recipient address")}</div>
+                  <div className="mono text-sm break-all">{targetAddress}</div>
+                </div>
+                <Button
+                  size="sm"
+                  disabled={addressRegistered || createAddress.isPending}
+                  onClick={() => void registerTargetAddress()}
+                  data-testid="inbound-connect-register"
+                >
+                  {addressRegistered ? t("Registered") : createAddress.isPending ? t("Registering") : t("Register address")}
+                </Button>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Link className="link text-sm" to={`/p/${project}/routes?new=1${targetAddress ? `&recipient=${encodeURIComponent(targetAddress)}` : ""}`} onClick={() => setConnectOpen(false)}>
+                {t("Create routing rule")}
+              </Link>
+              <Link className="link text-sm" to={matchedDomain ? `/p/${project}/domains/${matchedDomain.id}` : `/p/${project}/setup?role=receiving${targetDomain ? `&domainName=${encodeURIComponent(targetDomain)}` : ""}`} onClick={() => setConnectOpen(false)}>
+                {matchedDomain ? t("Verify domain & MX") : t("Add receiving domain")}
+              </Link>
+              <Link className="link text-sm" to={`/p/${project}/providers?tab=inbound`} onClick={() => setConnectOpen(false)}>
+                {t("Inbound sources")}
+              </Link>
+              <Link className="link text-sm" to={`/p/${project}/webhooks?new=1`} onClick={() => setConnectOpen(false)}>
+                {t("Add webhook")}
+              </Link>
+            </div>
+          </div>
+          <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+            <Button variant="secondary" onClick={() => setConnectOpen(false)}>{t("Close")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

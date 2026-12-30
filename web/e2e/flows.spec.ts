@@ -1696,28 +1696,56 @@ test("inbound arrivals wait behind the bar until clicked", async ({ page }) => {
 });
 
 test("email arrivals wait behind the bar until clicked", async ({ page }) => {
-  await page.goto(`${P}/emails`);
+  const project = P.split("/")[2] ?? "";
+  const nonce = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const anchorSubject = `arrivals anchor ${nonce}`;
+  const probeSubject = `arrivals probe ${nonce}`;
+  const seed = await page.request.post("/v1/emails", {
+    headers: { "Content-Type": "application/json", "Herald-Project": project },
+    data: {
+      from: "sam@acme.test",
+      to: ["jordan.lee@example.com"],
+      subject: anchorSubject,
+      html: "<p>anchor</p>",
+      tags: { probe: nonce },
+    },
+  });
+  expect(seed.ok()).toBe(true);
+
+  await page.goto(`${P}/emails?tag=${encodeURIComponent(`probe=${nonce}`)}`);
   await expect(page.getByTestId("emails-live")).toHaveText("Live");
   const table = page.getByTestId("emails-table");
   await expect(table).toBeVisible();
-  // Settle on seeded rows before posting (see the inbound twin).
-  await expect(table).toContainText("Your invoice", { timeout: 15_000 });
-  await page.evaluate(async (project) => {
-    const res = await fetch("/v1/emails", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Herald-Project": project },
-      body: JSON.stringify({ from: "sam@acme.test", to: ["jordan.lee@example.com"], subject: "arrivals probe email", html: "<p>live</p>" }),
-    });
-    if (!res.ok) throw new Error(`email send: ${res.status}`);
-  }, P.split("/")[2] ?? "");
+  // Pin `since` to our unique tag-filtered anchor so concurrent workers
+  // sending mail into the shared mock store cannot trigger or pollute the bar.
+  await expect(table).toContainText(anchorSubject, { timeout: 15_000 });
+  await expect(table.locator("tbody tr")).toHaveCount(1);
+
+  await page.evaluate(
+    async ({ projectName, tagNonce, subject }) => {
+      const res = await fetch("/v1/emails", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Herald-Project": projectName },
+        body: JSON.stringify({
+          from: "sam@acme.test",
+          to: ["jordan.lee@example.com"],
+          subject,
+          html: "<p>live</p>",
+          tags: { probe: tagNonce },
+        }),
+      });
+      if (!res.ok) throw new Error(`email send: ${res.status}`);
+    },
+    { projectName: project, tagNonce: nonce, subject: probeSubject },
+  );
+
   const bar = page.getByTestId("show-new");
-  await expect(bar).toContainText(/new emails?/, { timeout: 15_000 });
-  await expect(table).not.toContainText("arrivals probe email");
+  await expect(bar).toContainText(/1 new email/, { timeout: 15_000 });
+  await expect(table.locator("tbody tr")).toHaveCount(1);
+  await expect(table).not.toContainText(probeSubject);
   await bar.click();
-  // No exact row count and no bar-visibility assertion: other parallel
-  // tests send mail into the same mock store, so a concurrent arrival can
-  // legitimately keep the bar up after our probe is revealed.
-  await expect(table).toContainText("arrivals probe email");
+  await expect(table.locator("tbody tr")).toHaveCount(2);
+  await expect(table).toContainText(probeSubject);
 });
 
 test("an open email detail follows its timeline live", async ({ page }) => {

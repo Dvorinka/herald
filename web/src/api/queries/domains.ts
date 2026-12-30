@@ -119,3 +119,47 @@ export function useDeleteDomain() {
     },
   });
 }
+
+export function useSenders() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "senders"],
+    queryFn: () => unwrap(api.GET("/v1/senders", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useCreateSender() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateSenderIdentityRequest"]) =>
+      unwrap(api.POST("/v1/senders", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "senders"] }),
+  });
+}
+
+export function useUpdateSender() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { id: string; body: Schemas["UpdateSenderIdentityRequest"] }) =>
+      unwrap(api.PATCH("/v1/senders/{id}", { params: { header: scoped(p), path: { id: args.id } }, body: args.body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "senders"] }),
+  });
+}
+
+export function useDeleteSender() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const res = await api.DELETE("/v1/senders/{id}", { params: { header: scoped(p), path: { id } } });
+      if (res.error !== undefined || !res.response.ok) {
+        // SAFETY: a failed DELETE returns the spec's Error body or no body; both shapes are handled below.
+        const e = res.error as Schemas["Error"] | undefined;
+        throw new ApiError(res.response.status, e?.error?.code ?? `http_${res.response.status}`, e?.error?.message ?? "The request failed.");
+      }
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "senders"] }),
+  });
+}

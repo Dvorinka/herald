@@ -1,6 +1,6 @@
 import { ArrowUp, Inbox, RotateCw } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
@@ -247,7 +247,20 @@ export default function Inbound() {
             {onlyFailed ? t("Every message herald received was parsed and routed.") : filterSentence}
           </Empty>
         ) : (
-          <Empty title={t("No inbound mail yet")}>
+          <Empty
+            title={t("No inbound mail yet")}
+            action={
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={() => setAddressesOpen(true)} data-testid="inbound-empty-setup">
+                  <Inbox />
+                  {t("Set up inbound")}
+                </Button>
+                <Link className="link inline-flex items-center px-2 text-sm" to={`/p/${project}/setup?role=receiving`}>
+                  {t("Add receiving domain")}
+                </Link>
+              </div>
+            }
+          >
             {t("Point your MX record or mail worker at POST /v1/inbound. Messages show up here the moment they are stored.")}
           </Empty>
         )

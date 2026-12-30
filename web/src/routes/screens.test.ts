@@ -637,10 +637,13 @@ describe("analytics rates", () => {
     expect(dmarcAlignedRate({ ...row, messages: 0, aligned: 0 })).toBe(0);
   });
 
-  it("flags a breach only when a rate crosses its threshold", () => {
+  it("flags a breach only when a rate crosses its threshold and meets min_sample_size", () => {
     expect(thresholdState(counts, thresholds)).toMatchObject({ bounceBreached: true, complaintBreached: true, breached: true });
     expect(thresholdState({ ...counts, bounced: 4, complained: 0 }, thresholds)).toMatchObject({
       bounceRate: 0.02, bounceBreached: false, complaintBreached: false, breached: false,
+    });
+    expect(thresholdState({ ...counts, sent: 15, bounced: 1, complained: 1 }, { ...thresholds, min_sample_size: 50 })).toMatchObject({
+      belowMinSample: true, bounceBreached: false, complaintBreached: false, rawBounceOver: true, rawComplaintOver: true, breached: false,
     });
     expect(thresholdState({ ...counts, sent: 0, bounced: 0, complained: 0 }, thresholds).breached).toBe(false);
   });

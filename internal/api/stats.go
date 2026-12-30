@@ -97,7 +97,7 @@ func (h *handlers) getStats(c *gin.Context) {
 		"range":      stats.Range,
 		"totals":     statsCountsJSON(stats.Totals),
 		"received":   stats.Received,
-		"thresholds": gin.H{"bounce_rate": thresholds.BounceRate, "complaint_rate": thresholds.ComplaintRate},
+		"thresholds": gin.H{"bounce_rate": thresholds.BounceRate, "complaint_rate": thresholds.ComplaintRate, "min_sample_size": thresholds.MinSampleSize},
 		"buckets":    buckets,
 	}
 

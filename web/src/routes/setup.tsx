@@ -59,10 +59,13 @@ type DomainRole = "both" | "sending" | "receiving";
 
 function AddDomain({ onAdded }: { onAdded: (id: string) => void }) {
   useLocale();
+  const [params] = useSearchParams();
   const domains = useDomains();
   const create = useCreateDomain();
-  const [name, setName] = useState("");
-  const [domainRole, setDomainRole] = useState<DomainRole>("both");
+  const initialRoleParam = params.get("role");
+  const initialRole: DomainRole = initialRoleParam === "receiving" || initialRoleParam === "sending" ? initialRoleParam : "both";
+  const [name, setName] = useState(params.get("domainName") ?? "");
+  const [domainRole, setDomainRole] = useState<DomainRole>(initialRole);
   const [error, setError] = useState<string | null>(null);
   const waiting = domains.data?.data.filter((d) => d.sending && d.status !== "verified") ?? [];
   const sending = domainRole !== "receiving";

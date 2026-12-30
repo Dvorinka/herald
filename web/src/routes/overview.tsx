@@ -148,15 +148,24 @@ function Attention() {
       to: `/p/${project}/inbound?status=failed`,
     });
   }
-  for (const d of domains.data?.data ?? []) {
+  const domainList = domains.data?.data ?? [];
+  for (const d of domainList) {
     if (d.status === "verified") continue;
-    const missing = d.records_required - d.records_found;
+    const missing = Math.max(0, d.records_required - d.records_found);
+    const domainRole = tText(d.sending && d.receiving ? "sending and receiving" : d.receiving ? "receiving" : d.sending ? "sending" : "paused");
+    const isApex = d.name.split(".").length === 2;
+    const verifiedSub = isApex ? domainList.find((x) => x.status === "verified" && x.name.endsWith(`.${d.name}`)) : undefined;
+    const detail = verifiedSub
+      ? t("Subdomain {sub} is already verified; review or remove if unused.", { sub: verifiedSub.name })
+      : missing === 0
+        ? t("Pending DNS check ({role}).", { role: domainRole })
+        : `${tn(missing, "{count} DNS record is missing.")} (${domainRole})`;
     items.push({
       key: d.id,
       tincture: "argent",
       status: "pending",
       title: t("{name} is not verified", { name: d.name }),
-      text: tn(missing, "{count} DNS record is missing."),
+      text: detail,
       go: t("Check DNS"),
       to: `/p/${project}/domains/${d.id}`,
     });
@@ -321,6 +330,8 @@ export function Health({ stats }: { stats: Schemas["Stats"] }) {
   const complaint = rate(tot.complained) * 100;
   const bTh = stats.thresholds.bounce_rate * 100;
   const cTh = stats.thresholds.complaint_rate * 100;
+  const minSample = stats.thresholds.min_sample_size ?? 50;
+  const lowSample = tot.sent < minSample;
   const peakBucket = stats.buckets
     .filter((b) => b.sent >= 50)
     .reduce<{ r: number; at: string } | null>((best, b) => {
@@ -368,10 +379,12 @@ export function Health({ stats }: { stats: Schemas["Stats"] }) {
           <div className="figure">{formatPercent(rate(tot.complained))}<small>%</small></div>
         </Gauge>
         <div className="foot">
-          <Mark status={complaint > cTh ? "warn" : "ok"} label="" />
-          {complaint > cTh
-            ? tn(tot.complained, "{count} complaint, over the limit")
-            : tn(tot.complained, "{count} complaint, under the limit")}
+          <Mark status={lowSample ? "pending" : complaint > cTh ? "warn" : "ok"} label="" />
+          {lowSample
+            ? t("Waiting for {min} live sends before alerting ({sent} sent)", { min: formatNumber(minSample), sent: formatNumber(tot.sent) })
+            : complaint > cTh
+              ? tn(tot.complained, "{count} complaint, over the limit")
+              : tn(tot.complained, "{count} complaint, under the limit")}
         </div>
       </div>
     </section>

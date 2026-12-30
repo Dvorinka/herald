@@ -65,6 +65,7 @@ var coreTables = []string{
 	"voice_senders", "voice_calls", "voice_inbound_calls",
 	"cost_entries",
 	"contact_consents", "tracking_links", "deliverability_reports",
+	"sender_identities",
 }
 
 // backupCheck is one named PASS/FAIL line of a verify report.

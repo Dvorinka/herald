@@ -27,14 +27,19 @@ func (h *handlers) getThresholds(c *gin.Context) {
 type thresholdsRequest struct {
 	BounceRate      *float64  `json:"bounce_rate"`
 	ComplaintRate   *float64  `json:"complaint_rate"`
+	MinSampleSize   *int      `json:"min_sample_size"`
 	AlertEmails     *[]string `json:"alert_emails"`
 	AlertWebhookURL *string   `json:"alert_webhook_url"`
 }
 
 func (h *handlers) patchThresholds(c *gin.Context) {
 	var req thresholdsRequest
-	if err := c.ShouldBindJSON(&req); err != nil || (req.BounceRate == nil && req.ComplaintRate == nil && req.AlertEmails == nil && req.AlertWebhookURL == nil) {
-		fail(c, http.StatusBadRequest, "invalid_request", "bounce_rate, complaint_rate, alert_emails and/or alert_webhook_url are required.")
+	if err := c.ShouldBindJSON(&req); err != nil || (req.BounceRate == nil && req.ComplaintRate == nil && req.MinSampleSize == nil && req.AlertEmails == nil && req.AlertWebhookURL == nil) {
+		fail(c, http.StatusBadRequest, "invalid_request", "bounce_rate, complaint_rate, min_sample_size, alert_emails and/or alert_webhook_url are required.")
+		return
+	}
+	if req.MinSampleSize != nil && (*req.MinSampleSize < 1 || *req.MinSampleSize > store.MaxAlertMinSampleSize) {
+		fail(c, http.StatusBadRequest, "invalid_request", "min_sample_size must be between 1 and 100000.")
 		return
 	}
 	// A non-empty alert webhook is an outbound POST target, so it gets the
@@ -57,6 +62,9 @@ func (h *handlers) patchThresholds(c *gin.Context) {
 	if req.ComplaintRate != nil {
 		cur.ComplaintRate = *req.ComplaintRate
 	}
+	if req.MinSampleSize != nil {
+		cur.MinSampleSize = *req.MinSampleSize
+	}
 	if req.AlertEmails != nil {
 		cur.AlertEmails = *req.AlertEmails
 	}
@@ -66,7 +74,7 @@ func (h *handlers) patchThresholds(c *gin.Context) {
 	out, err := h.store.SetAlertThresholds(c.Request.Context(), keyOf(c).ProjectID, cur, actorOf(c))
 	if err != nil {
 		if err == store.ErrInvalidThresholds {
-			fail(c, http.StatusBadRequest, "invalid_request", "Alert rates must be greater than 0 and at most 1, alert_emails must be plain addresses (at most 20), and alert_webhook_url must be an http or https URL.")
+			fail(c, http.StatusBadRequest, "invalid_request", "Alert rates must be greater than 0 and at most 1, min_sample_size must be between 1 and 100000, alert_emails must be plain addresses (at most 20), and alert_webhook_url must be an http or https URL.")
 			return
 		}
 		h.log.ErrorContext(c.Request.Context(), "set alert thresholds", "error", err)
