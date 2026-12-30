@@ -552,7 +552,7 @@ func (h *handlers) requestOptIn(c *gin.Context) {
 		mode = string(apikey.Live)
 	}
 	if mode != string(apikey.Test) {
-		if rerr := h.senderDomainGate(ctx, projectID, mode, from); rerr != nil {
+		if rerr := h.senderDomainGate(ctx, projectID, mode, from, nil); rerr != nil {
 			fail(c, rerr.status, rerr.code, rerr.msg)
 			return
 		}

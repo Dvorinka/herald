@@ -191,6 +191,7 @@ func TestDoubleOptInPreferencesAndOneClick(t *testing.T) {
 	d := d0
 	d.SecretKey = sk
 	d.PublicURL = "https://mail.example.com"
+	ensureTestDomain(t, d, proj.ID, "example.com")
 	r := New(d)
 
 	topic, err := d.Store.CreateTopic(ctx, proj.ID, "Newsletter")
@@ -508,6 +509,7 @@ func TestOptInConfirmTokenIsSingleUseAndRejectsAfterUnsubscribe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ensureTestDomain(t, d, proj.ID, "example.com")
 	topic, err := d.Store.CreateTopic(ctx, proj.ID, "Newsletter")
 	if err != nil {
 		t.Fatal(err)

@@ -150,7 +150,7 @@ func (h *handlers) fireTriggers(c *gin.Context, projectID string, contact store.
 			continue
 		}
 		if live {
-			if rerr := h.senderDomainGate(ctx, projectID, mode, trg.From); rerr != nil {
+			if rerr := h.senderDomainGate(ctx, projectID, mode, trg.From, nil); rerr != nil {
 				h.log.WarnContext(ctx, "trigger skipped by sender domain gate", "trigger", trg.ID, "code", rerr.code)
 				continue
 			}
