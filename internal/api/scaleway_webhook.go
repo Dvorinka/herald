@@ -40,10 +40,15 @@ func (h *handlers) scalewayWebhook(c *gin.Context) {
 	if creds.WebhookUsername != "" {
 		user, pass, ok := c.Request.BasicAuth()
 		if !ok || subtle.ConstantTimeCompare([]byte(user), []byte(creds.WebhookUsername)) != 1 || subtle.ConstantTimeCompare([]byte(pass), []byte(creds.WebhookPassword)) != 1 {
+			h.metrics.RecordAuthFailure("invalid_callback_auth")
 			c.Header("WWW-Authenticate", `Basic realm="herald-scaleway-webhook"`)
 			fail(c, http.StatusUnauthorized, "unauthorized", "The Scaleway webhook credentials are missing or wrong.")
 			return
 		}
+	} else if h.strictCallbackAuth {
+		h.metrics.RecordAuthFailure("invalid_callback_auth")
+		fail(c, http.StatusUnauthorized, "callback_auth_required", "Strict callback authentication requires webhook credentials on this Scaleway provider.")
+		return
 	}
 	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
 	if err != nil {

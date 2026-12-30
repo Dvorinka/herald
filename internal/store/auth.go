@@ -494,7 +494,7 @@ func (s *Store) SetTotpPending(ctx context.Context, userID string, pendingEnc []
 // EnableTotp promotes the pending secret, stamps the enable time, and
 // installs the recovery-code hashes in one transaction. ErrNotFound means
 // there is no pending enrollment to confirm.
-func (s *Store) EnableTotp(ctx context.Context, userID string, recoveryHashes [][]byte) error {
+func (s *Store) EnableTotp(ctx context.Context, userID string, lastStep int64, recoveryHashes [][]byte) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin enable totp: %w", err)
@@ -503,8 +503,8 @@ func (s *Store) EnableTotp(ctx context.Context, userID string, recoveryHashes []
 	tag, err := tx.Exec(ctx, `
 		UPDATE users
 		SET totp_secret_enc = totp_pending_enc, totp_pending_enc = NULL,
-		    totp_enabled_at = now(), totp_last_step = 0
-		WHERE id = $1 AND totp_enabled_at IS NULL AND totp_pending_enc IS NOT NULL`, userID)
+		    totp_enabled_at = now(), totp_last_step = $2
+		WHERE id = $1 AND totp_enabled_at IS NULL AND totp_pending_enc IS NOT NULL`, userID, lastStep)
 	if err != nil {
 		return fmt.Errorf("enable totp: %w", err)
 	}

@@ -3,7 +3,7 @@ name: herald
 description: Herald — self-hosted transactional email API (API, worker, migrations)
 type: application
 version: 1.1.0
-appVersion: "latest"
+appVersion: "1.12.0"
 maintainers:
   - name: TDvorak
     email: info@tdvorak.dev

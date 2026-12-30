@@ -36,6 +36,8 @@ func urlAttachmentServer(t *testing.T) (*httptest.Server, func(path string) int)
 			http.Redirect(w, r, "/redirected", http.StatusFound)
 		case "/redir-private":
 			http.Redirect(w, r, "http://169.254.169.254/latest/meta-data", http.StatusFound)
+		case "/redir-userinfo":
+			http.Redirect(w, r, "http://user:pass@127.0.0.1/secret", http.StatusFound)
 		case "/big":
 			w.Header().Set("Content-Type", "application/octet-stream")
 			fmt.Fprint(w, strings.Repeat("x", maxAttachmentBytes+1))
@@ -179,6 +181,7 @@ func TestSendRejectsBadURLAttachments(t *testing.T) {
 		{"credentials in url", base([]map[string]any{{"filename": "ok.txt", "url": "http://user:pass@127.0.0.1/f.txt"}}), http.StatusBadRequest, "invalid_attachment_url"},
 		{"origin 404", base([]map[string]any{{"filename": "ok.txt", "url": srv.URL + "/missing"}}), http.StatusBadGateway, "attachment_fetch_failed"},
 		{"redirect to metadata address", base([]map[string]any{{"filename": "ok.txt", "url": srv.URL + "/redir-private"}}), http.StatusBadGateway, "attachment_fetch_failed"},
+		{"redirect with userinfo", base([]map[string]any{{"filename": "ok.txt", "url": srv.URL + "/redir-userinfo"}}), http.StatusBadGateway, "attachment_fetch_failed"},
 		{"over per-attachment cap", base([]map[string]any{{"filename": "big.bin", "url": srv.URL + "/big"}}), http.StatusBadRequest, "attachment_too_large"},
 	}
 	for _, tc := range cases {

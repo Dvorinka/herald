@@ -297,10 +297,35 @@ func mergeMCPClientConfig(spec mcpClientSpec, old []byte, exists bool, env map[s
 		if servers == nil {
 			servers = map[string]any{}
 		}
+		// VS Code workspace configs are routinely committed to git. Never
+		// write the API key into .vscode/mcp.json: reference a password
+		// prompt input instead so VS Code asks once and stores it in its
+		// own secret storage.
 		envAny := map[string]any{}
 		for k, v := range env {
+			if k == "HERALD_API_KEY" {
+				envAny[k] = "${input:herald-api-key}"
+				continue
+			}
 			envAny[k] = v
 		}
+		inputs, _ := root["inputs"].([]any)
+		hasInput := false
+		for _, in := range inputs {
+			if m, ok := in.(map[string]any); ok && m["id"] == "herald-api-key" {
+				hasInput = true
+				break
+			}
+		}
+		if !hasInput {
+			inputs = append(inputs, map[string]any{
+				"type":        "promptString",
+				"id":          "herald-api-key",
+				"description": "Herald API key",
+				"password":    true,
+			})
+		}
+		root["inputs"] = inputs
 		entry := map[string]any{
 			"type":    "stdio",
 			"command": "herald",

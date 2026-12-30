@@ -17,6 +17,7 @@ func TestTriggersAndIngest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ensureTestDomain(t, d, proj.ID, "example.com")
 	r := New(d)
 	text := "Hi {{name}}, your {{plan}} plan is ready."
 	tpl, err := d.Store.CreateTemplate(ctx, proj.ID, "welcome", "Welcome {{name}}", nil, &text, nil)

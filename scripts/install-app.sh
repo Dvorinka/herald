@@ -107,7 +107,7 @@ rand_secret() {
   if command -v openssl >/dev/null 2>&1; then
     openssl rand -base64 32 | tr -d '\n'
   else
-    head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' | awk '{print substr($0,1,64)}'
+    head -c 32 /dev/urandom | base64 | tr -d '\n'
   fi
 }
 if [[ ! -f "$DIR/.env" ]]; then

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -163,6 +164,9 @@ func NewTwilio(cfg TwilioConfig) (*Twilio, error) {
 	if strings.TrimSpace(cfg.AccountSID) == "" || strings.TrimSpace(cfg.AuthToken) == "" {
 		return nil, fmt.Errorf("twilio needs account_sid and auth_token")
 	}
+	if !validProviderID(cfg.AccountSID) {
+		return nil, fmt.Errorf("twilio account_sid has invalid characters")
+	}
 	if strings.TrimSpace(cfg.From) == "" {
 		return nil, fmt.Errorf("twilio needs a from number")
 	}
@@ -175,8 +179,22 @@ func NewTwilio(cfg TwilioConfig) (*Twilio, error) {
 
 func (t *Twilio) Name() string { return "twilio" }
 
+func validProviderID(s string) bool {
+	if s == "" || len(s) > 128 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func (t *Twilio) messagesURL() string {
-	return t.cfg.BaseURL + "/2010-04-01/Accounts/" + t.cfg.AccountSID + "/Messages.json"
+	return t.cfg.BaseURL + "/2010-04-01/Accounts/" + url.PathEscape(t.cfg.AccountSID) + "/Messages.json"
 }
 
 type twilioResponse struct {
@@ -208,7 +226,8 @@ func (t *Twilio) Send(ctx context.Context, msg Message) (string, error) {
 	}
 	defer resp.Body.Close()
 	var out twilioResponse
-	_ = json.NewDecoder(resp.Body).Decode(&out)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	_ = json.Unmarshal(body, &out)
 	detail := ""
 	if out.ErrorMessage != nil {
 		detail = *out.ErrorMessage
@@ -238,7 +257,7 @@ func (t *Twilio) Send(ctx context.Context, msg Message) (string, error) {
 
 // TestConnection probes GET /Accounts/{sid}.json; no message is sent.
 func (t *Twilio) TestConnection(ctx context.Context) error {
-	url := t.cfg.BaseURL + "/2010-04-01/Accounts/" + t.cfg.AccountSID + ".json"
+	url := t.cfg.BaseURL + "/2010-04-01/Accounts/" + url.PathEscape(t.cfg.AccountSID) + ".json"
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return Permanent(fmt.Errorf("twilio build request: %w", err), "")
@@ -351,7 +370,8 @@ func (h *HTTP) Send(ctx context.Context, msg Message) (string, error) {
 		return "", Permanent(err, msg.To)
 	}
 	var out httpSendResponse
-	_ = json.NewDecoder(resp.Body).Decode(&out)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	_ = json.Unmarshal(body, &out)
 	if out.ID == "" {
 		return msg.ID, nil // tolerate empty/id-less 2xx bodies
 	}

@@ -21,7 +21,20 @@ type ObservedHost = string | { host: string; scope?: "project" | "instance"; req
 type PostureExtra = {
   airgap?: boolean;
   observed_external_hosts?: ObservedHost[];
+  security_warnings?: string[];
+  security_controls?: Schemas["SecurityControls"];
 };
+
+const CONTROL_ROWS = [
+  { key: "strict_callback_auth", label: "Strict callback auth" },
+  { key: "secure_cookies", label: "Secure cookies" },
+  { key: "trusted_proxies_configured", label: "Trusted proxies configured" },
+  { key: "rate_limits_enabled", label: "Rate limits enabled" },
+  { key: "callback_rate_limit_enabled", label: "Callback rate limit" },
+  { key: "oidc_enabled", label: "OIDC sign-in" },
+  { key: "key_rotation_configured", label: "Secret key rotation" },
+  { key: "operator_audit_token_configured", label: "Operator audit token" },
+] as const satisfies readonly { key: keyof Schemas["SecurityControls"]; label: string }[];
 
 const STATUS_MARK: Record<PostureStatus, string> = {
   self_hosted: "verified",
@@ -108,6 +121,35 @@ export function PosturePanel() {
             {t("HERALD_AIRGAP=true disables optional external helpers such as DNSBL checks and public-IP discovery. Configured mail, SMS, push, voice and webhook transports still run only where you point them.")}
           </div>
         </div>
+      )}
+      {(extra.security_warnings?.length ?? 0) > 0 && (
+        <div className="notice t-or" role="alert" data-testid="security-warnings">
+          <div className="title"><Mark status="degraded" label="" /> {t("Security posture warnings")}</div>
+          <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
+            {(extra.security_warnings ?? []).map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {extra.security_controls && (
+        <section className="card p-5" aria-label={t("Security controls")} data-testid="security-controls">
+          <h2 className="text-base font-semibold">{t("Security controls")}</h2>
+          <dl className="mt-3 grid gap-2 sm:grid-cols-2">
+            {CONTROL_ROWS.map((row) => {
+              const on = extra.security_controls?.[row.key] === true;
+              return (
+                <div key={row.key} className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">
+                  <dt>{t(row.label)}</dt>
+                  <dd className="inline-flex items-center gap-1.5 text-xs font-medium">
+                    <Mark status={on ? "verified" : "disabled"} label="" />
+                    {on ? t("On") : t("Off")}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        </section>
       )}
       <section className="card card-flush" aria-label={t("Platform sovereignty summary")}>
         <div className="flex flex-wrap items-center gap-8 p-6">

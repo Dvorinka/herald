@@ -624,9 +624,9 @@ func (h *handlers) resendSendBroadcast(c *gin.Context) {
 
 func (h *handlers) registerResendBroadcastRoutes(g *gin.RouterGroup) {
 	g.GET("/broadcasts", needWith(apikey.BroadcastsRead, resendFail), h.resendListBroadcasts)
-	g.POST("/broadcasts", needWith(apikey.BroadcastsWrite, resendFail), h.resendCreateBroadcast)
+	g.POST("/broadcasts", needLiveKeyWith(resendFail), needWith(apikey.BroadcastsWrite, resendFail), h.resendCreateBroadcast)
 	g.GET("/broadcasts/:broadcast_id", needWith(apikey.BroadcastsRead, resendFail), h.resendGetBroadcast)
-	g.PATCH("/broadcasts/:broadcast_id", needWith(apikey.BroadcastsWrite, resendFail), h.resendUpdateBroadcast)
-	g.DELETE("/broadcasts/:broadcast_id", needWith(apikey.BroadcastsWrite, resendFail), h.resendDeleteBroadcast)
-	g.POST("/broadcasts/:broadcast_id/send", needWith(apikey.BroadcastsWrite, resendFail), h.resendSendBroadcast)
+	g.PATCH("/broadcasts/:broadcast_id", needLiveKeyWith(resendFail), needWith(apikey.BroadcastsWrite, resendFail), h.resendUpdateBroadcast)
+	g.DELETE("/broadcasts/:broadcast_id", needLiveKeyWith(resendFail), needWith(apikey.BroadcastsWrite, resendFail), h.resendDeleteBroadcast)
+	g.POST("/broadcasts/:broadcast_id/send", needLiveKeyWith(resendFail), needWith(apikey.BroadcastsWrite, resendFail), h.resendSendBroadcast)
 }

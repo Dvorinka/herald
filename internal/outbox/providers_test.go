@@ -14,11 +14,21 @@ import (
 	"time"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/testdb"
 )
+
+func allowLocalGuard(t *testing.T) *netguard.Guard {
+	t.Helper()
+	g, err := netguard.New("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
 
 func sealedTestDKIM(t *testing.T, key secret.Key) ([]byte, string) {
 	t.Helper()
@@ -87,7 +97,7 @@ func TestDomainProviderRowDeliversWithItsOwnCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	processed, err := NewWorker(st, dead, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "", "").ProcessOnce(ctx)
+	processed, err := NewWorker(st, dead, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "", "", WithGuard(allowLocalGuard(t))).ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
 	}
@@ -172,7 +182,7 @@ func TestProjectDefaultProviderDeliversWhenDomainSelectsNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	processed, err := NewWorker(st, dead, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "", "").ProcessOnce(ctx)
+	processed, err := NewWorker(st, dead, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "", "", WithGuard(allowLocalGuard(t))).ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
 	}
@@ -238,5 +248,60 @@ func TestNoProviderConfiguredFailsTheEmail(t *testing.T) {
 	}
 	if !strings.Contains(detail, "No usable outbound provider") {
 		t.Fatalf("failure detail=%q", detail)
+	}
+}
+
+func TestDomainSMTPProviderBlockedByDefaultGuard(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	_, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projectID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM projects WHERE slug = 'acme'`).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	key := secret.Key{}
+	sink := startSMTPSink(t)
+	plain, err := store.ProviderCredentials{Username: "u", Password: "p"}.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealedCreds, err := secret.Seal(key, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	security := "none"
+	row, err := st.CreateProvider(ctx, store.Provider{
+		ProjectID: projectID, Name: "loopback", Type: "smtp",
+		Host: &sink.host, Port: &sink.port, Security: &security, CredentialsEncrypted: sealedCreds,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	smtpType := "smtp"
+	sealedDKIM, publicKey := sealedTestDKIM(t, key)
+	if _, err := st.CreateDomain(ctx, projectID, "example.com", &smtpType, &row.ID, nil, sealedDKIM, &publicKey); err != nil {
+		t.Fatal(err)
+	}
+	text := "blocked"
+	e, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: "sender@example.com", Subject: "Blocked", Text: &text, To: []string{"to@example.net"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	processed, err := NewWorker(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "", "").ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+	got, err := st.GetEmail(ctx, projectID, e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status == "sent" || got.LastError == nil || !strings.Contains(*got.LastError, "private, local or non-public") {
+		t.Fatalf("expected default guard to block loopback DB SMTP provider, got status=%s last_error=%v", got.Status, got.LastError)
 	}
 }

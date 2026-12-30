@@ -5,11 +5,13 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/mail"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -289,6 +291,18 @@ func (h *handlers) bootstrapKey(c *gin.Context) (string, bool) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the API key. Try again shortly.")
 		return "", false
 	}
+	if apikey.Mode(key.Mode) == apikey.Test {
+		fail(c, http.StatusForbidden, "test_mode_forbidden", "A test-mode key cannot bootstrap an instance; use a live admin key.")
+		return "", false
+	}
+	if len(key.AllowedCIDRs) > 0 {
+		ip, err := netip.ParseAddr(c.ClientIP())
+		if err != nil || !apikey.IPAllowed(key.AllowedCIDRs, ip) {
+			h.metrics.RecordAuthFailure("cidr_blocked")
+			fail(c, http.StatusForbidden, "ip_not_allowed", "This API key is not allowed from this IP address.")
+			return "", false
+		}
+	}
 	if !apikey.Allows(key.Scopes, apikey.Admin) {
 		fail(c, http.StatusForbidden, "forbidden", "Bootstrap needs a legacy admin API key for an existing project.")
 		return "", false
@@ -300,11 +314,31 @@ func (h *handlers) bootstrapKey(c *gin.Context) (string, bool) {
 // tests (and only tests) can set it without touching process env.
 var bootstrapTokenEnv = func() string { return os.Getenv("HERALD_BOOTSTRAP_TOKEN") }
 
+func (h *handlers) appendAuthAudit(c *gin.Context, userID, userName, action string, details map[string]any) {
+	if h.store == nil {
+		return
+	}
+	if details == nil {
+		details = map[string]any{}
+	}
+	raw, _ := json.Marshal(details)
+	if _, err := h.store.AppendAuditRecord(c.Request.Context(), store.AuditRecordInput{
+		ActorType: "user", ActorID: userID, ActorName: userName, ActorIP: peerIP(c),
+		Action: action, ResourceType: "user", ResourceID: userID, Details: raw,
+	}); err != nil {
+		h.log.WarnContext(c.Request.Context(), "auth audit record", "action", action, "error", err, "request_id", c.GetString(ctxRequestID))
+	}
+}
+
 func (h *handlers) bootstrap(c *gin.Context) {
+	if !h.allowAttemptSurface(c, "bootstrap:"+c.ClientIP(), loginIPLimit, "bootstrap") {
+		return
+	}
 	if want := bootstrapTokenEnv(); want != "" {
 		gotHash := sha256.Sum256([]byte(c.GetHeader("X-Herald-Bootstrap-Token")))
 		wantHash := sha256.Sum256([]byte(want))
 		if subtle.ConstantTimeCompare(gotHash[:], wantHash[:]) != 1 {
+			h.metrics.RecordAuthFailure("invalid_login")
 			fail(c, http.StatusForbidden, "invalid_bootstrap_token", "Send the bootstrap token in the X-Herald-Bootstrap-Token header.")
 			return
 		}
@@ -360,6 +394,7 @@ func (h *handlers) bootstrap(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not start a session. Try again shortly.")
 		return
 	}
+	h.appendAuthAudit(c, u.ID, u.Name, "auth.bootstrap", map[string]any{"owner_project": ownerProject})
 	body, ok := h.meFor(c, u)
 	if !ok {
 		return
@@ -373,6 +408,10 @@ func (h *handlers) bootstrap(c *gin.Context) {
 // or 503 when the count itself cannot be read — sign-in checks fail
 // closed rather than unthrottled).
 func (h *handlers) allowAttempt(c *gin.Context, subject string, limit int) bool {
+	return h.allowAttemptSurface(c, subject, limit, "login")
+}
+
+func (h *handlers) allowAttemptSurface(c *gin.Context, subject string, limit int, surface string) bool {
 	ok, retry, err := h.store.AllowAttempt(c.Request.Context(), subject, limit, loginPeriod)
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "login throttle", "error", err)
@@ -380,6 +419,7 @@ func (h *handlers) allowAttempt(c *gin.Context, subject string, limit int) bool 
 		return false
 	}
 	if !ok {
+		h.metrics.RecordRateLimitRejection(surface)
 		h.throttleReject(c, retry)
 		return false
 	}
@@ -417,12 +457,16 @@ func (h *handlers) login(c *gin.Context) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		checkPassword(req.Password, dummyPasswordHash) // same Argon2id cost as a real check
+		h.metrics.RecordAuthFailure("invalid_login")
+		h.appendAuthAudit(c, "", "", "auth.login.failed", map[string]any{"reason": "unknown_user"})
 		fail(c, http.StatusUnauthorized, "invalid_credentials", "That email or password is not right.")
 		return
 	case err != nil:
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not sign you in. Try again shortly.")
 		return
 	case !checkPassword(req.Password, u.PasswordHash):
+		h.metrics.RecordAuthFailure("invalid_login")
+		h.appendAuthAudit(c, u.ID, u.Name, "auth.login.failed", map[string]any{"reason": "bad_password"})
 		fail(c, http.StatusUnauthorized, "invalid_credentials", "That email or password is not right.")
 		return
 	}
@@ -442,6 +486,8 @@ func (h *handlers) login(c *gin.Context) {
 			return
 		}
 		if !verified {
+			h.metrics.RecordAuthFailure("invalid_login")
+			h.appendAuthAudit(c, u.ID, u.Name, "auth.login.failed", map[string]any{"reason": "bad_totp"})
 			fail(c, http.StatusUnauthorized, "invalid_credentials", "That email or password is not right.")
 			return
 		}
@@ -450,6 +496,7 @@ func (h *handlers) login(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not start a session. Try again shortly.")
 		return
 	}
+	h.appendAuthAudit(c, u.ID, u.Name, "auth.login.succeeded", map[string]any{"totp": st.Enabled})
 	body, ok := h.meFor(c, u)
 	if !ok {
 		return
@@ -463,6 +510,8 @@ func (h *handlers) logout(c *gin.Context) {
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not sign you out. Try again shortly.")
 			return
 		}
+		u := userOf(c)
+		h.appendAuthAudit(c, u.ID, u.Name, "auth.logout", map[string]any{"session_id": sess.ID})
 	}
 	clearSessionCookie(c, h.useSecureCookies(c))
 	c.Status(http.StatusNoContent)
@@ -477,28 +526,32 @@ func (h *handlers) me(c *gin.Context) {
 }
 
 func (h *handlers) registerAuthRoutes(r *gin.Engine) {
-	session := authenticateSession(h.log, h.store, false)
-	sessionMe := authenticateSession(h.log, h.store, true)
-	r.POST("/v1/auth/bootstrap", h.bootstrap)
-	r.POST("/v1/auth/login", h.login)
-	r.POST("/v1/auth/logout", session, h.logout)
-	r.GET("/v1/me", sessionMe, h.me)
-	r.GET("/v1/me/preferences", session, h.getPreferences)
-	r.PUT("/v1/me/preferences", session, h.updatePreferences)
-	r.POST("/v1/me/totp", session, h.enrollTotp)
-	r.POST("/v1/me/totp/confirm", session, h.confirmTotp)
-	r.DELETE("/v1/me/totp", session, h.disableTotp)
-	r.POST("/v1/me/totp/recovery-codes", session, h.regenerateTotpRecoveryCodes)
-	r.GET("/v1/me/sessions", session, h.listMySessions)
-	r.DELETE("/v1/me/sessions/:sessionId", session, h.revokeMySession)
-	r.POST("/v1/me/sessions/revoke-others", session, h.revokeOtherSessions)
-	r.PUT("/v1/me/password", session, h.changePassword)
-	r.POST("/v1/organizations", session, h.createOrganization)
-	r.GET("/v1/organizations", session, h.listOrganizations)
-	r.GET("/v1/organizations/:orgId", session, h.getOrganization)
-	r.PATCH("/v1/organizations/:orgId", session, h.updateOrganizationQuota)
-	r.POST("/v1/organizations/:orgId/members", session, h.addOrganizationMember)
-	r.DELETE("/v1/organizations/:orgId/members/:userId", session, h.removeOrganizationMember)
-	r.POST("/v1/organizations/:orgId/projects", session, h.assignOrganizationProject)
-	r.DELETE("/v1/organizations/:orgId/projects/:projectId", session, h.unassignOrganizationProject)
+	lim := h.sessionLimit
+	if sessionRateLimit.Enabled() && !lim.Enabled() {
+		lim = sessionRateLimit
+	}
+	session := authenticateSessionWithMetrics(h.log, h.store, false, lim, h.metrics)
+	sessionMe := authenticateSessionWithMetrics(h.log, h.store, true, lim, h.metrics)
+	r.POST("/v1/auth/bootstrap", noStore(), bodySizeLimit(2<<20, 2<<20), h.bootstrap)
+	r.POST("/v1/auth/login", noStore(), bodySizeLimit(2<<20, 2<<20), h.login)
+	r.POST("/v1/auth/logout", noStore(), session, h.logout)
+	r.GET("/v1/me", noStore(), sessionMe, h.me)
+	r.GET("/v1/me/preferences", noStore(), session, h.getPreferences)
+	r.PUT("/v1/me/preferences", noStore(), bodySizeLimit(2<<20, 2<<20), session, h.updatePreferences)
+	r.POST("/v1/me/totp", noStore(), session, h.enrollTotp)
+	r.POST("/v1/me/totp/confirm", noStore(), bodySizeLimit(2<<20, 2<<20), session, h.confirmTotp)
+	r.DELETE("/v1/me/totp", noStore(), bodySizeLimit(2<<20, 2<<20), session, h.disableTotp)
+	r.POST("/v1/me/totp/recovery-codes", noStore(), bodySizeLimit(2<<20, 2<<20), session, h.regenerateTotpRecoveryCodes)
+	r.GET("/v1/me/sessions", noStore(), session, h.listMySessions)
+	r.DELETE("/v1/me/sessions/:sessionId", noStore(), session, h.revokeMySession)
+	r.POST("/v1/me/sessions/revoke-others", noStore(), session, h.revokeOtherSessions)
+	r.PUT("/v1/me/password", noStore(), bodySizeLimit(2<<20, 2<<20), session, h.changePassword)
+	r.POST("/v1/organizations", noStore(), bodySizeLimit(2<<20, 2<<20), session, h.createOrganization)
+	r.GET("/v1/organizations", noStore(), session, h.listOrganizations)
+	r.GET("/v1/organizations/:orgId", noStore(), session, h.getOrganization)
+	r.PATCH("/v1/organizations/:orgId", noStore(), bodySizeLimit(2<<20, 2<<20), session, h.updateOrganizationQuota)
+	r.POST("/v1/organizations/:orgId/members", noStore(), bodySizeLimit(2<<20, 2<<20), session, h.addOrganizationMember)
+	r.DELETE("/v1/organizations/:orgId/members/:userId", noStore(), session, h.removeOrganizationMember)
+	r.POST("/v1/organizations/:orgId/projects", noStore(), bodySizeLimit(2<<20, 2<<20), session, h.assignOrganizationProject)
+	r.DELETE("/v1/organizations/:orgId/projects/:projectId", noStore(), session, h.unassignOrganizationProject)
 }

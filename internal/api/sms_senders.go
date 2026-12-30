@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +30,7 @@ type smsCredentialsRequest struct {
 	AccessKeyID     *string `json:"access_key_id"`
 	SecretAccessKey *string `json:"secret_access_key"`
 	SessionToken    *string `json:"session_token"`
+	CallbackSecret  *string `json:"callback_secret"`
 }
 
 type createSMSSenderRequest struct {
@@ -95,7 +97,53 @@ func (h *handlers) smsCredsSet(snd store.SMSSender) bool {
 	}
 	c, err := store.UnmarshalSMSCredentials(plain)
 	return err == nil && (c.AccountSID != "" || c.AuthToken != "" || c.APIKey != "" || c.APISecret != "" || c.Username != "" || c.Password != "" ||
-		c.AccessKeyID != "" || c.SecretAccessKey != "" || c.SessionToken != "")
+		c.AccessKeyID != "" || c.SecretAccessKey != "" || c.SessionToken != "" || c.CallbackSecret != "")
+}
+
+// smsCallbackSecret reads callback_secret from encrypted credentials first,
+// falling back to legacy plaintext config_json for pre-existing rows.
+func (h *handlers) smsCallbackSecret(snd store.SMSSender) string {
+	if creds, err := h.openSMSCreds(snd); err == nil && creds.CallbackSecret != "" {
+		return creds.CallbackSecret
+	}
+	return store.ParseSMSConfig(snd.ConfigJSON).CallbackSecret
+}
+
+// extractCallbackSecret moves any plaintext callback_secret out of config
+// JSON into creds so secrets are always sealed inside CredentialsEncrypted.
+func extractCallbackSecret(cfgRaw json.RawMessage, creds *store.SMSCredentials) json.RawMessage {
+	if len(cfgRaw) == 0 {
+		return cfgRaw
+	}
+	var m map[string]any
+	if json.Unmarshal(cfgRaw, &m) != nil || m == nil {
+		return cfgRaw
+	}
+	v, ok := m["callback_secret"]
+	if !ok {
+		return cfgRaw
+	}
+	if s, isStr := v.(string); isStr && creds.CallbackSecret == "" {
+		creds.CallbackSecret = s
+	}
+	delete(m, "callback_secret")
+	cleaned, err := json.Marshal(m)
+	if err != nil {
+		return cfgRaw
+	}
+	return cleaned
+}
+
+func validSMSURLSyntax(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return true
+	}
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil
 }
 
 func (h *handlers) sealSMSCreds(c store.SMSCredentials) ([]byte, error) {
@@ -134,6 +182,7 @@ func smsCredsFromRequest(r *smsCredentialsRequest) store.SMSCredentials {
 		AccountSID: get(r.AccountSID), AuthToken: get(r.AuthToken),
 		APIKey: get(r.APIKey), APISecret: get(r.APISecret), Username: get(r.Username), Password: get(r.Password),
 		AccessKeyID: get(r.AccessKeyID), SecretAccessKey: get(r.SecretAccessKey), SessionToken: get(r.SessionToken),
+		CallbackSecret: get(r.CallbackSecret),
 	}
 }
 
@@ -167,6 +216,9 @@ func smsCredsMerge(current store.SMSCredentials, r *smsCredentialsRequest) store
 	}
 	if r.SessionToken != nil {
 		current.SessionToken = *r.SessionToken
+	}
+	if r.CallbackSecret != nil {
+		current.CallbackSecret = *r.CallbackSecret
 	}
 	return current
 }
@@ -273,7 +325,12 @@ func (h *handlers) createSMSSender(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", smsKindRequirement(kind))
 		return
 	}
+	if !validSMSURLSyntax(cfg.Endpoint) || !validSMSURLSyntax(cfg.BaseURL) {
+		fail(c, http.StatusBadRequest, "invalid_request", "config.endpoint and config.base_url must be http or https URLs without credentials.")
+		return
+	}
 	creds := smsCredsFromRequest(req.Credentials)
+	cfgRaw = extractCallbackSecret(cfgRaw, &creds)
 	switch kind {
 	case "sns":
 		if strings.TrimSpace(creds.AccessKeyID) == "" || strings.TrimSpace(creds.SecretAccessKey) == "" {
@@ -446,13 +503,25 @@ func (h *handlers) updateSMSSender(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", smsKindRequirement(next.Kind))
 		return
 	}
-	if req.Credentials != nil && next.Kind != "android" {
+	nextCfg := store.ParseSMSConfig(next.ConfigJSON)
+	if !validSMSURLSyntax(nextCfg.Endpoint) || !validSMSURLSyntax(nextCfg.BaseURL) {
+		fail(c, http.StatusBadRequest, "invalid_request", "config.endpoint and config.base_url must be http or https URLs without credentials.")
+		return
+	}
+	_, configHadSecret := req.Config["callback_secret"]
+	if (req.Credentials != nil || configHadSecret) && next.Kind != "android" {
 		creds, err := h.openSMSCreds(current)
 		if err != nil {
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the stored credentials. Try again shortly.")
 			return
 		}
 		merged := smsCredsMerge(creds, req.Credentials)
+		next.ConfigJSON = extractCallbackSecret(next.ConfigJSON, &merged)
+		if configHadSecret && req.Config["callback_secret"] == nil {
+			merged.CallbackSecret = ""
+		} else if s, ok := req.Config["callback_secret"].(string); ok {
+			merged.CallbackSecret = s
+		}
 		sealed, err := h.sealSMSCreds(merged)
 		if err != nil {
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the sender credentials. Try again shortly.")

@@ -109,7 +109,10 @@ var transportHeaders = map[string]bool{
 // double-fire; a rewrite it accepts still has identical end-to-end content.
 func DedupeHash(raw []byte) []byte {
 	head, body := splitHeadBody(raw)
-	type field struct{ name, value string }
+	type field struct {
+		name  string
+		value []byte
+	}
 	var fields []field
 	for _, line := range bytes.Split(head, []byte{'\n'}) {
 		line = bytes.TrimSuffix(line, []byte{'\r'})
@@ -118,7 +121,9 @@ func DedupeHash(raw []byte) []byte {
 		}
 		if line[0] == ' ' || line[0] == '\t' {
 			if len(fields) > 0 {
-				fields[len(fields)-1].value += " " + strings.TrimSpace(string(line))
+				f := &fields[len(fields)-1]
+				f.value = append(f.value, ' ')
+				f.value = append(f.value, strings.TrimSpace(string(line))...)
 			}
 			continue
 		}
@@ -127,19 +132,19 @@ func DedupeHash(raw []byte) []byte {
 			continue
 		}
 		name := strings.ToLower(strings.TrimSpace(string(line[:colon])))
-		fields = append(fields, field{name: name, value: strings.TrimSpace(string(line[colon+1:]))})
+		fields = append(fields, field{name: name, value: []byte(strings.TrimSpace(string(line[colon+1:])))})
 	}
 	if len(fields) == 0 {
 		return nil
 	}
 	h := sha256.New()
-	for _, f := range fields {
-		if transportHeaders[f.name] {
+	for i := range fields {
+		if transportHeaders[fields[i].name] {
 			continue
 		}
-		h.Write([]byte(strings.TrimSpace(f.name)))
+		h.Write([]byte(strings.TrimSpace(fields[i].name)))
 		h.Write([]byte{0})
-		h.Write([]byte(strings.TrimSpace(f.value)))
+		h.Write([]byte(strings.TrimSpace(string(fields[i].value))))
 		h.Write([]byte{0})
 	}
 	h.Write([]byte{0xff})
@@ -268,35 +273,77 @@ func ingestReports(ctx context.Context, st *store.Store, projectID, inboundID st
 	if !eligible {
 		return
 	}
-	for _, body := range bodies {
-		if data, err := maybeGunzipLimit(body, maxDmarcXMLBytes); err == nil && len(data) > 0 && len(data) <= maxDmarcXMLBytes {
-			if rep, ok := ParseDmarcReport(data); ok {
-				rep.ProjectID = projectID
-				rep.InboundID = &inboundID
-				inserted, err := st.InsertDmarcReport(ctx, rep)
-				if err != nil {
-					slog.Default().WarnContext(ctx, "store dmarc report",
-						"error", err, "project_id", projectID, "inbound_id", inboundID, "org_name", rep.OrgName, "report_id", rep.ReportID)
-				} else if inserted {
-					slog.Default().DebugContext(ctx, "ingested dmarc report",
-						"project_id", projectID, "inbound_id", inboundID, "org_name", rep.OrgName, "domain", rep.Domain, "report_id", rep.ReportID, "records", len(rep.Records))
-				}
+	dmarcStored, tlsrptStored, totalDecoded := 0, 0, 0
+	budget := maxDmarcReportTotalBytes
+	if maxTlsrptReportTotalBytes > budget {
+		budget = maxTlsrptReportTotalBytes
+	}
+	storeDmarc := func(data []byte) {
+		if dmarcStored >= maxDmarcReportsPerMessage {
+			return
+		}
+		rep, ok := ParseDmarcReport(data)
+		if !ok {
+			return
+		}
+		rep.ProjectID = projectID
+		rep.InboundID = &inboundID
+		inserted, err := st.InsertDmarcReport(ctx, rep)
+		if err != nil {
+			slog.Default().WarnContext(ctx, "store dmarc report",
+				"error", err, "project_id", projectID, "inbound_id", inboundID, "org_name", rep.OrgName, "report_id", rep.ReportID)
+			return
+		}
+		dmarcStored++
+		if inserted {
+			slog.Default().DebugContext(ctx, "ingested dmarc report",
+				"project_id", projectID, "inbound_id", inboundID, "org_name", rep.OrgName, "domain", rep.Domain, "report_id", rep.ReportID, "records", len(rep.Records))
+		}
+	}
+	storeTlsrpt := func(data []byte) {
+		if tlsrptStored >= maxTlsrptReportsPerMessage {
+			return
+		}
+		reps, ok := ParseTlsrptReport(data)
+		if !ok {
+			return
+		}
+		for _, rep := range reps {
+			if tlsrptStored >= maxTlsrptReportsPerMessage {
+				return
+			}
+			rep.ProjectID = projectID
+			rep.InboundID = &inboundID
+			inserted, err := st.InsertTlsrptReport(ctx, rep)
+			if err != nil {
+				slog.Default().WarnContext(ctx, "store tlsrpt report",
+					"error", err, "project_id", projectID, "inbound_id", inboundID, "org_name", rep.OrgName, "report_id", rep.ReportID, "policy_domain", rep.PolicyDomain)
+				continue
+			}
+			tlsrptStored++
+			if inserted {
+				slog.Default().DebugContext(ctx, "ingested tlsrpt report",
+					"project_id", projectID, "inbound_id", inboundID, "org_name", rep.OrgName, "policy_domain", rep.PolicyDomain, "report_id", rep.ReportID, "failures", len(rep.Failures))
 			}
 		}
-		if data, err := maybeGunzipLimit(body, maxTlsrptJSONBytes); err == nil && len(data) > 0 && len(data) <= maxTlsrptJSONBytes {
-			if reps, ok := ParseTlsrptReport(data); ok {
-				for _, rep := range reps {
-					rep.ProjectID = projectID
-					rep.InboundID = &inboundID
-					inserted, err := st.InsertTlsrptReport(ctx, rep)
-					if err != nil {
-						slog.Default().WarnContext(ctx, "store tlsrpt report",
-							"error", err, "project_id", projectID, "inbound_id", inboundID, "org_name", rep.OrgName, "report_id", rep.ReportID, "policy_domain", rep.PolicyDomain)
-					} else if inserted {
-						slog.Default().DebugContext(ctx, "ingested tlsrpt report",
-							"project_id", projectID, "inbound_id", inboundID, "org_name", rep.OrgName, "policy_domain", rep.PolicyDomain, "report_id", rep.ReportID, "failures", len(rep.Failures))
-					}
-				}
+	}
+	for _, body := range bodies {
+		if totalDecoded >= budget {
+			break
+		}
+		if dmarcStored < maxDmarcReportsPerMessage || tlsrptStored < maxTlsrptReportsPerMessage {
+			if data, err := maybeGunzipLimit(body, maxDmarcXMLBytes); err == nil && len(data) > 0 && len(data) <= maxDmarcXMLBytes && totalDecoded+len(data) <= budget {
+				totalDecoded += len(data)
+				storeDmarc(data)
+			}
+			if totalDecoded >= budget {
+				break
+			}
+		}
+		if tlsrptStored < maxTlsrptReportsPerMessage {
+			if data, err := maybeGunzipLimit(body, maxTlsrptJSONBytes); err == nil && len(data) > 0 && len(data) <= maxTlsrptJSONBytes && totalDecoded+len(data) <= budget {
+				totalDecoded += len(data)
+				storeTlsrpt(data)
 			}
 		}
 	}

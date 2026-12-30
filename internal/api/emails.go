@@ -53,6 +53,47 @@ type sendEmailRequest struct {
 	// fields: a plain send's canonical hash stays byte-identical.
 	TopicID     string           `json:"topic_id,omitempty"`
 	Attachments []sendAttachment `json:"attachments"`
+	// Tracking narrows the project's tracking settings for this message
+	// only. Omitted fields inherit; true never enables collection the
+	// project did not opt into.
+	Tracking *sendTracking `json:"tracking,omitempty"`
+}
+
+// sendTracking is the per-message tracking override object on a send.
+type sendTracking struct {
+	Open      *bool `json:"open"`
+	Click     *bool `json:"click"`
+	Plaintext *bool `json:"plaintext"`
+}
+
+// applyTrackingOverride turns the per-message tracking object into the
+// internal X-Herald-Track header the outbox worker reads and strips before
+// provider handoff.
+func applyTrackingOverride(req *sendEmailRequest) {
+	if req.Tracking == nil {
+		return
+	}
+	var parts []string
+	add := func(name string, v *bool) {
+		if v == nil {
+			return
+		}
+		if *v {
+			parts = append(parts, name+"=on")
+		} else {
+			parts = append(parts, name+"=off")
+		}
+	}
+	add("open", req.Tracking.Open)
+	add("click", req.Tracking.Click)
+	add("plaintext", req.Tracking.Plaintext)
+	if len(parts) == 0 {
+		return
+	}
+	if req.Headers == nil {
+		req.Headers = map[string]string{}
+	}
+	req.Headers["X-Herald-Track"] = strings.Join(parts, ",")
 }
 
 type sendAttachment struct {
@@ -164,13 +205,7 @@ func (h *handlers) fetchAttachmentURLs(ctx context.Context, in []pendingAttachme
 	if guard == nil {
 		guard = netguard.NewDefault()
 	}
-	client := guard.HTTPClient(attachmentFetchTimeout)
-	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) >= maxAttachmentRedirects {
-			return errors.New("too many redirects")
-		}
-		return nil
-	}
+	client := guard.HTTPClientWithMaxRedirects(attachmentFetchTimeout, maxAttachmentRedirects)
 	total := 0
 	for _, p := range in {
 		total += len(p.att.Content)
@@ -392,10 +427,16 @@ func normalizeEmailRequest(req *sendEmailRequest) *requestError {
 	if strings.ContainsAny(req.Subject, "\r\n") {
 		return badRequest("invalid_subject", "subject must not contain newlines.")
 	}
+	if strings.ContainsAny(req.From, "\r\n") {
+		return badRequest("invalid_sender", "from must not contain newlines.")
+	}
 	if _, err := mail.ParseAddress(req.From); err != nil {
 		return badRequest("invalid_sender", "from must be a valid RFC 5322 address.")
 	}
 	if req.ReplyTo != nil && *req.ReplyTo != "" {
+		if strings.ContainsAny(*req.ReplyTo, "\r\n") {
+			return badRequest("invalid_reply_to", "reply_to must not contain newlines.")
+		}
 		if _, err := mail.ParseAddressList(*req.ReplyTo); err != nil {
 			return badRequest("invalid_reply_to", "reply_to must be a valid RFC 5322 address list.")
 		}
@@ -607,6 +648,7 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 			return e, true, nil
 		}
 	}
+	applyTrackingOverride(&req)
 	// Plain sends (no template, no attachments) have nothing between the
 	// three read gates, so one combined statement answers the sender-domain
 	// switch, organization quota and suppression check before the write.
@@ -1075,6 +1117,8 @@ func (h *handlers) getEmailAttachment(c *gin.Context) {
 		fail(c, http.StatusGone, "attachment_purged", "This attachment was removed by the project retention policy.")
 		return
 	}
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
 	c.Header("Content-Disposition", attachmentDisposition(a.Filename))
 	c.Data(http.StatusOK, a.ContentType, a.Content)
 }

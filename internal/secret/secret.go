@@ -143,7 +143,11 @@ func ParseKeyring(primaryKeyEnv, keysEnv string) (*Keyring, error) {
 			if !ok {
 				return nil, errors.New("HERALD_SECRET_KEYS entries must look like <id>=<base64>")
 			}
-			if err := add(strings.TrimSpace(strings.ToLower(id)), strings.TrimSpace(b64)); err != nil {
+			normID := strings.TrimSpace(strings.ToLower(id))
+			if normID == LegacyKeyID {
+				return nil, errors.New("HERALD_SECRET_KEYS cannot use reserved key id \"legacy\"")
+			}
+			if err := add(normID, strings.TrimSpace(b64)); err != nil {
 				return nil, err
 			}
 		}
@@ -304,8 +308,11 @@ func OpenWith(kr *Keyring, k Key, ciphertext []byte) ([]byte, error) {
 // SealWith encrypts using kr's active key when kr is configured with a
 // non-legacy active key id, keeping legacy Seal(k, plaintext) format otherwise.
 func SealWith(kr *Keyring, k Key, plaintext []byte) ([]byte, error) {
-	if kr != nil && kr.ActiveID() != LegacyKeyID {
-		return kr.Seal(plaintext)
+	if kr != nil {
+		if kr.ActiveID() != LegacyKeyID {
+			return kr.Seal(plaintext)
+		}
+		return Seal(kr.PrimaryKey(), plaintext)
 	}
 	return Seal(k, plaintext)
 }

@@ -1002,6 +1002,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/audit-log/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Verify integrity of the durable hash-chained audit trail
+         * @description Walks the durable `audit_records` chain oldest-first, verifying every `prev_hash` link and recomputing every `record_hash`. Requires the `admin` scope (`audit:admin`). Returns `ok: true` with `checked_records` when intact, or `ok: false` with the failing record detail when tampering or corruption is detected.
+         */
+        get: operations["verifyAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/instance/audit-log/export": {
         parameters: {
             query?: never;
@@ -1728,6 +1748,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/contacts/{id}/consents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Latest consent decisions for a contact
+         * @description Returns the latest `granted`, `refused` or `withdrawn` decision per consent purpose (`tracking.open`, `tracking.click`, `tracking.profile`, `marketing.email`, `marketing.sms`).
+         */
+        get: operations["listContactConsents"];
+        /**
+         * Record consent decisions for a contact
+         * @description Appends one consent ledger entry per item; the latest row per purpose wins and every entry emits `contact.consent_recorded`. When the project has `tracking_require_consent` on, email tracking is only injected when every recipient contact has `granted` for `tracking.open` / `tracking.click`; a later `refused` or `withdrawn` stops new hits for single-recipient tokens.
+         */
+        put: operations["putContactConsents"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/contacts/{id}/subscriptions": {
         parameters: {
             query?: never;
@@ -2113,7 +2157,7 @@ export interface paths {
         };
         /**
          * Tracking settings for this project
-         * @description Open/click tracking is off by default (privacy by default). When enabled (and `HERALD_PUBLIC_URL` is set), sends carry a 1px open pixel and rewritten click links. A verified custom tracking domain (CNAME to the host of `HERALD_PUBLIC_URL`, TLS terminated by the operator's proxy) replaces the instance host in those links; tokens carry the project, so the same endpoints answer on either host.
+         * @description Every collection point is off by default (privacy by default) and opted into separately: `tracking_open` (1 px pixel recording `email.opened`), `tracking_click` (rewrites every HTML link and button anchor through `/t/c/:token`, recording `email.clicked`), `tracking_plaintext` (also rewrites plain-text URLs when click tracking is on), and `tracking_metadata` (records the User-Agent machine classification `bot` / `machine_kind`; no raw User-Agent or IP is stored). `tracking_enabled` is the master switch, true when open or click is on. When a custom tracking domain is verified (CNAME to the host of `HERALD_PUBLIC_URL`, TLS terminated by the operator's proxy) it replaces the instance host in those links; tokens carry the project, so the same endpoints answer on either host.
          */
         get: operations["getTrackingSettings"];
         put?: never;
@@ -2123,7 +2167,7 @@ export interface paths {
         head?: never;
         /**
          * Update tracking for this project
-         * @description Partial update — omitted fields keep their values. A null `tracking_domain` clears the custom domain and its verification; a new domain starts `pending` until `POST /v1/settings/tracking/verify` finds its CNAME pointing at `tracking_target_host`.
+         * @description Partial update — omitted fields keep their values. A null `tracking_domain` clears the custom domain and its verification; a new domain starts `pending` until `POST /v1/settings/tracking/verify` finds its CNAME pointing at `tracking_target_host`. `tracking_enabled: true` alone turns on open, click and metadata collection (legacy all-or-nothing behaviour); `false` turns every flag off. The per-kind flags can be sent alone or together. Per-message sends narrow these settings through the `tracking` object or `X-Herald-Track` / `X-Herald-No-Track` headers; they never widen them.
          */
         patch: operations["patchTrackingSettings"];
         trace?: never;
@@ -2142,6 +2186,50 @@ export interface paths {
          * @description Live DNS check, persisted like domain verification — `verified` when the domain's CNAME resolves to `tracking_target_host` (the host of `HERALD_PUBLIC_URL`), otherwise `failed`. A resolver failure changes nothing. Requires a configured `HERALD_PUBLIC_URL` (`422 public_url_not_configured`) and a set domain (`422 tracking_domain_not_set`). Unverified or absent domains fall back to the instance host in outgoing links, silently.
          */
         post: operations["verifyTrackingDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tracking/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Per-link click stats
+         * @description Aggregated clicks per tracked link, optionally filtered by `message_id` (the email, SMS or push subject id) and `channel` (`email`, `sms`, `push`). Counts distinguish all clicks, human (non-bot-flagged) clicks and unique human-clicked subjects.
+         */
+        get: operations["listTrackingLinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/deliverability/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Imported deliverability snapshots
+         * @description Domain-level aggregate snapshots imported from Google Postmaster or seed-placement tests (`kind=postmaster|seed`), newest period first. Never linked to a contact.
+         */
+        get: operations["listDeliverabilityReports"];
+        put?: never;
+        /**
+         * Import a deliverability snapshot
+         * @description Stores one aggregate Postmaster or seed-placement snapshot for a domain registered in this project. Requires the `stats:read` scope.
+         */
+        post: operations["createDeliverabilityReport"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2780,7 +2868,7 @@ export interface paths {
         put?: never;
         /**
          * Twilio message-status callback for one twilio sender
-         * @description Public webhook: set the Messages API StatusCallback (per message or on the number/messaging service) to this URL. Auth mirrors the inbound webhook exactly: the sender_id names the twilio SMS sender whose sealed auth_token verifies X-Twilio-Signature (base64(HMAC-SHA1(auth_token, url + sorted form params)) over the full request URL; missing/wrong signature 401; unknown, non-twilio or disabled sender 404). Form fields MessageSid and MessageStatus are required; ErrorCode/ErrorMessage are optional. The message is resolved by (sender_id, provider_message_id = MessageSid) and the transition is stored before the 200 (a storage failure answers 503 so Twilio retries). Mapping: delivered -> status delivered, delivered_at stamped, sms.delivered event; failed/undelivered -> status failed (sms.failed event, error detail recorded; a permanent recipient error code — 30006, 30007, 21610, 21614 — also creates a type=sms suppression for the number); sent -> stays sent (stamps sent_at when missing); queued/sending and unknown statuses -> no-op. Terminal states are sticky: delivered, failed, suppressed and canceled never regress, and duplicate callbacks are idempotent (one event). An unknown MessageSid answers 200 and is ignored: a signature-verified callback for a message herald does not hold (callback raced ahead of the send outcome, or for a message sent outside herald on the same account) is normal noise, and a non-2xx would only make Twilio retry it. Generic http senders have no standard callback and android devices cannot report carrier delivery, so their messages stay sent as the terminal state. The supplied URL must be the public URL Twilio called (Host + X-Forwarded-Proto handling as on the inbound webhook).
+         * @description Public webhook: set the Messages API StatusCallback (per message or on the number/messaging service) to this URL. Auth mirrors the inbound webhook exactly: the sender_id names the twilio SMS sender whose sealed auth_token verifies X-Twilio-Signature (base64(HMAC-SHA1(auth_token, url + sorted form params)) over the full request URL; missing/wrong signature 401; unknown, non-twilio or disabled sender 404). Form fields MessageSid and MessageStatus are required; ErrorCode/ErrorMessage are optional. The message is resolved by (sender_id, provider_message_id = MessageSid) and the transition is stored before the 200 (a storage failure answers 503 so Twilio retries). Mapping: delivered -> status delivered, delivered_at stamped, sms.delivered event; read (RCS/WhatsApp only, recipient enabled) -> status delivered and one sms.read event; failed/undelivered -> status failed (sms.failed event, error detail recorded; a permanent recipient error code — 30006, 30007, 21610, 21614 — also creates a type=sms suppression for the number); sent -> stays sent (stamps sent_at when missing); queued/sending and unknown statuses -> no-op. Terminal states are sticky: delivered, failed, suppressed and canceled never regress, and duplicate callbacks are idempotent (one event). An unknown MessageSid answers 200 and is ignored: a signature-verified callback for a message herald does not hold (callback raced ahead of the send outcome, or for a message sent outside herald on the same account) is normal noise, and a non-2xx would only make Twilio retry it. Generic http senders have no standard callback and android devices cannot report carrier delivery, so their messages stay sent as the terminal state. The supplied URL must be the public URL Twilio called (Host + X-Forwarded-Proto handling as on the inbound webhook).
          */
         post: operations["twilioSMSStatusWebhook"];
         delete?: never;
@@ -4030,6 +4118,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/domains/{id}/tracking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Per-domain tracking overrides
+         * @description Returns this sending domain's nullable tracking overrides (`null` inherits the project setting) and its optional custom tracking host plus verification state and CAA records. Requires `domains:read`.
+         */
+        get: operations["getDomainTracking"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update per-domain tracking overrides
+         * @description Partial update: omitted fields keep their overrides, `null` clears an override back to the project setting. The outbox resolves message > domain > project; a domain-level `tracking_domain` replaces the project host once verified. Requires `domains:write`.
+         */
+        patch: operations["patchDomainTracking"];
+        trace?: never;
+    };
+    "/v1/domains/{id}/tracking/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify the domain's custom tracking host CNAME
+         * @description Live DNS check for the domain-level `tracking_domain`; persists `verified`/`failed` like project tracking verification and returns the domain tracking settings with the host's CAA records. Requires `domains:write`.
+         */
+        post: operations["verifyDomainTracking"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/domains/{id}/records": {
         parameters: {
             query?: never;
@@ -4514,7 +4646,7 @@ export interface paths {
         put?: never;
         /**
          * Add a sending domain (Resend shape)
-         * @description Resend's `POST /domains`. Requires the `admin` scope. `name` and `region` are honored (`region` is stored for setup instructions; the instance's configured provider region still governs sending, and it is ignored on SMTP instances). `capabilities.sending` and `capabilities.receiving` are honored onto herald's stored domain switches (omitted fields default to `enabled`; both `disabled` is `400 invalid_request`). `open_tracking` and `click_tracking` set the project's single tracking switch and must agree when both are sent. Options herald does not implement — `tls: enforced`, `custom_return_path`, `tracking_subdomain` — are accepted only at their Resend defaults; any other value is `422 unsupported_option`.
+         * @description Resend's `POST /domains`. Requires the `admin` scope. `name` and `region` are honored (`region` is stored for setup instructions; the instance's configured provider region still governs sending, and it is ignored on SMTP instances). `capabilities.sending` and `capabilities.receiving` are honored onto herald's stored domain switches (omitted fields default to `enabled`; both `disabled` is `400 invalid_request`). `open_tracking` and `click_tracking` set the project's own open/click switches independently. Options herald does not implement — `tls: enforced`, `custom_return_path`, `tracking_subdomain` — are accepted only at their Resend defaults; any other value is `422 unsupported_option`.
          */
         post: operations["resendCreateDomain"];
         delete?: never;
@@ -4546,7 +4678,7 @@ export interface paths {
         head?: never;
         /**
          * Update domain capabilities and tracking (Resend shape)
-         * @description Resend's `PATCH /domains/{domain_id}`. Requires the `admin` scope. Partial update mapped onto herald's domain store: `capabilities.sending` and `capabilities.receiving` update the stored sending/receiving switches (an omitted field keeps its current value, and at least one switch must remain enabled); `open_tracking` and `click_tracking` set the project's single tracking switch (also toggled by `PATCH /v1/settings/tracking`), so they must agree when both are sent. `tls: opportunistic` is a no-op; unsupported values (`tls: enforced`, non-empty `tracking_subdomain` or `custom_return_path`) return `422 unsupported_option`. An unknown or cross-project id returns `404 not_found`.
+         * @description Resend's `PATCH /domains/{domain_id}`. Requires the `admin` scope. Partial update mapped onto herald's domain store: `capabilities.sending` and `capabilities.receiving` update the stored sending/receiving switches (an omitted field keeps its current value, and at least one switch must remain enabled); `open_tracking` and `click_tracking` set the project's open/click switches independently (also toggled by `PATCH /v1/settings/tracking`). `tls: opportunistic` is a no-op; unsupported values (`tls: enforced`, non-empty `tracking_subdomain` or `custom_return_path`) return `422 unsupported_option`. An unknown or cross-project id returns `404 not_found`.
          */
         patch: operations["resendUpdateDomain"];
         trace?: never;
@@ -5593,6 +5725,25 @@ export interface components {
             airgap?: boolean;
             /** @description Bounded (up to 64 per scope) external hostnames contacted through netguard for this project plus shared instance-level helpers only. Never contains other tenants' hosts, URLs, queries or IP literals. */
             observed_external_hosts?: components["schemas"]["EgressHost"][];
+            /** @description Non-secret operator security posture warnings detected at startup. */
+            security_warnings?: string[];
+            security_controls?: components["schemas"]["SecurityControls"];
+        };
+        /** @description Non-secret booleans summarizing active instance security controls. */
+        SecurityControls: {
+            strict_callback_auth?: boolean;
+            secure_cookies?: boolean;
+            trusted_proxies_configured?: boolean;
+            rate_limits_enabled?: boolean;
+            callback_rate_limit_enabled?: boolean;
+            oidc_enabled?: boolean;
+            key_rotation_configured?: boolean;
+            operator_audit_token_configured?: boolean;
+        };
+        AuditVerifyResult: {
+            ok: boolean;
+            checked_records: number;
+            error?: string;
         };
         EgressHost: {
             /** @description Lowercase external hostname (never an IP literal or URL). */
@@ -5618,6 +5769,10 @@ export interface components {
             complained: number;
             failed: number;
             suppressed: number;
+            /** @description Distinct emails with a human (non-bot-flagged) email.opened event in the range; opens are live-only when the email client loads images. */
+            opened: number;
+            /** @description Distinct emails with a human (non-bot-flagged) email.clicked event in the range. */
+            clicked: number;
         };
         StatsGroup: {
             /** @description Group key — a sender domain for `group_by=domain`, an exact tag pair `key=value` for `group_by=tag`, or a provider kind (`ses`, `smtp`, ...) for `group_by=provider`, a template or topic name (or id) for `group_by=template`/`group_by=topic`. */
@@ -6063,6 +6218,16 @@ export interface components {
             /** @description Template version to render. Omitted means the template's current version; the resolved version is stored on the email. */
             template_version?: number;
             variables?: components["schemas"]["TemplateVariables"];
+            tracking?: components["schemas"]["SendTrackingOverride"];
+        };
+        /** @description Per-message narrowing of the project's tracking settings. Omitted fields inherit; `false` turns a collection point off for this message. `true` never enables collection the project has not opted into. */
+        SendTrackingOverride: {
+            /** @description Collect open events for this message. */
+            open?: boolean;
+            /** @description Collect click events for this message. */
+            click?: boolean;
+            /** @description Also rewrite plain-text URLs for this message. */
+            plaintext?: boolean;
         };
         SendAttachment: {
             /** @description Display name only; printable UTF-8, no path separators or control characters. Non-ASCII names are encoded in MIME with RFC 2231 */
@@ -6249,6 +6414,81 @@ export interface components {
         ContactList: {
             data: components["schemas"]["Contact"][];
             next_cursor?: string | null;
+        };
+        ContactConsent: {
+            id: string;
+            /** @enum {string} */
+            purpose: "tracking.open" | "tracking.click" | "tracking.profile" | "marketing.email" | "marketing.sms";
+            /** @enum {string} */
+            status: "granted" | "refused" | "withdrawn";
+            source: string;
+            evidence: Record<string, never>;
+            /** Format: date-time */
+            recorded_at: string;
+        };
+        ContactConsentList: {
+            data: components["schemas"]["ContactConsent"][];
+        };
+        ContactConsentPutRequest: {
+            consents: {
+                /** @enum {string} */
+                purpose: "tracking.open" | "tracking.click" | "tracking.profile" | "marketing.email" | "marketing.sms";
+                /** @enum {string} */
+                status: "granted" | "refused" | "withdrawn";
+                source?: string;
+                evidence?: Record<string, never>;
+            }[];
+        };
+        TrackingLinkStat: {
+            id: string;
+            target_url: string;
+            label: string;
+            /** @enum {string} */
+            channel: "email" | "sms" | "push";
+            subject_type: string;
+            subject_id: string;
+            clicks: number;
+            human_clicks: number;
+            unique_clicks: number;
+            /** Format: date-time */
+            first_clicked_at: string | null;
+            /** Format: date-time */
+            last_clicked_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        TrackingLinkStatList: {
+            data: components["schemas"]["TrackingLinkStat"][];
+        };
+        DeliverabilityReport: {
+            id: string;
+            domain: string;
+            /** @enum {string} */
+            kind: "postmaster" | "seed";
+            /** Format: date-time */
+            period_start: string;
+            /** Format: date-time */
+            period_end: string;
+            source: string;
+            summary: Record<string, never>;
+            payload: Record<string, never>;
+            /** Format: date-time */
+            created_at: string;
+        };
+        DeliverabilityReportList: {
+            data: components["schemas"]["DeliverabilityReport"][];
+        };
+        DeliverabilityReportCreate: {
+            domain: string;
+            /** @enum {string} */
+            kind: "postmaster" | "seed";
+            /** Format: date-time */
+            period_start: string;
+            /** Format: date-time */
+            period_end: string;
+            source?: string;
+            summary?: Record<string, never>;
+            payload?: Record<string, never>;
         };
         CreateContactRequest: {
             /** @description Contact email address. Display-name forms are accepted and normalized to the lowercase mailbox. */
@@ -6615,7 +6855,18 @@ export interface components {
             require_checks?: boolean;
         };
         TrackingSettings: {
+            /** @description Master switch, true when open or click tracking is on. Off by default (privacy by default). */
             tracking_enabled: boolean;
+            /** @description Collect open events by injecting a 1 px pixel into HTML email. Off by default. */
+            tracking_open: boolean;
+            /** @description Collect click events by rewriting links (including buttons, which are anchors in email HTML) through `/t/c/:token`. Off by default; requires no cookie, stores no recipient metadata unless `tracking_metadata` is on. */
+            tracking_click: boolean;
+            /** @description Also rewrite http(s) URLs in the plain-text part when click tracking is on. Off by default. */
+            tracking_plaintext: boolean;
+            /** @description Record user-agent-derived client classification on open/click events (`bot`, `machine_kind` = apple, gmail, generic). Off by default; no user agent or IP is stored. */
+            tracking_metadata: boolean;
+            /** @description When true, email open/click tracking is injected only when every recipient contact has a recorded `granted` consent for `tracking.open` / `tracking.click` (see `PUT /v1/contacts/{id}/consents`). Off by default. */
+            tracking_require_consent: boolean;
             /** @description Custom tracking hostname (CNAME to `tracking_target_host`), or null when unset. */
             tracking_domain?: string | null;
             /**
@@ -6628,11 +6879,53 @@ export interface components {
              * @description When the domain was last checked, or null.
              */
             tracking_domain_checked_at?: string | null;
+            /** @description CAA records ("flag tag value") seen for the tracking domain on the last verify check. */
+            tracking_domain_caa?: string[];
             /** @description Hostname of `HERALD_PUBLIC_URL` — the CNAME target operators point `tracking_domain` at. Null when no public URL is configured. */
             tracking_target_host?: string | null;
         };
+        DomainTrackingSettings: {
+            domain_id: string;
+            tracking_open?: boolean | null;
+            tracking_click?: boolean | null;
+            tracking_plaintext?: boolean | null;
+            tracking_metadata?: boolean | null;
+            tracking_require_consent?: boolean | null;
+            tracking_domain?: string | null;
+            /** @enum {string} */
+            tracking_domain_status: "unset" | "pending" | "verified" | "failed";
+            /** Format: date-time */
+            tracking_domain_checked_at?: string | null;
+            tracking_target_host?: string | null;
+            tracking_domain_caa?: string[];
+        };
+        DomainTrackingUpdate: {
+            /** @description Null inherits the project setting. */
+            tracking_open?: boolean | null;
+            /** @description Null inherits the project setting. */
+            tracking_click?: boolean | null;
+            /** @description Null inherits the project setting. */
+            tracking_plaintext?: boolean | null;
+            /** @description Null inherits the project setting. */
+            tracking_metadata?: boolean | null;
+            /** @description Null inherits the project setting. */
+            tracking_require_consent?: boolean | null;
+            /** @description Domain-level tracking host; null clears it and inherits the project host. */
+            tracking_domain?: string | null;
+        };
         TrackingSettingsUpdate: {
+            /** @description Legacy all-or-nothing switch. `true` on its own turns open, click and metadata collection on; `false` turns every flag off. Omitted leaves the per-kind flags unchanged unless another flag is sent. */
             tracking_enabled?: boolean;
+            /** @description Collect open events (pixel). */
+            tracking_open?: boolean;
+            /** @description Collect click events (rewritten links). */
+            tracking_click?: boolean;
+            /** @description Also rewrite plain-text URLs when click tracking is on. */
+            tracking_plaintext?: boolean;
+            /** @description Record user-agent-derived client classification on opens and clicks. */
+            tracking_metadata?: boolean;
+            /** @description Require recorded recipient consent before injecting email tracking; off by default. */
+            tracking_require_consent?: boolean;
             /** @description Custom tracking hostname, or null to clear it. Omitted leaves the domain unchanged. */
             tracking_domain?: string | null;
         };
@@ -6988,7 +7281,7 @@ export interface components {
             brand_name?: string | null;
         };
         /** @enum {string} */
-        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled" | "sms.queued" | "sms.sent" | "sms.delivered" | "sms.failed" | "sms.suppressed" | "sms.canceled" | "sms.opted_out" | "sms.opted_in" | "sms.received" | "sms_sender.created" | "sms_sender.updated" | "sms_sender.deleted" | "sms_sender.token_rotated" | "push.queued" | "push.sent" | "push.failed" | "push.canceled" | "push.subscription_gone" | "push_subscription.created" | "push_subscription.updated" | "push_subscription.deleted" | "push_sender.created" | "push_sender.updated" | "push_sender.deleted" | "voice.queued" | "voice.scheduled" | "voice.dialing" | "voice.ringing" | "voice.in_progress" | "voice.completed" | "voice.busy" | "voice.no_answer" | "voice.failed" | "voice.suppressed" | "voice.canceled" | "voice.inbound" | "voice.test" | "voice_sender.created" | "voice_sender.updated" | "voice_sender.deleted" | "verification.created" | "verification.verified" | "verification.failed" | "verification.expired" | "verification.canceled" | "agent.write";
+        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.opened" | "email.clicked" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled" | "sms.queued" | "sms.scheduled" | "sms.sent" | "sms.delivered" | "sms.read" | "sms.clicked" | "sms.delivery_unknown" | "sms.failed" | "sms.suppressed" | "sms.canceled" | "sms.opted_out" | "sms.opted_in" | "sms.received" | "sms_sender.created" | "sms_sender.updated" | "sms_sender.deleted" | "sms_sender.token_rotated" | "push.queued" | "push.sent" | "push.clicked" | "push.failed" | "push.canceled" | "push.subscription_gone" | "push_subscription.created" | "push_subscription.updated" | "push_subscription.deleted" | "push_sender.created" | "push_sender.updated" | "push_sender.deleted" | "voice.queued" | "voice.scheduled" | "voice.dialing" | "voice.ringing" | "voice.in_progress" | "voice.completed" | "voice.busy" | "voice.no_answer" | "voice.failed" | "voice.suppressed" | "voice.canceled" | "voice.inbound" | "voice.test" | "voice_sender.created" | "voice_sender.updated" | "voice_sender.deleted" | "verification.created" | "verification.verified" | "verification.failed" | "verification.expired" | "verification.canceled" | "agent.write";
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
@@ -8667,9 +8960,9 @@ export interface components {
             capabilities: components["schemas"]["ResendDomainCapabilities"];
             /** @description Present on get/create/verify responses. */
             records?: components["schemas"]["ResendDomainRecord"][];
-            /** @description The project's tracking switch (herald governs opens and clicks together) */
+            /** @description The project's open tracking switch */
             open_tracking?: boolean;
-            /** @description Same single switch as open_tracking */
+            /** @description The project's click tracking switch */
             click_tracking?: boolean;
             tracking_subdomain?: string | null;
         };
@@ -8700,9 +8993,9 @@ export interface components {
             region?: "us-east-1" | "eu-west-1" | "sa-east-1" | "ap-northeast-1";
             /** @description Accepted only when absent; any value is `422 unsupported_option`. */
             custom_return_path?: string;
-            /** @description Sets the project's single tracking switch (also toggled by `PATCH /v1/settings/tracking`). When both flags are sent they must agree, else `422 unsupported_option`; omitted leaves the switch unchanged. */
+            /** @description Sets the project's open tracking switch (also toggled by `PATCH /v1/settings/tracking`). Omitted leaves it unchanged. */
             open_tracking?: boolean;
-            /** @description Same single switch as `open_tracking`; see that field. */
+            /** @description Sets the project's click tracking switch (also toggled by `PATCH /v1/settings/tracking`). Omitted leaves it unchanged. */
             click_tracking?: boolean;
             /**
              * @description Accepted only as `opportunistic`; `enforced` is `422 unsupported_option`.
@@ -11538,6 +11831,30 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    verifyAuditLog: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Verification result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditVerifyResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     exportInstanceAuditLog: {
         parameters: {
             query?: {
@@ -13100,6 +13417,62 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listContactConsents: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactConsentList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putContactConsents: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactConsentPutRequest"];
+            };
+        };
+        responses: {
+            /** @description Current consent list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactConsentList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listContactSubscriptions: {
         parameters: {
             query?: never;
@@ -13903,6 +14276,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TrackingSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTrackingLinks: {
+        parameters: {
+            query?: {
+                /** @description Email */
+                message_id?: string;
+                /** @description Tracking channel. */
+                channel?: "email" | "sms" | "push";
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingLinkStatList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listDeliverabilityReports: {
+        parameters: {
+            query?: {
+                /** @description Registered domain name. */
+                domain?: string;
+                /** @description Report kind. */
+                kind?: "postmaster" | "seed";
+                /** @description Maximum reports (default 100). */
+                limit?: number;
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliverabilityReportList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createDeliverabilityReport: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeliverabilityReportCreate"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliverabilityReport"];
                 };
             };
             default: components["responses"]["Error"];
@@ -15027,7 +15488,7 @@ export interface operations {
                 "application/x-www-form-urlencoded": {
                     MessageSid: string;
                     /** @enum {string} */
-                    MessageStatus: "queued" | "sending" | "sent" | "delivered" | "failed" | "undelivered";
+                    MessageStatus: "queued" | "sending" | "sent" | "delivered" | "read" | "failed" | "undelivered";
                     ErrorCode?: string;
                     ErrorMessage?: string;
                 };
@@ -16969,6 +17430,88 @@ export interface operations {
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    getDomainTracking: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DomainTrackingSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    patchDomainTracking: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainTrackingUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DomainTrackingSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    verifyDomainTracking: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DomainTrackingSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
         };
     };
     listDomainRecords: {

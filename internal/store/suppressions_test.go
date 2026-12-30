@@ -108,3 +108,40 @@ func TestSuppressedAddressesAreProjectScoped(t *testing.T) {
 		t.Fatalf("suppression leaked across projects: %v", hits)
 	}
 }
+
+func TestSuppressionsAreChannelScopedForSharedPhoneNumbers(t *testing.T) {
+	ctx := context.Background()
+	st := New(testdb.New(t))
+	project, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone := "+14155550132"
+	if _, err := st.CreateSuppression(ctx, project.ID, "voice", &phone, nil, "DNC", nil); err != nil {
+		t.Fatalf("voice suppression: %v", err)
+	}
+	if _, err := st.CreateSuppression(ctx, project.ID, "sms", &phone, nil, "STOP", nil); err != nil {
+		t.Fatalf("sms suppression alongside voice: %v", err)
+	}
+	smsHits, err := st.SuppressedAddressesForChannel(ctx, project.ID, "sms", []string{phone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hit, ok := smsHits[phone]; !ok || hit.Type != "sms" {
+		t.Fatalf("sms channel hits=%v, want sms row", smsHits)
+	}
+	voiceHits, err := st.SuppressedAddressesForChannel(ctx, project.ID, "voice", []string{phone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hit, ok := voiceHits[phone]; !ok || hit.Type != "voice" {
+		t.Fatalf("voice channel hits=%v, want voice row", voiceHits)
+	}
+	emailHits, err := st.SuppressedAddressesForChannel(ctx, project.ID, "email", []string{"user@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(emailHits) != 0 {
+		t.Fatalf("email channel unexpectedly hit=%v", emailHits)
+	}
+}

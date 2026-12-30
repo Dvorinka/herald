@@ -139,11 +139,16 @@ func TestTotpEnrollConfirmLoginDisable(t *testing.T) {
 	if rec, eb := loginWith(wrongCode(raw)); rec.Code != http.StatusUnauthorized || eb.Error.Code != "invalid_credentials" {
 		t.Fatalf("login wrong code: %d %s", rec.Code, eb.Error.Code)
 	}
-	if rec, eb := loginWith(goodCode); rec.Code != http.StatusOK {
+	// The code consumed to confirm enrollment cannot be replayed at login.
+	if rec, eb := loginWith(goodCode); rec.Code != http.StatusUnauthorized || eb.Error.Code != "invalid_credentials" {
+		t.Fatalf("login with enrollment code: %d %s", rec.Code, eb.Error.Code)
+	}
+	// The next time step's code logs in once, then cannot be replayed.
+	nextCode := currentTotpCode(raw, totpStepAt(time.Now())+1)
+	if rec, eb := loginWith(nextCode); rec.Code != http.StatusOK {
 		t.Fatalf("login good code: %d %s", rec.Code, eb.Error.Code)
 	}
-	// The same time-step code cannot be replayed.
-	if rec, eb := loginWith(goodCode); rec.Code != http.StatusUnauthorized || eb.Error.Code != "invalid_credentials" {
+	if rec, eb := loginWith(nextCode); rec.Code != http.StatusUnauthorized || eb.Error.Code != "invalid_credentials" {
 		t.Fatalf("login replayed code: %d %s", rec.Code, eb.Error.Code)
 	}
 	// A recovery code logs in once, then is spent.

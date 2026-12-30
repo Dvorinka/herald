@@ -101,6 +101,9 @@ export interface ProjectStore {
   campaign: S["CampaignSettings"];
   usageLimits: S["UsageLimits"];
   tracking: S["TrackingSettings"];
+  trackingLinks: S["TrackingLinkStat"][];
+  deliverabilityReports: S["DeliverabilityReport"][];
+  domainTracking: Map<string, S["DomainTrackingSettings"]>;
   members: S["Member"][];
   invites: S["Invite"][];
   inviteTokens: Map<string, string>;
@@ -446,16 +449,18 @@ const domainOf = (from: string): string => {
   return m.slice(m.lastIndexOf("@") + 1);
 };
 
-const STAT_FIELDS: Partial<Record<S["EventType"], "sent" | "delivered" | "bounced" | "complained" | "failed" | "suppressed">> = {
+const STAT_FIELDS: Partial<Record<S["EventType"], "sent" | "delivered" | "bounced" | "complained" | "failed" | "suppressed" | "opened" | "clicked">> = {
   "email.sent": "sent",
   "email.delivered": "delivered",
   "email.bounced": "bounced",
   "email.complained": "complained",
   "email.failed": "failed",
   "email.suppressed": "suppressed",
+  "email.opened": "opened",
+  "email.clicked": "clicked",
 };
 
-const emptyCounts = () => ({ sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 });
+const emptyCounts = () => ({ sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0, opened: 0, clicked: 0 });
 
 export function stats(store: ProjectStore, range: S["StatsRange"], domain?: string, tag?: string, groupBy?: "domain" | "tag" | "provider" | "template" | "topic"): S["Stats"] {
   const empty = store.emails.length === 0;
@@ -483,7 +488,7 @@ export function stats(store: ProjectStore, range: S["StatsRange"], domain?: stri
         const c = empty
           ? { delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 }
           : { delivered: H_DELIVERED[i] ?? 0, bounced: H_BOUNCED[i] ?? 0, complained: H_COMPLAINED[i] ?? 0, failed: H_FAILED[i] ?? 0, suppressed: H_SUPPRESSED[i] ?? 0 };
-        buckets.push({ start: iso(start), sent: c.delivered + c.bounced + c.complained + c.failed + c.suppressed, ...c });
+        buckets.push({ start: iso(start), sent: c.delivered + c.bounced + c.complained + c.failed + c.suppressed, opened: 0, clicked: 0, ...c });
       }
     } else {
       const r = rng(count);
@@ -494,12 +499,12 @@ export function stats(store: ProjectStore, range: S["StatsRange"], domain?: stri
         const complained = empty ? 0 : Math.round(base * r() * 0.0004);
         const failed = empty ? 0 : Math.round(base * 0.0012);
         const suppressed = empty ? 0 : Math.round(base * 0.0015);
-        buckets.push({ start: iso(start), sent: base + bounced + complained + failed + suppressed, delivered: base, bounced, complained, failed, suppressed });
+        buckets.push({ start: iso(start), sent: base + bounced + complained + failed + suppressed, delivered: base, bounced, complained, failed, suppressed, opened: 0, clicked: 0 });
       }
     }
     received = empty ? 0 : range === "24h" ? 1204 : range === "7d" ? 8231 : 33870;
   } else {
-    for (const start of starts) buckets.push({ start: iso(start), sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 });
+    for (const start of starts) buckets.push({ start: iso(start), sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0, opened: 0, clicked: 0 });
     const windowStart = starts[0] ?? 0;
     const windowEnd = windowStart + starts.length * bucketMs;
     const sep = tag?.indexOf("=") ?? -1;
@@ -546,7 +551,7 @@ export function stats(store: ProjectStore, range: S["StatsRange"], domain?: stri
       }
     }
   }
-  const totals = { sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 };
+  const totals = { sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0, opened: 0, clicked: 0 };
   for (const b of buckets) {
     totals.sent += b.sent;
     totals.delivered += b.delivered;
@@ -554,6 +559,8 @@ export function stats(store: ProjectStore, range: S["StatsRange"], domain?: stri
     totals.complained += b.complained;
     totals.failed += b.failed;
     totals.suppressed += b.suppressed;
+    totals.opened += b.opened;
+    totals.clicked += b.clicked;
   }
   const start = starts[0] ?? today;
   const messages = store.smsMessages.filter((m) => Date.parse(m.created_at) >= start);
@@ -1489,7 +1496,10 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     campaign: defaultCampaignSettings(),
     usageLimits: { monthly_message_limit: 0, sms_daily_limit: 0, voice_daily_limit: 0, usage_alert_percent: 0 },
     retention: { inbound_days: 90, outbound_days: 30 },
-    tracking: { tracking_enabled: false, tracking_domain: null, tracking_domain_status: "unset", tracking_domain_checked_at: null, tracking_target_host: "mail.example.com" },
+    tracking: { tracking_enabled: false, tracking_open: false, tracking_click: false, tracking_plaintext: false, tracking_metadata: false, tracking_require_consent: false, tracking_domain: null, tracking_domain_status: "unset", tracking_domain_checked_at: null, tracking_target_host: "mail.example.com" },
+    trackingLinks: [],
+    deliverabilityReports: [],
+    domainTracking: new Map(),
     members: [],
     invites: [],
     inviteTokens: new Map(),

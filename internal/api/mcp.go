@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -49,6 +50,19 @@ func (c *routerMCPClient) DoRaw(ctx context.Context, method, path string, query 
 	return c.do(ctx, method, path, query, body, extra, limit)
 }
 
+var reservedMCPHeaders = map[string]bool{
+	"authorization":            true,
+	"cookie":                   true,
+	"x-herald-csrf":            true,
+	"herald-project":           true,
+	"x-herald-client":          true,
+	"x-herald-operator-token":  true,
+	"x-herald-bootstrap-token": true,
+	"x-forwarded-for":          true,
+	"x-forwarded-proto":        true,
+	"x-real-ip":                true,
+}
+
 func (c *routerMCPClient) do(ctx context.Context, method, path string, query url.Values, body []byte, extra map[string]string, limit int64) (int, []byte, error) {
 	target := "http://herald.internal" + path
 	if len(query) > 0 {
@@ -73,6 +87,9 @@ func (c *routerMCPClient) do(ctx context.Context, method, path string, query url
 		req.Header.Set("Content-Type", "application/json")
 	}
 	for k, v := range extra {
+		if reservedMCPHeaders[strings.ToLower(strings.TrimSpace(k))] {
+			continue
+		}
 		req.Header.Set(k, v)
 	}
 	rec := &memoryResponseWriter{header: http.Header{}, limit: limit}
@@ -191,10 +208,14 @@ func (h *handlers) registerMCPRoutes(r *gin.Engine, authMW gin.HandlerFunc) {
 		if rawLimit <= 0 {
 			rawLimit = defaultInboundMaxBytes
 		}
+		remoteAddr := c.Request.RemoteAddr
+		if ip := net.ParseIP(c.ClientIP()); ip != nil {
+			remoteAddr = net.JoinHostPort(ip.String(), "0")
+		}
 		client := &routerMCPClient{
 			engine:      r,
 			headers:     c.Request.Header.Clone(),
-			remoteAddr:  c.Request.RemoteAddr,
+			remoteAddr:  remoteAddr,
 			uiBase:      h.mcpUIBase(c),
 			clientName:  "herald-mcp/http",
 			maxRawBytes: rawLimit,
@@ -216,15 +237,15 @@ func (h *handlers) registerMCPRoutes(r *gin.Engine, authMW gin.HandlerFunc) {
 		c.Header("Content-Type", "application/json")
 		c.Data(http.StatusOK, "application/json", out)
 	}
-	r.POST("/mcp", authMW, post)
-	r.GET("/mcp", authMW, func(c *gin.Context) {
+	r.POST("/mcp", noStore(), authMW, post)
+	r.GET("/mcp", noStore(), authMW, func(c *gin.Context) {
 		c.Header("Allow", "POST, DELETE, OPTIONS")
 		fail(c, http.StatusMethodNotAllowed, "method_not_allowed", "This MCP server uses POST for JSON-RPC requests; GET server streams are not offered.")
 	})
-	r.DELETE("/mcp", authMW, func(c *gin.Context) {
+	r.DELETE("/mcp", noStore(), authMW, func(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 	})
-	r.OPTIONS("/mcp", func(c *gin.Context) {
+	r.OPTIONS("/mcp", noStore(), func(c *gin.Context) {
 		c.Header("Allow", "POST, DELETE, OPTIONS")
 		c.Status(http.StatusNoContent)
 	})
@@ -235,7 +256,7 @@ func (h *handlers) mcpUIBase(c *gin.Context) string {
 		return base
 	}
 	scheme := "http"
-	if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
+	if c.Request.TLS != nil || h.secureCookies {
 		scheme = "https"
 	}
 	host := c.Request.Host

@@ -569,8 +569,15 @@ func TestMCPInstallAllClientsPreservesConfigAndDryRun(t *testing.T) {
 					}
 				case "vscode":
 					inputs, _ := root["inputs"].([]any)
-					if len(inputs) != 0 {
-						t.Errorf("vscode inputs lost: %v", root["inputs"])
+					foundInput := false
+					for _, in := range inputs {
+						m, _ := in.(map[string]any)
+						if m["id"] == "herald-api-key" {
+							foundInput = m["type"] == "promptString" && m["password"] == true
+						}
+					}
+					if !foundInput {
+						t.Errorf("vscode password input missing: %v", root["inputs"])
 					}
 					servers, _ := root["servers"].(map[string]any)
 					if _, ok := servers["other"]; !ok {
@@ -579,6 +586,13 @@ func TestMCPInstallAllClientsPreservesConfigAndDryRun(t *testing.T) {
 					h, _ := servers["herald"].(map[string]any)
 					if h["type"] != "stdio" || h["command"] != "herald" {
 						t.Errorf("vscode herald = %v", h)
+					}
+					vEnv, _ := h["env"].(map[string]any)
+					if vEnv["HERALD_API_KEY"] != "${input:herald-api-key}" {
+						t.Errorf("vscode env must reference the secret input: %v", vEnv)
+					}
+					if strings.Contains(string(raw), "hk_live_install_secret") {
+						t.Errorf("vscode workspace config stores the API key in plaintext")
 					}
 				}
 			}

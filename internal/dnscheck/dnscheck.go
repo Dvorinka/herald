@@ -7,8 +7,13 @@ package dnscheck
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
+	"os"
 	"strings"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -90,6 +95,92 @@ func LookupTXT(ctx context.Context, host string) ([]string, error) {
 
 // LookupCNAME is the default resolver CNAME lookup behind custom tracking
 // domain verification; an injected replacement serves tests.
+// LookupCAA returns the CAA records ("flag tag value") for a host so
+// tracking-domain verification can show whether an operator's CA is
+// authorised. The Go standard resolver has no CAA method, so this sends one
+// type-257 query to the first nameserver in /etc/resolv.conf. A host with no
+// CAA records returns nil, nil.
+func LookupCAA(ctx context.Context, host string) ([]string, error) {
+	host = strings.TrimSuffix(strings.TrimSpace(host), ".")
+	if host == "" {
+		return nil, nil
+	}
+	server := "127.0.0.53:53"
+	if b, err := os.ReadFile("/etc/resolv.conf"); err == nil {
+		for _, line := range strings.Split(string(b), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 && fields[0] == "nameserver" {
+				server = net.JoinHostPort(fields[1], "53")
+				break
+			}
+		}
+	}
+	name, err := dnsmessage.NewName(host + ".")
+	if err != nil {
+		return nil, err
+	}
+	var qb dnsmessage.Builder
+	qb = dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: uint16(0x4845), RecursionDesired: true})
+	if err := qb.StartQuestions(); err != nil {
+		return nil, err
+	}
+	if err := qb.Question(dnsmessage.Question{Name: name, Type: dnsmessage.Type(257), Class: dnsmessage.ClassINET}); err != nil {
+		return nil, err
+	}
+	msg, err := qb.Finish()
+	if err != nil {
+		return nil, err
+	}
+	d := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := d.DialContext(ctx, "udp", server)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := conn.Write(msg); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, 4096)
+	n, err := conn.Read(buf)
+	if err != nil {
+		return nil, err
+	}
+	var p dnsmessage.Parser
+	if _, err := p.Start(buf[:n]); err != nil {
+		return nil, err
+	}
+	if _, err := p.AllQuestions(); err != nil {
+		return nil, err
+	}
+	answers, err := p.AllAnswers()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, a := range answers {
+		if a.Header.Type != dnsmessage.Type(257) {
+			continue
+		}
+		var raw []byte
+		switch body := a.Body.(type) {
+		case *dnsmessage.UnknownResource:
+			raw = body.Data
+		default:
+			continue
+		}
+		if len(raw) < 2 {
+			continue
+		}
+		tagLen := int(raw[1])
+		if len(raw) < 2+tagLen {
+			continue
+		}
+		out = append(out, fmt.Sprintf("%d %s %s", raw[0], string(raw[2:2+tagLen]), string(raw[2+tagLen:])))
+	}
+	return out, nil
+}
+
 func LookupCNAME(ctx context.Context, host string) (string, error) {
 	return net.DefaultResolver.LookupCNAME(ctx, host)
 }

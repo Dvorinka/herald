@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { Schemas } from "@/api/client";
 import { useMe } from "@/api/queries/auth";
 import { useDomains } from "@/api/queries/domains";
-import { useDmarcSummary, useStats } from "@/api/queries/stats";
+import { useDeliverabilityReports, useDmarcSummary, useStats, useTrackingLinks } from "@/api/queries/stats";
 import { Meter, Notice } from "@/components/brand/devices";
 import { GroupsTable } from "@/components/brand/groups-table";
 import { HeatRows, type HeatRow } from "@/components/brand/heat-rows";
@@ -234,6 +234,109 @@ function DmarcSection({ range, domain }: { range: Range; domain: string }) {
   );
 }
 
+function TrackingLinksSection() {
+  useLocale();
+  const q = useTrackingLinks();
+  const rows = q.data?.data ?? [];
+  return (
+    <section className="section card" aria-label={t("Tracked links")} data-testid="analytics-tracking-links">
+      <div className="card-head">
+        <h2>{t("Tracked links")}</h2>
+        <span className="meta hidden sm:inline">{t("human clicks exclude bot-flagged hits")}</span>
+      </div>
+      {q.isError ? (
+        <ErrorState error={q.error} retry={() => void q.refetch()} />
+      ) : !q.data ? (
+        <Skeleton className="h-[120px] w-full rounded-[20px] bg-bg-hover" />
+      ) : rows.length === 0 ? (
+        <p className="text-sm text-fg-muted">
+          {t("No tracked links yet. Links appear here once a project with click tracking on sends a message.")}
+        </p>
+      ) : (
+        <table className="table table-stack groups" aria-label={t("Tracked links")}>
+          <thead>
+            <tr>
+              <th scope="col">{t("Link")}</th>
+              <th scope="col">{t("Channel")}</th>
+              <th scope="col" className="num">{t("Human clicks")}</th>
+              <th scope="col" className="num">{t("Unique")}</th>
+              <th scope="col" className="num">{t("All clicks")}</th>
+              <th scope="col">{t("Last clicked")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id} data-testid="analytics-tracking-link-row">
+                <td>
+                  <div className="font-medium">{r.label || r.target_url}</div>
+                  <div className="subtle mono">{r.label ? r.target_url : r.subject_id}</div>
+                </td>
+                <td>{r.channel}</td>
+                <td className="num">{formatNumber(r.human_clicks)}</td>
+                <td className="num">{formatNumber(r.unique_clicks)}</td>
+                <td className="num">{formatNumber(r.clicks)}</td>
+                <td>{r.last_clicked_at ? new Date(r.last_clicked_at).toLocaleString(intlLocale()) : "-"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+function summaryLine(summary: Schemas["DeliverabilityReport"]["summary"]): string {
+  return Object.entries(summary)
+    .map(([k, v]) => `${k}: ${typeof v === "object" && v !== null ? JSON.stringify(v) : String(v)}`)
+    .join(" · ");
+}
+
+function DeliverabilitySection({ domain }: { domain: string }) {
+  useLocale();
+  const q = useDeliverabilityReports({ domain: domain || undefined });
+  const rows = q.data?.data ?? [];
+  return (
+    <section className="section card" aria-label={t("Deliverability snapshots")} data-testid="analytics-deliverability">
+      <div className="card-head">
+        <h2>{t("Deliverability snapshots")}</h2>
+        <span className="meta hidden sm:inline">{t("domain-level Postmaster and seed-placement imports")}</span>
+      </div>
+      {q.isError ? (
+        <ErrorState error={q.error} retry={() => void q.refetch()} />
+      ) : !q.data ? (
+        <Skeleton className="h-[120px] w-full rounded-[20px] bg-bg-hover" />
+      ) : rows.length === 0 ? (
+        <p className="text-sm text-fg-muted">
+          {t("No deliverability snapshots yet. Import a Google Postmaster or seed-placement report with POST /v1/deliverability/reports.")}
+        </p>
+      ) : (
+        <table className="table table-stack groups" aria-label={t("Deliverability snapshots")}>
+          <thead>
+            <tr>
+              <th scope="col">{t("Domain")}</th>
+              <th scope="col">{t("Kind")}</th>
+              <th scope="col">{t("Period")}</th>
+              <th scope="col">{t("Source")}</th>
+              <th scope="col">{t("Summary")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id} data-testid="analytics-deliverability-row">
+                <td className="font-medium">{r.domain}</td>
+                <td>{r.kind}</td>
+                <td>{new Date(r.period_start).toLocaleDateString(intlLocale())} - {new Date(r.period_end).toLocaleDateString(intlLocale())}</td>
+                <td>{r.source || "-"}</td>
+                <td className="mono text-xs">{summaryLine(r.summary)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
 export default function Analytics() {
   useLocale();
   const project = useProject();
@@ -358,8 +461,10 @@ export default function Analytics() {
           )}
         </>
       )}
-      {/* DMARC reads its own endpoint, so it stays visible even when the
+      {/* These read their own endpoints, so they stay visible even when the
           sending stats above are empty or errored. */}
+      <TrackingLinksSection />
+      <DeliverabilitySection domain={domain} />
       <DmarcSection range={range} domain={domain} />
     </>
   );

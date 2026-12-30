@@ -96,6 +96,11 @@ func ExchangeRefreshToken(ctx context.Context, client *http.Client, endpoint str
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
+	// Never follow redirects on the token endpoint: the POST body holds the
+	// client secret and refresh token, which Go would re-send to the new host.
+	cloned := *client
+	cloned.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	client = &cloned
 	form := url.Values{
 		"grant_type":    {"refresh_token"},
 		"client_id":     {clientID},

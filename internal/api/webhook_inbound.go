@@ -73,6 +73,29 @@ func (h *handlers) webhookInbound(c *gin.Context) {
 		fail(c, http.StatusRequestEntityTooLarge, "message_too_large", "The mapped message is over the configured size limit.")
 		return
 	}
+	if len(recipients) == 0 {
+		fail(c, http.StatusBadRequest, "invalid_recipient", "The mapped message names no envelope recipients.")
+		return
+	}
+	if len(recipients) > maxInboundRecipients {
+		fail(c, http.StatusBadRequest, "invalid_recipient", "At most 100 envelope recipients are accepted.")
+		return
+	}
+	recipients, err = parseAddressList(recipients)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_recipient", "Every recipient must be an email address.")
+		return
+	}
+	disabled, err := h.allReceivingDisabled(ctx, src.ProjectID, recipients)
+	if err != nil {
+		h.log.ErrorContext(ctx, "read recipient domain", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "The message could not be checked; it was not acknowledged.")
+		return
+	}
+	if disabled {
+		fail(c, http.StatusForbidden, "domain_receiving_disabled", "Receiving is disabled for every recipient domain. Nothing was stored; retry after the operator re-enables receiving.")
+		return
+	}
 	m, duplicate, err := inbound.AcceptPushed(ctx, h.store, src.ProjectID, store.InboundSourceWebhook, recipients, raw, "", c.ClientIP())
 	if err != nil {
 		h.log.ErrorContext(ctx, "accept webhook inbound", "source", src.ID, "error", err)

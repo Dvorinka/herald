@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	gotime "time"
@@ -209,7 +210,10 @@ func (s *APNSSender) sendOnce(ctx context.Context, msg APNSMessage, forceJWT boo
 		payload[k] = v
 	}
 	raw, _ := json.Marshal(payload)
-	endpoint := s.cfg.baseURL() + "/3/device/" + msg.Token
+	if strings.TrimSpace(msg.Token) == "" {
+		return "", &PermanentError{Err: errors.New("apns device token is empty")}
+	}
+	endpoint := s.cfg.baseURL() + "/3/device/" + url.PathEscape(msg.Token)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return "", &PermanentError{Err: err}

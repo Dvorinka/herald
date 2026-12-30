@@ -43,9 +43,13 @@ type DirectConfig struct {
 	ProbeDomain string
 	// Resolver resolves MX/A records. Default net.DefaultResolver.
 	Resolver MXResolver
-	// DialContext dials MX hosts. Default is a net.Dialer with a 10s
-	// timeout. Tests inject a mapping dialer.
+	// DialContext dials MX hosts. Default uses Guard when set, else a
+	// net.Dialer with a 10s timeout. Tests inject a mapping dialer.
 	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+	// Guard enforces SSRF/egress policy on recipient MX hosts (including
+	// when ProxyURL is configured). Nil leaves dialing unrestricted only
+	// when DialContext is explicitly injected.
+	Guard *netguard.Guard
 	// LocalAddr binds outbound connections to a source address
 	// ("203.0.113.5" or "203.0.113.5:0"). Empty leaves the OS choice.
 	LocalAddr string
@@ -471,7 +475,7 @@ func (d *Direct) connect(ctx context.Context, t mxTarget, enforceTLS bool, local
 }
 
 func (c *directConn) greet() error {
-	code, msg, err := c.tp.ReadResponse(220)
+	code, msg, err := readBoundedSMTPResponse(c.tp.R, 220)
 	if err != nil {
 		if code == 0 {
 			return Transient(fmt.Errorf("direct: read greeting: %w", err))
@@ -495,8 +499,8 @@ func (c *directConn) ehlo() (string, int) {
 	}
 	var b strings.Builder
 	code := 0
-	for {
-		line, err := c.tp.ReadLine()
+	for i := 0; i < maxSMTPReplyLines; i++ {
+		line, err := readBoundedSMTPLine(c.tp.R, maxSMTPReplyLineBytes)
 		if err != nil {
 			return b.String(), 0
 		}
@@ -513,10 +517,10 @@ func (c *directConn) ehlo() (string, int) {
 			b.WriteByte('\n')
 		}
 		if len(line) < 4 || line[3] != '-' {
-			break
+			return b.String(), code
 		}
 	}
-	return b.String(), code
+	return b.String(), 0
 }
 
 func hasExtension(extensions, name string) bool {
@@ -546,7 +550,7 @@ func (c *directConn) close() {
 }
 
 func (c *directConn) expect(want int) error {
-	code, msg, err := c.tp.ReadResponse(want)
+	code, msg, err := readBoundedSMTPResponse(c.tp.R, want)
 	if err != nil {
 		if code == 0 {
 			return Transient(fmt.Errorf("direct: read: %w", err))
@@ -590,7 +594,7 @@ func (c *directConn) data(raw []byte) (string, error) {
 	if err := w.Close(); err != nil {
 		return "", Transient(fmt.Errorf("direct: finish message: %w", err))
 	}
-	code, msg, err := c.tp.ReadResponse(250)
+	code, msg, err := readBoundedSMTPResponse(c.tp.R, 250)
 	if err != nil {
 		if code == 0 {
 			return "", Transient(fmt.Errorf("direct: read acceptance: %w", err))
@@ -600,8 +604,9 @@ func (c *directConn) data(raw []byte) (string, error) {
 	return acceptanceID(msg), nil
 }
 
-// dialMX dials one MX address honouring an injected dialer, a
-// configured proxy, or the default dialer (with LocalAddr binding).
+// dialMX dials one MX address honouring an injected dialer, Guard
+// (including before proxying), a configured proxy, or the default
+// dialer (with LocalAddr binding).
 func (d *Direct) dialMX(ctx context.Context, addr string, localOverride ...string) (net.Conn, error) {
 	if d.cfg.DialContext != nil {
 		return d.cfg.DialContext(ctx, "tcp", addr)
@@ -614,10 +619,27 @@ func (d *Direct) dialMX(ctx context.Context, addr string, localOverride ...strin
 	if err != nil {
 		return nil, err
 	}
-	dialer := net.Dialer{Timeout: 10 * time.Second, LocalAddr: local}
 	if d.proxyURL != nil {
+		if d.cfg.Guard != nil {
+			host, _, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			if err := d.cfg.Guard.ValidateHost(ctx, host); err != nil {
+				return nil, err
+			}
+		}
+		dialer := net.Dialer{Timeout: 10 * time.Second, LocalAddr: local}
 		return dialViaProxy(ctx, dialer, d.proxyURL, addr)
 	}
+	if d.cfg.Guard != nil {
+		var laddr net.Addr
+		if local != nil {
+			laddr = local
+		}
+		return d.cfg.Guard.DialContextWithLocalAddr(ctx, "tcp", addr, laddr)
+	}
+	dialer := net.Dialer{Timeout: 10 * time.Second, LocalAddr: local}
 	return dialer.DialContext(ctx, "tcp", addr)
 }
 

@@ -273,3 +273,59 @@ func TestRFC6376BodyHashVectors(t *testing.T) {
 		t.Fatalf("bare CR simple body = %q", got)
 	}
 }
+
+func TestVerifyHardeningRejectsSHA1ZeroLAndMalformedTags(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubTXT := "v=DKIM1; k=rsa; p=" + base64.StdEncoding.EncodeToString(pubDER)
+	queries := 0
+	lookup := func(string) ([]string, error) {
+		queries++
+		return []string{pubTXT}, nil
+	}
+	makeMsg := func(sig string) string {
+		return "DKIM-Signature: " + sig + "\r\nFrom: a@example.com\r\nSubject: hi\r\n\r\nbody\r\n"
+	}
+
+	// rsa-sha1 must be rejected without even querying DNS.
+	vs, err := VerifyWithOptions(strings.NewReader(makeMsg("v=1; a=rsa-sha1; d=example.com; s=sel; h=from; bh=AAAA; b=BBBB")), &VerifyOptions{LookupTXT: lookup})
+	if err != nil || len(vs) != 1 || vs[0].Err == nil || !strings.Contains(vs[0].Err.Error(), "unsupported algorithm") {
+		t.Fatalf("rsa-sha1 result = %+v err=%v", vs, err)
+	}
+	if queries != 0 {
+		t.Fatalf("rsa-sha1 triggered %d DNS lookups", queries)
+	}
+
+	// l=0 must be rejected.
+	vs, err = VerifyWithOptions(strings.NewReader(makeMsg("v=1; a=rsa-sha256; d=example.com; s=sel; h=from; l=0; bh=AAAA; b=BBBB")), &VerifyOptions{LookupTXT: lookup})
+	if err != nil || len(vs) != 1 || vs[0].Err == nil || !strings.Contains(vs[0].Err.Error(), "invalid l tag") {
+		t.Fatalf("l=0 result = %+v err=%v", vs, err)
+	}
+
+	// Malformed trailing garbage in x= and l= must be rejected.
+	vs, err = VerifyWithOptions(strings.NewReader(makeMsg("v=1; a=rsa-sha256; d=example.com; s=sel; h=from; x=123abc; bh=AAAA; b=BBBB")), &VerifyOptions{LookupTXT: lookup})
+	if err != nil || len(vs) != 1 || vs[0].Err == nil || !strings.Contains(vs[0].Err.Error(), "invalid x tag") {
+		t.Fatalf("malformed x result = %+v err=%v", vs, err)
+	}
+	vs, err = VerifyWithOptions(strings.NewReader(makeMsg("v=1; a=rsa-sha256; d=example.com; s=sel; h=from; l=4xyz; bh=AAAA; b=BBBB")), &VerifyOptions{LookupTXT: lookup})
+	if err != nil || len(vs) != 1 || vs[0].Err == nil || !strings.Contains(vs[0].Err.Error(), "invalid l tag") {
+		t.Fatalf("malformed l result = %+v err=%v", vs, err)
+	}
+
+	// More than maxSignatures headers are capped at maxSignatures.
+	var many strings.Builder
+	for i := 0; i < maxSignatures+5; i++ {
+		many.WriteString("DKIM-Signature: v=1; a=rsa-sha256; d=example.com; s=sel; h=from; bh=AAAA; b=BBBB\r\n")
+	}
+	many.WriteString("From: a@example.com\r\nSubject: hi\r\n\r\nbody\r\n")
+	vs, err = VerifyWithOptions(strings.NewReader(many.String()), &VerifyOptions{LookupTXT: lookup})
+	if err != nil || len(vs) != maxSignatures {
+		t.Fatalf("len(vs) = %d, want %d (err=%v)", len(vs), maxSignatures, err)
+	}
+}

@@ -69,8 +69,13 @@ func (h *handlers) oidcRedirectURI(c *gin.Context) string {
 // paths, never back into the auth pages. The callback lands here after
 // sign-in, so an attacker-chosen next must not become an open redirect.
 func safeNextPath(raw string) string {
-	if raw == "" || len(raw) > 2048 || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.HasPrefix(raw, "/\\") {
+	if raw == "" || len(raw) > 2048 || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.ContainsRune(raw, '\\') {
 		return "/"
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < 0x20 || raw[i] == 0x7f {
+			return "/"
+		}
 	}
 	path := raw
 	if i := strings.Index(raw, "?"); i >= 0 {
@@ -94,17 +99,21 @@ func (h *handlers) setOIDCCookie(c *gin.Context, name, value string) {
 	})
 }
 
+func (h *handlers) clearOIDCCookie(c *gin.Context, name string) {
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     name,
+		Value:    "",
+		Path:     "/v1/auth/oidc",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   h.useSecureCookies(c),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
 func (h *handlers) clearOIDCCookies(c *gin.Context) {
 	for _, name := range []string{oidcStateCookie, oidcNonceCookie, oidcVerifierCookie, oidcNextCookie, oidcLinkCookie} {
-		http.SetCookie(c.Writer, &http.Cookie{
-			Name:     name,
-			Value:    "",
-			Path:     "/v1/auth/oidc",
-			MaxAge:   -1,
-			HttpOnly: true,
-			Secure:   h.useSecureCookies(c),
-			SameSite: http.SameSiteLaxMode,
-		})
+		h.clearOIDCCookie(c, name)
 	}
 }
 
@@ -133,6 +142,10 @@ func (h *handlers) oidcLogin(c *gin.Context) {
 	link := c.Query("link") == "1" || c.Query("link") == "true"
 	var linkUserID string
 	if link {
+		if strings.EqualFold(c.GetHeader("Sec-Fetch-Site"), "cross-site") {
+			fail(c, http.StatusForbidden, "forbidden", "Account linking must be initiated from Herald.")
+			return
+		}
 		_, linkUser, err := sessionFromCookie(c, h.store)
 		if err != nil {
 			fail(c, http.StatusUnauthorized, "unauthorized", "Sign in to continue.")
@@ -169,6 +182,8 @@ func (h *handlers) oidcLogin(c *gin.Context) {
 	h.setOIDCCookie(c, oidcNextCookie, safeNextPath(c.Query("next")))
 	if link {
 		h.setOIDCCookie(c, oidcLinkCookie, linkUserID)
+	} else {
+		h.clearOIDCCookie(c, oidcLinkCookie)
 	}
 
 	scope := "openid profile email"
@@ -259,6 +274,7 @@ func (h *handlers) oidcCallback(c *gin.Context) {
 	// flow (?link=1), or creates a fresh account — failing closed when
 	// the email already belongs to an unlinked account.
 	u, err := h.store.UserByOIDCIdentity(ctx, issuer, claims.Subject)
+	linkedIdentity := false
 	switch {
 	case err == nil:
 		// Bound: u is the account this subject was first bound to.
@@ -270,6 +286,7 @@ func (h *handlers) oidcCallback(c *gin.Context) {
 				return
 			}
 			u = sessUser
+			linkedIdentity = true
 		} else {
 			u, err = h.createOIDCUser(c, name, email)
 			if errors.Is(err, store.ErrExists) {
@@ -336,11 +353,20 @@ func (h *handlers) oidcCallback(c *gin.Context) {
 		details["role"] = matchedRole
 	}
 	detailsJSON, _ := json.Marshal(details)
+	auditAction := "oidc.login"
 	if _, err := h.store.AppendAuditRecord(ctx, store.AuditRecordInput{
 		ActorType: "user", ActorID: u.ID, ActorName: u.Name, ActorIP: peerIP(c),
-		Action: "oidc.login", ResourceType: "user", ResourceID: u.ID, Details: detailsJSON,
+		Action: auditAction, ResourceType: "user", ResourceID: u.ID, Details: detailsJSON,
 	}); err != nil {
 		h.log.WarnContext(ctx, "oidc audit record", "error", err, "request_id", c.GetString(ctxRequestID))
+	}
+	if linkedIdentity {
+		if _, err := h.store.AppendAuditRecord(ctx, store.AuditRecordInput{
+			ActorType: "user", ActorID: u.ID, ActorName: u.Name, ActorIP: peerIP(c),
+			Action: "oidc.identity.linked", ResourceType: "user", ResourceID: u.ID, Details: detailsJSON,
+		}); err != nil {
+			h.log.WarnContext(ctx, "oidc link audit record", "error", err, "request_id", c.GetString(ctxRequestID))
+		}
 	}
 	h.log.InfoContext(ctx, "oidc sign-in", "user_id", u.ID, "peer_ip", peerIP(c), "request_id", c.GetString(ctxRequestID))
 	h.clearOIDCCookies(c)
@@ -384,7 +410,8 @@ func oidcDisplayName(claims oidc.Claims, email string) string {
 }
 
 func (h *handlers) registerOIDCRoutes(r *gin.Engine) {
-	r.GET("/v1/auth/oidc/config", h.oidcConfig)
-	r.GET("/v1/auth/oidc/login", h.oidcLogin)
-	r.GET("/v1/auth/oidc/callback", h.oidcCallback)
+	g := r.Group("/v1/auth/oidc", noStore())
+	g.GET("/config", h.oidcConfig)
+	g.GET("/login", h.oidcLogin)
+	g.GET("/callback", h.oidcCallback)
 }

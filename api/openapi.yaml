@@ -2072,6 +2072,28 @@ paths:
               schema: { type: string, format: binary }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/audit-log/verify:
+    get:
+      tags: [events]
+      operationId: verifyAuditLog
+      summary: Verify integrity of the durable hash-chained audit trail
+      description: >-
+        Walks the durable `audit_records` chain oldest-first, verifying every
+        `prev_hash` link and recomputing every `record_hash`. Requires the
+        `admin` scope (`audit:admin`). Returns `ok: true` with
+        `checked_records` when intact, or `ok: false` with the failing
+        record detail when tampering or corruption is detected.
+      x-herald-since: v1.13
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: Verification result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditVerifyResult" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/instance/audit-log/export:
     get:
       tags: [events]
@@ -3498,6 +3520,51 @@ paths:
               schema: { $ref: "#/components/schemas/TimelinePage" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/contacts/{id}/consents:
+    get:
+      tags: [contacts]
+      operationId: listContactConsents
+      summary: Latest consent decisions for a contact
+      description: Returns the latest `granted`, `refused` or `withdrawn` decision per consent purpose (`tracking.open`, `tracking.click`, `tracking.profile`, `marketing.email`, `marketing.sms`).
+      x-herald-since: v1.14
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContactConsentList" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      tags: [contacts]
+      operationId: putContactConsents
+      summary: Record consent decisions for a contact
+      description: >-
+        Appends one consent ledger entry per item; the latest row per purpose
+        wins and every entry emits `contact.consent_recorded`. When the
+        project has `tracking_require_consent` on, email tracking is only
+        injected when every recipient contact has `granted` for
+        `tracking.open` / `tracking.click`; a later `refused` or `withdrawn`
+        stops new hits for single-recipient tokens.
+      x-herald-since: v1.14
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ContactConsentPutRequest" }
+      responses:
+        "200":
+          description: Current consent list
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContactConsentList" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/contacts/{id}/subscriptions:
     get:
       tags: [contacts]
@@ -4050,7 +4117,20 @@ paths:
       tags: [session]
       operationId: getTrackingSettings
       summary: Tracking settings for this project
-      description: Open/click tracking is off by default (privacy by default). When enabled (and `HERALD_PUBLIC_URL` is set), sends carry a 1px open pixel and rewritten click links. A verified custom tracking domain (CNAME to the host of `HERALD_PUBLIC_URL`, TLS terminated by the operator's proxy) replaces the instance host in those links; tokens carry the project, so the same endpoints answer on either host.
+      description: >-
+        Every collection point is off by default (privacy by default) and
+        opted into separately: `tracking_open` (1 px pixel recording
+        `email.opened`), `tracking_click` (rewrites every HTML link and
+        button anchor through `/t/c/:token`, recording `email.clicked`),
+        `tracking_plaintext` (also rewrites plain-text URLs when click
+        tracking is on), and `tracking_metadata` (records the User-Agent
+        machine classification `bot` / `machine_kind`; no raw User-Agent or
+        IP is stored). `tracking_enabled` is the master switch, true when
+        open or click is on. When a custom tracking domain is verified
+        (CNAME to the host of `HERALD_PUBLIC_URL`, TLS terminated by the
+        operator's proxy) it replaces the instance host in those links;
+        tokens carry the project, so the same endpoints answer on either
+        host.
       x-herald-since: v0.3
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -4065,7 +4145,16 @@ paths:
       tags: [session]
       operationId: patchTrackingSettings
       summary: Update tracking for this project
-      description: Partial update — omitted fields keep their values. A null `tracking_domain` clears the custom domain and its verification; a new domain starts `pending` until `POST /v1/settings/tracking/verify` finds its CNAME pointing at `tracking_target_host`.
+      description: >-
+        Partial update — omitted fields keep their values. A null
+        `tracking_domain` clears the custom domain and its verification; a
+        new domain starts `pending` until `POST /v1/settings/tracking/verify`
+        finds its CNAME pointing at `tracking_target_host`. `tracking_enabled:
+        true` alone turns on open, click and metadata collection (legacy
+        all-or-nothing behaviour); `false` turns every flag off. The per-kind
+        flags can be sent alone or together. Per-message sends narrow these
+        settings through the `tracking` object or `X-Herald-Track` /
+        `X-Herald-No-Track` headers; they never widen them.
       x-herald-since: v0.3
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -4097,6 +4186,74 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TrackingSettings" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/tracking/links:
+    get:
+      tags: [stats]
+      operationId: listTrackingLinks
+      summary: Per-link click stats
+      description: >-
+        Aggregated clicks per tracked link, optionally filtered by
+        `message_id` (the email, SMS or push subject id) and `channel`
+        (`email`, `sms`, `push`). Counts distinguish all clicks, human
+        (non-bot-flagged) clicks and unique human-clicked subjects.
+      x-herald-since: v1.14
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - { name: message_id, in: query, required: false, schema: { type: string }, description: Email, SMS message or push message id. }
+        - { name: channel, in: query, required: false, schema: { type: string, enum: [email, sms, push] }, description: Tracking channel. }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrackingLinkStatList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/deliverability/reports:
+    get:
+      tags: [stats]
+      operationId: listDeliverabilityReports
+      summary: Imported deliverability snapshots
+      description: >-
+        Domain-level aggregate snapshots imported from Google Postmaster or
+        seed-placement tests (`kind=postmaster|seed`), newest period first.
+        Never linked to a contact.
+      x-herald-since: v1.14
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - { name: domain, in: query, required: false, schema: { type: string }, description: Registered domain name. }
+        - { name: kind, in: query, required: false, schema: { type: string, enum: [postmaster, seed] }, description: Report kind. }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 }, description: Maximum reports (default 100). }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeliverabilityReportList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [stats]
+      operationId: createDeliverabilityReport
+      summary: Import a deliverability snapshot
+      description: >-
+        Stores one aggregate Postmaster or seed-placement snapshot for a
+        domain registered in this project. Requires the `stats:read` scope.
+      x-herald-since: v1.14
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeliverabilityReportCreate" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeliverabilityReport" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/domains:
@@ -5093,7 +5250,8 @@ paths:
         provider_message_id = MessageSid) and the transition is stored
         before the 200 (a storage failure answers 503 so Twilio
         retries). Mapping: delivered -> status delivered, delivered_at
-        stamped, sms.delivered event; failed/undelivered -> status
+        stamped, sms.delivered event; read (RCS/WhatsApp only, recipient
+        enabled) -> status delivered and one sms.read event; failed/undelivered -> status
         failed (sms.failed event, error detail recorded; a permanent
         recipient error code — 30006, 30007, 21610, 21614 — also creates
         a type=sms suppression for the number); sent -> stays sent
@@ -5122,7 +5280,7 @@ paths:
               required: [MessageSid, MessageStatus]
               properties:
                 MessageSid: { type: string }
-                MessageStatus: { type: string, enum: [queued, sending, sent, delivered, failed, undelivered] }
+                MessageStatus: { type: string, enum: [queued, sending, sent, delivered, read, failed, undelivered] }
                 ErrorCode: { type: string }
                 ErrorMessage: { type: string }
       responses:
@@ -7034,6 +7192,74 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /v1/domains/{id}/tracking:
+    get:
+      tags: [domains]
+      operationId: getDomainTracking
+      summary: Per-domain tracking overrides
+      description: >-
+        Returns this sending domain's nullable tracking overrides (`null`
+        inherits the project setting) and its optional custom tracking host
+        plus verification state and CAA records. Requires `domains:read`.
+      x-herald-since: v1.14
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DomainTrackingSettings" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [domains]
+      operationId: patchDomainTracking
+      summary: Update per-domain tracking overrides
+      description: >-
+        Partial update: omitted fields keep their overrides, `null` clears an
+        override back to the project setting. The outbox resolves message >
+        domain > project; a domain-level `tracking_domain` replaces the
+        project host once verified. Requires `domains:write`.
+      x-herald-since: v1.14
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DomainTrackingUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DomainTrackingSettings" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/domains/{id}/tracking/verify:
+    post:
+      tags: [domains]
+      operationId: verifyDomainTracking
+      summary: Verify the domain's custom tracking host CNAME
+      description: >-
+        Live DNS check for the domain-level `tracking_domain`; persists
+        `verified`/`failed` like project tracking verification and returns the
+        domain tracking settings with the host's CAA records. Requires
+        `domains:write`.
+      x-herald-since: v1.14
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DomainTrackingSettings" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/domains/{id}/records:
     get:
       tags: [domains]
@@ -7839,7 +8065,7 @@ paths:
         `capabilities.receiving` are honored onto herald's stored domain
         switches (omitted fields default to `enabled`; both `disabled` is
         `400 invalid_request`). `open_tracking` and `click_tracking` set the
-        project's single tracking switch and must agree when both are sent.
+        project's own open/click switches independently.
         Options herald does not implement — `tls: enforced`,
         `custom_return_path`, `tracking_subdomain` — are accepted only at
         their Resend defaults; any other value is `422 unsupported_option`.
@@ -7870,9 +8096,8 @@ paths:
         `capabilities.sending` and `capabilities.receiving` update the stored
         sending/receiving switches (an omitted field keeps its current value,
         and at least one switch must remain enabled); `open_tracking` and
-        `click_tracking` set the project's single tracking switch (also
-        toggled by `PATCH /v1/settings/tracking`), so they must agree when
-        both are sent. `tls: opportunistic` is a no-op; unsupported values
+        `click_tracking` set the project's open/click switches independently
+        (also toggled by `PATCH /v1/settings/tracking`). `tls: opportunistic` is a no-op; unsupported values
         (`tls: enforced`, non-empty `tracking_subdomain` or
         `custom_return_path`) return `422 unsupported_option`. An unknown or
         cross-project id returns `404 not_found`.
@@ -10020,6 +10245,33 @@ components:
             netguard for this project plus shared instance-level helpers only.
             Never contains other tenants' hosts, URLs, queries or IP literals.
           items: { $ref: "#/components/schemas/EgressHost" }
+        security_warnings:
+          type: array
+          description: Non-secret operator security posture warnings detected at startup.
+          items: { type: string }
+        security_controls:
+          $ref: "#/components/schemas/SecurityControls"
+
+    SecurityControls:
+      type: object
+      description: Non-secret booleans summarizing active instance security controls.
+      properties:
+        strict_callback_auth: { type: boolean }
+        secure_cookies: { type: boolean }
+        trusted_proxies_configured: { type: boolean }
+        rate_limits_enabled: { type: boolean }
+        callback_rate_limit_enabled: { type: boolean }
+        oidc_enabled: { type: boolean }
+        key_rotation_configured: { type: boolean }
+        operator_audit_token_configured: { type: boolean }
+
+    AuditVerifyResult:
+      type: object
+      required: [ok, checked_records]
+      properties:
+        ok: { type: boolean }
+        checked_records: { type: integer, minimum: 0 }
+        error: { type: string }
 
     EgressHost:
       type: object
@@ -10037,7 +10289,7 @@ components:
 
     StatsCounts:
       type: object
-      required: [sent, delivered, bounced, complained, failed, suppressed]
+      required: [sent, delivered, bounced, complained, failed, suppressed, opened, clicked]
       properties:
         sent: { type: integer }
         delivered: { type: integer }
@@ -10045,6 +10297,8 @@ components:
         complained: { type: integer }
         failed: { type: integer }
         suppressed: { type: integer }
+        opened: { type: integer, description: Distinct emails with a human (non-bot-flagged) email.opened event in the range; opens are live-only when the email client loads images. }
+        clicked: { type: integer, description: Distinct emails with a human (non-bot-flagged) email.clicked event in the range. }
 
     StatsGroup:
       type: object
@@ -10600,6 +10854,18 @@ components:
         template_id: { type: string, description: "A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail." }
         template_version: { type: integer, minimum: 1, description: "Template version to render. Omitted means the template's current version; the resolved version is stored on the email." }
         variables: { $ref: "#/components/schemas/TemplateVariables" }
+        tracking: { $ref: "#/components/schemas/SendTrackingOverride" }
+
+    SendTrackingOverride:
+      type: object
+      description: >-
+        Per-message narrowing of the project's tracking settings. Omitted
+        fields inherit; `false` turns a collection point off for this message.
+        `true` never enables collection the project has not opted into.
+      properties:
+        open: { type: boolean, description: Collect open events for this message. }
+        click: { type: boolean, description: Collect click events for this message. }
+        plaintext: { type: boolean, description: Also rewrite plain-text URLs for this message. }
 
     SendAttachment:
       type: object
@@ -10862,6 +11128,95 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/Contact" } }
         next_cursor: { type: [string, "null"] }
+
+    ContactConsent:
+      type: object
+      required: [id, purpose, status, source, evidence, recorded_at]
+      properties:
+        id: { type: string }
+        purpose: { type: string, enum: [tracking.open, tracking.click, tracking.profile, marketing.email, marketing.sms] }
+        status: { type: string, enum: [granted, refused, withdrawn] }
+        source: { type: string }
+        evidence: { type: object }
+        recorded_at: { type: string, format: date-time }
+
+    ContactConsentList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/ContactConsent" } }
+
+    ContactConsentPutRequest:
+      type: object
+      required: [consents]
+      properties:
+        consents:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            required: [purpose, status]
+            properties:
+              purpose: { type: string, enum: [tracking.open, tracking.click, tracking.profile, marketing.email, marketing.sms] }
+              status: { type: string, enum: [granted, refused, withdrawn] }
+              source: { type: string, maxLength: 200 }
+              evidence: { type: object }
+
+    TrackingLinkStat:
+      type: object
+      required: [id, target_url, label, channel, subject_type, subject_id, clicks, human_clicks, unique_clicks, first_clicked_at, last_clicked_at, created_at]
+      properties:
+        id: { type: string }
+        target_url: { type: string }
+        label: { type: string }
+        channel: { type: string, enum: [email, sms, push] }
+        subject_type: { type: string }
+        subject_id: { type: string }
+        clicks: { type: integer }
+        human_clicks: { type: integer }
+        unique_clicks: { type: integer }
+        first_clicked_at: { type: [string, "null"], format: date-time }
+        last_clicked_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    TrackingLinkStatList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/TrackingLinkStat" } }
+
+    DeliverabilityReport:
+      type: object
+      required: [id, domain, kind, period_start, period_end, source, summary, payload, created_at]
+      properties:
+        id: { type: string }
+        domain: { type: string }
+        kind: { type: string, enum: [postmaster, seed] }
+        period_start: { type: string, format: date-time }
+        period_end: { type: string, format: date-time }
+        source: { type: string }
+        summary: { type: object }
+        payload: { type: object }
+        created_at: { type: string, format: date-time }
+
+    DeliverabilityReportList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/DeliverabilityReport" } }
+
+    DeliverabilityReportCreate:
+      type: object
+      required: [domain, kind, period_start, period_end]
+      properties:
+        domain: { type: string }
+        kind: { type: string, enum: [postmaster, seed] }
+        period_start: { type: string, format: date-time }
+        period_end: { type: string, format: date-time }
+        source: { type: string, maxLength: 200 }
+        summary: { type: object }
+        payload: { type: object }
 
     CreateContactRequest:
       type: object
@@ -11315,9 +11670,26 @@ components:
 
     TrackingSettings:
       type: object
-      required: [tracking_enabled]
+      required: [tracking_enabled, tracking_open, tracking_click, tracking_plaintext, tracking_metadata, tracking_require_consent]
       properties:
-        tracking_enabled: { type: boolean }
+        tracking_enabled:
+          type: boolean
+          description: Master switch, true when open or click tracking is on. Off by default (privacy by default).
+        tracking_open:
+          type: boolean
+          description: Collect open events by injecting a 1 px pixel into HTML email. Off by default.
+        tracking_click:
+          type: boolean
+          description: Collect click events by rewriting links (including buttons, which are anchors in email HTML) through `/t/c/:token`. Off by default; requires no cookie, stores no recipient metadata unless `tracking_metadata` is on.
+        tracking_plaintext:
+          type: boolean
+          description: Also rewrite http(s) URLs in the plain-text part when click tracking is on. Off by default.
+        tracking_metadata:
+          type: boolean
+          description: Record user-agent-derived client classification on open/click events (`bot`, `machine_kind` = apple, gmail, generic). Off by default; no user agent or IP is stored.
+        tracking_require_consent:
+          type: boolean
+          description: When true, email open/click tracking is injected only when every recipient contact has a recorded `granted` consent for `tracking.open` / `tracking.click` (see `PUT /v1/contacts/{id}/consents`). Off by default.
         tracking_domain:
           type: string
           nullable: true
@@ -11331,15 +11703,52 @@ components:
           format: date-time
           nullable: true
           description: When the domain was last checked, or null.
+        tracking_domain_caa:
+          type: array
+          items: { type: string }
+          description: CAA records ("flag tag value") seen for the tracking domain on the last verify check.
         tracking_target_host:
           type: string
           nullable: true
           description: Hostname of `HERALD_PUBLIC_URL` — the CNAME target operators point `tracking_domain` at. Null when no public URL is configured.
 
+    DomainTrackingSettings:
+      type: object
+      required: [domain_id, tracking_domain_status]
+      properties:
+        domain_id: { type: string }
+        tracking_open: { type: [boolean, "null"] }
+        tracking_click: { type: [boolean, "null"] }
+        tracking_plaintext: { type: [boolean, "null"] }
+        tracking_metadata: { type: [boolean, "null"] }
+        tracking_require_consent: { type: [boolean, "null"] }
+        tracking_domain: { type: [string, "null"] }
+        tracking_domain_status: { type: string, enum: [unset, pending, verified, failed] }
+        tracking_domain_checked_at: { type: [string, "null"], format: date-time }
+        tracking_target_host: { type: [string, "null"] }
+        tracking_domain_caa: { type: array, items: { type: string } }
+
+    DomainTrackingUpdate:
+      type: object
+      properties:
+        tracking_open: { type: [boolean, "null"], description: Null inherits the project setting. }
+        tracking_click: { type: [boolean, "null"], description: Null inherits the project setting. }
+        tracking_plaintext: { type: [boolean, "null"], description: Null inherits the project setting. }
+        tracking_metadata: { type: [boolean, "null"], description: Null inherits the project setting. }
+        tracking_require_consent: { type: [boolean, "null"], description: Null inherits the project setting. }
+        tracking_domain: { type: [string, "null"], description: Domain-level tracking host; null clears it and inherits the project host. }
+
     TrackingSettingsUpdate:
       type: object
       properties:
-        tracking_enabled: { type: boolean }
+        tracking_enabled:
+          type: boolean
+          description: Legacy all-or-nothing switch. `true` on its own turns open, click and metadata collection on; `false` turns every flag off. Omitted leaves the per-kind flags unchanged unless another flag is sent.
+        tracking_open: { type: boolean, description: Collect open events (pixel). }
+        tracking_click: { type: boolean, description: Collect click events (rewritten links). }
+        tracking_plaintext: { type: boolean, description: Also rewrite plain-text URLs when click tracking is on. }
+        tracking_metadata: { type: boolean, description: Record user-agent-derived client classification on opens and clicks. }
+        tracking_require_consent: { type: boolean, description: Require recorded recipient consent before injecting email tracking; off by default. }
         tracking_domain:
           type: string
           nullable: true
@@ -11799,6 +12208,8 @@ components:
         - email.sent
         - email.delayed
         - email.delivered
+        - email.opened
+        - email.clicked
         - email.bounced
         - email.complained
         - email.failed
@@ -11818,8 +12229,12 @@ components:
         - webhook.test
         - webhook.endpoint_disabled
         - sms.queued
+        - sms.scheduled
         - sms.sent
         - sms.delivered
+        - sms.read
+        - sms.clicked
+        - sms.delivery_unknown
         - sms.failed
         - sms.suppressed
         - sms.canceled
@@ -11832,6 +12247,7 @@ components:
         - sms_sender.token_rotated
         - push.queued
         - push.sent
+        - push.clicked
         - push.failed
         - push.canceled
         - push.subscription_gone
@@ -14049,8 +14465,8 @@ components:
           type: array
           items: { $ref: "#/components/schemas/ResendDomainRecord" }
           description: Present on get/create/verify responses.
-        open_tracking: { type: boolean, description: The project's tracking switch (herald governs opens and clicks together) }
-        click_tracking: { type: boolean, description: Same single switch as open_tracking }
+        open_tracking: { type: boolean, description: The project's open tracking switch }
+        click_tracking: { type: boolean, description: The project's click tracking switch }
         tracking_subdomain: { type: [string, "null"] }
 
     ResendListDomainsItem:
@@ -14091,10 +14507,10 @@ components:
           description: Accepted only when absent; any value is `422 unsupported_option`.
         open_tracking:
           type: boolean
-          description: Sets the project's single tracking switch (also toggled by `PATCH /v1/settings/tracking`). When both flags are sent they must agree, else `422 unsupported_option`; omitted leaves the switch unchanged.
+          description: Sets the project's open tracking switch (also toggled by `PATCH /v1/settings/tracking`). Omitted leaves it unchanged.
         click_tracking:
           type: boolean
-          description: Same single switch as `open_tracking`; see that field.
+          description: Sets the project's click tracking switch (also toggled by `PATCH /v1/settings/tracking`). Omitted leaves it unchanged.
         tls:
           type: string
           enum: [opportunistic, enforced]

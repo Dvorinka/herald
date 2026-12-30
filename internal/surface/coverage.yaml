@@ -230,6 +230,21 @@ operations:
   getContactTimeline:
     cli: contacts timeline
     mcp: contacts/timeline
+  createDeliverabilityReport:
+    cli: deliverability report-create
+    mcp: deliverability/report_create
+  listDeliverabilityReports:
+    cli: deliverability reports
+    mcp: deliverability/reports
+  listContactConsents:
+    cli: contacts consents
+    mcp: contacts/consents
+  listTrackingLinks:
+    cli: deliverability tracking-links
+    mcp: deliverability/tracking_links
+  putContactConsents:
+    cli: contacts consents-put
+    mcp: contacts/consents_put
   getDirectWarmupSchedule:
     cli: warmup get
     mcp: warmup/get
@@ -1000,9 +1015,21 @@ operations:
   updateWebhookEndpoint:
     cli: webhooks update
     mcp: webhooks/update
+  verifyAuditLog:
+    cli: audit verify
+    mcp: audit/verify
   verifyDomain:
     cli: domains verify
     mcp: domains/verify
+  getDomainTracking:
+    cli: domains tracking-get
+    mcp: domains/tracking_get
+  patchDomainTracking:
+    cli: domains tracking-update
+    mcp: domains/tracking_update
+  verifyDomainTracking:
+    cli: domains tracking-verify
+    mcp: domains/tracking_verify
   verifyTrackingDomain:
     cli: settings tracking verify
     mcp: settings/tracking_verify

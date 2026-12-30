@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	gotime "time"
@@ -45,11 +46,13 @@ func (c FCMConfig) tokenURI() string {
 	return "https://oauth2.googleapis.com/token"
 }
 
+var fcmProjectID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+
 func (c FCMConfig) sendURL() string {
 	if c.SendURL != "" {
 		return c.SendURL
 	}
-	return "https://fcm.googleapis.com/v1/projects/" + c.ProjectID + "/messages:send"
+	return "https://fcm.googleapis.com/v1/projects/" + url.PathEscape(c.ProjectID) + "/messages:send"
 }
 
 // ParseRSAPrivateKey reads a PEM RSA private key (PKCS#8 or PKCS#1).
@@ -95,6 +98,9 @@ type FCMSender struct {
 func NewFCMSender(cfg FCMConfig, client *http.Client) (*FCMSender, error) {
 	if strings.TrimSpace(cfg.ProjectID) == "" {
 		return nil, errors.New("fcm sender needs config.project_id")
+	}
+	if !fcmProjectID.MatchString(cfg.ProjectID) {
+		return nil, errors.New("fcm config.project_id has invalid characters")
 	}
 	if strings.TrimSpace(cfg.Email) == "" {
 		return nil, errors.New("fcm sender needs credentials.service_account_email")

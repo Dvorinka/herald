@@ -10,7 +10,6 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -18,8 +17,17 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"strings"
 	"time"
+)
+
+const (
+	// maxSignatures caps how many DKIM-Signature headers are verified per
+	// message to prevent DNS lookup amplification.
+	maxSignatures = 10
+	// maxMessageBytes bounds memory allocation when reading raw messages.
+	maxMessageBytes = 50 << 20
 )
 
 // ErrNoSignature reports a message with no DKIM-Signature field.
@@ -130,9 +138,12 @@ func Sign(w io.Writer, r io.Reader, options *SignOptions) error {
 	if options.Signer == nil {
 		return errors.New("dkim: signer is required")
 	}
-	raw, err := io.ReadAll(r)
+	raw, err := io.ReadAll(io.LimitReader(r, maxMessageBytes+1))
 	if err != nil {
 		return fmt.Errorf("dkim: read message: %w", err)
+	}
+	if len(raw) > maxMessageBytes {
+		return fmt.Errorf("dkim: message exceeds %d bytes", maxMessageBytes)
 	}
 	fields, body, err := parseMessage(raw)
 	if err != nil {
@@ -227,9 +238,12 @@ func Verify(r io.Reader) ([]*Verification, error) {
 
 // VerifyWithOptions verifies all DKIM signatures using options.
 func VerifyWithOptions(r io.Reader, options *VerifyOptions) ([]*Verification, error) {
-	raw, err := io.ReadAll(r)
+	raw, err := io.ReadAll(io.LimitReader(r, maxMessageBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("dkim: read message: %w", err)
+	}
+	if len(raw) > maxMessageBytes {
+		return nil, fmt.Errorf("dkim: message exceeds %d bytes", maxMessageBytes)
 	}
 	fields, body, err := parseMessage(raw)
 	if err != nil {
@@ -243,6 +257,9 @@ func VerifyWithOptions(r io.Reader, options *VerifyOptions) ([]*Verification, er
 	}
 	if len(sigFields) == 0 {
 		return nil, ErrNoSignature
+	}
+	if len(sigFields) > maxSignatures {
+		sigFields = sigFields[:maxSignatures]
 	}
 	lookupTXT := net.LookupTXT
 	if options != nil && options.LookupTXT != nil {
@@ -276,8 +293,6 @@ func verifyWithKey(fields []headerField, body []byte, sigField headerField, tags
 	switch alg {
 	case "rsa-sha256", "ed25519-sha256":
 		hashFunc = crypto.SHA256
-	case "rsa-sha1":
-		hashFunc = crypto.SHA1
 	default:
 		return fmt.Errorf("dkim: unsupported algorithm %q", alg)
 	}
@@ -329,8 +344,8 @@ func verifyWithKey(fields []headerField, body []byte, sigField headerField, tags
 		return fmt.Errorf("dkim: decode b: %w", err)
 	}
 	if xStr, ok := tags["x"]; ok && strings.TrimSpace(xStr) != "" {
-		var exp int64
-		if _, err := fmt.Sscanf(strings.TrimSpace(xStr), "%d", &exp); err != nil {
+		exp, err := strconv.ParseInt(strings.TrimSpace(xStr), 10, 64)
+		if err != nil || exp < 0 {
 			return errors.New("dkim: invalid x tag")
 		}
 		if time.Now().Unix() > exp {
@@ -339,23 +354,17 @@ func verifyWithKey(fields []headerField, body []byte, sigField headerField, tags
 	}
 	canonBody := canonicalizeBody(body, bc)
 	if lStr, ok := tags["l"]; ok && strings.TrimSpace(lStr) != "" {
-		var l int
-		if _, err := fmt.Sscanf(strings.TrimSpace(lStr), "%d", &l); err != nil || l < 0 {
+		l, err := strconv.ParseInt(strings.TrimSpace(lStr), 10, 64)
+		if err != nil || l <= 0 {
 			return errors.New("dkim: invalid l tag")
 		}
-		if l > len(canonBody) {
+		if l > int64(len(canonBody)) {
 			return errors.New("dkim: body length exceeds body")
 		}
 		canonBody = canonBody[:l]
 	}
-	var bodyDigest []byte
-	if hashFunc == crypto.SHA1 {
-		sum := sha1.Sum(canonBody)
-		bodyDigest = sum[:]
-	} else {
-		sum := sha256.Sum256(canonBody)
-		bodyDigest = sum[:]
-	}
+	sum := sha256.Sum256(canonBody)
+	bodyDigest := sum[:]
 	if !hmac.Equal(bodyDigest, expectedBH) {
 		return errors.New("dkim: body hash did not verify")
 	}
@@ -390,7 +399,7 @@ func verifyWithKey(fields []headerField, body []byte, sigField headerField, tags
 
 	switch pub := pub.(type) {
 	case *rsa.PublicKey:
-		if alg != "rsa-sha256" && alg != "rsa-sha1" {
+		if alg != "rsa-sha256" {
 			return errors.New("dkim: key type does not match algorithm")
 		}
 		if err := rsa.VerifyPKCS1v15(pub, hashFunc, digest, sigBytes); err != nil {
@@ -477,13 +486,9 @@ func parseKeyRecordAndKey(txt, alg string) (string, any, error) {
 		keyType = "rsa"
 	}
 	if hTag, ok := tags["h"]; ok {
-		wantHash := "sha256"
-		if alg == "rsa-sha1" {
-			wantHash = "sha1"
-		}
 		allowed := false
 		for _, item := range strings.Split(hTag, ":") {
-			if strings.EqualFold(strings.TrimSpace(item), wantHash) {
+			if strings.EqualFold(strings.TrimSpace(item), "sha256") {
 				allowed = true
 				break
 			}
@@ -515,7 +520,7 @@ func parseKeyRecordAndKey(txt, alg string) (string, any, error) {
 	}
 	switch keyType {
 	case "rsa":
-		if alg != "rsa-sha256" && alg != "rsa-sha1" {
+		if alg != "rsa-sha256" {
 			return keyType, nil, errors.New("dkim: rsa key does not match algorithm")
 		}
 		if pub, err := x509.ParsePKIXPublicKey(der); err == nil {

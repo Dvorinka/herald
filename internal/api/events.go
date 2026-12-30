@@ -20,15 +20,16 @@ var eventTypes = map[string]bool{
 	"email.delivered": true, "email.bounced": true, "email.complained": true,
 	"email.failed": true, "email.suppressed": true, "email.test": true, "email.canceled": true,
 	"email.opened": true, "email.clicked": true, "email.replied": true,
+	"sms.clicked": true, "push.clicked": true,
 	"inbound.received": true, "inbound.stored": true, "inbound.duplicate": true,
 	"inbound.failed": true, "inbound.routed": true, "inbound.route_failed": true,
 	"domain.verified": true, "domain.failed": true, "domain.degraded": true,
 	"webhook.test": true, "webhook.endpoint_disabled": true,
-	"sms.queued": true, "sms.sent": true, "sms.delivered": true,
-	"sms.failed": true, "sms.suppressed": true, "sms.canceled": true,
+	"sms.queued": true, "sms.scheduled": true, "sms.sent": true, "sms.delivered": true,
+	"sms.read": true, "sms.delivery_unknown": true, "sms.failed": true, "sms.suppressed": true, "sms.canceled": true,
 	"sms.opted_out": true, "sms.opted_in": true, "sms.received": true,
 	"contact.created": true, "contact.updated": true, "contact.deleted": true, "contact.erased": true,
-	"contact.subscribed": true, "contact.unsubscribed": true,
+	"contact.subscribed": true, "contact.unsubscribed": true, "contact.consent_recorded": true,
 	"broadcast.started": true, "broadcast.completed": true, "broadcast.paused": true,
 	"member.invited": true, "member.invite_revoked": true, "member.joined": true,
 	"member.role_changed": true, "member.removed": true,
@@ -60,7 +61,7 @@ var eventTypeNamespaces = map[string]bool{
 	"contact": true, "broadcast": true, "member": true,
 	"apikey": true, "project": true, "inbound_source": true,
 	"webhook_endpoint": true, "provider": true, "settings": true,
-	"verification": true, "voice": true, "voice_sender": true,
+	"verification": true, "sms": true, "voice": true, "voice_sender": true,
 }
 
 func validEventTypeFilter(t string) bool {

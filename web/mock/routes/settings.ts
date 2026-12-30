@@ -1,6 +1,6 @@
-import type { Route } from "../shared.ts";
-import { projectRecord, stores } from "../data.ts";
-import { HttpError, assertProjectAdmin, field, isObj, readJson, requireCurrentProjectAdmin, storeFor, validRate, webhookURL } from "../shared.ts";
+import type { Route, S } from "../shared.ts";
+import { newId, projectRecord, stores } from "../data.ts";
+import { HttpError, assertProjectAdmin, field, isObj, readJson, requireCurrentProjectAdmin, storeFor, strValue, validRate, webhookURL } from "../shared.ts";
 
 export const routes: Route[] = [
   ["GET", /^\/v1\/settings\/retention$/, (_m, req) => [200, storeFor(req).retention]],
@@ -60,19 +60,86 @@ export const routes: Route[] = [
     s.usageLimits = next;
     return [200, s.usageLimits];
   }],
+  ["GET", /^\/v1\/tracking\/links$/, (_m, req, url) => {
+    const s = storeFor(req);
+    const messageId = url.searchParams.get("message_id") ?? "";
+    const channel = url.searchParams.get("channel") ?? "";
+    const data = s.trackingLinks.filter((l) => (messageId === "" || l.subject_id === messageId) && (channel === "" || l.channel === channel));
+    return [200, { data }];
+  }],
+  ["GET", /^\/v1\/deliverability\/reports$/, (_m, req, url) => {
+    const s = storeFor(req);
+    const domain = url.searchParams.get("domain") ?? "";
+    const kind = url.searchParams.get("kind") ?? "";
+    const data = s.deliverabilityReports.filter((r) => (domain === "" || r.domain === domain) && (kind === "" || r.kind === kind));
+    return [200, { data }];
+  }],
+  ["POST", /^\/v1\/deliverability\/reports$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid JSON.");
+    const domain = strValue(body, "domain").trim().toLowerCase();
+    const kind = field(body, "kind");
+    if (kind !== "postmaster" && kind !== "seed") throw new HttpError(400, "invalid_request", "kind must be postmaster or seed.");
+    if (!/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain)) throw new HttpError(400, "invalid_request", "domain must be a DNS domain such as example.com.");
+    if (!s.domains.some((d) => d.name.toLowerCase() === domain)) throw new HttpError(422, "domain_not_registered", "Register the domain in this project before importing deliverability reports for it.");
+    const summary = field(body, "summary");
+    const payload = field(body, "payload");
+    // SAFETY: domain/kind/period were validated above and summary/payload are
+    // checked JSON objects before this schema-typed report is built.
+    const report = {
+      id: newId("drp"), domain, kind,
+      period_start: strValue(body, "period_start"), period_end: strValue(body, "period_end"),
+      source: strValue(body, "source"),
+      summary: isObj(summary) ? summary : {}, payload: isObj(payload) ? payload : {},
+      created_at: new Date().toISOString(),
+    } as S["DeliverabilityReport"];
+    s.deliverabilityReports = [report, ...s.deliverabilityReports];
+    return [201, report];
+  }],
   ["GET", /^\/v1\/settings\/tracking$/, (_m, req) => [200, storeFor(req).tracking]],
   ["PATCH", /^\/v1\/settings\/tracking$/, async (_m, req) => {
     const s = storeFor(req);
     const body = await readJson(req);
     if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid JSON.");
     const next = { ...s.tracking };
+    const flagKeys = ["tracking_open", "tracking_click", "tracking_plaintext", "tracking_metadata", "tracking_require_consent"] as const;
+    const boolKeys = ["tracking_enabled", ...flagKeys] as const;
+    const vals: Partial<Record<(typeof boolKeys)[number], boolean>> = {};
+    for (const key of boolKeys) {
+      if (!(key in body)) continue;
+      const v = field(body, key);
+      if (typeof v !== "boolean") throw new HttpError(400, "invalid_request", `${key} must be a boolean.`);
+      vals[key] = v;
+    }
     const hasEnabled = "tracking_enabled" in body;
+    const flagPresent = flagKeys.some((key) => key in body);
     const hasDomain = "tracking_domain" in body;
-    if (!hasEnabled && !hasDomain) throw new HttpError(400, "invalid_request", "Send tracking_enabled and/or tracking_domain.");
-    if (hasEnabled) {
-      const v = field(body, "tracking_enabled");
-      if (typeof v !== "boolean") throw new HttpError(400, "invalid_request", "tracking_enabled must be a boolean.");
-      next.tracking_enabled = v;
+    if (!hasEnabled && !flagPresent && !hasDomain) throw new HttpError(400, "invalid_request", "Send a tracking flag and/or tracking_domain.");
+    if (vals.tracking_enabled === false && flagKeys.some((key) => vals[key] === true)) {
+      throw new HttpError(400, "invalid_request", "tracking_enabled cannot be false while a tracking option is true.");
+    }
+    if (hasEnabled || flagPresent) {
+      let flags = { open: next.tracking_open, click: next.tracking_click, plaintext: next.tracking_plaintext, metadata: next.tracking_metadata, requireConsent: next.tracking_require_consent };
+      if (hasEnabled) {
+        if (vals.tracking_enabled === false) flags = { open: false, click: false, plaintext: false, metadata: false, requireConsent: flags.requireConsent };
+        else if (!flagPresent) flags = { open: true, click: true, plaintext: false, metadata: true, requireConsent: flags.requireConsent };
+      }
+      if (vals.tracking_open !== undefined) flags.open = vals.tracking_open;
+      if (vals.tracking_click !== undefined) flags.click = vals.tracking_click;
+      if (vals.tracking_plaintext !== undefined) flags.plaintext = vals.tracking_plaintext;
+      if (vals.tracking_metadata !== undefined) flags.metadata = vals.tracking_metadata;
+      if (vals.tracking_require_consent !== undefined) flags.requireConsent = vals.tracking_require_consent;
+      if (!flags.open && !flags.click) {
+        flags.plaintext = false;
+        flags.metadata = false;
+      }
+      next.tracking_open = flags.open;
+      next.tracking_click = flags.click;
+      next.tracking_plaintext = flags.plaintext;
+      next.tracking_metadata = flags.metadata;
+      next.tracking_require_consent = flags.requireConsent;
+      next.tracking_enabled = flags.open || flags.click;
     }
     if (hasDomain) {
       const v = field(body, "tracking_domain");

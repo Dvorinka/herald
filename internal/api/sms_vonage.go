@@ -64,12 +64,17 @@ func (h *handlers) vonageSMSStatus(c *gin.Context) {
 	for k, vs := range form {
 		params[k] = vs
 	}
-	if secret := store.ParseSMSConfig(snd.ConfigJSON).CallbackSecret; secret != "" {
+	if secret := h.smsCallbackSecret(snd); secret != "" {
 		got := params.Get("secret")
 		if len(got) != len(secret) || subtle.ConstantTimeCompare([]byte(got), []byte(secret)) != 1 {
+			h.metrics.RecordAuthFailure("invalid_callback_auth")
 			fail(c, http.StatusUnauthorized, "unauthorized", "The Vonage callback secret is missing or wrong.")
 			return
 		}
+	} else if h.strictCallbackAuth {
+		h.metrics.RecordAuthFailure("invalid_callback_auth")
+		fail(c, http.StatusUnauthorized, "callback_auth_required", "Strict callback authentication requires a callback secret on this Vonage SMS sender.")
+		return
 	}
 	messageID := strings.TrimSpace(params.Get("messageId"))
 	if messageID == "" {

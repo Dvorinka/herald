@@ -438,7 +438,7 @@ func TestAliasListAndQueryParams(t *testing.T) {
 		query  []string
 	}{
 		{"list_emails", map[string]any{"status": "sent", "limit": 10}, "GET", "/v1/emails", []string{"status=sent", "limit=10"}},
-		{"get_email", map[string]any{"id": "em_a/b"}, "GET", "/v1/emails/em_a%2Fb", nil},
+		{"get_email", map[string]any{"id": "em_a b"}, "GET", "/v1/emails/em_a%20b", nil},
 		{"list_inbound", map[string]any{"status": "received", "q": "x", "limit": 5, "cursor": "c1", "wait": 30}, "GET", "/v1/inbound", []string{"status=received", "q=x", "limit=5", "cursor=c1", "wait=30"}},
 		{"list_events", map[string]any{"type": "email.*", "subject_id": "em_1", "limit": 3}, "GET", "/v1/events", []string{"subject_id=em_1", "limit=3"}},
 		{"list_domains", map[string]any{}, "GET", "/v1/domains", nil},

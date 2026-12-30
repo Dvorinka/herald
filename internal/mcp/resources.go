@@ -225,8 +225,8 @@ func (s *Server) resourceRead(ctx context.Context, raw json.RawMessage) (any, *r
 		}
 		id := strings.TrimSuffix(strings.TrimPrefix(uri, prefix), suffix)
 		decoded, err := url.PathUnescape(id)
-		if err != nil || strings.TrimSpace(decoded) == "" {
-			return nil, &rpcError{Code: codeInvalidParams, Message: fmt.Sprintf("invalid params: resource URI %q has no id", uri)}
+		if err != nil || strings.TrimSpace(decoded) == "" || !validPathSegment(decoded) {
+			return nil, &rpcError{Code: codeInvalidParams, Message: fmt.Sprintf("invalid params: resource URI %q has invalid id", uri)}
 		}
 		return s.readObjectResource(ctx, tpl, uri, decoded)
 	}

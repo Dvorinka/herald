@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -196,6 +197,22 @@ func validSMSMediaURLs(raw []string) ([]string, bool) {
 	return out, true
 }
 
+// validateSMSMediaURLs applies shape checks and the shared outbound URL
+// guard: provider APIs fetch these URLs, so private/loopback targets and
+// credential-bearing URLs are refused at acceptance time.
+func (h *handlers) validateSMSMediaURLs(ctx context.Context, raw []string) ([]string, bool) {
+	urls, ok := validSMSMediaURLs(raw)
+	if !ok {
+		return nil, false
+	}
+	for _, mediaURL := range urls {
+		if err := h.webhookGuard.ValidateURL(ctx, mediaURL); err != nil {
+			return nil, false
+		}
+	}
+	return urls, true
+}
+
 // smsSenderSupportsMedia reports whether a sender kind carries MMS
 // media: twilio (MediaUrl form params) and the generic http adapter
 // (media_urls JSON field). sns, vonage and android refuse media at
@@ -337,9 +354,9 @@ func (h *handlers) sendSMS(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_idempotency_key", "Idempotency-Key may be at most 255 characters.")
 		return
 	}
-	mediaURLs, mediaOK := validSMSMediaURLs(req.MediaURLs)
+	mediaURLs, mediaOK := h.validateSMSMediaURLs(c.Request.Context(), req.MediaURLs)
 	if !mediaOK {
-		fail(c, http.StatusBadRequest, "invalid_request", "media_urls must be at most 10 http(s) URLs, each at most 2048 characters.")
+		fail(c, http.StatusBadRequest, "invalid_request", "media_urls must be at most 10 public http(s) URLs, each at most 2048 characters.")
 		return
 	}
 	requestedSender := ""
@@ -464,7 +481,7 @@ func (h *handlers) sendSMS(c *gin.Context) {
 	// with status suppressed (and an sms.suppressed event), mirroring
 	// email semantics.
 	suppressed := false
-	hits, err := h.store.SuppressedAddresses(ctx, projectID, []string{to})
+	hits, err := h.store.SuppressedAddressesForChannel(ctx, projectID, "sms", []string{to})
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check suppressions. Try again shortly.")
 		return
@@ -647,7 +664,7 @@ func (h *handlers) resendSMSMessage(c *gin.Context) {
 		}
 	}
 	suppressed := false
-	hits, err := h.store.SuppressedAddresses(ctx, projectID, []string{src.ToNumber})
+	hits, err := h.store.SuppressedAddressesForChannel(ctx, projectID, "sms", []string{src.ToNumber})
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check suppressions. Try again shortly.")
 		return
@@ -693,6 +710,12 @@ func (h *handlers) resendSMSMessage(c *gin.Context) {
 		}
 	} else if !suppressed && !assignFirst() {
 		return
+	}
+	if len(src.MediaURLs) > 0 && !suppressed {
+		if _, ok := h.validateSMSMediaURLs(ctx, src.MediaURLs); !ok {
+			fail(c, http.StatusBadRequest, "invalid_request", "media_urls must be at most 10 public http(s) URLs, each at most 2048 characters.")
+			return
+		}
 	}
 	if len(src.MediaURLs) > 0 && !suppressed && senderID != nil && !smsSenderSupportsMedia(chosenKind) {
 		fail(c, http.StatusBadRequest, "unsupported_media", "MMS media_urls are only supported by twilio, plivo, telnyx and http senders; the sns, vonage and android kinds cannot carry attachments.")
@@ -805,6 +828,22 @@ func (h *handlers) pollSMS(c *gin.Context) {
 				_ = h.store.DeferSMS(ctx, m.ID, until)
 				c.Status(http.StatusNoContent)
 				return
+			}
+			// Re-check suppression at handoff: a STOP/opt-out or operator
+			// suppression may have landed after the row was queued. The
+			// device must never receive a suppressed number.
+			hits, serr := h.store.SuppressedAddressesForChannel(ctx, snd.ProjectID, "sms", []string{m.ToNumber})
+			if serr != nil {
+				h.log.ErrorContext(ctx, "sms device suppression check", "error", serr, "message_id", m.ID)
+				_ = h.store.DeferSMS(ctx, m.ID, time.Now().Add(5*time.Second))
+				c.Status(http.StatusNoContent)
+				return
+			}
+			if sup, blocked := hits[m.ToNumber]; blocked && sup.Type == "sms" {
+				if merr := h.store.MarkSMSSuppressed(ctx, m.ID); merr != nil {
+					h.log.ErrorContext(ctx, "mark sms suppressed", "error", merr, "message_id", m.ID)
+				}
+				continue
 			}
 			_ = h.store.TouchSMSSenderHeartbeat(ctx, snd.ID, nil, nil, nil)
 			c.JSON(http.StatusOK, gin.H{"message_id": m.ID, "to": m.ToNumber, "body": m.Body})

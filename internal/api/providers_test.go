@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/testdb"
@@ -315,6 +316,11 @@ func TestDirectProviderRowAndDomainSelection(t *testing.T) {
 
 func TestProviderTestConnection(t *testing.T) {
 	d := deps(testdb.New(t))
+	allowLocal, err := netguard.New("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.WebhookGuard = allowLocal
 	key := projectAndKey(t, d)
 	r := New(d)
 	probe := startProbeServer(t, "relayuser", "relay-secret-pw")
@@ -509,5 +515,30 @@ func TestProviderBaseURLContainsNoInlineCredentials(t *testing.T) {
 	valid := "https://api.example.org:8443/v1"
 	if !validProviderBaseURL(&valid) {
 		t.Fatal("valid override rejected")
+	}
+}
+
+func TestProviderTestConnectionBlocksPrivateSMTP(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	probe := startProbeServer(t, "relayuser", "relay-secret-pw")
+	rec := jsonRequest(t, r, "POST", "/v1/providers", key, map[string]any{
+		"name": "internal smtp", "type": "smtp", "host": "127.0.0.1", "port": probe.port, "security": "none",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create smtp: %d %s", rec.Code, rec.Body)
+	}
+	var out providerResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	rec = jsonRequest(t, r, "POST", "/v1/providers/"+out.ID+"/test-connection", key, nil, nil)
+	var res providerTestResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatalf("decode test result: %v (%s)", err, rec.Body)
+	}
+	if rec.Code != http.StatusOK || res.OK || !strings.Contains(res.Detail, "private, local or non-public") {
+		t.Fatalf("expected private SMTP probe to be blocked by netguard, got %d %+v", rec.Code, res)
 	}
 }

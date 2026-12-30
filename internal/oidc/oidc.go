@@ -13,6 +13,7 @@ import (
 	"crypto"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -147,10 +148,18 @@ func (c Config) IssuerURL() string {
 }
 
 func (c Config) httpClient() *http.Client {
-	if c.HTTPClient != nil {
-		return c.HTTPClient
+	client := c.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
 	}
-	return &http.Client{Timeout: 10 * time.Second}
+	if client.CheckRedirect != nil {
+		return client
+	}
+	// Discovery, JWKS and the token exchange (which carries the client
+	// secret in its POST body) must not follow redirects to another host.
+	cloned := *client
+	cloned.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &cloned
 }
 
 // Discovery is the issuer's .well-known/openid-configuration subset this
@@ -230,6 +239,26 @@ func (cl *Client) Discovery(ctx context.Context) (Discovery, error) {
 	return d, nil
 }
 
+func isLoopbackHTTP(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" {
+		return false
+	}
+	h := u.Hostname()
+	return h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
+func validDiscoveryEndpoint(raw string, allowLoopbackHTTP bool) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	return allowLoopbackHTTP && u.Scheme == "http" && isLoopbackHTTP(raw)
+}
+
 func (cl *Client) fetchDiscoveryLocked(ctx context.Context) (Discovery, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cl.cfg.IssuerURL()+discoveryPath, nil)
 	if err != nil {
@@ -241,7 +270,7 @@ func (cl *Client) fetchDiscoveryLocked(ctx context.Context) (Discovery, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return Discovery{}, fmt.Errorf("discovery fetch: issuer answered %d", resp.StatusCode)
 	}
 	var doc discoveryJSON
@@ -259,6 +288,12 @@ func (cl *Client) fetchDiscoveryLocked(ctx context.Context) (Discovery, error) {
 	}
 	if d.AuthorizationEndpoint == "" || d.TokenEndpoint == "" || d.JWKSURI == "" {
 		return Discovery{}, errors.New("discovery document lacks authorization, token, or JWKS endpoints")
+	}
+	allowHTTP := isLoopbackHTTP(cl.cfg.IssuerURL())
+	if !validDiscoveryEndpoint(d.AuthorizationEndpoint, allowHTTP) ||
+		!validDiscoveryEndpoint(d.TokenEndpoint, allowHTTP) ||
+		!validDiscoveryEndpoint(d.JWKSURI, allowHTTP) {
+		return Discovery{}, errors.New("discovery endpoint must use https with no credentials")
 	}
 	return d, nil
 }
@@ -308,7 +343,7 @@ func (cl *Client) fetchJWKS(ctx context.Context, jwksURI string) (map[string]*rs
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return nil, fmt.Errorf("jwks fetch: issuer answered %d", resp.StatusCode)
 	}
 	var set struct {
@@ -320,8 +355,8 @@ func (cl *Client) fetchJWKS(ctx context.Context, jwksURI string) (map[string]*rs
 	keys := make(map[string]*rsa.PublicKey, len(set.Keys))
 	for _, k := range set.Keys {
 		// Only RSA signing keys verify ID tokens here. Other key types
-		// are skipped, never treated as a fallback.
-		if k.KTY != "" && k.KTY != "RSA" {
+		// (including missing kty) are skipped, never treated as a fallback.
+		if k.KTY != "RSA" {
 			continue
 		}
 		if k.Alg != "" && k.Alg != "RS256" {
@@ -334,6 +369,10 @@ func (cl *Client) fetchJWKS(ctx context.Context, jwksURI string) (map[string]*rs
 		if err != nil || len(n) == 0 {
 			continue
 		}
+		mod := new(big.Int).SetBytes(n)
+		if mod.BitLen() < 2048 {
+			continue
+		}
 		e, err := base64.RawURLEncoding.DecodeString(k.E)
 		if err != nil || len(e) == 0 || len(e) > 4 {
 			continue
@@ -342,10 +381,10 @@ func (cl *Client) fetchJWKS(ctx context.Context, jwksURI string) (map[string]*rs
 		for _, b := range e {
 			exp = exp<<8 | int(b)
 		}
-		if exp < 2 {
+		if exp < 3 || exp%2 == 0 {
 			continue
 		}
-		keys[k.KID] = &rsa.PublicKey{N: new(big.Int).SetBytes(n), E: exp}
+		keys[k.KID] = &rsa.PublicKey{N: mod, E: exp}
 	}
 	if len(keys) == 0 {
 		return nil, errors.New("jwks document has no usable RSA signing keys")
@@ -384,7 +423,7 @@ func (cl *Client) ExchangeCode(ctx context.Context, code, redirectURI, verifier 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return "", fmt.Errorf("token exchange: issuer answered %d", resp.StatusCode)
 	}
 	var tok struct {
@@ -444,18 +483,19 @@ func (cl *Client) VerifyIDToken(ctx context.Context, idToken, expectedNonce stri
 		return Claims{}, fmt.Errorf("id_token claims: %w", err)
 	}
 	var raw struct {
-		Issuer        string          `json:"iss"`
-		Subject       string          `json:"sub"`
-		Audience      json.RawMessage `json:"aud"`
-		Expires       int64           `json:"exp"`
-		NotBefore     int64           `json:"nbf"`
-		Nonce         string          `json:"nonce"`
-		Email         string          `json:"email"`
-		EmailVerified json.RawMessage `json:"email_verified"`
-		Name          string          `json:"name"`
-		GivenName     string          `json:"given_name"`
-		FamilyName    string          `json:"family_name"`
-		Groups        json.RawMessage `json:"groups"`
+		Issuer          string          `json:"iss"`
+		Subject         string          `json:"sub"`
+		Audience        json.RawMessage `json:"aud"`
+		AuthorizedParty string          `json:"azp"`
+		Expires         int64           `json:"exp"`
+		NotBefore       int64           `json:"nbf"`
+		Nonce           string          `json:"nonce"`
+		Email           string          `json:"email"`
+		EmailVerified   json.RawMessage `json:"email_verified"`
+		Name            string          `json:"name"`
+		GivenName       string          `json:"given_name"`
+		FamilyName      string          `json:"family_name"`
+		Groups          json.RawMessage `json:"groups"`
 	}
 	if err := json.Unmarshal(payloadRaw, &raw); err != nil {
 		return Claims{}, fmt.Errorf("id_token claims: %w", err)
@@ -463,8 +503,17 @@ func (cl *Client) VerifyIDToken(ctx context.Context, idToken, expectedNonce stri
 	if raw.Issuer != cl.cfg.IssuerURL() {
 		return Claims{}, errors.New("id_token issuer does not match the configured issuer")
 	}
-	if !audienceContains(raw.Audience, cl.cfg.ClientID) {
+	audCount, audOK := audienceCheck(raw.Audience, cl.cfg.ClientID)
+	if !audOK {
 		return Claims{}, errors.New("id_token audience does not include this client")
+	}
+	// OIDC Core 1.0 §3.1.3.7: multiple audiences require azp == client_id;
+	// whenever azp is present it must equal client_id.
+	if audCount > 1 && raw.AuthorizedParty == "" {
+		return Claims{}, errors.New("id_token with multiple audiences requires azp claim")
+	}
+	if raw.AuthorizedParty != "" && raw.AuthorizedParty != cl.cfg.ClientID {
+		return Claims{}, errors.New("id_token azp does not match this client")
 	}
 	now := cl.nowTime()
 	if raw.Expires == 0 {
@@ -476,7 +525,7 @@ func (cl *Client) VerifyIDToken(ctx context.Context, idToken, expectedNonce stri
 	if raw.NotBefore != 0 && now.Add(maxClockSkew).Before(time.Unix(raw.NotBefore, 0)) {
 		return Claims{}, errors.New("id_token is not yet valid")
 	}
-	if expectedNonce != "" && raw.Nonce != expectedNonce {
+	if expectedNonce != "" && subtle.ConstantTimeCompare([]byte(raw.Nonce), []byte(expectedNonce)) != 1 {
 		return Claims{}, errors.New("id_token nonce does not match the login nonce")
 	}
 	if raw.Subject == "" {
@@ -557,24 +606,29 @@ func (cl *Client) signingKey(ctx context.Context, kid string) (*rsa.PublicKey, e
 	return nil, errors.New("id_token has no kid and the jwks is ambiguous")
 }
 
-func audienceContains(raw json.RawMessage, want string) bool {
+func audienceCheck(raw json.RawMessage, want string) (int, bool) {
 	if len(raw) == 0 {
-		return false
+		return 0, false
 	}
 	var single string
 	if err := json.Unmarshal(raw, &single); err == nil {
-		return single == want
+		return 1, single == want
 	}
 	var list []string
 	if err := json.Unmarshal(raw, &list); err != nil {
-		return false
+		return 0, false
 	}
 	for _, aud := range list {
 		if aud == want {
-			return true
+			return len(list), true
 		}
 	}
-	return false
+	return len(list), false
+}
+
+func audienceContains(raw json.RawMessage, want string) bool {
+	_, ok := audienceCheck(raw, want)
+	return ok
 }
 
 func emailVerified(raw json.RawMessage) bool {

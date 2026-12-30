@@ -305,9 +305,9 @@ func (h *handlers) sendSMSBatch(c *gin.Context) {
 				continue
 			}
 		}
-		mediaURLs, mediaOK := validSMSMediaURLs(item.MediaURLs)
+		mediaURLs, mediaOK := h.validateSMSMediaURLs(ctx, item.MediaURLs)
 		if !mediaOK {
-			results[i] = batchError("invalid_request", "media_urls must be at most 10 http(s) URLs, each at most 2048 characters.")
+			results[i] = batchError("invalid_request", "media_urls must be at most 10 public http(s) URLs, each at most 2048 characters.")
 			continue
 		}
 		if item.To == nil {
@@ -358,7 +358,7 @@ func (h *handlers) sendSMSBatch(c *gin.Context) {
 		if item.SenderID != nil {
 			requestedSender = strings.TrimSpace(*item.SenderID)
 		}
-		hits, err := h.store.SuppressedAddresses(ctx, projectID, []string{to})
+		hits, err := h.store.SuppressedAddressesForChannel(ctx, projectID, "sms", []string{to})
 		if err != nil {
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check suppressions. Try again shortly.")
 			return

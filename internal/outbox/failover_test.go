@@ -65,7 +65,7 @@ func failoverSetup(t *testing.T, primary, secondary smtpSink) (*pgxpool.Pool, *s
 	if _, err := st.SetDomainProviderChain(ctx, projectID, dom.ID, []string{primaryRow.ID, secondaryRow.ID}, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
-	w := NewWorker(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "", "")
+	w := NewWorker(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "", "", WithGuard(allowLocalGuard(t)))
 	return pool, st, w, projectID, primaryRow, secondaryRow
 }
 
@@ -403,7 +403,7 @@ func TestFailoverPartialSuppressionKeepsTrackingOptOut(t *testing.T) {
 	if err := st.SetTrackingEnabled(ctx, projectID, true, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
-	w := NewWorker(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "", "https://mail.example.com")
+	w := NewWorker(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "", "https://mail.example.com", WithGuard(allowLocalGuard(t)))
 
 	errc := suppressOnPrimaryReject(primary, &st, &projectID, "drop@example.net")
 	htmlBody := `<html><body><a href="https://example.com/optout-target">link</a></body></html>`

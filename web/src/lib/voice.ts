@@ -182,7 +182,7 @@ export interface VoiceWebhookUrls {
 export function voiceWebhookUrls(origin: string, sender: Pick<VoiceSender, "id" | "kind">): VoiceWebhookUrls {
   const base = origin.replace(/\/$/, "");
   return {
-    feedbackUrl: `${base}/feedback/voice/${sender.kind}/${sender.id}`,
+    feedbackUrl: `${base}/feedback/voice/${encodeURIComponent(sender.kind)}/${encodeURIComponent(sender.id)}`,
     note:
       sender.kind === "twilio"
         ? "Twilio signs callbacks with X-Twilio-Signature (HMAC-SHA1 with the Auth token)."

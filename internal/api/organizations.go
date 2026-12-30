@@ -155,6 +155,9 @@ func (h *handlers) addOrganizationMember(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", "A valid email is required.")
 		return
 	}
+	if !h.allowAttemptSurface(c, "org_member:"+userOf(c).ID, loginIPLimit, "org_member") {
+		return
+	}
 	target, err := h.store.UserByEmail(c.Request.Context(), email)
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "user_not_found", "No account with that email.")

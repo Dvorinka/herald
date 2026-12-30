@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -51,6 +52,7 @@ import (
 	"github.com/Dvorinka/herald/internal/jmppoll"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/outbox"
+	"github.com/Dvorinka/herald/internal/postmaster"
 	mailprovider "github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/pushprovider"
 	"github.com/Dvorinka/herald/internal/pushworker"
@@ -170,6 +172,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 			return configCheck(getenv, stdout)
 		}
 		return exitErr(exitUsage, fmt.Errorf("unknown config command %q\n%s", strings.Join(args[1:], " "), usage))
+	case "healthcheck":
+		return healthcheckCLI(getenv)
 	case "login":
 		return loginCLI(ctx, args[1:], getenv, stdout, nil)
 	case "profiles":
@@ -316,6 +320,14 @@ func mxACME(domain, cacheDir string) (*autocert.Manager, error) {
 }
 
 func outboundProvider(cfg config) (mailprovider.Provider, error) {
+	guard, err := netguard.New(cfg.webhookPrivateAllowlist)
+	if err != nil {
+		return nil, err
+	}
+	return outboundProviderWithGuard(cfg, guard)
+}
+
+func outboundProviderWithGuard(cfg config, guard *netguard.Guard) (mailprovider.Provider, error) {
 	switch cfg.provider {
 	case "ses":
 		return mailprovider.NewSES(cfg.sesRegion, cfg.awsAccess, cfg.awsSecret)
@@ -324,7 +336,7 @@ func outboundProvider(cfg config) (mailprovider.Provider, error) {
 			Host: cfg.smtpHost, Port: cfg.smtpPort, Username: cfg.smtpUser, Password: cfg.smtpPass, Security: cfg.smtpSecurity,
 		})
 	case "direct":
-		return mailprovider.NewDirect(mailprovider.DirectConfig{HELO: cfg.directHELO, ProxyURL: cfg.directProxy, LocalAddr: cfg.directBind, LocalAddrs: cfg.directBinds})
+		return mailprovider.NewDirect(mailprovider.DirectConfig{HELO: cfg.directHELO, ProxyURL: cfg.directProxy, LocalAddr: cfg.directBind, LocalAddrs: cfg.directBinds, Guard: guard})
 	case "":
 		// No instance default: every sending domain must select a
 		// provider row (see /v1/providers), or sends fail permanently.
@@ -559,6 +571,9 @@ type background struct {
 	// for the outbox worker; nil (worker-only mode) leaves attempts
 	// uncounted.
 	providerObserver outbox.ProviderObserver
+	// postmasterWorker is nil unless Google Postmaster OAuth credentials
+	// are configured; it imports deliverability snapshots daily.
+	postmasterWorker *postmaster.Worker
 }
 
 func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
@@ -567,11 +582,11 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 		return background{}, err
 	}
 	key := kr.PrimaryKey()
-	provider, err := outboundProvider(cfg)
+	guard, err := netguard.New(cfg.webhookPrivateAllowlist)
 	if err != nil {
 		return background{}, err
 	}
-	guard, err := netguard.New(cfg.webhookPrivateAllowlist)
+	provider, err := outboundProviderWithGuard(cfg, guard)
 	if err != nil {
 		return background{}, err
 	}
@@ -581,7 +596,15 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 	}
 	pushClient := guard.HTTPClient(15 * time.Second)
 	voiceClient := guard.HTTPClient(30 * time.Second)
-	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, keyring: kr, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, dnsblDomainZones: cfg.dnsblDomainZones, dnsblIPZones: cfg.dnsblIPZones, inboundMaxBytes: cfg.inboundMaxBytes, smsDailyCap: cfg.smsDailyCap, voiceDailyCap: cfg.voiceDailyCap, vapid: vapidConfigFrom(cfg), pushClient: pushClient, voiceClient: voiceClient}, nil
+	st := store.New(pool, store.WithBlobStore(blobs))
+	var postmasterWorker *postmaster.Worker
+	if cfg.postmasterClientID != "" {
+		pc := postmaster.NewClient(cfg.postmasterClientID, cfg.postmasterClientSecret, cfg.postmasterRefreshToken,
+			postmaster.WithHTTPClient(guard.HTTPClient(30*time.Second)))
+		postmasterWorker = postmaster.NewWorker(st, pc, slog.Default(),
+			postmaster.WithInterval(cfg.postmasterPollInterval), postmaster.WithLookbackDays(cfg.postmasterLookbackDays))
+	}
+	return background{store: st, secret: key, keyring: kr, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, dnsblDomainZones: cfg.dnsblDomainZones, dnsblIPZones: cfg.dnsblIPZones, inboundMaxBytes: cfg.inboundMaxBytes, smsDailyCap: cfg.smsDailyCap, voiceDailyCap: cfg.voiceDailyCap, vapid: vapidConfigFrom(cfg), pushClient: pushClient, voiceClient: voiceClient, postmasterWorker: postmasterWorker}, nil
 }
 
 // backgroundLoops is how many background goroutines start runs:
@@ -592,11 +615,27 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 // endpoint reports it.
 const backgroundLoops = 13
 
+// loopCount includes the optional Postmaster poller when configured.
+func (b background) loopCount() int {
+	if b.postmasterWorker != nil {
+		return backgroundLoops + 1
+	}
+	return backgroundLoops
+}
+
 func (b background) start(ctx context.Context, log *slog.Logger) {
-	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithKeyring(b.keyring), outbox.WithHTTPClient(b.guard.HTTPClient(30*time.Second)), outbox.WithDirectHELO(b.directHELO), outbox.WithDirectProxy(b.directProxy), outbox.WithDirectBind(b.directBind), outbox.WithDirectLocalAddrs(b.directBinds), outbox.WithTracerProvider(b.tracerProvider), outbox.WithMetricsObserver(b.providerObserver)).Run(ctx)
+	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithKeyring(b.keyring), outbox.WithHTTPClient(b.guard.HTTPClient(30*time.Second)), outbox.WithGuard(b.guard), outbox.WithDirectHELO(b.directHELO), outbox.WithDirectProxy(b.directProxy), outbox.WithDirectBind(b.directBind), outbox.WithDirectLocalAddrs(b.directBinds), outbox.WithTracerProvider(b.tracerProvider), outbox.WithMetricsObserver(b.providerObserver)).Run(ctx)
 	go webhook.NewDispatcher(b.store, log, b.secret, b.guard, webhook.WithKeyring(b.keyring), webhook.WithTracerProvider(b.tracerProvider)).Run(ctx)
 	go retention.New(b.store, log).Run(ctx)
-	go broadcast.New(b.store, log, store.FanOutOptions{PublicURL: b.publicURL, TokenKey: func() []byte { k := b.secret; return k[:] }()}).Run(ctx)
+	go broadcast.New(b.store, log, store.FanOutOptions{PublicURL: b.publicURL, TokenKey: func() []byte {
+		var k secret.Key
+		if b.keyring != nil {
+			k = b.keyring.DeriveSubkey("optintoken")
+		} else {
+			k = secret.DeriveSubkey(b.secret, "optintoken")
+		}
+		return k[:]
+	}()}).Run(ctx)
 	go alerts.New(b.store, log, b.guard, b.bounceDomain).Run(ctx)
 	instanceProvider := ""
 	if b.provider != nil {
@@ -635,9 +674,12 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 		gmailPoller.HTTPClient = b.guard.HTTPClient(30 * time.Second)
 	}
 	go gmailPoller.Run(ctx)
-	go smsworker.New(b.store, b.secret, log, smsworker.WithKeyring(b.keyring), smsworker.WithHTTPClient(b.guard.HTTPClient(30*time.Second)), smsworker.WithDailyCap(b.smsDailyCap)).Run(ctx)
-	go pushworker.New(b.store, b.secret, b.vapid, log, pushworker.WithKeyring(b.keyring), pushworker.WithHTTPClient(b.pushClient)).Run(ctx)
+	go smsworker.New(b.store, b.secret, log, smsworker.WithKeyring(b.keyring), smsworker.WithHTTPClient(b.guard.HTTPClient(30*time.Second)), smsworker.WithDailyCap(b.smsDailyCap), smsworker.WithPublicURL(b.publicURL)).Run(ctx)
+	go pushworker.New(b.store, b.secret, b.vapid, log, pushworker.WithKeyring(b.keyring), pushworker.WithHTTPClient(b.pushClient), pushworker.WithPublicURL(b.publicURL)).Run(ctx)
 	go voiceworker.New(b.store, b.secret, log, voiceworker.WithKeyring(b.keyring), voiceworker.WithPublicURL(b.publicURL), voiceworker.WithHTTPClient(b.voiceClient), voiceworker.WithGuard(b.guard), voiceworker.WithDailyCap(b.voiceDailyCap)).Run(ctx)
+	if b.postmasterWorker != nil {
+		go b.postmasterWorker.Run(ctx)
+	}
 }
 
 // worker runs only the background loops — outbox drain, webhook
@@ -676,7 +718,8 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	} else {
 		b.start(ctx, log)
 	}
-	workersRunning := backgroundLoops
+	workersTotal := b.loopCount()
+	workersRunning := workersTotal
 	if noWorker {
 		workersRunning = 0
 	}
@@ -705,6 +748,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 			mxErrc <- smtpd.Serve(ctx, b.store, log, smtpd.Options{
 				Addr: cfg.mxAddr, Domain: cfg.mxDomain, TLSConfig: mxTLS, MaxMessageBytes: cfg.inboundMaxBytes,
 				VerifyAuth: cfg.mxVerifyAuth, RspamdURL: cfg.mxRspamdURL, RspamdPassword: cfg.mxRspamdPassword,
+				RspamdHTTPClient: b.guard.HTTPClient(10 * time.Second),
 			})
 		}()
 	}
@@ -713,6 +757,19 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		providerName = b.provider.Name()
 	} else {
 		log.Warn("no instance outbound provider configured (HERALD_OUTBOUND_PROVIDER); domains must select a provider row")
+	}
+	secWarnings := api.CheckExtendedSecurityPosture(api.SecurityPostureInput{
+		PublicURL:             cfg.publicURL,
+		SecureCookies:         cfg.secureCookies,
+		TrustedProxies:        cfg.trustedProxies,
+		StrictCallbackAuth:    cfg.strictCallbackAuth,
+		RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute,
+		CallbackRateLimitPM:   cfg.callbackRateLimitPerMinute,
+		OIDCEnabled:           oidcConfigFrom(cfg).Enabled(),
+		KeyRotationConfigured: strings.TrimSpace(cfg.secretKeys) != "",
+	})
+	for _, w := range secWarnings {
+		log.Warn("security posture warning", "detail", w)
 	}
 	posture := api.PostureConfig{
 		StorageBackend:   cfg.storage,
@@ -726,11 +783,23 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		DNSBLIPZones:     cfg.dnsblIPZones,
 		VAPIDEnabled:     cfg.vapidPublicKey != "",
 		Airgap:           cfg.airgap,
+		SecurityWarnings: secWarnings,
+		SecurityControls: &api.SecurityControls{
+			StrictCallbackAuth:           cfg.strictCallbackAuth,
+			SecureCookies:                cfg.secureCookies,
+			TrustedProxiesConfigured:     len(cfg.trustedProxies) > 0,
+			RateLimitsEnabled:            cfg.rateLimitKeyPerMinute > 0,
+			CallbackRateLimitEnabled:     cfg.callbackRateLimitPerMinute > 0,
+			OIDCEnabled:                  oidcConfigFrom(cfg).Enabled(),
+			KeyRotationConfigured:        strings.TrimSpace(cfg.secretKeys) != "",
+			OperatorAuditTokenConfigured: strings.TrimSpace(os.Getenv("HERALD_OPERATOR_TOKEN")) != "",
+		},
 	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, SecretKeyring: b.keyring, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, AllowedDestinationPrefixes: cfg.allowedDestPrefixes, SMSDailyCap: cfg.smsDailyCap, VoiceDailyCap: cfg.voiceDailyCap, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: backgroundLoops, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg, Posture: posture}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, SecretKeyring: b.keyring, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, PushHTTPClient: b.pushClient, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, AllowedDestinationPrefixes: cfg.allowedDestPrefixes, SMSDailyCap: cfg.smsDailyCap, VoiceDailyCap: cfg.voiceDailyCap, StrictCallbackAuth: cfg.strictCallbackAuth, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: workersTotal, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg, Posture: posture}),
 		ReadHeaderTimeout: 10 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 		IdleTimeout:       2 * time.Minute,
 	}
 	errc := make(chan error, 1)
@@ -762,6 +831,30 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		}
 	}
 	return shutdownErr
+}
+
+func healthcheckCLI(getenv func(string) string) error {
+	addr := strings.TrimSpace(getenv("HERALD_ADDR"))
+	if addr == "" {
+		addr = ":8080"
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("invalid HERALD_ADDR %q: %w", addr, err)
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	client := &http.Client{Timeout: 4 * time.Second}
+	resp, err := client.Get("http://" + net.JoinHostPort(host, port) + "/healthz")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("healthz returned HTTP %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func migrate(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer) error {

@@ -115,8 +115,16 @@ func cacheControlFor(name string) string {
 	}
 }
 
+// dashboardCSP is applied to index.html and the fallback shell. It allows
+// same-origin scripts/workers/API, inline styles (React/Motion/tokens),
+// data: SVG masks/fonts, and blob: media/sandboxed-preview frames.
+const dashboardCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob:; worker-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
 func (a dashboardAsset) serve(c *gin.Context, name string) {
 	c.Header("X-Content-Type-Options", "nosniff")
+	if name == "index.html" {
+		c.Header("Content-Security-Policy", dashboardCSP)
+	}
 	c.Header("Cache-Control", cacheControlFor(name))
 	c.Header("Content-Type", a.contentType)
 	data := a.data
@@ -241,15 +249,17 @@ func dashboardHandlerWithAssets(files fs.FS, shared dashboardAssets) gin.Handler
 // and /feedback callbacks), the probes, /metrics and the OpenAPI spec.
 func reservedPath(p string) bool {
 	switch p {
-	case "/v1", "/resend", "/feedback", "/metrics", "/healthz", "/readyz", "/openapi.json":
+	case "/v1", "/resend", "/feedback", "/metrics", "/healthz", "/readyz", "/openapi.json", "/mcp":
 		return true
 	}
 	return strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/resend/") ||
-		strings.HasPrefix(p, "/feedback/") || strings.HasPrefix(p, "/metrics/")
+		strings.HasPrefix(p, "/feedback/") || strings.HasPrefix(p, "/metrics/") ||
+		strings.HasPrefix(p, "/mcp/")
 }
 
 func serveIndexFallback(c *gin.Context) {
 	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", dashboardCSP)
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Vary", "Accept-Encoding")
 	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(`<!doctype html>
