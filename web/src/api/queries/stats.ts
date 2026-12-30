@@ -15,6 +15,16 @@ export function useHealth() {
   });
 }
 
+export function useChangelog(enabled = true) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "changelog"],
+    enabled,
+    staleTime: 300_000,
+    queryFn: () => unwrap(api.GET("/v1/instance/changelog", { params: { header: scoped(p) } })),
+  });
+}
+
 export function usePosture() {
   const p = useProject();
   return useQuery({

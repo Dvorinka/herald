@@ -1,4 +1,4 @@
-import { ArrowRight, Inbox, MessageSquareText, PhoneCall, Send } from "lucide-react";
+import { ArrowRight, Coins, Inbox, MessageSquareText, PhoneCall, Send } from "lucide-react";
 import { m } from "motion/react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
@@ -8,7 +8,7 @@ import { useApiKeys } from "@/api/queries/api-keys";
 import { useMe } from "@/api/queries/auth";
 import { useDomains } from "@/api/queries/domains";
 import { useInboundList } from "@/api/queries/inbound";
-import { useStats } from "@/api/queries/stats";
+import { useCosts, useStats } from "@/api/queries/stats";
 import { useWebhookEndpoints } from "@/api/queries/webhooks";
 import { CountUp } from "@/components/brand/count-up";
 import { CapCells, Gauge } from "@/components/brand/devices";
@@ -21,6 +21,7 @@ import { ErrorState, PageHead, Seg } from "@/components/common";
 import { LiveOpsPulse } from "@/components/live-ops-pulse";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { computeSpendSummary, formatUsd, loadCostPreferences } from "@/lib/cost";
 import { formatCountdown, formatHour, formatNumber, formatPercent } from "@/lib/format";
 import { intlLocale, t, tn, tText, useLocale } from "@/lib/i18n";
 import { setupSteps } from "@/lib/setup-checklist";
@@ -318,6 +319,75 @@ function ChannelSnapshot({ stats, range }: { stats: Schemas["Stats"]; range: Ran
   );
 }
 
+function SpendSnapshot({ range }: { range: Range }) {
+  useLocale();
+  const project = useProject();
+  const costs = useCosts(range);
+  const providerStats = useStats(range, { groupBy: "provider" });
+  const prefs = useMemo(() => loadCostPreferences(), []);
+  if (costs.isError || providerStats.isError || !costs.data || !providerStats.data) return null;
+  const emailGroups = (providerStats.data.groups ?? []).map((g) => ({ key: g.key, sent: g.totals.sent }));
+  const smsGroups = costs.data.sms.groups.map((g) => ({ key: g.key, messages: g.messages }));
+  const summary = computeSpendSummary({
+    range,
+    emailGroups,
+    smsGroups,
+    manualMonthly: costs.data.manual_monthly_total,
+    emailRates: prefs.rates,
+    smsRates: prefs.smsRates,
+    benchmarkRate: prefs.benchmark,
+  });
+  const rangeLabel = tText(RANGE_WORDS[range]);
+  const pct = Math.round(Math.abs(summary.savingsPct));
+  return (
+    <section className="section card" aria-labelledby="overview-spend-title" data-testid="overview-spend-snapshot">
+      <div className="card-head">
+        <h2 id="overview-spend-title" className="inline-flex items-center gap-2">
+          <Coins size={16} aria-hidden="true" />
+          {t("Estimated spend")}
+        </h2>
+        <Link className="link inline-flex min-h-6 items-center gap-1 text-sm" to={`/p/${project}/costs`}>
+          {t("Open costs")} <ArrowRight size={14} aria-hidden="true" />
+        </Link>
+      </div>
+      <div className="cols cols-3 mt-4 gap-4">
+        <div className="gate">
+          <div className="gate-k">{t("Period spend")}</div>
+          <div className="figure">{formatUsd(summary.providerCost)}</div>
+          <div className="figure-l">
+            {t("email {email} - SMS {sms} in {range}", {
+              email: formatUsd(summary.emailCost),
+              sms: formatUsd(summary.smsCost),
+              range: rangeLabel,
+            })}
+          </div>
+        </div>
+        <div className="gate">
+          <div className="gate-k">{t("Projected 30-day total")}</div>
+          <div className="figure">{formatUsd(summary.projectedMonthlyTotal)}</div>
+          <div className="figure-l">
+            {t("{provider} providers + {manual} recurring", {
+              provider: formatUsd(summary.monthlyProviderCost),
+              manual: formatUsd(summary.manualMonthly),
+            })}
+          </div>
+        </div>
+        <div className="gate">
+          <div className="gate-k">{t("Versus hosted benchmark")}</div>
+          <div className="figure">{formatUsd(Math.abs(summary.savingsUsd))}</div>
+          <div className="figure-l">
+            {summary.benchmarkCost <= 0
+              ? t("Enter email volume or a benchmark rate on Costs.")
+              : summary.savingsUsd >= 0
+                ? t("{pct}% saved vs {benchmark}", { pct: formatNumber(pct), benchmark: formatUsd(summary.benchmarkCost) })
+                : t("{pct}% above {benchmark}", { pct: formatNumber(pct), benchmark: formatUsd(summary.benchmarkCost) })}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function Health({ stats }: { stats: Schemas["Stats"] }) {
   useLocale();
   const project = useProject();
@@ -506,6 +576,7 @@ export default function Overview() {
       )}
       <Attention />
       {stats.data && <ChannelSnapshot stats={stats.data} range={range} />}
+      <SpendSnapshot range={range} />
       {stats.data && stats.data.totals.sent > 0 && (
         <Health stats={stats.data} />
       )}

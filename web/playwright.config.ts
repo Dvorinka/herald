@@ -25,6 +25,9 @@ const SITE_PORT = Number(process.env["HERALD_E2E_SITE_PORT"]);
 export default defineConfig({
   testDir: "e2e",
   timeout: 60_000,
+  // Shared self-hosted runners can take longer than the 5s default to paint a
+  // lazy route after a cold Vite preview compile.
+  expect: { timeout: 15_000 },
   fullyParallel: true,
   forbidOnly: Boolean(process.env["CI"]),
   retries: process.env["CI"] ? 1 : 0,

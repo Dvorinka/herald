@@ -770,7 +770,12 @@ details.api .code { margin-top: var(--space-3); }
   .ob-foot { flex-wrap: wrap; }
   .ob-foot .why { width: 100%; text-align: left; order: -1; margin: 0 0 var(--space-2); }
 }
-button.health { width: 100%; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+button.health { flex: 1 1 auto; min-width: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.health-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.health-row .health { flex: 1 1 auto; min-width: 0; padding-right: 6px; }
+.health-version { flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 28px; min-width: 44px; padding: 0 8px; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--fg-subtle); font: inherit; font-size: var(--text-xs); white-space: nowrap; cursor: pointer; }
+.health-version:hover { background: var(--bg-hover); color: var(--fg); }
+.health-version .herald-glyph { margin-right: 0; width: 14px; height: 14px; vertical-align: 0; }
 
 /* ---------- Contacts ---------- */
 /* Rows lead with the address, so a phone row is address + actions, not a mark column. */

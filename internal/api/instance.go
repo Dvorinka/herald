@@ -2,13 +2,34 @@ package api
 
 import (
 	"net/http"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Dvorinka/herald"
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/changelog"
 )
 
-const defaultVersion = "dev"
+const (
+	defaultVersion     = "dev"
+	defaultReleasesURL = "https://github.com/Dvorinka/herald/releases"
+)
+
+var (
+	changelogOnce     sync.Once
+	embeddedChangelog []changelog.Release
+)
+
+func parsedChangelog() []changelog.Release {
+	changelogOnce.Do(func() {
+		embeddedChangelog = changelog.Parse(herald.ChangelogMarkdown)
+		if embeddedChangelog == nil {
+			embeddedChangelog = []changelog.Release{}
+		}
+	})
+	return embeddedChangelog
+}
 
 // instanceHealth reports the serving process's workers and version plus the
 // caller's project due queue (see GET /v1/instance/health in the spec).
@@ -40,7 +61,20 @@ func (h *handlers) getInstanceHealth(c *gin.Context) {
 	})
 }
 
+func (h *handlers) getInstanceChangelog(c *gin.Context) {
+	version := h.version
+	if version == "" {
+		version = defaultVersion
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"current_version": version,
+		"releases_url":    defaultReleasesURL,
+		"releases":        parsedChangelog(),
+	})
+}
+
 func (h *handlers) registerInstanceRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/instance/health", need(apikey.InstanceRead), h.getInstanceHealth)
 	v1.GET("/instance/posture", need(apikey.InstanceRead), h.getInstancePosture)
+	v1.GET("/instance/changelog", need(apikey.InstanceRead), h.getInstanceChangelog)
 }

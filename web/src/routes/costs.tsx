@@ -5,25 +5,27 @@ import { Link } from "react-router";
 
 import { ApiError, api, scoped, unwrap, type Schemas } from "@/api/client";
 import { useCosts, useStats } from "@/api/queries/stats";
-import { CapCells } from "@/components/brand/devices";
+import { CapCells, Meter } from "@/components/brand/devices";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { Picker } from "@/components/pickers";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
-  DEFAULT_BENCHMARK_RATE,
-  DEFAULT_PROVIDER_RATES,
-  DEFAULT_SMS_RATES,
+  COST_BENCHMARK_KEY,
+  COST_RATES_KEY,
+  COST_SMS_RATES_KEY,
   INVICO_EMAIL_RATE_PER_THOUSAND,
   INVICO_MAIL_VOLUMES,
   INVICO_SMS_RATE_PER_MESSAGE,
   INVICO_SMS_VOLUMES,
+  computeSpendSummary,
   defaultRateFor,
   defaultSmsRateFor,
   estimateCost,
   estimateSmsCost,
   formatUsd,
+  loadCostPreferences,
   parseRatePerThousand,
   providerShare,
 } from "@/lib/cost";
@@ -34,37 +36,15 @@ import { useProject } from "@/lib/project";
 type Range = Schemas["StatsRange"];
 type CostEntry = Schemas["CostEntry"];
 const RANGE_WORDS: Record<Range, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days" };
-const RATES_KEY = "herald.costRates";
-const SMS_RATES_KEY = "herald.costSmsRates";
-const BENCH_KEY = "herald.costBenchmark";
+
+const REFERENCE_PRESETS = [
+  { id: "ses-sns-cz", label: "SES + SNS (CZ)", emailRate: INVICO_EMAIL_RATE_PER_THOUSAND, smsRate: INVICO_SMS_RATE_PER_MESSAGE, note: "Amazon SES ($0.10 / 1,000 emails) + Amazon SNS Czechia ($0.06609 / SMS)." },
+  { id: "direct-mx", label: "Self-hosted Direct MX", emailRate: 0, smsRate: 0, note: "Built-in Direct MX and Android SMS gateway carry zero per-message provider fees." },
+  { id: "ses-twilio-us", label: "SES + Twilio (US)", emailRate: 0.1, smsRate: 0.0079, note: "Amazon SES ($0.10 / 1,000 emails) + Twilio US list rate ($0.0079 / SMS)." },
+] as const;
 
 interface RateBook {
   [provider: string]: string;
-}
-
-function readRateBook(key: string, defaults: Record<string, string>): RateBook {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        const entries: [string, string][] = [];
-        for (const [k, value] of Object.entries(parsed)) if (typeof value === "string") entries.push([k, value]);
-        return Object.fromEntries(entries);
-      }
-    }
-  } catch {
-    // storage blocked or invalid: fall back to the example rates
-  }
-  return { ...defaults };
-}
-
-function loadBenchmark(): string {
-  try {
-    return localStorage.getItem(BENCH_KEY) ?? DEFAULT_BENCHMARK_RATE;
-  } catch {
-    return DEFAULT_BENCHMARK_RATE;
-  }
 }
 
 function bucketLabel(isoStart: string, range: Range): string {
@@ -83,9 +63,11 @@ export default function Costs() {
   const [range, setRange] = useState<Range>("30d");
   const stats = useStats(range, { groupBy: "provider" });
   const costs = useCosts(range);
-  const [rates, setRates] = useState<RateBook>(() => readRateBook(RATES_KEY, DEFAULT_PROVIDER_RATES));
-  const [smsRates, setSmsRates] = useState<RateBook>(() => readRateBook(SMS_RATES_KEY, DEFAULT_SMS_RATES));
-  const [benchmark, setBenchmark] = useState(loadBenchmark);
+  const initialPrefs = useMemo(() => loadCostPreferences(), []);
+  const [rates, setRates] = useState<RateBook>(() => initialPrefs.rates);
+  const [smsRates, setSmsRates] = useState<RateBook>(() => initialPrefs.smsRates);
+  const [benchmark, setBenchmark] = useState(() => initialPrefs.benchmark);
+  const [presetId, setPresetId] = useState<(typeof REFERENCE_PRESETS)[number]["id"]>("ses-sns-cz");
   const [chartMetric, setChartMetric] = useState<"cost" | "volume">("cost");
   const [entryLabel, setEntryLabel] = useState("");
   const [entryCategory, setEntryCategory] = useState<CostCategory>("hosting");
@@ -96,21 +78,21 @@ export default function Costs() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(RATES_KEY, JSON.stringify(rates));
+      localStorage.setItem(COST_RATES_KEY, JSON.stringify(rates));
     } catch {
       // storage blocked: the estimate still follows this page's inputs
     }
   }, [rates]);
   useEffect(() => {
     try {
-      localStorage.setItem(SMS_RATES_KEY, JSON.stringify(smsRates));
+      localStorage.setItem(COST_SMS_RATES_KEY, JSON.stringify(smsRates));
     } catch {
       // storage blocked
     }
   }, [smsRates]);
   useEffect(() => {
     try {
-      localStorage.setItem(BENCH_KEY, benchmark);
+      localStorage.setItem(COST_BENCHMARK_KEY, benchmark);
     } catch {
       // storage blocked
     }
@@ -143,15 +125,21 @@ export default function Costs() {
   const limits = stats.data?.limits;
   const manualEntries = costs.data?.manual_entries ?? [];
   const manualMonthly = costs.data?.manual_monthly_total ?? 0;
-  const providerCost = emailCost + smsCost;
-  const rangeDays = range === "24h" ? 1 : range === "7d" ? 7 : 30;
-  const monthlyProvider = rangeDays === 30 ? providerCost : (providerCost * 30) / rangeDays;
-  const combinedMonthly = manualMonthly + monthlyProvider;
+  const summary = computeSpendSummary({
+    range,
+    emailGroups: emailGroups.map((g) => ({ key: g.key, sent: g.totals.sent })),
+    smsGroups: smsGroups.map((g) => ({ key: g.key, messages: g.messages })),
+    manualMonthly,
+    emailRates: rates,
+    smsRates,
+    benchmarkRate: benchmark,
+  });
 
   const rangeLabel = tText(RANGE_WORDS[range]);
   const benchmarkRate = parseRatePerThousand(benchmark);
-  const benchmarkCost = benchmarkRate === null ? 0 : estimateCost(totalMessages, benchmarkRate);
-  const difference = benchmarkCost - emailCost;
+  const benchmarkCost = summary.benchmarkCost;
+  const difference = summary.savingsUsd;
+  const savingsPct = Math.round(Math.abs(summary.savingsPct));
 
   const avgEmailPerMessage = totalMessages > 0 ? emailCost / totalMessages : 0;
   const avgSmsPerMessage = totalSms > 0 ? smsCost / totalSms : 0;
@@ -226,13 +214,14 @@ export default function Costs() {
     }
   };
 
-  const invicoMail = useMemo(
-    () => INVICO_MAIL_VOLUMES.map((volume) => ({ volume, cost: estimateCost(volume, INVICO_EMAIL_RATE_PER_THOUSAND) })),
-    [],
+  const activePreset = REFERENCE_PRESETS.find((p) => p.id === presetId) ?? REFERENCE_PRESETS[0];
+  const presetMail = useMemo(
+    () => INVICO_MAIL_VOLUMES.map((volume) => ({ volume, cost: estimateCost(volume, activePreset.emailRate) })),
+    [activePreset.emailRate],
   );
-  const invicoSms = useMemo(
-    () => INVICO_SMS_VOLUMES.map((volume) => ({ volume, cost: estimateSmsCost(volume, INVICO_SMS_RATE_PER_MESSAGE) })),
-    [],
+  const presetSms = useMemo(
+    () => INVICO_SMS_VOLUMES.map((volume) => ({ volume, cost: estimateSmsCost(volume, activePreset.smsRate) })),
+    [activePreset.smsRate],
   );
 
   const loading = stats.isLoading || costs.isLoading || !stats.data || !costs.data;
@@ -265,27 +254,78 @@ export default function Costs() {
         <Loading rows={4} />
       ) : (
         <>
-          <section className="section cols cols-3" aria-label={t("Cost summary")} data-testid="costs-totals">
-            <div className="card">
-              <div className="card-head"><h2>{t("Provider messages")}</h2><span className="meta">{RANGE_WORDS[range]}</span></div>
-              <div className="figure"><Coins size={20} aria-hidden="true" />{formatNumber(totalMessages + totalSms)}</div>
-              <div className="figure-l">{t("{email} email · {sms} SMS handed to providers", { email: formatNumber(totalMessages), sms: formatNumber(totalSms) })}</div>
-            </div>
+          <section className="section cols cols-4" aria-label={t("Cost summary")} data-testid="costs-totals">
             <div className="card" data-testid="costs-provider-total">
-              <div className="card-head"><h2>{t("Estimated provider cost")}</h2><span className="meta">{t("USD")}</span></div>
-              <div className="figure">{formatUsd(providerCost)}</div>
-              <div className="figure-l">{t("email {email} · SMS {sms} at the rates you entered", { email: formatUsd(emailCost), sms: formatUsd(smsCost) })}</div>
+              <div className="card-head"><h2>{t("Estimated spend")}</h2><span className="meta">{RANGE_WORDS[range]}</span></div>
+              <div className="figure"><Coins size={20} aria-hidden="true" />{formatUsd(summary.providerCost)}</div>
+              <div className="figure-l">
+                {t("email {email} - SMS {sms} ({total} messages)", {
+                  email: formatUsd(summary.emailCost),
+                  sms: formatUsd(summary.smsCost),
+                  total: formatNumber(summary.totalMessages),
+                })}
+              </div>
+            </div>
+            <div className="card" data-testid="costs-combined-total">
+              <div className="card-head"><h2>{t("Projected 30-day total")}</h2><span className="meta">{t("USD")}</span></div>
+              <div className="figure">{formatUsd(summary.projectedMonthlyTotal)}</div>
+              <div className="figure-l">
+                {t("providers {provider} - manual {manual}", {
+                  provider: formatUsd(summary.monthlyProviderCost),
+                  manual: formatUsd(summary.manualMonthly),
+                })}
+              </div>
+            </div>
+            <div className="card" data-testid="costs-effective-rate">
+              <div className="card-head"><h2>{t("Effective email rate")}</h2><span className="meta">$ / 1,000</span></div>
+              <div className="figure">{formatUsd(summary.avgEmailCostPerThousand)}</div>
+              <div className="figure-l">
+                {t("per 1,000 emails ({email} sent in {range})", {
+                  email: formatNumber(summary.emailMessages),
+                  range: rangeLabel,
+                })}
+              </div>
             </div>
             <div className="card" data-testid="costs-benchmark-total">
-              <div className="card-head"><h2>{t("Versus a hosted benchmark")}</h2><span className="meta">$ / 1,000</span></div>
+              <div className="card-head"><h2>{t("Versus hosted benchmark")}</h2><span className="meta">$ / 1,000</span></div>
               <div className="figure">{formatUsd(Math.abs(difference))}</div>
               <div className="figure-l">
-                {difference >= 0
-                  ? t("kept compared with {benchmark} at the benchmark rate", { benchmark: formatUsd(benchmarkCost) })
-                  : t("{benchmark} more than the benchmark rate", { benchmark: formatUsd(-difference) })}
+                {benchmarkCost <= 0
+                  ? t("compared with {benchmark} at the benchmark rate", { benchmark: formatUsd(benchmarkCost) })
+                  : difference >= 0
+                    ? t("{pct}% saved vs {benchmark}", { pct: formatNumber(savingsPct), benchmark: formatUsd(benchmarkCost) })
+                    : t("{pct}% above {benchmark}", { pct: formatNumber(savingsPct), benchmark: formatUsd(benchmarkCost) })}
               </div>
             </div>
           </section>
+
+          {summary.projectedMonthlyTotal > 0 && (
+            <section className="section card" aria-labelledby="costs-mix-title" data-testid="costs-spend-mix">
+              <div className="card-head">
+                <h2 id="costs-mix-title">{t("30-day spend mix")}</h2>
+                <span className="meta">{formatUsd(summary.projectedMonthlyTotal)}</span>
+              </div>
+              <div className="mt-3 grid gap-3">
+                <Meter
+                  label={t("30-day spend mix: Email {email}, SMS {sms}, Manual recurring {manual}", {
+                    email: formatUsd(summary.monthlyEmailCost),
+                    sms: formatUsd(summary.monthlySmsCost),
+                    manual: formatUsd(summary.manualMonthly),
+                  })}
+                  parts={[
+                    { key: "email", label: t("Email"), value: summary.monthlyEmailCost, tincture: "azure" },
+                    { key: "sms", label: t("SMS"), value: summary.monthlySmsCost, tincture: "vert" },
+                    { key: "manual", label: t("Manual recurring"), value: summary.manualMonthly, tincture: "purpure" },
+                  ]}
+                />
+                <div className="flex flex-wrap gap-5 text-xs text-fg-muted">
+                  <span className="inline-flex items-center gap-2 t-azure"><i className="cell" aria-hidden="true" />{t("Email")}: <b className="tabular-nums text-fg">{formatUsd(summary.monthlyEmailCost)}</b></span>
+                  <span className="inline-flex items-center gap-2 t-vert"><i className="cell" aria-hidden="true" />{t("SMS")}: <b className="tabular-nums text-fg">{formatUsd(summary.monthlySmsCost)}</b></span>
+                  <span className="inline-flex items-center gap-2 t-purpure"><i className="cell" aria-hidden="true" />{t("Manual recurring")}: <b className="tabular-nums text-fg">{formatUsd(summary.manualMonthly)}</b></span>
+                </div>
+              </div>
+            </section>
+          )}
 
           {(sms || voice || limits) && (
             <section className="section card" aria-labelledby="costs-guardrails-title" data-testid="costs-guardrails">
@@ -356,16 +396,16 @@ export default function Costs() {
             </section>
           )}
 
-          <section className="section cols cols-3" aria-label={t("Monthly run rate")}>
+          <section className="section cols cols-3" aria-label={t("Volume and recurring breakdown")}>
             <div className="card" data-testid="costs-manual-total">
               <div className="card-head"><h2>{t("Manual monthly costs")}</h2><span className="meta">{t("recurring")}</span></div>
               <div className="figure">{formatUsd(manualMonthly)}</div>
               <div className="figure-l">{t("{count} manual entries", { count: manualEntries.length })}</div>
             </div>
-            <div className="card" data-testid="costs-combined-total">
-              <div className="card-head"><h2>{t("Combined monthly estimate")}</h2><span className="meta">{t("USD")}</span></div>
-              <div className="figure">{formatUsd(combinedMonthly)}</div>
-              <div className="figure-l">{t("manual plus provider volume normalized to 30 days")}</div>
+            <div className="card">
+              <div className="card-head"><h2>{t("Provider messages")}</h2><span className="meta">{RANGE_WORDS[range]}</span></div>
+              <div className="figure">{formatNumber(totalMessages + totalSms)}</div>
+              <div className="figure-l">{t("{email} email - {sms} SMS handed to providers", { email: formatNumber(totalMessages), sms: formatNumber(totalSms) })}</div>
             </div>
             <div className="card">
               <div className="card-head"><h2>{t("SMS messages")}</h2><span className="meta">{RANGE_WORDS[range]}</span></div>
@@ -642,31 +682,40 @@ export default function Costs() {
           </section>
 
           <section className="section card" aria-labelledby="costs-invico-title" data-testid="costs-invico">
-            <div className="card-head">
-              <h2 id="costs-invico-title">{t("Invico expected costs")}</h2>
-              <span className="meta">{t("Amazon SES + Amazon SNS, Czechia · checked 2026-12-29")}</span>
+            <div className="card-head flex-wrap gap-3">
+              <div>
+                <h2 id="costs-invico-title">{t("Reference monthly cost table")}</h2>
+                <span className="meta">{t("compare common provider stacks - checked 2026-12-29")}</span>
+              </div>
+              <Seg
+                wrap
+                label={t("Provider stack preset")}
+                value={presetId}
+                onChange={setPresetId}
+                options={REFERENCE_PRESETS.map((p) => ({ value: p.id, label: tText(p.label) }))}
+              />
             </div>
             <p className="sub">
-              {t("Reference monthly bills for Invico's own senders. SES is $0.10 per 1,000 emails; SNS SMS to Czech numbers is $0.06609 per sent message. Provider prices change; verify before quoting.")}
+              {tText(activePreset.note)} {t("Provider prices change; verify before quoting.")}
             </p>
             <div className="grid gap-5 md:grid-cols-2">
               <div>
-                <h3 className="mb-2 text-sm font-semibold">{t("Mail via Amazon SES")}</h3>
+                <h3 className="mb-2 text-sm font-semibold">{t("Mail")}</h3>
                 <table className="table" aria-label={t("Expected mail costs")}>
                   <thead><tr><th scope="col">{t("Emails / month")}</th><th scope="col" className="num">{t("Expected cost")}</th></tr></thead>
                   <tbody>
-                    {invicoMail.map((r) => (
+                    {presetMail.map((r) => (
                       <tr key={r.volume}><td>{formatNumber(r.volume)}</td><td className="num">{formatUsd(r.cost)}</td></tr>
                     ))}
                   </tbody>
                 </table>
               </div>
               <div>
-                <h3 className="mb-2 text-sm font-semibold">{t("SMS via Amazon SNS (CZ)")}</h3>
+                <h3 className="mb-2 text-sm font-semibold">{t("SMS")}</h3>
                 <table className="table" aria-label={t("Expected SMS costs")}>
                   <thead><tr><th scope="col">{t("SMS / month")}</th><th scope="col" className="num">{t("Expected cost")}</th></tr></thead>
                   <tbody>
-                    {invicoSms.map((r) => (
+                    {presetSms.map((r) => (
                       <tr key={r.volume}><td>{formatNumber(r.volume)}</td><td className="num">{formatUsd(r.cost)}</td></tr>
                     ))}
                   </tbody>

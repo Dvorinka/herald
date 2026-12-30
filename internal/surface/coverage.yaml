@@ -289,6 +289,9 @@ operations:
   getInboundSource:
     cli: inbound-sources get
     mcp: inbound_sources/get
+  getInstanceChangelog:
+    cli: instance changelog
+    mcp_excluded: Release history viewer for the dashboard and CLI; keeps MCP tool catalog within budget.
   getInstanceHealth:
     cli: instance health
     mcp: instance/health

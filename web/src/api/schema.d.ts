@@ -599,6 +599,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/instance/changelog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Release history and changelog entries
+         * @description Returns structured release notes parsed from the embedded CHANGELOG.md alongside the running version and GitHub Releases URL.
+         */
+        get: operations["getInstanceChangelog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/stats": {
         parameters: {
             query?: never;
@@ -5804,6 +5824,22 @@ export interface components {
             ok: boolean;
             checked_records: number;
             error?: string;
+        };
+        ChangelogSection: {
+            heading: string;
+            items: string[];
+        };
+        ChangelogRelease: {
+            version: string;
+            date?: string;
+            unreleased: boolean;
+            sections: components["schemas"]["ChangelogSection"][];
+        };
+        InstanceChangelog: {
+            current_version: string;
+            /** Format: uri */
+            releases_url: string;
+            releases: components["schemas"]["ChangelogRelease"][];
         };
         EgressHost: {
             /** @description Lowercase external hostname (never an IP literal or URL). */
@@ -11143,6 +11179,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstancePosture"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getInstanceChangelog: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceChangelog"];
                 };
             };
             default: components["responses"]["Error"];

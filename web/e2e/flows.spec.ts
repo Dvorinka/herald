@@ -2246,3 +2246,52 @@ test("campaigns: compliance settings save and survive a reload", async ({ page }
   await expect(page.getByTestId("campaign-legal-name")).toHaveValue("Acme Holding");
   await expect(page.getByTestId("campaign-require_checks")).toBeChecked();
 });
+
+test("sidebar version badge opens the changelog dialog with release notes", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  await page.getByTestId("version-changelog-trigger").click();
+  const dialog = page.getByTestId("changelog-dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByTestId("changelog-release").filter({ hasText: "v1.12.0" })).toBeVisible();
+  await expect(dialog.getByTestId("changelog-github-link")).toHaveAttribute("href", "https://github.com/Dvorinka/herald/releases");
+  await dialog.getByTestId("changelog-close").click();
+  await expect(dialog).toHaveCount(0);
+});
+
+test("Connect page switches between project scope and account scope with client marks", async ({ page }) => {
+  await page.goto(`${P}/connect`);
+  await expect(page.getByTestId("connect-scope")).toBeVisible();
+  await expect(page.getByTestId("client-snippet")).toContainText("HERALD_PROJECT");
+  await expect(page.getByTestId("connect-config-file")).toHaveText(".mcp.json");
+  await expect(page.getByTestId("tab-claude").locator("svg")).toBeVisible();
+  await page.getByTestId("connect-scope").getByRole("button", { name: "Account scope" }).click();
+  await expect(page.getByTestId("client-snippet")).not.toContainText("HERALD_PROJECT");
+  await expect(page.getByTestId("connect-config-file")).toHaveText("~/.claude.json");
+  await expect(page.getByTestId("connect-account-workspaces")).toBeVisible();
+});
+
+test("SMS page always offers sender management and quick-setup on empty projects", async ({ page }) => {
+  await page.goto(`${P}/sms`);
+  await expect(page.getByTestId("sms-manage-senders")).toBeVisible();
+  await expect(page.getByTestId("sms-add-sender")).toBeVisible();
+  await expect(page.getByTestId("sms-senders-bar")).toBeVisible();
+  await page.getByTestId("sms-bar-add-sender").click();
+  await expect(page.getByTestId("create-sms-sender-dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.goto("/p/northwind/sms");
+  await expect(page.getByTestId("sms-setup-callout")).toBeVisible();
+  await page.getByTestId("sms-quick-setup").click();
+  await expect(page).toHaveURL(/\/p\/northwind\/sms\/senders$/);
+});
+
+test("Overview spend snapshot links to Costs with projected monthly total and effective rate", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  const snap = page.getByTestId("overview-spend-snapshot");
+  await expect(snap).toBeVisible();
+  await snap.getByRole("link", { name: "Open costs" }).click();
+  await expect(page).toHaveURL(/\/costs$/);
+  await expect(page.getByTestId("costs-provider-total")).toContainText("$");
+  await expect(page.getByTestId("costs-combined-total")).toContainText("$");
+  await expect(page.getByTestId("costs-effective-rate")).toContainText("$");
+});

@@ -1151,6 +1151,23 @@ paths:
               schema: { $ref: "#/components/schemas/InstancePosture" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/instance/changelog:
+    get:
+      tags: [session]
+      operationId: getInstanceChangelog
+      summary: Release history and changelog entries
+      description: Returns structured release notes parsed from the embedded CHANGELOG.md alongside the running version and GitHub Releases URL.
+      x-herald-since: v1.13
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceChangelog" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/stats:
     get:
       tags: [stats]
@@ -10361,6 +10378,36 @@ components:
         ok: { type: boolean }
         checked_records: { type: integer, minimum: 0 }
         error: { type: string }
+
+    ChangelogSection:
+      type: object
+      required: [heading, items]
+      properties:
+        heading: { type: string }
+        items:
+          type: array
+          items: { type: string }
+
+    ChangelogRelease:
+      type: object
+      required: [version, unreleased, sections]
+      properties:
+        version: { type: string }
+        date: { type: string }
+        unreleased: { type: boolean }
+        sections:
+          type: array
+          items: { $ref: "#/components/schemas/ChangelogSection" }
+
+    InstanceChangelog:
+      type: object
+      required: [current_version, releases_url, releases]
+      properties:
+        current_version: { type: string }
+        releases_url: { type: string, format: uri }
+        releases:
+          type: array
+          items: { $ref: "#/components/schemas/ChangelogRelease" }
 
     EgressHost:
       type: object

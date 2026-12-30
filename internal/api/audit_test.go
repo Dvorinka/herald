@@ -178,7 +178,7 @@ func TestAuditLogAdminKeyMutations(t *testing.T) {
 
 	// Webhook endpoint lifecycle.
 	rec = jsonRequest(t, r, "POST", "/v1/webhook-endpoints", adminPlain, map[string]any{
-		"url": "https://example.com/hook", "events": []string{"email.*"},
+		"url": "http://8.8.8.8/hook", "events": []string{"email.*"},
 	}, nil)
 	mustStatus(t, rec, http.StatusCreated, "create webhook endpoint")
 	var ep struct {

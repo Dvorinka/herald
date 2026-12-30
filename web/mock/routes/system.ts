@@ -1,6 +1,72 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import type { Route, S } from "../shared.ts";
 import { dmarcReports, dmarcSummary, stats, tlsrptReports } from "../data.ts";
 import { HttpError, dmarcBound, domainFilter, find, page, postureStateOf, storeFor } from "../shared.ts";
+
+const RELEASES_URL = "https://github.com/Dvorinka/herald/releases";
+const CHANGELOG_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "../../../CHANGELOG.md");
+
+function parseChangelog(markdown: string): S["ChangelogRelease"][] {
+  const releases: S["ChangelogRelease"][] = [];
+  let cur: S["ChangelogRelease"] | null = null;
+  let curSec: S["ChangelogSection"] | null = null;
+  let inItem = false;
+  const flushSec = () => {
+    if (cur && curSec && curSec.items.length > 0) cur.sections.push(curSec);
+    curSec = null;
+    inItem = false;
+  };
+  const flushRel = () => {
+    flushSec();
+    if (!cur) return;
+    if (!cur.unreleased || cur.sections.length > 0) releases.push(cur);
+    cur = null;
+  };
+  for (const raw of markdown.split("\n")) {
+    const line = raw.replace(/\r$/, "");
+    const trimmed = line.trim();
+    const header = /^## \[([^\]]+)\](?:\s*-\s*(\S+))?\s*$/.exec(line);
+    if (header) {
+      flushRel();
+      const version = (header[1] ?? "").trim();
+      const date = (header[2] ?? "").trim();
+      cur = { version, ...(date ? { date } : {}), unreleased: version.toLowerCase() === "unreleased", sections: [] };
+      continue;
+    }
+    if (!cur) continue;
+    if (line.startsWith("### ")) {
+      flushSec();
+      curSec = { heading: line.slice(4).trim(), items: [] };
+      continue;
+    }
+    if (!curSec) continue;
+    if (trimmed.startsWith("- ")) {
+      curSec.items.push(trimmed.slice(2).trim());
+      inItem = true;
+      continue;
+    }
+    if (trimmed === "") {
+      inItem = false;
+      continue;
+    }
+    if (inItem && curSec.items.length > 0 && (line.startsWith("  ") || line.startsWith("\t"))) {
+      curSec.items[curSec.items.length - 1] += ` ${trimmed}`;
+    }
+  }
+  flushRel();
+  return releases;
+}
+
+function mockChangelog(): S["ChangelogRelease"][] {
+  try {
+    return parseChangelog(readFileSync(CHANGELOG_PATH, "utf8"));
+  } catch {
+    return [];
+  }
+}
 
 function day(v: string | null) {
   if (v === null) return null;
@@ -9,7 +75,8 @@ function day(v: string | null) {
 }
 
 export const routes: Route[] = [
-  ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "1.8.0", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
+  ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "1.12.0", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
+  ["GET", /^\/v1\/instance\/changelog$/, () => [200, { current_version: "1.12.0", releases_url: RELEASES_URL, releases: mockChangelog() } satisfies S["InstanceChangelog"]]],
   ["GET", /^\/v1\/instance\/posture$/, (_m, req) => {
     const s = storeFor(req);
     const outTypes = [...new Set(s.providers.map((p) => p.type))];

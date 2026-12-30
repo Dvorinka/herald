@@ -4,11 +4,11 @@
 
 Every operation in [api/openapi.yaml](../api/openapi.yaml) has a decision: a CLI command, an MCP task tool and action, or an explicit reason it is deliberately excluded from agent surfaces. [internal/surface/coverage.yaml](../internal/surface/coverage.yaml) is the source of truth; `TestAPICoverageComplete` and `go run ./scripts/surface_docs --check` fail CI when a new API operation lacks a decision.
 
-- API operations: **354**
-- Non-excluded operations: **287**
-- CLI decisions: **287** (mapping to **237** unique CLI commands)
+- API operations: **355**
+- Non-excluded operations: **288**
+- CLI decisions: **288** (mapping to **238** unique CLI commands)
 - MCP decisions: **270** (mapping to **222** unique tool/action pairs)
-- MCP-excluded operations: **17**
+- MCP-excluded operations: **18**
 - Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **67**
 
 Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with the native or compatibility capability where one exists; they are not additional distinct reachable operations. Three Resend-only operations (`resendGetDomain`, `resendUpdateBroadcast`, `resendUpdateEmail`) route through `/resend/*` with API-key auth only, so dashboard sessions cannot call them; `resendGetReceivedEmailAttachment` is CLI-shared with native `getInboundAttachment` and MCP-excluded because agent surfaces use the native binary attachment action. All other CLI/MCP traffic speaks the native `/v1` contract.
@@ -111,6 +111,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `getInboundRaw` | GET | `/v1/inbound/{id}/raw` | `herald inbound raw` | `inbound` / `raw` | Bounded preview plus the herald://inbound/{id}/raw resource URI for the full RFC 822 message. |
 | `getInboundRoute` | GET | `/v1/inbound-routes/{id}` | `herald inbound-routes get` | `inbound_routes` / `get` |  |
 | `getInboundSource` | GET | `/v1/inbound-sources/{id}` | `herald inbound-sources get` | `inbound_sources` / `get` |  |
+| `getInstanceChangelog` | GET | `/v1/instance/changelog` | `herald instance changelog` | excluded: Release history viewer for the dashboard and CLI; keeps MCP tool catalog within budget. |  |
 | `getInstanceHealth` | GET | `/v1/instance/health` | `herald instance health` | `instance` / `health` |  |
 | `getInstancePosture` | GET | `/v1/instance/posture` | `herald instance posture` | `instance` / `posture` |  |
 | `getMe` | GET | `/v1/me` | excluded | excluded | Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing. |

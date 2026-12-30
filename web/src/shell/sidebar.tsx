@@ -12,6 +12,7 @@ import { useHealth } from "@/api/queries/stats";
 import { useWebhookEndpoints } from "@/api/queries/webhooks";
 
 import { Blazon, Glyph, Kbd, Mark } from "@/components/brand/marks";
+import { ChangelogDialog } from "@/components/changelog-dialog";
 import { SecurityDialog } from "@/components/security-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -167,7 +168,7 @@ function SetupCounter() {
   );
 }
 
-function Health({ onNavigate }: { onNavigate?: () => void }) {
+function Health({ onNavigate, onOpenChangelog }: { onNavigate?: () => void; onOpenChangelog: () => void }) {
   useLocale();
   const h = useHealth();
   const project = useProject();
@@ -175,29 +176,42 @@ function Health({ onNavigate }: { onNavigate?: () => void }) {
   if (!h.data) return <div className="health"><span className="subtle">{t("Checking workers")}</span></div>;
   const { status, version, workers, queue_depth, oldest_job_seconds } = h.data;
   const word = status === "healthy" ? t("Workers healthy") : status === "degraded" ? t("Workers degraded") : t("Workers down");
+  const ver = formatVersion(version);
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <button
-            type="button"
-            className="health"
-            data-testid="health"
-            onClick={() => {
-              onNavigate?.();
-              void navigate(`/p/${project}/settings?tab=sovereignty`);
-            }}
-          />
-        }
+    <div className="health-row">
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              className="health"
+              data-testid="health"
+              onClick={() => {
+                onNavigate?.();
+                void navigate(`/p/${project}/settings?tab=sovereignty`);
+              }}
+            />
+          }
+        >
+          <Mark status={status} label="" />
+          <span>{word}</span>
+        </TooltipTrigger>
+        <TooltipContent side="right">
+          {t("{running} of {total} workers running. {queued} jobs queued, oldest {oldest} s. herald {version}.", { running: formatNumber(workers.running), total: formatNumber(workers.total), queued: formatNumber(queue_depth), oldest: formatNumber(oldest_job_seconds), version: ver })}
+        </TooltipContent>
+      </Tooltip>
+      <button
+        type="button"
+        className="health-version"
+        data-testid="version-changelog-trigger"
+        aria-label={t("Release changelog ({version})", { version: ver })}
+        title={t("View release changelog")}
+        onClick={onOpenChangelog}
       >
-        <Mark status={status} label="" />
-        <span>{word}</span>
-        <span className="v"><Glyph className="mr-1 size-4" />{formatVersion(version)}</span>
-      </TooltipTrigger>
-      <TooltipContent side="right">
-        {t("{running} of {total} workers running. {queued} jobs queued, oldest {oldest} s. herald {version}.", { running: formatNumber(workers.running), total: formatNumber(workers.total), queued: formatNumber(queue_depth), oldest: formatNumber(oldest_job_seconds), version: formatVersion(version) })}
-      </TooltipContent>
-    </Tooltip>
+        <Glyph className="size-3.5 shrink-0" />
+        <span>{ver}</span>
+      </button>
+    </div>
   );
 }
 
@@ -213,6 +227,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const user = me.data?.user;
   const role = me.data?.projects.find((p) => p.slug === project)?.role;
   const [securityOpen, setSecurityOpen] = useState(false);
+  const [changelogOpen, setChangelogOpen] = useState(false);
+  const h = useHealth();
   const mode = useMode();
   const showInstance = (me.data?.projects.length ?? 0) > 1 || (orgs.data?.organizations.length ?? 0) > 0;
   const groups = navGroups(showInstance);
@@ -259,7 +275,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         ))}
       </div>
       <div className="side-foot">
-        <Health onNavigate={onNavigate} />
+        <Health onNavigate={onNavigate} onOpenChangelog={() => setChangelogOpen(true)} />
         {user && (
           <div className="me">
             <span className="avatar">{user.name.split(" ").map((s) => s[0]).join("").slice(0, 2)}</span>
@@ -292,6 +308,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         )}
       </div>
       <SecurityDialog open={securityOpen} onOpenChange={setSecurityOpen} />
+      <ChangelogDialog open={changelogOpen} onOpenChange={setChangelogOpen} currentVersion={h.data?.version} />
     </nav>
     </LayoutGroup>
   );
