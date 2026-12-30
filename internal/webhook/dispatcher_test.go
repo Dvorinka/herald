@@ -538,6 +538,81 @@ func TestDispatcherEnrichesInboundPayload(t *testing.T) {
 			t.Fatalf("attachment entry %+v", entry)
 		}
 	})
+
+	t.Run("non-utf8 raw sets raw_lossy and lossless raw_base64", func(t *testing.T) {
+		nonUTF8 := "From: Sender <sender@example.com>\r\n" +
+			"To: rcpt@example.com\r\n" +
+			"Subject: ISO-8859-2\r\n" +
+			"Content-Type: text/plain; charset=iso-8859-2\r\n" +
+			"\r\n" +
+			"Faktura \xe8\xf8\xbe\r\n"
+		body, _, _, _, _ := deliverInbound(t, []string{"raw"}, nonUTF8)
+		data := payloadData(t, body)
+		if data["raw_lossy"] != true {
+			t.Fatalf("raw_lossy = %v, want true", data["raw_lossy"])
+		}
+		b64, ok := data["raw_base64"].(string)
+		if !ok || b64 == "" {
+			t.Fatalf("raw_base64 missing: %+v", data)
+		}
+		decoded, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil {
+			t.Fatalf("decode raw_base64: %v", err)
+		}
+		if string(decoded) != nonUTF8 {
+			t.Fatalf("decoded raw_base64 = %x, want %x", decoded, []byte(nonUTF8))
+		}
+		if _, exists := data["raw_truncated"]; exists {
+			t.Fatalf("unexpected raw_truncated: %v", data["raw_truncated"])
+		}
+	})
+
+	t.Run("oversized raw omits data.raw and sets truncation metadata", func(t *testing.T) {
+		bigRaw := "From: Sender <sender@example.com>\r\n" +
+			"To: rcpt@example.com\r\n" +
+			"Subject: Big\r\n" +
+			"\r\n" +
+			strings.Repeat("x", (2<<20)+100) + "\r\n"
+		body, _, _, _, _ := deliverInbound(t, []string{"raw"}, bigRaw)
+		data := payloadData(t, body)
+		if _, exists := data["raw"]; exists {
+			t.Fatalf("oversized raw unexpectedly included inline")
+		}
+		if data["raw_truncated"] != true {
+			t.Fatalf("raw_truncated = %v, want true", data["raw_truncated"])
+		}
+		if data["raw_size_bytes"] != float64(len(bigRaw)) {
+			t.Fatalf("raw_size_bytes = %v, want %d", data["raw_size_bytes"], len(bigRaw))
+		}
+	})
+
+	t.Run("binary attachment decodes byte-identical", func(t *testing.T) {
+		binPayload := []byte{0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0x80, 0x01, 0xfe, 0x0a, 0x0d}
+		binMIME := "From: Sender <sender@example.com>\r\n" +
+			"To: rcpt@example.com\r\n" +
+			"Subject: Binary\r\n" +
+			"MIME-Version: 1.0\r\n" +
+			"Content-Type: multipart/mixed; boundary=\"BIN\"\r\n" +
+			"\r\n" +
+			"--BIN\r\n" +
+			"Content-Type: application/pdf; name=\"inv.pdf\"\r\n" +
+			"Content-Disposition: attachment; filename=\"inv.pdf\"\r\n" +
+			"Content-Transfer-Encoding: base64\r\n" +
+			"\r\n" +
+			base64.StdEncoding.EncodeToString(binPayload) + "\r\n" +
+			"--BIN--\r\n"
+		body, _, _, _, _ := deliverInbound(t, []string{"attachments"}, binMIME)
+		data := payloadData(t, body)
+		atts, ok := data["attachments"].([]any)
+		if !ok || len(atts) != 1 {
+			t.Fatalf("attachments = %v, want 1", data["attachments"])
+		}
+		entry := atts[0].(map[string]any)
+		decoded, err := base64.StdEncoding.DecodeString(fmt.Sprint(entry["data_base64"]))
+		if err != nil || string(decoded) != string(binPayload) {
+			t.Fatalf("binary attachment mismatch: got=%x want=%x err=%v", decoded, binPayload, err)
+		}
+	})
 }
 
 // TestDispatcherRunDeliversConcurrently: with WithConcurrency(8) a slow

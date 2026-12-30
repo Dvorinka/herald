@@ -60,7 +60,14 @@ export const routes: Route[] = [
       }
     }
     if (s.domains.some((d) => d.name === name)) throw new HttpError(409, "domain_exists", `${name} is already in this project.`);
-    const created = addDomain(s, name, region || undefined);
+    const rawSending = isObj(body) ? field(body, "sending") : undefined;
+    const rawReceiving = isObj(body) ? field(body, "receiving") : undefined;
+    if (rawSending !== undefined && typeof rawSending !== "boolean") throw new HttpError(400, "invalid_request", "sending must be a boolean.");
+    if (rawReceiving !== undefined && typeof rawReceiving !== "boolean") throw new HttpError(400, "invalid_request", "receiving must be a boolean.");
+    const sending = typeof rawSending === "boolean" ? rawSending : true;
+    const receiving = typeof rawReceiving === "boolean" ? rawReceiving : true;
+    if (!sending && !receiving) throw new HttpError(400, "invalid_domain_switches", "Enable sending, receiving, or both.");
+    const created = addDomain(s, name, region || undefined, { sending, receiving });
     created.provider_chain = chain;
     if (selected) {
       created.provider_id = selected.id;

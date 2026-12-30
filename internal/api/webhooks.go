@@ -91,42 +91,64 @@ func deliveryJSON(d store.WebhookDelivery) gin.H {
 		"response_body": d.ResponseBody}
 }
 
+var webhookEventActions = map[string]map[string]bool{
+	"email": {
+		"scheduled": true, "queued": true, "attempted": true, "suppression_checked": true,
+		"sent": true, "delayed": true, "delivered": true, "bounced": true, "complained": true,
+		"failed": true, "suppressed": true, "canceled": true, "test": true,
+		"opened": true, "clicked": true, "replied": true,
+	},
+	"inbound": {
+		"received": true, "stored": true, "duplicate": true, "failed": true,
+		"routed": true, "route_failed": true, "dropped": true,
+	},
+	"domain": {
+		"created": true, "updated": true, "deleted": true, "provider_changed": true,
+		"verified": true, "failed": true, "degraded": true,
+	},
+	"webhook": {
+		"test": true, "endpoint_disabled": true,
+	},
+	"contact": {
+		"created": true, "updated": true, "deleted": true, "erased": true,
+		"subscribed": true, "unsubscribed": true, "topics_updated": true,
+	},
+	"sms": {
+		"queued": true, "scheduled": true, "sent": true, "delivered": true,
+		"failed": true, "suppressed": true, "canceled": true,
+		"received": true, "opted_out": true, "opted_in": true, "test": true,
+	},
+	"push": {
+		"queued": true, "sent": true, "delivered": true, "failed": true,
+		"canceled": true, "subscription_gone": true, "test": true,
+	},
+	"voice": {
+		"queued": true, "ringing": true, "in_progress": true, "completed": true,
+		"busy": true, "no_answer": true, "failed": true, "canceled": true,
+		"suppressed": true, "received": true, "test": true,
+	},
+	"broadcast": {
+		"created": true, "started": true, "paused": true, "resumed": true,
+		"completed": true, "canceled": true,
+	},
+	"verification": {
+		"created": true, "verified": true, "failed": true, "expired": true, "canceled": true,
+	},
+}
+
 func validEventFilter(v string) bool {
-	if v == "*" || v == "webhook.test" || v == "webhook.endpoint_disabled" {
+	if v == "*" {
 		return true
 	}
-	parts := strings.Split(v, ".")
-	if len(parts) != 2 || (parts[0] != "email" && parts[0] != "inbound" && parts[0] != "domain" && parts[0] != "webhook") {
+	prefix, action, ok := strings.Cut(v, ".")
+	if !ok || strings.Contains(action, ".") {
 		return false
 	}
-	if parts[1] == "*" {
-		return true
+	actions, exists := webhookEventActions[prefix]
+	if !exists {
+		return false
 	}
-	if parts[0] == "email" {
-		switch parts[1] {
-		case "scheduled", "queued", "attempted", "suppression_checked", "sent", "delayed", "delivered", "bounced", "complained", "failed", "suppressed", "canceled", "test":
-			return true
-		}
-	}
-	if parts[0] == "inbound" {
-		switch parts[1] {
-		case "received", "stored", "duplicate", "failed", "routed", "route_failed":
-			return true
-		}
-	}
-	if parts[0] == "domain" {
-		switch parts[1] {
-		case "verified", "failed", "degraded":
-			return true
-		}
-	}
-	if parts[0] == "webhook" {
-		switch parts[1] {
-		case "test", "endpoint_disabled":
-			return true
-		}
-	}
-	return false
+	return action == "*" || actions[action]
 }
 
 func newWebhookSecret() string {

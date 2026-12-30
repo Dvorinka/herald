@@ -1,6 +1,7 @@
 package dnscheck
 
 import (
+	"net"
 	"strings"
 	"testing"
 
@@ -84,5 +85,44 @@ func TestSPFAnswerSet(t *testing.T) {
 	}
 	if ok, found := MatchValues("v=DMARC1; p=reject", []string{want}); ok || found != "" {
 		t.Error("unrelated SPF treated as a DMARC policy")
+	}
+}
+
+func TestRecordsWithOptionsMXAndReceivingOnly(t *testing.T) {
+	ses := "ses"
+	inOnly := store.Domain{Name: "in.example.org", Sending: false, Receiving: true, Provider: &ses}
+	recs := RecordsWithOptions(inOnly, Options{InstanceProvider: "ses", MXHost: "mx.herald.example."})
+	if len(recs) != 1 || recs[0].Type != "MX" || recs[0].Host != "in.example.org" || recs[0].Value != "10 mx.herald.example" || !recs[0].Required {
+		t.Fatalf("receiving-only records = %+v", recs)
+	}
+
+	both := store.Domain{Name: "example.org", Sending: true, Receiving: true, Provider: &ses}
+	bothRecs := RecordsWithOptions(both, Options{InstanceProvider: "ses", MXHost: "MX.Herald.Example."})
+	var hasSPF, hasMX bool
+	for _, r := range bothRecs {
+		if r.Type == "TXT" && strings.HasPrefix(r.Value, "v=spf1") && r.Required {
+			hasSPF = true
+		}
+		if r.Type == "MX" && r.Value == "10 mx.herald.example" && !r.Required {
+			hasMX = true
+		}
+	}
+	if !hasSPF || !hasMX {
+		t.Fatalf("dual domain records missing required SPF or recommended MX: %+v", bothRecs)
+	}
+
+	if NormalizeMXHost("localhost") != "" || NormalizeMXHost("invalid") != "" || NormalizeMXHost(" MX.Example.COM. ") != "mx.example.com" {
+		t.Fatal("NormalizeMXHost mismatch")
+	}
+}
+
+func TestMatchMX(t *testing.T) {
+	mxs := []*net.MX{{Pref: 20, Host: "backup.example.net."}, {Pref: 5, Host: "MX.Herald.Example."}}
+	if ok, found := MatchMX("10 mx.herald.example", mxs); !ok || found != "" {
+		t.Fatalf("expected match, got ok=%v found=%q", ok, found)
+	}
+	ok, found := MatchMX("10 other.example.net", mxs)
+	if ok || found != "5 mx.herald.example, 20 backup.example.net" {
+		t.Fatalf("expected sorted mismatch, got ok=%v found=%q", ok, found)
 	}
 }

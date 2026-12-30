@@ -459,3 +459,146 @@ func TestLegacyDomainWithoutProviderUsesTheInstanceProvider(t *testing.T) {
 		t.Fatal("smtp fallback hides the legacy herald DKIM record")
 	}
 }
+
+func TestReceivingOnlyDomainMXVerifyAndMTASTS(t *testing.T) {
+	d := deps(testdb.New(t))
+	d.OutboundProvider = ""
+	d.Posture.MXEnabled = true
+	d.Posture.MXDomain = "mx.herald.example"
+	d.Posture.MXTLSMode = "file"
+	var mxRes []*net.MX
+	var mxErr error
+	d.LookupMX = func(_ context.Context, host string) ([]*net.MX, error) {
+		if host != "in.invico.org" {
+			return nil, &net.DNSError{IsNotFound: true}
+		}
+		return mxRes, mxErr
+	}
+	d.LookupTXT = missingTXT
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	// Both sending and receiving false is refused.
+	bad := jsonRequest(t, r, "POST", "/v1/domains", key, map[string]any{"name": "none.invico.org", "sending": false, "receiving": false}, nil)
+	if bad.Code != http.StatusBadRequest || !strings.Contains(bad.Body.String(), "invalid_domain_switches") {
+		t.Fatalf("both switches off: %d %s", bad.Code, bad.Body)
+	}
+
+	// Receiving-only domain succeeds with no outbound provider configured.
+	created := jsonRequest(t, r, "POST", "/v1/domains", key, map[string]any{
+		"name": "in.invico.org", "sending": false, "receiving": true,
+	}, nil)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create receiving-only domain: %d %s", created.Code, created.Body)
+	}
+	var dom struct {
+		ID              string  `json:"id"`
+		Sending         bool    `json:"sending"`
+		Receiving       bool    `json:"receiving"`
+		Provider        *string `json:"provider"`
+		RecordsRequired int     `json:"records_required"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &dom); err != nil {
+		t.Fatal(err)
+	}
+	if dom.Sending || !dom.Receiving || dom.Provider != nil || dom.RecordsRequired != 1 {
+		t.Fatalf("unexpected receiving-only domain: %+v", dom)
+	}
+
+	// Missing MX marks failing.
+	mxErr = &net.DNSError{IsNotFound: true}
+	rec := jsonRequest(t, r, "POST", "/v1/domains/"+dom.ID+"/verify", key, nil, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"failing"`) || !strings.Contains(rec.Body.String(), `"type":"MX"`) {
+		t.Fatalf("verify missing MX: %d %s", rec.Code, rec.Body)
+	}
+
+	// Matching MX marks verified.
+	mxErr = nil
+	mxRes = []*net.MX{{Pref: 10, Host: "mx.herald.example."}}
+	rec = jsonRequest(t, r, "POST", "/v1/domains/"+dom.ID+"/verify", key, nil, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"verified"`) {
+		t.Fatalf("verify matching MX: %d %s", rec.Code, rec.Body)
+	}
+
+	// Resolver outage leaves verified status intact.
+	mxErr = errors.New("resolver timeout")
+	rec = jsonRequest(t, r, "POST", "/v1/domains/"+dom.ID+"/verify", key, nil, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"verified"`) || !strings.Contains(rec.Body.String(), `"state":"error"`) {
+		t.Fatalf("verify lookup error: %d %s", rec.Code, rec.Body)
+	}
+
+	// MTA-STS policy names the configured MX host.
+	patch := jsonRequest(t, r, "PATCH", "/v1/domains/"+dom.ID, key, map[string]any{"mta_sts_mode": "enforce"}, nil)
+	if patch.Code != http.StatusOK {
+		t.Fatalf("patch mta_sts_mode: %d %s", patch.Code, patch.Body)
+	}
+	pol := jsonRequest(t, r, "GET", "/v1/domains/"+dom.ID+"/mta-sts.txt", key, nil, nil)
+	want := "v=STSv1\nmode: enforce\nmx: mx.herald.example\nmax_age: 604800\n"
+	if pol.Code != http.StatusOK || pol.Body.String() != want {
+		t.Fatalf("mta-sts policy = %d %q, want %q", pol.Code, pol.Body.String(), want)
+	}
+}
+
+func TestExistingSESDomainSwitchedToReceivingOnlyUsesMXOnly(t *testing.T) {
+	d := deps(testdb.New(t))
+	d.OutboundProvider = "ses"
+	d.Posture.MXEnabled = true
+	d.Posture.MXDomain = "mx.herald.tdvorak.dev"
+	d.Posture.MXTLSMode = "file"
+	d.LookupMX = func(_ context.Context, host string) ([]*net.MX, error) {
+		if host == "in.invico.org" {
+			return []*net.MX{{Pref: 10, Host: "mx.herald.tdvorak.dev."}}, nil
+		}
+		return nil, &net.DNSError{IsNotFound: true}
+	}
+	d.LookupTXT = missingTXT
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	created := jsonRequest(t, r, "POST", "/v1/domains", key, map[string]any{"name": "in.invico.org"}, nil)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create domain: %d %s", created.Code, created.Body)
+	}
+	var dom struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &dom); err != nil {
+		t.Fatal(err)
+	}
+
+	patched := jsonRequest(t, r, "PATCH", "/v1/domains/"+dom.ID, key, map[string]any{"sending": false, "receiving": true}, nil)
+	if patched.Code != http.StatusOK {
+		t.Fatalf("patch receiving-only: %d %s", patched.Code, patched.Body)
+	}
+
+	rec := jsonRequest(t, r, "GET", "/v1/domains/"+dom.ID+"/records", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get records: %d %s", rec.Code, rec.Body)
+	}
+	var payload struct {
+		Records []struct {
+			Type     string `json:"type"`
+			Host     string `json:"host"`
+			Value    string `json:"value"`
+			Required bool   `json:"required"`
+			State    string `json:"state"`
+		} `json:"records"`
+		Instructions []string `json:"instructions"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Records) != 1 || payload.Records[0].Type != "MX" || payload.Records[0].Host != "in.invico.org" || payload.Records[0].Value != "10 mx.herald.tdvorak.dev" || !payload.Records[0].Required || payload.Records[0].State != "found" {
+		t.Fatalf("expected only required MX record, got %+v", payload.Records)
+	}
+	for _, instr := range payload.Instructions {
+		if strings.Contains(instr, "SES") || strings.Contains(instr, "DKIM") {
+			t.Fatalf("receiving-only domain must not include SES/DKIM instructions: %q", instr)
+		}
+	}
+
+	ver := jsonRequest(t, r, "POST", "/v1/domains/"+dom.ID+"/verify", key, nil, nil)
+	if ver.Code != http.StatusOK || !strings.Contains(ver.Body.String(), `"status":"verified"`) {
+		t.Fatalf("verify receiving-only: %d %s", ver.Code, ver.Body)
+	}
+}

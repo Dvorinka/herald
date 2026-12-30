@@ -669,17 +669,28 @@ export function suppressedFor(s: ProjectStore, channel: "email" | "sms" | "voice
 
 export const suppressionCsvCell = (v: string) => (/[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
 
+const WEBHOOK_EVENT_ACTIONS = new Map<string, readonly string[]>([
+  ["email", ["scheduled", "queued", "attempted", "suppression_checked", "sent", "delayed", "delivered", "bounced", "complained", "failed", "suppressed", "canceled", "test", "opened", "clicked", "replied"]],
+  ["inbound", ["received", "stored", "duplicate", "failed", "routed", "route_failed", "dropped"]],
+  ["domain", ["created", "updated", "deleted", "provider_changed", "verified", "failed", "degraded"]],
+  ["webhook", ["test", "endpoint_disabled"]],
+  ["contact", ["created", "updated", "deleted", "erased", "subscribed", "unsubscribed", "topics_updated"]],
+  ["sms", ["queued", "scheduled", "sent", "delivered", "failed", "suppressed", "canceled", "received", "opted_out", "opted_in", "test"]],
+  ["push", ["queued", "sent", "delivered", "failed", "canceled", "subscription_gone", "test"]],
+  ["voice", ["queued", "ringing", "in_progress", "completed", "busy", "no_answer", "failed", "canceled", "suppressed", "received", "test"]],
+  ["broadcast", ["created", "started", "paused", "resumed", "completed", "canceled"]],
+  ["verification", ["created", "verified", "failed", "expired", "canceled"]],
+]);
+
 export function validEventFilter(v: string) {
-  if (v === "*" || v === "webhook.test" || v === "webhook.endpoint_disabled") return true;
+  if (v === "*") return true;
   const parts = v.split(".");
   if (parts.length !== 2) return false;
   const group = parts[0] ?? "";
   const action = parts[1] ?? "";
-  if (group !== "email" && group !== "inbound" && group !== "webhook") return false;
-  if (action === "*") return true;
-  if (group === "email") return ["scheduled", "queued", "suppression_checked", "sent", "delayed", "delivered", "bounced", "complained", "failed", "suppressed"].includes(action);
-  if (group === "inbound") return ["received", "stored", "parsed", "parse_failed", "routed", "route_failed"].includes(action);
-  return ["test", "endpoint_disabled"].includes(action);
+  const actions = WEBHOOK_EVENT_ACTIONS.get(group);
+  if (!actions) return false;
+  return action === "*" || actions.includes(action);
 }
 
 export function webhookURL(raw: string): string | null {

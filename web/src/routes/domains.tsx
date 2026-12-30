@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { ApiError, type Schemas } from "@/api/client";
 import { useDeleteDomain, useDomainHealthHistory, useDomainRecords, useDomainTracking, useDomains, useUpdateDomain, useUpdateDomainTracking, useVerifyDomainTracking } from "@/api/queries/domains";
 import { useProviders, useUpdateDomainProvider } from "@/api/queries/providers";
-import { useMtaStsPolicy, useTlsrptReports } from "@/api/queries/stats";
+import { useMtaStsPolicy, usePosture, useTlsrptReports } from "@/api/queries/stats";
 import { Seal } from "@/components/brand/devices";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Mark } from "@/components/brand/marks";
@@ -52,7 +52,7 @@ export function verifyCopy(d: Domain, records: Rec[]): VerifyCopy {
   if (left.length === 0) {
     return {
       title: t("{name} is verified", { name: d.name }),
-      text: d.sending ? ((d.provider === "ses" || d.provider === "sesv2") ? t("All {n} records herald can check resolve. SES signs after its identity and Easy DKIM setup are complete in AWS.", { n: formatNumber(n) }) : d.provider === "postmark" ? t("All {n} records herald can check resolve. Postmark signs after its sender-domain setup is complete in Postmark.", { n: formatNumber(n) }) : d.provider === "mailgun" ? t("All {n} records herald can check resolve. Mailgun signs after its sender-domain setup is complete in Mailgun.", { n: formatNumber(n) }) : d.provider === "brevo" ? t("All {n} records herald can check resolve. Brevo signs after its sender-domain setup is complete in Brevo.", { n: formatNumber(n) }) : d.provider === "sparkpost" ? t("All {n} records herald can check resolve. SparkPost signs after its sending-domain setup is complete in SparkPost.", { n: formatNumber(n) }) : d.provider === "scaleway" ? t("All {n} records herald can check resolve. Scaleway signs after its sender-domain setup is complete in Scaleway.", { n: formatNumber(n) }) : d.provider === "mailjet" ? t("All {n} records herald can check resolve. Mailjet signs after its sender-domain setup is complete in Mailjet.", { n: formatNumber(n) }) : t("All {n} required records resolve, so herald can sign and send from {name}.", { n: formatNumber(n), name: d.name })) : t("The MX record resolves, so mail to {name} reaches herald.", { name: d.name }),
+      text: d.sending ? ((d.provider === "ses" || d.provider === "sesv2") ? t("All {n} records herald can check resolve. SES signs after its identity and Easy DKIM setup are complete in AWS.", { n: formatNumber(n) }) : d.provider === "postmark" ? t("All {n} records herald can check resolve. Postmark signs after its sender-domain setup is complete in Postmark.", { n: formatNumber(n) }) : d.provider === "mailgun" ? t("All {n} records herald can check resolve. Mailgun signs after its sender-domain setup is complete in Mailgun.", { n: formatNumber(n) }) : d.provider === "brevo" ? t("All {n} records herald can check resolve. Brevo signs after its sender-domain setup is complete in Brevo.", { n: formatNumber(n) }) : d.provider === "sparkpost" ? t("All {n} records herald can check resolve. SparkPost signs after its sending-domain setup is complete in SparkPost.", { n: formatNumber(n) }) : d.provider === "scaleway" ? t("All {n} records herald can check resolve. Scaleway signs after its sender-domain setup is complete in Scaleway.", { n: formatNumber(n) }) : d.provider === "mailjet" ? t("All {n} records herald can check resolve. Mailjet signs after its sender-domain setup is complete in Mailjet.", { n: formatNumber(n) }) : t("All {n} required records resolve, so herald can sign and send from {name}.", { n: formatNumber(n), name: d.name })) : n === 0 ? t("Receiving is enabled for {name} via inbound sources.", { name: d.name }) : t("The MX record resolves, so mail to {name} reaches herald.", { name: d.name }),
     };
   }
   if (d.status === "failing") {
@@ -84,7 +84,7 @@ function Verify({ d, records }: { d: Domain; records: Rec[] }) {
   const s = statusOf(d.status);
   const done = d.status === "verified";
   const copy = verifyCopy(d, records);
-  const via = d.provider ? `${d.sending ? t("Sending") : t("Receiving")} ${t("through")} ${d.provider.toUpperCase()}${d.region ? `, ${d.region}` : ""}` : t("For {role}", { role: role(d) });
+  const via = d.sending && d.provider ? `${t("Sending")} ${t("through")} ${d.provider.toUpperCase()}${d.region ? `, ${d.region}` : ""}` : t("For {role}", { role: role(d) });
   return (
     <section className="card verify" aria-label={t("Verification")} data-testid="verify">
       <Seal of={d.records_required} done={d.records_found} tincture={d.status === "failing" ? "gules" : "vert"}>
@@ -110,7 +110,7 @@ function Verify({ d, records }: { d: Domain; records: Rec[] }) {
             {t("Herald's daily blocklist check found {name} listed on {list}", { name: d.name, list: d.blocklisted.join(", ") })}{d.blocklist_checked_at ? t(" (last checked {date})", { date: d.blocklist_checked_at.slice(0, 10) }) : ""}{t(". Receivers may reject mail from {name} until the listing clears; follow the zone's delisting process. Project alerts fire while the listing lasts.", { name: d.name })}
           </p>
         )}
-        {d.dkim_public_key && d.dkim_selector ? (
+        {d.sending && d.dkim_public_key && d.dkim_selector ? (
           <p className="subtle text-sm">DKIM: {d.dkim_selector}._domainkey.{d.name}</p>
         ) : null}
         <div className="mt-6">
@@ -273,6 +273,35 @@ function MtaStsPolicy({ d }: { d: Domain }) {
   );
 }
 
+function ReceivingStatus({ d }: { d: Domain }) {
+  useLocale();
+  const project = useProject();
+  const posture = usePosture();
+  if (!d.receiving) return null;
+  const mx = posture.data?.mx;
+  return (
+    <section className="section" aria-label={t("Receiving & MX")} data-testid="receiving-status">
+      <div className="section-head">
+        <h2>{t("Receiving & MX")}</h2>
+        <span className="meta">{mx?.enabled ? t("Built-in MX enabled") : t("Inbound sources")}</span>
+      </div>
+      {mx?.enabled ? (
+        <p className="field-help">
+          {t("Built-in SMTP MX is active at {host} (TLS: {tls}). Point MX 10 at {host} for {name}.", { host: mx.domain || t("configured host"), tls: mx.tls_mode, name: d.name })}
+        </p>
+      ) : (
+        <p className="field-help">
+          {t("Built-in SMTP MX is not enabled on this instance. Receive mail for {name} through ", { name: d.name })}
+          <Link className="link" to={`/p/${project}/providers?tab=inbound`}>{t("Inbound sources")}</Link>
+          {t(" and dispatch it with ")}
+          <Link className="link" to={`/p/${project}/routes`}>{t("Inbound routes")}</Link>
+          .
+        </p>
+      )}
+    </section>
+  );
+}
+
 /** Sending/receiving switches for this domain (Edit sending dialog). The
  * provider selection itself lives in the Outbound provider section below;
  * this dialog only carries the two switches, so a save that changes neither
@@ -364,20 +393,25 @@ function DomainTracking({ d }: { d: Domain }) {
   return <DomainTrackingForm key={`${q.data.tracking_domain ?? ""}/${q.data.tracking_domain_status}/${q.data.tracking_open}/${q.data.tracking_click}/${q.data.tracking_plaintext}/${q.data.tracking_metadata}/${q.data.tracking_require_consent}`} id={d.id} cur={q.data} />;
 }
 
+/** Sending/receiving switches and MTA-STS mode for this domain (Edit sending dialog). */
 function SendingSettings({ d }: { d: Domain }) {
   useLocale();
   const update = useUpdateDomain();
   const [open, setOpen] = useState(false);
   const [sending, setSending] = useState(d.sending);
   const [receiving, setReceiving] = useState(d.receiving);
+  const currentMtaSts = d.mta_sts_mode ?? "off";
+  const [mtaStsMode, setMtaStsMode] = useState<"off" | "testing" | "enforce">(currentMtaSts);
   const openDialog = () => {
     setSending(d.sending);
     setReceiving(d.receiving);
+    setMtaStsMode(d.mta_sts_mode ?? "off");
     setOpen(true);
   };
   const body: Schemas["UpdateDomainRequest"] = {};
   if (sending !== d.sending) body.sending = sending;
   if (receiving !== d.receiving) body.receiving = receiving;
+  if (receiving && mtaStsMode !== currentMtaSts) body.mta_sts_mode = mtaStsMode;
   const save = () =>
     update.mutate(
       { id: d.id, body },
@@ -416,6 +450,24 @@ function SendingSettings({ d }: { d: Domain }) {
             <Seg label={t("Receiving")} value={receiving ? "on" : "off"} onChange={(v) => setReceiving(v === "on")} options={[{ value: "on", label: t("On") }, { value: "off", label: t("Off") }]} />
             <span className="field-help">{t("Off refuses pushed inbound for this domain before storage; the pusher keeps the message and can retry.")}</span>
           </div>
+          {receiving && (
+            <div className="field">
+              <span className="field-label">{t("MTA-STS mode")}</span>
+              <div data-testid="domain-edit-mta-sts">
+                <Seg<"off" | "testing" | "enforce">
+                  label={t("MTA-STS mode")}
+                  value={mtaStsMode}
+                  onChange={setMtaStsMode}
+                  options={[
+                    { value: "off", label: t("Off") },
+                    { value: "testing", label: t("Testing") },
+                    { value: "enforce", label: t("Enforce") },
+                  ]}
+                />
+              </div>
+              <span className="field-help">{t("Publishes the RFC 8461 policy text served at GET /v1/domains/{id}/mta-sts.txt.", { id: d.id })}</span>
+            </div>
+          )}
           <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
             <Button variant="secondary" onClick={() => setOpen(false)}>{t("Cancel")}</Button>
             <Button onClick={save} disabled={update.isPending || Object.keys(body).length === 0} data-testid="domain-edit-save">{update.isPending ? t("Saving") : t("Save changes")}</Button>
@@ -681,6 +733,7 @@ export default function Domains() {
             <>
               <Verify d={d} records={records.data.records} />
               {d.sending && <DomainProvider d={d} />}
+              <ReceivingStatus d={d} />
               <SendingSettings d={d} />
               <DomainTracking d={d} />
               <TlsrptReports d={d} />

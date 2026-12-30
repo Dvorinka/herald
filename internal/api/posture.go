@@ -36,6 +36,9 @@ type PostureConfig struct {
 	OIDCIssuerHost   string // sanitized hostname only; empty means local auth only
 	OTLPEndpointHost string // sanitized hostname only; empty means disabled
 	MXEnabled        bool
+	MXDomain         string // configured HERALD_SMTP_MX_DOMAIN when MXEnabled is true
+	MXTLSMode        string // "none" | "file" | "acme"
+	MXVerifyAuth     bool
 	MXACME           bool
 	MXRspamdHost     string   // sanitized hostname only; empty means disabled
 	DNSBLDomainZones []string // nil = defaults, empty non-nil = disabled
@@ -608,6 +611,14 @@ func (h *handlers) getInstancePosture(c *gin.Context) {
 		sum.SovereigntyPct = 100
 	}
 
+	mxTLSMode := pc.MXTLSMode
+	if mxTLSMode == "" {
+		if pc.MXACME {
+			mxTLSMode = "acme"
+		} else {
+			mxTLSMode = "none"
+		}
+	}
 	warnings := pc.SecurityWarnings
 	if warnings == nil {
 		warnings = []string{}
@@ -617,7 +628,14 @@ func (h *handlers) getInstancePosture(c *gin.Context) {
 		"subsystems":              subsystems,
 		"airgap":                  pc.Airgap,
 		"observed_external_hosts": egress.ForPosture(projectID),
-		"security_warnings":       warnings,
+		"mx": gin.H{
+			"enabled":        pc.MXEnabled,
+			"domain":         pc.MXDomain,
+			"tls_mode":       mxTLSMode,
+			"verify_auth":    pc.MXVerifyAuth,
+			"rspamd_enabled": pc.MXRspamdHost != "",
+		},
+		"security_warnings": warnings,
 	}
 	if pc.SecurityControls != nil {
 		body["security_controls"] = pc.SecurityControls

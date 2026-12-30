@@ -22,8 +22,8 @@ reference generated from the machine-readable contract in
 - [Transports](../transports.md) — every way mail gets in and out, and the
   contract they all share.
 - [Recipes](recipes/send-via-api.md) — short task pages: sending via the
-  API, routing inbound mail, verifying webhook signatures, and migrating
-  off Resend.
+  API, routing inbound mail, verifying webhook signatures, migrating off
+  Resend, and [production app integration](recipes/app-mail-integration.md).
 
 ## Operating herald
 

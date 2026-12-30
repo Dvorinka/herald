@@ -9,7 +9,7 @@ import { useEmail, useSendEmail } from "@/api/queries/emails";
 import { Call } from "@/components/brand/call";
 import { Journey, Seal, type JourneyStep } from "@/components/brand/devices";
 import { Glyph, Mark } from "@/components/brand/marks";
-import { ErrorState, Loading } from "@/components/common";
+import { ErrorState, Loading, Seg } from "@/components/common";
 import { DnsActions, DnsRecords, ProviderInstructions } from "@/components/dns-records";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -55,13 +55,18 @@ function Rail({ steps, current, mode }: { steps: Step[]; current: number; mode: 
   );
 }
 
+type DomainRole = "both" | "sending" | "receiving";
+
 function AddDomain({ onAdded }: { onAdded: (id: string) => void }) {
   useLocale();
   const domains = useDomains();
   const create = useCreateDomain();
   const [name, setName] = useState("");
+  const [domainRole, setDomainRole] = useState<DomainRole>("both");
   const [error, setError] = useState<string | null>(null);
   const waiting = domains.data?.data.filter((d) => d.sending && d.status !== "verified") ?? [];
+  const sending = domainRole !== "receiving";
+  const receiving = domainRole !== "sending";
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const n = name.trim().toLowerCase().replace(/\.$/, "");
@@ -71,17 +76,35 @@ function AddDomain({ onAdded }: { onAdded: (id: string) => void }) {
     }
     setError(null);
     try {
-      const d = await create.mutateAsync(n);
+      const d = await create.mutateAsync({ name: n, sending, receiving });
       onAdded(d.id);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t("The request failed."));
     }
   };
+  const payload = domainRole === "both"
+    ? `{ "name": "${name.trim() || "mail.example.com"}" }`
+    : `{ "name": "${name.trim() || "mail.example.com"}", "sending": ${sending}, "receiving": ${receiving} }`;
   return (
     <>
       <h1>{t("Add the domain you send from")}</h1>
       <p className="lead">{t("A subdomain like mail.example.com keeps this mail's reputation apart from your main domain. herald lists the DNS records to publish next.")}</p>
-      <form className="askbar mt-8" onSubmit={(e) => void submit(e)} noValidate>
+      <div className="field mt-6">
+        <span className="field-label">{t("Role")}</span>
+        <div data-testid="domain-role">
+          <Seg<DomainRole>
+            label={t("Domain role")}
+            value={domainRole}
+            onChange={setDomainRole}
+            options={[
+              { value: "both", label: t("Send and receive") },
+              { value: "sending", label: t("Sending only") },
+              { value: "receiving", label: t("Receiving only") },
+            ]}
+          />
+        </div>
+      </div>
+      <form className="askbar mt-6" onSubmit={(e) => void submit(e)} noValidate>
         <div className="field">
           <Label htmlFor="domain">{t("Domain")}</Label>
           <Input id="domain" value={name} onChange={(e) => setName(e.target.value)} placeholder="mail.example.com" autoComplete="off" spellCheck={false} aria-invalid={error !== null} aria-describedby={error ? "domain-error" : undefined} data-testid="domain-input" />
@@ -107,7 +130,7 @@ function AddDomain({ onAdded }: { onAdded: (id: string) => void }) {
       )}
       <details className="api">
         <summary><Terminal size={16} />{t("Show the API call this step makes")}</summary>
-        <pre className="code">{`POST /v1/domains   { "name": "${name.trim() || "mail.example.com"}" }`}</pre>
+        <pre className="code">{`POST /v1/domains   ${payload}`}</pre>
       </details>
     </>
   );
@@ -115,12 +138,14 @@ function AddDomain({ onAdded }: { onAdded: (id: string) => void }) {
 
 function Records({ id, onBack, onContinue }: { id: string; onBack: () => void; onContinue: () => void }) {
   useLocale();
+  const project = useProject();
   const records = useDomainRecords(id);
   if (records.isError) return <ErrorState error={records.error} retry={() => void records.refetch()} />;
   if (!records.data) return <Loading rows={5} />;
   const { domain: d, records: recs, instructions } = records.data;
   const left = outstanding(recs);
   const done = left.length === 0;
+  const receivingOnly = !d.sending && d.receiving;
   const ses = d.provider === "ses" || d.provider === "sesv2";
   const postmark = d.provider === "postmark";
   const mailgun = d.provider === "mailgun";
@@ -131,28 +156,34 @@ function Records({ id, onBack, onContinue }: { id: string; onBack: () => void; o
       <h1>{done ? t("{name} is verified", { name: d.name }) : t("Add these records at your DNS host")}</h1>
       <p className="lead">
         {done
-          ? ses
-            ? t("Every record herald can check resolves. SES signs after its identity and Easy DKIM setup are complete in AWS.")
-            : postmark
-              ? t("Every record herald can check resolves. Postmark signs after its sender-domain setup is complete in Postmark.")
-            : mailgun
-              ? t("Every record herald can check resolves. Mailgun signs after its sender-domain setup is complete in Mailgun.")
-            : brevo
-              ? t("Every record herald can check resolves. Brevo signs after its sender-domain setup is complete in Brevo.")
-            : scaleway
-              ? t("Every record herald can check resolves. Scaleway signs after its sender-domain setup is complete in Scaleway.")
-              : t("Every required record resolves. herald can sign and send from it now.")
-          : ses
-            ? t("These are the records herald can check for {name}. SES owns identity verification and DKIM signing; finish that setup with the steps below.", { name: d.name })
-            : postmark
-              ? t("These are the records herald can check for {name}. Postmark owns sender verification and DKIM signing; finish that setup with the steps below.", { name: d.name })
-            : mailgun
-              ? t("These are the records herald can check for {name}. Mailgun owns sender verification and DKIM signing; finish that setup with the steps below.", { name: d.name })
-            : brevo
-              ? t("These are the records herald can check for {name}. Brevo owns sender verification and DKIM signing; finish that setup with the steps below.", { name: d.name })
-            : scaleway
-              ? t("These are the records herald can check for {name}. Scaleway owns sender verification and DKIM signing; finish that setup with the steps below.", { name: d.name })
-              : t("They prove you own {name} and let your provider sign mail for it. Keep this page open while you add them; herald notices each one on its own.", { name: d.name })}
+          ? receivingOnly
+            ? d.records_required === 0
+              ? t("Receiving is enabled for {name} via inbound sources.", { name: d.name })
+              : t("The MX record resolves, so mail to {name} reaches herald.", { name: d.name })
+            : ses
+              ? t("Every record herald can check resolves. SES signs after its identity and Easy DKIM setup are complete in AWS.")
+              : postmark
+                ? t("Every record herald can check resolves. Postmark signs after its sender-domain setup is complete in Postmark.")
+              : mailgun
+                ? t("Every record herald can check resolves. Mailgun signs after its sender-domain setup is complete in Mailgun.")
+              : brevo
+                ? t("Every record herald can check resolves. Brevo signs after its sender-domain setup is complete in Brevo.")
+              : scaleway
+                ? t("Every record herald can check resolves. Scaleway signs after its sender-domain setup is complete in Scaleway.")
+                : t("Every required record resolves. herald can sign and send from it now.")
+          : receivingOnly
+            ? t("Publish the MX record below so sending servers route mail for {name} to herald.", { name: d.name })
+            : ses
+              ? t("These are the records herald can check for {name}. SES owns identity verification and DKIM signing; finish that setup with the steps below.", { name: d.name })
+              : postmark
+                ? t("These are the records herald can check for {name}. Postmark owns sender verification and DKIM signing; finish that setup with the steps below.", { name: d.name })
+              : mailgun
+                ? t("These are the records herald can check for {name}. Mailgun owns sender verification and DKIM signing; finish that setup with the steps below.", { name: d.name })
+              : brevo
+                ? t("These are the records herald can check for {name}. Brevo owns sender verification and DKIM signing; finish that setup with the steps below.", { name: d.name })
+              : scaleway
+                ? t("These are the records herald can check for {name}. Scaleway owns sender verification and DKIM signing; finish that setup with the steps below.", { name: d.name })
+                : t("They prove you own {name} and let your provider sign mail for it. Keep this page open while you add them; herald notices each one on its own.", { name: d.name })}
       </p>
       <div className="poll">
         <Seal of={d.records_required} done={d.records_found} size={132}>
@@ -173,8 +204,17 @@ function Records({ id, onBack, onContinue }: { id: string; onBack: () => void; o
       </details>
       <div className="ob-foot">
         <Button variant="ghost" onClick={onBack}><ArrowLeft />{t("Back")}</Button>
-        {!done && <span className="why">{t("Continue unlocks when every required record is found.")}</span>}
-        <Button variant="primary" size="lg" className={done ? "ml-auto" : ""} disabled={!done} onClick={onContinue} data-testid="continue">{t("Continue")}</Button>
+        {receivingOnly ? (
+          <div className="ml-auto flex flex-wrap gap-2">
+            <Link to={`/p/${project}/inbound`} className={buttonVariants({ variant: "secondary" })}>{t("Open inbound")}</Link>
+            <Link to={`/p/${project}/domains/${id}`} className={buttonVariants({ variant: "primary", size: "lg" })} data-testid="finish">{t("Open domain")}</Link>
+          </div>
+        ) : (
+          <>
+            {!done && <span className="why">{t("Continue unlocks when every required record is found.")}</span>}
+            <Button variant="primary" size="lg" className={done ? "ml-auto" : ""} disabled={!done} onClick={onContinue} data-testid="continue">{t("Continue")}</Button>
+          </>
+        )}
       </div>
     </>
   );

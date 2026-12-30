@@ -249,3 +249,95 @@ func TestProbeSMTPAdvertisementAgainstFakeServer(t *testing.T) {
 		t.Fatal("closed port probe succeeded")
 	}
 }
+
+func TestDoctorMXChecks(t *testing.T) {
+	deps := doctorMXDeps{
+		lookupMX: func(_ context.Context, name string) ([]*net.MX, error) {
+			if name == "in.invico.org" {
+				return []*net.MX{{Pref: 10, Host: "mx.herald.example."}}, nil
+			}
+			return nil, dnsNotFound()
+		},
+		lookupHost: func(_ context.Context, host string) ([]string, error) {
+			if host == "mx.herald.example" {
+				return []string{"203.0.113.10"}, nil
+			}
+			return nil, dnsNotFound()
+		},
+		probeMX: func(_ context.Context, addr, serverName string, _ time.Duration) (string, bool, string, error, error) {
+			return "220 mx.herald.example ESMTP", true, "TLS TLS 1.3; certificate expires in 80 days", nil, nil
+		},
+		timeout: time.Second,
+	}
+	var out strings.Builder
+	if err := doctorMXCLIWithDeps(context.Background(), []string{"--json", "--domain", "in.invico.org", "--mx-host", "mx.herald.example"}, func(string) string { return "" }, &out, &deps); err != nil {
+		t.Fatalf("doctor mx pass: %v (%s)", err, out.String())
+	}
+	var rep doctorReport
+	if err := json.Unmarshal([]byte(out.String()), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if !rep.OK || len(rep.Checks) != 4 {
+		t.Fatalf("doctor mx report: %+v", rep)
+	}
+
+	// Wrong MX fails.
+	depsWrong := deps
+	depsWrong.lookupMX = func(_ context.Context, name string) ([]*net.MX, error) {
+		return []*net.MX{{Pref: 10, Host: "wrong.example."}}, nil
+	}
+	out.Reset()
+	if err := doctorMXCLIWithDeps(context.Background(), []string{"--domain", "in.invico.org", "--mx-host", "mx.herald.example"}, func(string) string { return "" }, &out, &depsWrong); err == nil {
+		t.Fatal("wrong MX returned nil error")
+	}
+	if !strings.Contains(out.String(), "FAIL MX DNS record") {
+		t.Fatalf("output missing MX failure:\n%s", out.String())
+	}
+
+	// Missing STARTTLS warns without failing.
+	depsNoTLS := deps
+	depsNoTLS.probeMX = func(_ context.Context, addr, serverName string, _ time.Duration) (string, bool, string, error, error) {
+		return "220 mx.herald.example ESMTP", false, "", nil, nil
+	}
+	out.Reset()
+	if err := doctorMXCLIWithDeps(context.Background(), []string{"--domain", "in.invico.org", "--mx-host", "mx.herald.example"}, func(string) string { return "" }, &out, &depsNoTLS); err != nil {
+		t.Fatalf("plaintext MX should warn not fail: %v (%s)", err, out.String())
+	}
+	if !strings.Contains(out.String(), "WARN STARTTLS") {
+		t.Fatalf("output missing STARTTLS warning:\n%s", out.String())
+	}
+}
+
+func TestProbeMXSMTPPlaintextServer(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		r := bufio.NewReader(conn)
+		_, _ = fmt.Fprint(conn, "220 mx.test ESMTP\r\n")
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				return
+			}
+			switch {
+			case strings.HasPrefix(line, "EHLO"):
+				_, _ = fmt.Fprint(conn, "250-mx.test\r\n250 8BITMIME\r\n")
+			case strings.HasPrefix(line, "QUIT"):
+				_, _ = fmt.Fprint(conn, "221 Bye\r\n")
+				return
+			}
+		}
+	}()
+	banner, hasTLS, _, tlsErr, err := probeMXSMTP(context.Background(), ln.Addr().String(), "mx.test", 2*time.Second)
+	if err != nil || tlsErr != nil || hasTLS || !strings.Contains(banner, "220") {
+		t.Fatalf("probeMXSMTP = banner=%q hasTLS=%v tlsErr=%v err=%v", banner, hasTLS, tlsErr, err)
+	}
+}

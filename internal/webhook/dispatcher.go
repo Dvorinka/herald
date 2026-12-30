@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -336,7 +337,12 @@ func (d *Dispatcher) deliverOne(ctx context.Context, delivery store.WebhookDeliv
 // maxWebhookAttachmentBytes caps one decoded attachment carried inline in a
 // delivery, mirroring the 2 MiB parsed-body cap on the inbound detail read.
 // Larger parts are listed with truncated:true and no data_base64.
-const maxWebhookAttachmentBytes = 2 << 20
+// maxWebhookRawBytes caps raw MIME carried inline in a delivery; larger
+// messages omit data.raw and set raw_truncated:true plus raw_size_bytes.
+const (
+	maxWebhookAttachmentBytes = 2 << 20
+	maxWebhookRawBytes        = 2 << 20
+)
 
 // enrichInboundBody adds the endpoint's requested inbound sections under
 // data (data.raw, data.parsed, data.attachments) for inbound.* deliveries.
@@ -390,7 +396,16 @@ func (d *Dispatcher) enrichInboundBody(ctx context.Context, delivery store.Webho
 	}
 
 	if wants["raw"] && raw != nil {
-		data["raw"] = string(raw)
+		if len(raw) > maxWebhookRawBytes {
+			data["raw_truncated"] = true
+			data["raw_size_bytes"] = len(raw)
+		} else {
+			data["raw"] = string(raw)
+			if !utf8.Valid(raw) {
+				data["raw_lossy"] = true
+				data["raw_base64"] = base64.StdEncoding.EncodeToString(raw)
+			}
+		}
 	}
 
 	if wants["parsed"] {

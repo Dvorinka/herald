@@ -631,8 +631,11 @@ func doctorCLIWithDeps(ctx context.Context, args []string, getenv func(string) s
 	if len(args) == 0 || strings.HasPrefix(args[0], "--") {
 		return doctorServerCLI(ctx, args, getenv, stdout, nil)
 	}
+	if args[0] == "mx" {
+		return doctorMXCLIWithDeps(ctx, args[1:], getenv, stdout, nil)
+	}
 	if args[0] != "direct" {
-		return fmt.Errorf("unknown doctor command %q\nusage: herald doctor [--json] | herald doctor direct [--json] [--offline] [--domain D] [--helo H] [--ip IP]", args[0])
+		return fmt.Errorf("unknown doctor command %q\nusage: herald doctor [--json] | herald doctor direct [--json] [--offline] [--domain D] [--helo H] [--ip IP] | herald doctor mx [--json] [--domain D] [--mx-host H] [--addr host:port]", args[0])
 	}
 	opts, err := parseDoctorArgs(args[1:], getenv)
 	if err != nil {

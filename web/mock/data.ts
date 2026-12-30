@@ -899,14 +899,17 @@ export function bulkReprocess(store: ProjectStore, status: S["InboundStatus"]) {
 }
 
 // ---------- Domains ----------
-function recordsFor(name: string, receiving: boolean): S["DnsRecord"][] {
+function recordsFor(name: string, sending: boolean, receiving: boolean): S["DnsRecord"][] {
+  if (sending) {
+    return [
+      { purpose: "SPF sender policy", type: "TXT", host: name, value: "v=spf1 include:amazonses.com ~all", required: true, state: "found", found: null },
+      { purpose: "DMARC policy", type: "TXT", host: `_dmarc.${name}`, value: `v=DMARC1; p=quarantine; rua=mailto:postmaster@${name}`, required: false, state: "found", found: null },
+    ];
+  }
   if (receiving) {
     return [{ purpose: "Inbound mail", type: "MX", host: name, value: "10 inbound-smtp.eu-west-1.amazonaws.com", required: true, state: "found", found: null }];
   }
-  return [
-    { purpose: "SPF sender policy", type: "TXT", host: name, value: "v=spf1 include:amazonses.com ~all", required: true, state: "found", found: null },
-    { purpose: "DMARC policy", type: "TXT", host: `_dmarc.${name}`, value: `v=DMARC1; p=quarantine; rua=mailto:postmaster@${name}`, required: false, state: "found", found: null },
-  ];
+  return [];
 }
 
 /** The SES control plane owns the records herald cannot derive over SMTP. */
@@ -919,8 +922,10 @@ export function domainInstructions(d: S["Domain"]): string[] {
   ];
 }
 
-function makeDomain(store: ProjectStore, name: string, created: number, opts: { receiving?: boolean; missing?: number[]; dmarcFound?: string; region?: string; providerId?: string; mtaStsMode?: S["Domain"]["mta_sts_mode"] }) {
-  const recs = recordsFor(name, opts.receiving ?? false);
+function makeDomain(store: ProjectStore, name: string, created: number, opts: { sending?: boolean; receiving?: boolean; missing?: number[]; dmarcFound?: string; region?: string; providerId?: string; mtaStsMode?: S["Domain"]["mta_sts_mode"] }) {
+  const sending = opts.sending ?? !(opts.receiving ?? false);
+  const receiving = opts.receiving ?? false;
+  const recs = recordsFor(name, sending, receiving);
   for (const i of opts.missing ?? []) {
     const r = recs[i];
     if (r) r.state = "missing";
@@ -934,12 +939,12 @@ function makeDomain(store: ProjectStore, name: string, created: number, opts: { 
     id: newId("dom_"),
     name,
     status: "verified",
-    sending: !opts.receiving,
-    receiving: opts.receiving ?? false,
-    provider: "ses",
+    sending,
+    receiving,
+    provider: sending ? "ses" : null,
     provider_id: opts.providerId ?? null,
     provider_chain: [],
-    region: opts.region ?? "eu-west-1",
+    region: sending ? (opts.region ?? "eu-west-1") : null,
     records_required: 0,
     records_found: 0,
     dkim_selector: null,
@@ -981,9 +986,11 @@ export function checkDns(store: ProjectStore, d: S["Domain"]) {
   return { domain: d, records: recs, instructions: domainInstructions(d) };
 }
 
-export function addDomain(store: ProjectStore, name: string, region?: string) {
-  const d = makeDomain(store, name, Date.now(), { missing: [0, 1], region });
-  store.dnsClock.set(d.id, Date.now());
+export function addDomain(store: ProjectStore, name: string, region?: string, opts?: { sending?: boolean; receiving?: boolean }) {
+  const sending = opts?.sending ?? true;
+  const receiving = opts?.receiving ?? true;
+  const d = makeDomain(store, name, Date.now(), { sending, receiving, missing: sending ? [0, 1] : [], region });
+  if (sending) store.dnsClock.set(d.id, Date.now());
   checkDns(store, d);
   return d;
 }

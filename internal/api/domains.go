@@ -32,6 +32,8 @@ type createDomainRequest struct {
 	ProviderID    *string  `json:"provider_id"`
 	ProviderChain []string `json:"provider_chain"`
 	Region        *string  `json:"region"`
+	Sending       *bool    `json:"sending"`
+	Receiving     *bool    `json:"receiving"`
 }
 
 // updateDomainRequest is decoded from a raw field probe (see updateDomain):
@@ -111,6 +113,13 @@ func requiredRecordCount(records []gin.H) int {
 	return count
 }
 
+func (h *handlers) mxHost() string {
+	if !h.posture.MXEnabled {
+		return ""
+	}
+	return dnscheck.NormalizeMXHost(h.posture.MXDomain)
+}
+
 func (h *handlers) domainJSON(d store.Domain, found int) gin.H {
 	mtaStsMode := d.MtaStsMode
 	if mtaStsMode == "" {
@@ -125,27 +134,51 @@ func (h *handlers) domainJSON(d store.Domain, found int) gin.H {
 		blocklisted = []string{}
 	}
 	return gin.H{"id": d.ID, "name": d.Name, "status": d.Status, "sending": d.Sending, "receiving": d.Receiving,
-		"provider": d.Provider, "provider_id": d.ProviderID, "provider_chain": chain, "region": d.Region, "records_required": requiredRecordCount(dnsRecords(d, h.outboundProvider)), "records_found": found,
+		"provider": d.Provider, "provider_id": d.ProviderID, "provider_chain": chain, "region": d.Region, "records_required": requiredRecordCount(dnsRecordsWithMX(d, h.outboundProvider, h.mxHost())), "records_found": found,
 		"dkim_selector": dkimSelector(d), "dkim_public_key": d.DKIMPublicKey,
 		"checked_at": d.CheckedAt, "dns_drift": d.DNSDrift, "dns_checked_at": d.DNSCheckedAt, "blocklisted": blocklisted, "blocklist_checked_at": d.BlocklistCheckedAt, "mta_sts_mode": mtaStsMode, "created_at": d.CreatedAt}
 }
 
 func (h *handlers) domainFoundCount(d store.Domain) int {
 	if d.Status == "verified" {
-		return requiredRecordCount(dnsRecords(d, h.outboundProvider))
+		return requiredRecordCount(dnsRecordsWithMX(d, h.outboundProvider, h.mxHost()))
 	}
 	return 0
 }
 
 func dnsRecords(d store.Domain, instanceProvider string) []gin.H {
+	return dnsRecordsWithMX(d, instanceProvider, "")
+}
+
+func dnsRecordsWithMX(d store.Domain, instanceProvider, mxHost string) []gin.H {
 	records := []gin.H{}
-	for _, r := range dnscheck.Records(d, instanceProvider) {
+	for _, r := range dnscheck.RecordsWithOptions(d, dnscheck.Options{InstanceProvider: instanceProvider, MXHost: mxHost}) {
 		records = append(records, gin.H{"purpose": r.Purpose, "type": r.Type, "host": r.Host, "value": r.Value, "required": r.Required})
 	}
 	return records
 }
 
-func domainInstructions(d store.Domain, instanceProvider string) []string {
+func (h *handlers) domainInstructions(d store.Domain) []string {
+	var out []string
+	if d.Sending || !d.Receiving {
+		out = append(out, domainInstructionsFor(d, h.outboundProvider)...)
+	}
+	mx := h.mxHost()
+	if d.Receiving && mx != "" {
+		out = append(out, fmt.Sprintf("Point %s to Herald's SMTP MX listener by publishing MX 10 %s and ensuring %s resolves to this host with TCP port 25 reachable.", d.Name, mx, mx))
+		if h.posture.MXTLSMode == "none" || h.posture.MXTLSMode == "" {
+			out = append(out, "STARTTLS is currently disabled on the MX listener; configure HERALD_SMTP_MX_TLS_CERT_FILE and HERALD_SMTP_MX_TLS_KEY_FILE (hot-reloaded on renewal) or HERALD_SMTP_MX_ACME=true for encrypted inbound transport.")
+		}
+	} else if !d.Sending && d.Receiving {
+		out = append(out, fmt.Sprintf("Configure an inbound source (HTTPS Push, SES S3+SNS, Mailgun, Postmark, SendGrid, IMAP, or JMAP) for %s, or enable Herald's built-in MX listener by setting HERALD_SMTP_MX_ADDR and HERALD_SMTP_MX_DOMAIN.", d.Name))
+	}
+	if out == nil {
+		return []string{}
+	}
+	return out
+}
+
+func domainInstructionsFor(d store.Domain, instanceProvider string) []string {
 	if domainProvider(d, instanceProvider) == "scaleway" {
 		return []string{
 			fmt.Sprintf("Verify the %s sender domain in Scaleway TEM and publish the SPF and DKIM records Scaleway shows for it. herald cannot know Scaleway's DKIM selectors through the send API, so it stores no DKIM key for Scaleway domains.", d.Name),
@@ -239,30 +272,59 @@ func lookupTXTs(ctx context.Context, host string) ([]string, error) {
 	return dnscheck.LookupTXT(ctx, host)
 }
 
-// checkRecords runs the live TXT check per record. A not-found answer is
-// "missing"; any other lookup failure (resolver down, timeout, SERVFAIL) is
-// "error" — an instance problem (ui.md 3.1), never evidence a record is
-// absent. The third result reports whether a required record could not be
-// looked up at all, so verify never marks status from a failed lookup.
-func checkRecords(ctx context.Context, d store.Domain, instanceProvider string, lookupTXT func(context.Context, string) ([]string, error)) ([]gin.H, int, bool) {
-	records := dnsRecords(d, instanceProvider)
+func lookupMXs(ctx context.Context, host string) ([]*net.MX, error) {
+	return dnscheck.LookupMX(ctx, host)
+}
+
+// checkRecords runs live DNS checks per record (MX via lookupMX, TXT via
+// lookupTXT). A not-found answer is "missing"; any other lookup failure
+// (resolver down, timeout, SERVFAIL) is "error" - an instance problem
+// (ui.md 3.1), never evidence a record is absent. The third result reports
+// whether a required record could not be looked up at all, so verify never
+// marks status from a failed lookup.
+func checkRecords(ctx context.Context, d store.Domain, instanceProvider, mxHost string, lookupTXT func(context.Context, string) ([]string, error), lookupMX func(context.Context, string) ([]*net.MX, error)) ([]gin.H, int, bool) {
+	if lookupMX == nil {
+		lookupMX = lookupMXs
+	}
+	records := dnsRecordsWithMX(d, instanceProvider, mxHost)
 	foundCount := 0
 	lookupFailed := false
 	for i, r := range records {
-		values, err := lookupTXT(ctx, r["host"].(string))
+		typ, _ := r["type"].(string)
+		host, _ := r["host"].(string)
+		want, _ := r["value"].(string)
 		state := "missing"
 		var found any
-		if err != nil {
-			var dnsErr *net.DNSError
-			if !errors.As(err, &dnsErr) || !dnsErr.IsNotFound {
-				state = "error"
-				if required, _ := r["required"].(bool); required {
-					lookupFailed = true
+		if typ == "MX" {
+			mxs, err := lookupMX(ctx, host)
+			if err != nil {
+				var dnsErr *net.DNSError
+				if !errors.As(err, &dnsErr) || !dnsErr.IsNotFound {
+					state = "error"
+					if required, _ := r["required"].(bool); required {
+						lookupFailed = true
+					}
 				}
+			} else if matched, mismatch := dnscheck.MatchMX(want, mxs); matched {
+				state = "found"
+				if required, _ := r["required"].(bool); required {
+					foundCount++
+				}
+			} else if mismatch != "" {
+				state = "mismatch"
+				found = mismatch
 			}
-		}
-		if err == nil {
-			if matched, mismatch := dnscheck.MatchValues(r["value"].(string), values); matched {
+		} else {
+			values, err := lookupTXT(ctx, host)
+			if err != nil {
+				var dnsErr *net.DNSError
+				if !errors.As(err, &dnsErr) || !dnsErr.IsNotFound {
+					state = "error"
+					if required, _ := r["required"].(bool); required {
+						lookupFailed = true
+					}
+				}
+			} else if matched, mismatch := dnscheck.MatchValues(want, values); matched {
 				state = "found"
 				if required, _ := r["required"].(bool); required {
 					foundCount++
@@ -305,12 +367,20 @@ func generateDKIMWith(kr *secret.Keyring, key secret.Key) ([]byte, string, error
 // validated by the caller's own rules; providerName is the resolved provider
 // and providerID its selected provider row, if any (nil for instance sends).
 func (h *handlers) insertDomain(ctx context.Context, projectID, name, providerName string, providerID *string, region *string, actor store.EventActor) (store.Domain, *requestError) {
-	if providerName == "" {
+	return h.insertDomainWithFlags(ctx, projectID, name, true, true, providerName, providerID, region, actor)
+}
+
+func (h *handlers) insertDomainWithFlags(ctx context.Context, projectID, name string, sending, receiving bool, providerName string, providerID *string, region *string, actor store.EventActor) (store.Domain, *requestError) {
+	if sending && providerName == "" {
 		return store.Domain{}, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "The instance outbound provider is not configured."}
+	}
+	var providerPtr *string
+	if providerName != "" {
+		providerPtr = &providerName
 	}
 	var sealed []byte
 	var publicKey *string
-	if providerName != "ses" && providerName != "postmark" && providerName != "mailgun" && providerName != "brevo" && providerName != "scaleway" && providerName != "sesv2" && providerName != "cloudflare" && providerName != "resend" && providerName != "sendgrid" && providerName != "mailjet" && providerName != "sparkpost" && providerName != "gmail" && providerName != "msgraph" && providerName != "acs" && providerName != "mailersend" {
+	if sending && providerName != "ses" && providerName != "postmark" && providerName != "mailgun" && providerName != "brevo" && providerName != "scaleway" && providerName != "sesv2" && providerName != "cloudflare" && providerName != "resend" && providerName != "sendgrid" && providerName != "mailjet" && providerName != "sparkpost" && providerName != "gmail" && providerName != "msgraph" && providerName != "acs" && providerName != "mailersend" {
 		generated, public, err := generateDKIMWith(h.secretKeyring, h.secretKey)
 		if err != nil {
 			return store.Domain{}, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Domain keys cannot be generated with this configuration."}
@@ -318,7 +388,7 @@ func (h *handlers) insertDomain(ctx context.Context, projectID, name, providerNa
 		sealed = generated
 		publicKey = &public
 	}
-	d, err := h.store.CreateDomain(ctx, projectID, name, &providerName, providerID, region, sealed, publicKey, actor)
+	d, err := h.store.CreateDomainWithFlags(ctx, projectID, name, sending, receiving, providerPtr, providerID, region, sealed, publicKey, actor)
 	if errors.Is(err, store.ErrExists) {
 		return store.Domain{}, &requestError{status: http.StatusConflict, code: "domain_exists", msg: "That domain is already registered."}
 	}
@@ -340,6 +410,18 @@ func (h *handlers) createDomain(c *gin.Context) {
 		return
 	}
 	req.Name = normalized
+	sending := true
+	if req.Sending != nil {
+		sending = *req.Sending
+	}
+	receiving := true
+	if req.Receiving != nil {
+		receiving = *req.Receiving
+	}
+	if !sending && !receiving {
+		fail(c, http.StatusBadRequest, "invalid_domain_switches", "A domain must send or receive mail: turn at least one of sending and receiving on.")
+		return
+	}
 	projectID := keyOf(c).ProjectID
 	var selected *store.Provider
 	var chain []string
@@ -372,6 +454,9 @@ func (h *handlers) createDomain(c *gin.Context) {
 		selected = &p
 	}
 	providerName := h.outboundProvider
+	if !sending && selected == nil && req.Provider == nil {
+		providerName = ""
+	}
 	if selected != nil {
 		providerName = selected.Type
 	}
@@ -395,7 +480,7 @@ func (h *handlers) createDomain(c *gin.Context) {
 		}
 		providerName = requested
 	}
-	if providerName == "" {
+	if sending && providerName == "" {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "No outbound provider is configured for this domain.")
 		return
 	}
@@ -416,7 +501,7 @@ func (h *handlers) createDomain(c *gin.Context) {
 	if selected != nil {
 		selectedID = &selected.ID
 	}
-	d, rerr := h.insertDomain(c.Request.Context(), projectID, req.Name, providerName, selectedID, region, actorOf(c))
+	d, rerr := h.insertDomainWithFlags(c.Request.Context(), projectID, req.Name, sending, receiving, providerName, selectedID, region, actorOf(c))
 	if rerr != nil {
 		fail(c, rerr.status, rerr.code, rerr.msg)
 		return
@@ -631,6 +716,7 @@ func (h *handlers) updateDomain(c *gin.Context) {
 			fail(c, http.StatusBadRequest, "invalid_domain_switches", "A domain must send or receive mail: turn at least one of sending and receiving on.")
 			return
 		}
+		enablingSending := sending && !updated.Sending
 		updated, err = h.store.UpdateDomainFlags(ctx, projectID, domainID, sending, receiving, actorOf(c))
 		if errors.Is(err, store.ErrNotFound) {
 			fail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
@@ -639,6 +725,25 @@ func (h *handlers) updateDomain(c *gin.Context) {
 		if err != nil {
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the domain. Try again shortly.")
 			return
+		}
+		if enablingSending && updated.Provider == nil && h.outboundProvider != "" {
+			providerType := h.outboundProvider
+			var sealed []byte
+			var publicKey *string
+			if (providerType == "smtp" || providerType == "direct") && updated.DKIMPrivateEncrypted == nil {
+				generated, public, gerr := generateDKIMWith(h.secretKeyring, h.secretKey)
+				if gerr != nil {
+					fail(c, http.StatusServiceUnavailable, "unavailable", "Domain keys cannot be generated with this configuration.")
+					return
+				}
+				sealed = generated
+				publicKey = &public
+			}
+			updated, err = h.store.SetDomainProvider(ctx, projectID, domainID, nil, &providerType, updated.Region, sealed, publicKey, updated.ProviderChain, actorOf(c))
+			if err != nil {
+				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the domain provider. Try again shortly.")
+				return
+			}
 		}
 	}
 	if req.MtaStsMode != nil {
@@ -679,7 +784,7 @@ func (h *handlers) domainWithRecords(ctx context.Context, projectID, domainID st
 	if err != nil {
 		return store.Domain{}, nil, 0, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not read the domain. Try again shortly."}
 	}
-	records, found, lookupFailed := checkRecords(ctx, d, h.outboundProvider, h.lookupTXT)
+	records, found, lookupFailed := checkRecords(ctx, d, h.outboundProvider, h.mxHost(), h.lookupTXT, h.lookupMX)
 	if lookupFailed {
 		// The live count is meaningless mid-outage; the stored status
 		// stands, so report the found count it implies.
@@ -719,7 +824,7 @@ func (h *handlers) domainRecords(c *gin.Context) {
 		fail(c, rerr.status, rerr.code, rerr.msg)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"domain": h.domainJSON(d, found), "records": records, "instructions": domainInstructions(d, h.outboundProvider)})
+	c.JSON(http.StatusOK, gin.H{"domain": h.domainJSON(d, found), "records": records, "instructions": h.domainInstructions(d)})
 }
 
 func (h *handlers) verifyDomain(c *gin.Context) {
@@ -728,7 +833,7 @@ func (h *handlers) verifyDomain(c *gin.Context) {
 		fail(c, rerr.status, rerr.code, rerr.msg)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"domain": h.domainJSON(d, found), "records": records, "instructions": domainInstructions(d, h.outboundProvider)})
+	c.JSON(http.StatusOK, gin.H{"domain": h.domainJSON(d, found), "records": records, "instructions": h.domainInstructions(d)})
 }
 
 func (h *handlers) deleteDomain(c *gin.Context) {
@@ -752,9 +857,17 @@ func (h *handlers) deleteDomain(c *gin.Context) {
 const mtaStsMaxAgeSeconds = 604800
 
 // mtaStsPolicy renders the RFC 8461 policy for a domain whose mode is
-// testing or enforce.
-func mtaStsPolicy(d store.Domain) string {
-	return fmt.Sprintf("v=STSv1\nmode: %s\nmx: *.%s\nmax_age: %d\n", d.MtaStsMode, d.Name, mtaStsMaxAgeSeconds)
+// testing or enforce. When Herald's built-in MX listener is configured,
+// emit its exact hostname unless already matched by *.<domain>.
+func mtaStsPolicy(d store.Domain, mxHost string) string {
+	mxPattern := "*." + d.Name
+	if mx := dnscheck.NormalizeMXHost(mxHost); mx != "" {
+		suffix := "." + strings.ToLower(d.Name)
+		if !strings.HasSuffix(mx, suffix) || strings.Contains(strings.TrimSuffix(mx, suffix), ".") {
+			mxPattern = mx
+		}
+	}
+	return fmt.Sprintf("v=STSv1\nmode: %s\nmx: %s\nmax_age: %d\n", d.MtaStsMode, mxPattern, mtaStsMaxAgeSeconds)
 }
 
 // getDomainMtaStsPolicy serves the text a reverse proxy publishes at
@@ -779,7 +892,7 @@ func (h *handlers) getDomainMtaStsPolicy(c *gin.Context) {
 		fail(c, http.StatusNotFound, "not_found", "MTA-STS is not enabled for this domain; set mta_sts_mode to testing or enforce first.")
 		return
 	}
-	c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte(mtaStsPolicy(d)))
+	c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte(mtaStsPolicy(d, h.mxHost())))
 }
 
 func domainHealthCheckJSON(c store.DomainHealthCheck) gin.H {
