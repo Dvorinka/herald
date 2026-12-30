@@ -6,6 +6,35 @@ follows the additive-only compatibility policy in
 
 ## [Unreleased]
 
+## [v1.13.0] - 2026-12-30
+
+### Added
+- Privacy-first engagement tracking across email, SMS, and push: granular
+  default-off open, click, plaintext, and metadata controls; per-message
+  narrowing via `tracking` and `X-Herald-Track`; consent ledger
+  (`contact_consents`) with a `tracking_require_consent` gate; server-side
+  `tracking_links` and click stats; HTML button/link and plaintext rewriting;
+  SMS/push click redirects; and `sms.read`/`sms.delivery_unknown` states.
+- Per-domain tracking overrides and custom tracking host with CAA visibility
+  on tracking-domain verification.
+- Deliverability snapshots (`GET/POST /v1/deliverability/reports`) plus a
+  Google Postmaster Tools API v2 poller using operator OAuth credentials,
+  idempotent daily snapshots, and dashboard Deliverability views.
+- Dashboard Tracking settings, Domain tracking controls, and Analytics
+  tracked-link/deliverability tables; OpenAPI, TypeScript SDK, mock API, CLI
+  and MCP coverage updated.
+
+### Security
+- Hardened SSRF/egress controls, mail protocol parsing, API authentication and
+  rate limiting, cryptographic key separation, webhook callback authentication,
+  MCP path/header safety, deployment defaults, and durable audit records.
+
+### Fixed
+- TOTP lifecycle changes revoke other live sessions while preserving the
+  current session and appending audit records.
+- Live email, opt-in, and trigger sends enforce verified project-owned sender
+  domains after the latest security fixes.
+
 ## [v1.12.1] - 2026-12-30
 
 ### Fixed
