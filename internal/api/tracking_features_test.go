@@ -156,13 +156,11 @@ func TestTrackingLinksResolutionAndStats(t *testing.T) {
 }
 
 func TestDeliverabilityReportsAPI(t *testing.T) {
-	ctx := context.Background()
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)
-	projID := projectAndKeyProject(t, d, key)
 	r := New(d)
 	payload := map[string]any{
-		"domain": "example.com", "kind": "postmaster", "source": "csv_import",
+		"domain": "other.example", "kind": "postmaster", "source": "csv_import",
 		"period_start": "2026-12-01T00:00:00Z", "period_end": "2026-12-02T00:00:00Z",
 		"summary": map[string]any{"spam_rate": 0.0012, "compliance": "pass"},
 		"payload": map[string]any{"rows": 1},
@@ -171,9 +169,7 @@ func TestDeliverabilityReportsAPI(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity || mustJSON[errorBody](t, rec.Body.Bytes()).Error.Code != "domain_not_registered" {
 		t.Fatalf("unregistered domain: %d %s", rec.Code, rec.Body)
 	}
-	if _, err := d.Store.CreateDomain(ctx, projID, "example.com", nil, nil, nil, nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	payload["domain"] = "example.com"
 	rec = jsonRequest(t, r, "POST", "/v1/deliverability/reports", key, payload, nil)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create report: %d %s", rec.Code, rec.Body)
