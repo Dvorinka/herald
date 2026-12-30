@@ -6,6 +6,8 @@ follows the additive-only compatibility policy in
 
 ## [Unreleased]
 
+## [v1.14.0] - 2026-12-30
+
 ### Added
 - Mailgun Inbox Placement runner (`HERALD_MAILGUN_INBOX_*`): periodic seed
   tests stored as `seed` deliverability snapshots with inbox/spam/missing
