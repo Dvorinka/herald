@@ -206,15 +206,15 @@ func (h *handlers) broadcastAction(action string) gin.HandlerFunc {
 
 func (h *handlers) registerBroadcastRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/broadcasts", need(apikey.BroadcastsRead), h.listBroadcasts)
-	v1.POST("/broadcasts", need(apikey.BroadcastsWrite), h.createBroadcast)
+	v1.POST("/broadcasts", needLiveKey(), need(apikey.BroadcastsWrite), h.createBroadcast)
 	v1.GET("/broadcasts/:id", need(apikey.BroadcastsRead), h.getBroadcast)
-	v1.PATCH("/broadcasts/:id", need(apikey.BroadcastsWrite), h.updateBroadcast)
+	v1.PATCH("/broadcasts/:id", needLiveKey(), need(apikey.BroadcastsWrite), h.updateBroadcast)
 	// The report renders the message with a real contact's data.
 	v1.GET("/broadcasts/:id/preflight", need(apikey.BroadcastsRead), need(apikey.ContactsRead), h.preflightBroadcast)
 	v1.GET("/broadcasts/:id/insights", need(apikey.BroadcastsRead), h.getBroadcastInsights)
-	v1.POST("/broadcasts/:id/test", need(apikey.BroadcastsWrite), h.testBroadcast)
-	v1.POST("/broadcasts/:id/start", need(apikey.BroadcastsWrite), h.broadcastAction("start"))
-	v1.POST("/broadcasts/:id/pause", need(apikey.BroadcastsWrite), h.broadcastAction("pause"))
-	v1.POST("/broadcasts/:id/resume", need(apikey.BroadcastsWrite), h.broadcastAction("resume"))
-	v1.POST("/broadcasts/:id/cancel", need(apikey.BroadcastsWrite), h.broadcastAction("cancel"))
+	v1.POST("/broadcasts/:id/test", needLiveKey(), need(apikey.BroadcastsWrite), h.testBroadcast)
+	v1.POST("/broadcasts/:id/start", needLiveKey(), need(apikey.BroadcastsWrite), h.broadcastAction("start"))
+	v1.POST("/broadcasts/:id/pause", needLiveKey(), need(apikey.BroadcastsWrite), h.broadcastAction("pause"))
+	v1.POST("/broadcasts/:id/resume", needLiveKey(), need(apikey.BroadcastsWrite), h.broadcastAction("resume"))
+	v1.POST("/broadcasts/:id/cancel", needLiveKey(), need(apikey.BroadcastsWrite), h.broadcastAction("cancel"))
 }

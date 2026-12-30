@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/pushprovider"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
@@ -179,6 +180,41 @@ func validatePushSender(kind string, cfg store.PushSenderConfig, creds store.Pus
 	return ""
 }
 
+func (h *handlers) validatePushURLs(ctx context.Context, kind string, cfg store.PushSenderConfig, creds store.PushCredentials) string {
+	guard := h.webhookGuard
+	if guard == nil {
+		guard = netguard.NewDefault()
+	}
+	check := func(raw, field string) string {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return ""
+		}
+		if err := guard.ValidateURL(ctx, raw); err != nil {
+			return field + " rejected by egress policy: " + err.Error()
+		}
+		return ""
+	}
+	switch kind {
+	case "ntfy", "gotify":
+		return check(cfg.ServerURL, "config.server_url")
+	case "fcm":
+		return check(creds.TokenURI, "credentials.token_uri")
+	}
+	return ""
+}
+
+func (h *handlers) pushClient() *http.Client {
+	if h.pushHTTPClient != nil {
+		return h.pushHTTPClient
+	}
+	guard := h.webhookGuard
+	if guard == nil {
+		guard = netguard.NewDefault()
+	}
+	return guard.HTTPClient(15 * time.Second)
+}
+
 func (h *handlers) createPushSender(c *gin.Context) {
 	var req createPushSenderRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -198,6 +234,10 @@ func (h *handlers) createPushSender(c *gin.Context) {
 	}
 	creds := pushCredsFromRequest(req.Credentials)
 	if msg := validatePushSender(kind, store.ParsePushSenderConfig(cfgRaw), creds); msg != "" {
+		fail(c, http.StatusBadRequest, "invalid_request", msg)
+		return
+	}
+	if msg := h.validatePushURLs(c.Request.Context(), kind, store.ParsePushSenderConfig(cfgRaw), creds); msg != "" {
 		fail(c, http.StatusBadRequest, "invalid_request", msg)
 		return
 	}
@@ -308,6 +348,10 @@ func (h *handlers) updatePushSender(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", msg)
 		return
 	}
+	if msg := h.validatePushURLs(c.Request.Context(), next.Kind, store.ParsePushSenderConfig(next.ConfigJSON), creds); msg != "" {
+		fail(c, http.StatusBadRequest, "invalid_request", msg)
+		return
+	}
 	if req.Credentials != nil {
 		sealed, err := h.sealPushCreds(creds)
 		if err != nil {
@@ -349,12 +393,13 @@ func (h *handlers) deletePushSender(c *gin.Context) {
 // pushProbe builds the kind's adapter for a credentials probe.
 func (h *handlers) pushProbe(ctx context.Context, snd store.PushSender, creds store.PushCredentials) error {
 	cfg := store.ParsePushSenderConfig(snd.ConfigJSON)
+	client := h.pushClient()
 	switch snd.Kind {
 	case "fcm":
 		s, err := pushprovider.NewFCMSender(pushprovider.FCMConfig{
 			ProjectID: cfg.ProjectID, Email: creds.Email(),
 			PrivateKeyPEM: creds.PrivateKey, TokenURI: creds.TokenURI,
-		}, h.pushHTTPClient)
+		}, client)
 		if err != nil {
 			return err
 		}
@@ -363,7 +408,7 @@ func (h *handlers) pushProbe(ctx context.Context, snd store.PushSender, creds st
 		s, err := pushprovider.NewNtfySender(pushprovider.NtfyConfig{
 			ServerURL: cfg.ServerURL, Topic: cfg.Topic,
 			Token: creds.Token, Username: creds.Username, Password: creds.Password,
-			HTTPClient: h.pushHTTPClient,
+			HTTPClient: client,
 		})
 		if err != nil {
 			return err
@@ -371,7 +416,7 @@ func (h *handlers) pushProbe(ctx context.Context, snd store.PushSender, creds st
 		return s.TestConnection(ctx)
 	case "gotify":
 		s, err := pushprovider.NewGotifySender(pushprovider.GotifyConfig{
-			ServerURL: cfg.ServerURL, Token: creds.Token, HTTPClient: h.pushHTTPClient,
+			ServerURL: cfg.ServerURL, Token: creds.Token, HTTPClient: client,
 		})
 		if err != nil {
 			return err
@@ -381,7 +426,7 @@ func (h *handlers) pushProbe(ctx context.Context, snd store.PushSender, creds st
 		s, err := pushprovider.NewAPNSSender(pushprovider.APNSConfig{
 			TeamID: cfg.TeamID, KeyID: cfg.KeyID, BundleID: cfg.BundleID,
 			Production: cfg.Production, PrivateKeyPEM: creds.PrivateKey,
-		}, h.pushHTTPClient)
+		}, client)
 		if err != nil {
 			return err
 		}

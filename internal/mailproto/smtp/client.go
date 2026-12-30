@@ -201,15 +201,31 @@ func (c *Client) writeLine(line string) error {
 	return nil
 }
 
+const (
+	maxClientReplyLineBytes = 16 << 10
+	maxClientReplyLines     = 64
+)
+
 func (c *Client) readReply() (int, string, error) {
 	var parts []string
-	for {
+	for i := 0; i < maxClientReplyLines; i++ {
 		c.setDeadline()
-		line, err := c.br.ReadString('\n')
-		if err != nil {
-			return 0, "", c.mapError(err)
+		var buf []byte
+		for {
+			frag, err := c.br.ReadSlice('\n')
+			if len(buf)+len(frag) > maxClientReplyLineBytes {
+				return 0, "", fmt.Errorf("smtp: reply line exceeds %d bytes", maxClientReplyLineBytes)
+			}
+			buf = append(buf, frag...)
+			if err == bufio.ErrBufferFull {
+				continue
+			}
+			if err != nil {
+				return 0, "", c.mapError(err)
+			}
+			break
 		}
-		line = trimLineEnding(line)
+		line := trimLineEnding(string(buf))
 		if len(line) < 3 {
 			return 0, "", fmt.Errorf("smtp: malformed reply %q", line)
 		}
@@ -228,6 +244,7 @@ func (c *Client) readReply() (int, string, error) {
 			return code, strings.Join(parts, "\n"), nil
 		}
 	}
+	return 0, "", fmt.Errorf("smtp: reply exceeds %d lines", maxClientReplyLines)
 }
 
 func parseEnhanced(text string) (EnhancedCode, string) {

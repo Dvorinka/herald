@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -207,25 +208,40 @@ func (s *Store) SweepRetentionOnce(ctx context.Context) (SweepResult, error) {
 }
 
 // sweepBlobDeleteConcurrency bounds parallel expired-object deletes.
-const sweepBlobDeleteConcurrency = 8
+const (
+	sweepBlobDeleteConcurrency = 8
+	sweepBlobDeleteTimeout     = 30 * time.Second
+)
 
 func (s *Store) deleteExpiredBlobs(ctx context.Context, keys []string) {
 	if len(keys) == 0 {
 		return
 	}
 	// WithoutCancel, as before: the DB pointers are already nulled, so
-	// cancelling mid-sweep must not strand the remaining objects.
+	// cancelling mid-sweep must not strand the remaining objects. Each
+	// object delete still gets a hard deadline so a hung object store
+	// cannot hold the cluster-wide advisory lock forever.
 	ctx = context.WithoutCancel(ctx)
-	sem := make(chan struct{}, sweepBlobDeleteConcurrency)
-	var wg sync.WaitGroup
-	for _, key := range keys {
-		wg.Add(1)
-		go func(key string) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			_ = s.blobs.Delete(ctx, key)
-		}(key)
+	workers := sweepBlobDeleteConcurrency
+	if len(keys) < workers {
+		workers = len(keys)
 	}
+	ch := make(chan string)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for key := range ch {
+				dctx, cancel := context.WithTimeout(ctx, sweepBlobDeleteTimeout)
+				_ = s.blobs.Delete(dctx, key)
+				cancel()
+			}
+		}()
+	}
+	for _, key := range keys {
+		ch <- key
+	}
+	close(ch)
 	wg.Wait()
 }

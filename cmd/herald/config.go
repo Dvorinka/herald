@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Dvorinka/herald/internal/bounce"
 	"github.com/Dvorinka/herald/internal/oidc"
@@ -68,6 +69,12 @@ type config struct {
 	directBind   string   // HERALD_DIRECT_LOCAL_ADDR: source IP/address to bind direct delivery dials to
 	directBinds  []string // HERALD_DIRECT_LOCAL_ADDRS: comma-separated source IP pool (round-robin), overrides directBind
 
+	postmasterClientID     string        // HERALD_POSTMASTER_CLIENT_ID
+	postmasterClientSecret string        // HERALD_POSTMASTER_CLIENT_SECRET, never logged
+	postmasterRefreshToken string        // HERALD_POSTMASTER_REFRESH_TOKEN, never logged
+	postmasterPollInterval time.Duration // HERALD_POSTMASTER_POLL_INTERVAL, default 6h
+	postmasterLookbackDays int           // HERALD_POSTMASTER_LOOKBACK_DAYS, default 7
+
 	dnsblDomainZones []string // HERALD_DNSBL_DOMAIN_ZONES: comma-separated override, "none" disables (nil = defaults)
 	dnsblIPZones     []string // HERALD_DNSBL_IP_ZONES: comma-separated override, "none" disables (nil = defaults)
 
@@ -91,7 +98,8 @@ type config struct {
 	vapidPrivateKey string // HERALD_VAPID_PRIVATE_KEY: WebPush VAPID private key (PEM or raw base64url), never logged; must be set together with the public key (keys must be stable - never generated)
 	vapidSubject    string // HERALD_VAPID_SUBJECT: mailto:/https `sub` claim; default HERALD_PUBLIC_URL, else mailto:herald@localhost
 
-	airgap bool // HERALD_AIRGAP=true: disables DNSBL lookups and public-IP discovery
+	airgap             bool // HERALD_AIRGAP=true: disables DNSBL lookups and public-IP discovery
+	strictCallbackAuth bool // HERALD_STRICT_CALLBACK_AUTH=true: reject unsigned/unauthenticated provider callbacks
 
 	allowedDestPrefixes []string // HERALD_ALLOWED_DESTINATION_PREFIXES: E.164 prefixes allowed for live SMS/voice/OTP; empty allows all
 	smsDailyCap         int      // HERALD_SMS_DAILY_CAP: per-project live SMS rows per UTC day, default 5000, 0 disables
@@ -188,6 +196,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 		smtpHost: getenv("HERALD_SMTP_HOST"), smtpUser: getenv("HERALD_SMTP_USERNAME"), smtpPass: getenv("HERALD_SMTP_PASSWORD"),
 		smtpSecurity: strings.ToLower(getenv("HERALD_SMTP_SECURITY")), directHELO: strings.TrimSpace(getenv("HERALD_DIRECT_HELO")), directProxy: strings.TrimSpace(getenv("HERALD_DIRECT_PROXY_URL")), directBind: strings.TrimSpace(getenv("HERALD_DIRECT_LOCAL_ADDR")),
 		directBinds:             splitCSV(getenv("HERALD_DIRECT_LOCAL_ADDRS")),
+		postmasterClientID:      strings.TrimSpace(getenv("HERALD_POSTMASTER_CLIENT_ID")),
+		postmasterClientSecret:  getenv("HERALD_POSTMASTER_CLIENT_SECRET"),
+		postmasterRefreshToken:  getenv("HERALD_POSTMASTER_REFRESH_TOKEN"),
 		dnsblDomainZones:        splitZones(getenv("HERALD_DNSBL_DOMAIN_ZONES")),
 		dnsblIPZones:            splitZones(getenv("HERALD_DNSBL_IP_ZONES")),
 		webhookPrivateAllowlist: getenv("HERALD_WEBHOOK_PRIVATE_ALLOWLIST"),
@@ -214,6 +225,26 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if c.mxDomain == "" {
 		c.mxDomain = "localhost"
 	}
+	postmasterSet := c.postmasterClientID != ""
+	if postmasterSet != (c.postmasterClientSecret != "") || postmasterSet != (c.postmasterRefreshToken != "") {
+		return config{}, errors.New("HERALD_POSTMASTER_CLIENT_ID, HERALD_POSTMASTER_CLIENT_SECRET and HERALD_POSTMASTER_REFRESH_TOKEN must be set together")
+	}
+	c.postmasterPollInterval = 6 * time.Hour
+	if v := strings.TrimSpace(getenv("HERALD_POSTMASTER_POLL_INTERVAL")); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < time.Minute {
+			return config{}, fmt.Errorf("HERALD_POSTMASTER_POLL_INTERVAL %q is not a duration of at least 1m", v)
+		}
+		c.postmasterPollInterval = d
+	}
+	c.postmasterLookbackDays = 7
+	if v := strings.TrimSpace(getenv("HERALD_POSTMASTER_LOOKBACK_DAYS")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 90 {
+			return config{}, fmt.Errorf("HERALD_POSTMASTER_LOOKBACK_DAYS %q is not an integer between 1 and 90", v)
+		}
+		c.postmasterLookbackDays = n
+	}
 	if (c.mxTLSCertFile == "") != (c.mxTLSKeyFile == "") {
 		return config{}, errors.New("HERALD_SMTP_MX_TLS_CERT_FILE and HERALD_SMTP_MX_TLS_KEY_FILE must be set together")
 	}
@@ -224,6 +255,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		{"HERALD_SMTP_MX_ACME", &c.mxACME},
 		{"HERALD_SMTP_MX_VERIFY_AUTH", &c.mxVerifyAuth},
 		{"HERALD_AIRGAP", &c.airgap},
+		{"HERALD_STRICT_CALLBACK_AUTH", &c.strictCallbackAuth},
 	} {
 		if v := strings.TrimSpace(getenv(tc.env)); v != "" {
 			b, err := strconv.ParseBool(v)

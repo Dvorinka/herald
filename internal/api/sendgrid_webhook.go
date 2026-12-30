@@ -48,9 +48,14 @@ func (h *handlers) sendgridWebhook(c *gin.Context) {
 		ts := c.GetHeader("X-Twilio-Email-Event-Webhook-Timestamp")
 		sig := c.GetHeader("X-Twilio-Email-Event-Webhook-Signature")
 		if err := feedback.VerifySendGridSignature(raw, ts, sig, creds.WebhookPublicKey); err != nil {
+			h.metrics.RecordAuthFailure("invalid_callback_auth")
 			fail(c, http.StatusUnauthorized, "unauthorized", "The SendGrid webhook signature is missing or wrong.")
 			return
 		}
+	} else if h.strictCallbackAuth {
+		h.metrics.RecordAuthFailure("invalid_callback_auth")
+		fail(c, http.StatusUnauthorized, "callback_auth_required", "Strict callback authentication requires a public key on this SendGrid provider.")
+		return
 	}
 	svc := feedback.NewService(h.store, h.log, h.softBounceThreshold, h.secretKey, h.bounceDomain)
 	if _, err := svc.HandleSendGrid(c.Request.Context(), p.ProjectID, raw); err != nil {

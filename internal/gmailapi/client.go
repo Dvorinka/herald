@@ -60,6 +60,11 @@ func New(cfg Config) (*Client, error) {
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
+	if client.CheckRedirect == nil {
+		cloned := *client
+		cloned.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &cloned
+	}
 	return &Client{cfg: cfg, client: client, base: base}, nil
 }
 
@@ -113,8 +118,24 @@ func (e *HTTPError) Error() string {
 }
 
 func (c *Client) userPath(user string, parts ...string) *url.URL {
-	segs := []string{"gmail", "v1", "users", user}
-	return c.base.JoinPath(append(segs, parts...)...)
+	// Build the escaped path explicitly: url.JoinPath treats "/" in a
+	// segment as a separator and cleans "..", which would let a caller or
+	// server-supplied user/message id escape the intended API path.
+	escaped := strings.TrimRight(c.base.EscapedPath(), "/") + "/gmail/v1/users/" + url.PathEscape(user)
+	for _, part := range parts {
+		escaped += "/" + url.PathEscape(part)
+	}
+	u := *c.base
+	u.RawQuery = ""
+	u.Fragment = ""
+	if decoded, err := url.PathUnescape(escaped); err == nil {
+		u.Path = decoded
+		u.RawPath = escaped
+	} else {
+		u.Path = escaped
+		u.RawPath = ""
+	}
+	return &u
 }
 
 // ProfileHistoryID reads users.getProfile's current historyId.

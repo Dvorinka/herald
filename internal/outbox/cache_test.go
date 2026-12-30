@@ -391,7 +391,7 @@ func TestDBSMTPProviderReusesPooledConnectionAcrossSends(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := NewWorker(st, dead, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "", "", WithDeliveryConcurrency(1))
+	w := NewWorker(st, dead, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "", "", WithDeliveryConcurrency(1), WithGuard(allowLocalGuard(t)))
 	defer w.Close()
 
 	send := func(subject string) {
@@ -556,7 +556,7 @@ func TestWorkerRunExitClosesCachedSMTPIdleConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := NewWorker(st, dead, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "", "", WithDeliveryConcurrency(1))
+	w := NewWorker(st, dead, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "", "", WithDeliveryConcurrency(1), WithGuard(allowLocalGuard(t)))
 	defer w.Close() // backstop for early failure; idempotent after Run
 
 	text := "via cached provider"

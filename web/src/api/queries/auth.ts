@@ -50,7 +50,10 @@ export function useLogout() {
         const e = isAuthError(error);
         throw new ApiError(response.status, e?.code ?? `http_${response.status}`, e?.message ?? "Sign out failed. Try again.");
       }
-      qc.removeQueries({ queryKey: ["me"] });
+      if (typeof window !== "undefined") {
+        window.sessionStorage.removeItem("herald.playground.key");
+      }
+      qc.clear();
     },
   });
 }

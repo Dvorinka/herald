@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Dvorinka/herald/internal/api"
 	"github.com/Dvorinka/herald/internal/secret"
 )
 
@@ -120,6 +121,18 @@ func configCheck(getenv func(string) string, stdout io.Writer) error {
 			fmt.Fprintf(os.Stderr, "  - %s\n", p)
 		}
 		return fmt.Errorf("config check failed with %d problem(s)", len(problems))
+	}
+	for _, w := range api.CheckExtendedSecurityPosture(api.SecurityPostureInput{
+		PublicURL:             cfg.publicURL,
+		SecureCookies:         cfg.secureCookies,
+		TrustedProxies:        cfg.trustedProxies,
+		StrictCallbackAuth:    cfg.strictCallbackAuth,
+		RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute,
+		CallbackRateLimitPM:   cfg.callbackRateLimitPerMinute,
+		OIDCEnabled:           oidcConfigFrom(cfg).Enabled(),
+		KeyRotationConfigured: strings.TrimSpace(cfg.secretKeys) != "",
+	}) {
+		fmt.Fprintf(stdout, "warning: %s\n", w)
 	}
 	fmt.Fprintf(stdout, "config ok: addr=%s provider=%s log_level=%s\n", cfg.addr, cfg.provider, cfg.logLevel)
 	return nil
@@ -1126,13 +1139,17 @@ func inboundCLI(ctx context.Context, args []string, getenv func(string) string, 
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			body, _ := io.ReadAll(resp.Body)
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 			return failBody(body)
 		}
 		if g.jsonOut {
-			body, err := io.ReadAll(resp.Body)
+			const maxRawResponse = 64 << 20
+			body, err := io.ReadAll(io.LimitReader(resp.Body, maxRawResponse+1))
 			if err != nil {
 				return err
+			}
+			if len(body) > maxRawResponse {
+				return fmt.Errorf("response exceeds %d bytes", maxRawResponse)
 			}
 			raw, _ := json.Marshal(map[string]any{"id": args[1], "raw_base64": base64.StdEncoding.EncodeToString(body)})
 			_, err = fmt.Fprintln(stdout, string(raw))

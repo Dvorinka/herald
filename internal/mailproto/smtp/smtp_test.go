@@ -579,3 +579,115 @@ func TestServerReadTimeoutTrickle(t *testing.T) {
 		t.Fatal("server accepted a trickled line past its read timeout")
 	}
 }
+
+func TestServerRejectsSMTPSmugglingAndEHLOControlChars(t *testing.T) {
+	b := &testBackend{}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(b)
+	srv.Domain = "mx.test"
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	r := bufio.NewReader(conn)
+	readResp := func() string {
+		t.Helper()
+		var out strings.Builder
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				t.Fatalf("readResp: %v", err)
+			}
+			out.WriteString(line)
+			if len(line) < 4 || line[3] != '-' {
+				return out.String()
+			}
+		}
+	}
+	_ = readResp() // 220
+
+	// Embedded CR in EHLO must be rejected (no response injection).
+	if _, err := conn.Write([]byte("EHLO evil\r250-INJECTED\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readResp(); !strings.HasPrefix(got, "501") {
+		t.Fatalf("EHLO with embedded CR got %q, want 501", got)
+	}
+
+	if _, err := conn.Write([]byte("EHLO sender.test\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readResp(); !strings.HasPrefix(got, "250") {
+		t.Fatalf("EHLO got %q", got)
+	}
+	if _, err := conn.Write([]byte("MAIL FROM:<alice@example.com>\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readResp(); !strings.HasPrefix(got, "250") {
+		t.Fatalf("MAIL got %q", got)
+	}
+	if _, err := conn.Write([]byte("RCPT TO:<bob@example.net>\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readResp(); !strings.HasPrefix(got, "250") {
+		t.Fatalf("RCPT got %q", got)
+	}
+	if _, err := conn.Write([]byte("DATA\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readResp(); !strings.HasPrefix(got, "354") {
+		t.Fatalf("DATA got %q", got)
+	}
+	// Bare LF dot sequences must NOT terminate DATA; only CRLF.CRLF ends it.
+	payload := "Subject: smuggle\r\n\r\nfirst\n.\nsecond\n.\r\nthird\r\n.\r\n"
+	if _, err := conn.Write([]byte(payload)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readResp(); !strings.HasPrefix(got, "250") {
+		t.Fatalf("DATA end got %q", got)
+	}
+	if _, err := conn.Write([]byte("QUIT\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	_ = readResp()
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.msgs) != 1 {
+		t.Fatalf("captured %d messages, want 1", len(b.msgs))
+	}
+	if !strings.Contains(b.msgs[0].raw, "third") || !strings.Contains(b.msgs[0].raw, "second") {
+		t.Fatalf("bare LF dot terminated DATA prematurely: %q", b.msgs[0].raw)
+	}
+}
+
+func TestClientReadReplyBoundsContinuationFlood(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for i := 0; i < maxClientReplyLines+10; i++ {
+			if _, err := conn.Write([]byte("220-flood line\r\n")); err != nil {
+				return
+			}
+		}
+	}()
+	if _, err := Dial(context.Background(), ln.Addr().String(), &DialOptions{Timeout: 2 * time.Second}); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("expected reply-line flood rejection, got %v", err)
+	}
+}

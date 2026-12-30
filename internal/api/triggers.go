@@ -130,7 +130,16 @@ func (h *handlers) fireTriggers(c *gin.Context, projectID string, contact store.
 		vars[k] = v
 	}
 	vars["email"] = contact.EmailAddress
-	hits, _ := h.store.SuppressedAddresses(ctx, projectID, []string{contact.EmailAddress})
+	hits, err := h.store.SuppressedAddresses(ctx, projectID, []string{contact.EmailAddress})
+	if err != nil {
+		h.log.ErrorContext(ctx, "trigger suppression lookup", "error", err, "project_id", projectID)
+		return 0
+	}
+	mode := keyOf(c).Mode
+	if mode == "" {
+		mode = string(apikey.Live)
+	}
+	live := mode != string(apikey.Test)
 
 	triggered := 0
 	for _, trg := range triggers {
@@ -139,6 +148,20 @@ func (h *handlers) fireTriggers(c *gin.Context, projectID string, contact store.
 		}
 		if trg.TopicID != nil && !subscribedTo(*trg.TopicID) {
 			continue
+		}
+		if live {
+			if rerr := h.senderDomainGate(ctx, projectID, mode, trg.From, nil); rerr != nil {
+				h.log.WarnContext(ctx, "trigger skipped by sender domain gate", "trigger", trg.ID, "code", rerr.code)
+				continue
+			}
+			if over, err := h.store.OrgQuotaExceeded(ctx, projectID); err != nil || over {
+				h.log.WarnContext(ctx, "trigger skipped by org quota", "trigger", trg.ID, "error", err, "over", over)
+				continue
+			}
+			if over, err := h.store.ProjectQuotaExceeded(ctx, projectID); err != nil || over {
+				h.log.WarnContext(ctx, "trigger skipped by project quota", "trigger", trg.ID, "error", err, "over", over)
+				continue
+			}
 		}
 		tpl, err := h.store.GetTemplate(ctx, projectID, trg.TemplateID)
 		if err != nil {
@@ -150,8 +173,12 @@ func (h *handlers) fireTriggers(c *gin.Context, projectID string, contact store.
 			h.log.WarnContext(ctx, "trigger render skipped", "trigger", trg.ID, "error", err)
 			continue
 		}
+		if strings.ContainsAny(out.Subject, "\r\n") || len(out.Subject) > 998 {
+			h.log.WarnContext(ctx, "trigger skipped invalid rendered subject", "trigger", trg.ID)
+			continue
+		}
 		in := store.CreateEmailInput{
-			ProjectID: projectID, Mode: keyOf(c).Mode, Sender: trg.From, Subject: out.Subject, HTML: out.HTML, Text: out.Text,
+			ProjectID: projectID, Mode: mode, Sender: trg.From, Subject: out.Subject, HTML: out.HTML, Text: out.Text,
 			To: []string{contact.EmailAddress}, Tags: map[string]string{"trigger": trg.ID},
 			TemplateID: &trg.TemplateID, TemplateVersion: &tpl.Version, Variables: vars,
 			APIKeyID: sendingKeyID(c), ActorUserID: actorUserID(c),

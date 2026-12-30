@@ -19,6 +19,8 @@ func statsCountsJSON(counts store.StatsCounts) gin.H {
 		"complained": counts.Complained,
 		"failed":     counts.Failed,
 		"suppressed": counts.Suppressed,
+		"opened":     counts.Opened,
+		"clicked":    counts.Clicked,
 	}
 }
 

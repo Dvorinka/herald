@@ -31,6 +31,8 @@ type fakeBackupDB struct {
 	pointersErr error
 	stats       byteaStats
 	statsErr    error
+	auditCount  int
+	auditErr    error
 }
 
 func healthyFakeDB() *fakeBackupDB {
@@ -58,6 +60,9 @@ func (f *fakeBackupDB) ObjectPointers(context.Context, int) ([]string, []string,
 }
 func (f *fakeBackupDB) ByteaStats(context.Context, int) (byteaStats, error) {
 	return f.stats, f.statsErr
+}
+func (f *fakeBackupDB) VerifyAuditChain(context.Context) (int, error) {
+	return f.auditCount, f.auditErr
 }
 
 // fakeBlobs is a Get-only blobstore.Store: verify must fall back to Get
@@ -181,7 +186,7 @@ func TestBackupVerifyFailures(t *testing.T) {
 		if rep.OK {
 			t.Fatalf("unreachable database passed: %+v", rep.Checks)
 		}
-		for _, name := range []string{"database", "migrations", "schema", "storage"} {
+		for _, name := range []string{"database", "migrations", "schema", "storage", "audit_chain"} {
 			if got := checkByName(t, rep, name); got.Status != "fail" {
 				t.Fatalf("%s = %s, want fail (%+v)", name, got.Status, rep.Checks)
 			}
@@ -200,15 +205,15 @@ func TestBackupVerifyOutputModes(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
 		t.Fatalf("json output does not parse: %v\n%s", err, out.String())
 	}
-	if !decoded.OK || len(decoded.Checks) != 5 {
-		t.Fatalf("json report = %+v, want ok with 5 checks", decoded)
+	if !decoded.OK || len(decoded.Checks) != 6 {
+		t.Fatalf("json report = %+v, want ok with 6 checks", decoded)
 	}
 
 	out.Reset()
 	if err := printBackupReport(&out, rep, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"PASS secret_key:", "PASS database:", "PASS migrations:", "PASS schema:", "PASS storage:", "verdict: PASS"} {
+	for _, want := range []string{"PASS secret_key:", "PASS database:", "PASS migrations:", "PASS schema:", "PASS storage:", "PASS audit_chain:", "verdict: PASS"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("human output missing %q:\n%s", want, out.String())
 		}

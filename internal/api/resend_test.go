@@ -30,10 +30,11 @@ func resendErr(t *testing.T, recBody []byte) resendError {
 
 func resendKey(t *testing.T, d Deps, scopes ...apikey.Scope) string {
 	t.Helper()
-	_, _, key, err := d.Store.CreateProject(context.Background(), "resend-"+string(scopes[0]), "Resend", scopes)
+	proj, _, key, err := d.Store.CreateProject(context.Background(), "resend-"+string(scopes[0]), "Resend", scopes)
 	if err != nil {
 		t.Fatal(err)
 	}
+	ensureTestDomain(t, d, proj.ID, "example.com")
 	return key
 }
 
@@ -111,6 +112,7 @@ func TestResendSendGetAndListEmail(t *testing.T) {
 func TestResendSendMultiReplyTo(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)
+	ensureTestDomain(t, d, projectIDBySlug(t, d, "acme"), "x.com")
 	r := New(d)
 
 	rec := jsonRequest(t, r, "POST", "/resend/emails", key, map[string]any{
@@ -571,7 +573,10 @@ func TestResendListEmailsPagination(t *testing.T) {
 func TestResendDomains(t *testing.T) {
 	d := deps(testdb.New(t))
 	d.LookupTXT = missingTXT
-	key := projectAndKey(t, d)
+	_, _, key, err := d.Store.CreateProject(context.Background(), "resend-domains", "Resend", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
 	r := New(d)
 
 	rec := jsonRequest(t, r, "POST", "/resend/domains", key, map[string]any{
@@ -686,8 +691,6 @@ func TestResendDomainUnsupportedOptions(t *testing.T) {
 	key := projectAndKey(t, d)
 	r := New(d)
 	for _, field := range []map[string]any{
-		map[string]any{"open_tracking": true, "click_tracking": false},
-		map[string]any{"open_tracking": false, "click_tracking": true},
 		map[string]any{"tls": "enforced"},
 		map[string]any{"custom_return_path": "bounce.example.com"},
 		map[string]any{"tracking_subdomain": "track.example.com"},
@@ -774,7 +777,10 @@ func TestResendDomainUnsupportedOptions(t *testing.T) {
 
 func TestResendDomainTracking(t *testing.T) {
 	d := deps(testdb.New(t))
-	key := projectAndKey(t, d)
+	_, _, key, err := d.Store.CreateProject(context.Background(), "resend-tracking", "Resend", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
 	r := New(d)
 
 	trackingOf := func(recBody []byte) (bool, bool) {
@@ -1027,7 +1033,7 @@ func TestResendUpdateDomain(t *testing.T) {
 		t.Fatalf("invalid capability: %d %s", rec.Code, rec.Body)
 	}
 
-	// open_tracking/click_tracking set the project's single tracking switch.
+	// open_tracking/click_tracking set the project's own switches.
 	rec = jsonRequest(t, r, "PATCH", "/resend/domains/"+created.ID, key, map[string]any{
 		"open_tracking": true, "click_tracking": true,
 	}, nil)
@@ -1035,16 +1041,26 @@ func TestResendUpdateDomain(t *testing.T) {
 		t.Fatalf("tracking on: %d %s", rec.Code, rec.Body)
 	}
 	rec = jsonRequest(t, r, "GET", "/v1/settings/tracking", key, nil, nil)
-	if rec.Code != http.StatusOK || !mustJSON[trackingSettings](t, rec.Body.Bytes()).TrackingEnabled {
+	ts := mustJSON[trackingSettings](t, rec.Body.Bytes())
+	if rec.Code != http.StatusOK || !ts.TrackingEnabled || !ts.TrackingOpen || !ts.TrackingClick {
 		t.Fatalf("project tracking after patch: %d %s", rec.Code, rec.Body)
 	}
 	rec = jsonRequest(t, r, "PATCH", "/resend/domains/"+created.ID, key, map[string]any{"open_tracking": false}, nil)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("tracking off: %d %s", rec.Code, rec.Body)
+		t.Fatalf("open tracking off: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/settings/tracking", key, nil, nil)
+	ts = mustJSON[trackingSettings](t, rec.Body.Bytes())
+	if rec.Code != http.StatusOK || !ts.TrackingEnabled || ts.TrackingOpen || !ts.TrackingClick {
+		t.Fatalf("project tracking after disabling opens: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "PATCH", "/resend/domains/"+created.ID, key, map[string]any{"click_tracking": false}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("click tracking off: %d %s", rec.Code, rec.Body)
 	}
 	rec = jsonRequest(t, r, "GET", "/v1/settings/tracking", key, nil, nil)
 	if rec.Code != http.StatusOK || mustJSON[trackingSettings](t, rec.Body.Bytes()).TrackingEnabled {
-		t.Fatalf("project tracking after disabling: %d %s", rec.Code, rec.Body)
+		t.Fatalf("project tracking after disabling both: %d %s", rec.Code, rec.Body)
 	}
 	rec = jsonRequest(t, r, "PATCH", "/resend/domains/"+created.ID, key, map[string]any{
 		"tls": "opportunistic",
@@ -1053,7 +1069,6 @@ func TestResendUpdateDomain(t *testing.T) {
 		t.Fatalf("opportunistic tls: %d %s", rec.Code, rec.Body)
 	}
 	for _, body := range []map[string]any{
-		{"open_tracking": true, "click_tracking": false},
 		{"tls": "enforced"},
 		{"tracking_subdomain": "links.example.com"},
 		{"custom_return_path": "bounce.example.com"},
@@ -1208,5 +1223,70 @@ func TestResendBatchIdempotency(t *testing.T) {
 	}
 	if len(a.Data) != 2 || len(b.Data) != 2 || a.Data[0].ID != b.Data[0].ID || a.Data[1].ID != b.Data[1].ID {
 		t.Fatalf("batch retry produced different ids: %v vs %v", a.Data, b.Data)
+	}
+}
+
+func TestResendBatchIdempotencySharesSingleSendNamespace(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	payload := map[string]any{"from": "a@example.com", "to": []string{"b@example.com"}, "subject": "Shared", "text": "body"}
+	headers := map[string]string{"Idempotency-Key": "shared-batch-single-1"}
+
+	// Batch first, then single /v1/emails with the same key and payload: replay.
+	batch := jsonRequest(t, r, "POST", "/resend/emails/batch", key, []map[string]any{payload}, headers)
+	if batch.Code != http.StatusOK {
+		t.Fatalf("batch send: %d %s", batch.Code, batch.Body)
+	}
+	var batchOut struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(batch.Body.Bytes(), &batchOut); err != nil || len(batchOut.Data) != 1 || batchOut.Data[0].ID == "" {
+		t.Fatalf("batch response %q: %v", batch.Body, err)
+	}
+	single := jsonRequest(t, r, "POST", "/v1/emails", key, payload, headers)
+	if single.Code != http.StatusOK {
+		t.Fatalf("single replay: %d %s, want 200", single.Code, single.Body)
+	}
+	if got := sendResponseID(t, single.Body.Bytes()); got != batchOut.Data[0].ID {
+		t.Fatalf("single replay id = %q, want batch id %q", got, batchOut.Data[0].ID)
+	}
+	if n := emailCount(t, d); n != 1 {
+		t.Fatalf("emails after batch+single replay = %d, want 1", n)
+	}
+
+	// Single first, then batch with the same key and payload: replay.
+	headers2 := map[string]string{"Idempotency-Key": "shared-batch-single-2"}
+	single2 := jsonRequest(t, r, "POST", "/v1/emails", key, payload, headers2)
+	if single2.Code != http.StatusAccepted {
+		t.Fatalf("single send: %d %s", single2.Code, single2.Body)
+	}
+	singleID := sendResponseID(t, single2.Body.Bytes())
+	batch2 := jsonRequest(t, r, "POST", "/resend/emails/batch", key, []map[string]any{payload}, headers2)
+	if batch2.Code != http.StatusOK {
+		t.Fatalf("batch replay: %d %s", batch2.Code, batch2.Body)
+	}
+	if err := json.Unmarshal(batch2.Body.Bytes(), &batchOut); err != nil || len(batchOut.Data) != 1 || batchOut.Data[0].ID != singleID {
+		t.Fatalf("batch replay %q, want id %q", batch2.Body, singleID)
+	}
+	if n := emailCount(t, d); n != 2 {
+		t.Fatalf("emails after single+batch replay = %d, want 2", n)
+	}
+
+	// Different payload with the same key conflicts across routes.
+	changed := map[string]any{"from": "a@example.com", "to": []string{"b@example.com"}, "subject": "Changed", "text": "body"}
+	conflict := jsonRequest(t, r, "POST", "/v1/emails", key, changed, headers)
+	if conflict.Code != http.StatusConflict || !strings.Contains(conflict.Body.String(), "idempotency_conflict") {
+		t.Fatalf("single conflict: %d %s", conflict.Code, conflict.Body)
+	}
+	batchConflict := jsonRequest(t, r, "POST", "/resend/emails/batch", key, []map[string]any{changed}, headers)
+	if batchConflict.Code != http.StatusConflict || resendErr(t, batchConflict.Body.Bytes()).Name != "idempotency_conflict" {
+		t.Fatalf("batch conflict: %d %s", batchConflict.Code, batchConflict.Body)
+	}
+	if n := emailCount(t, d); n != 2 {
+		t.Fatalf("emails after conflicts = %d, want 2", n)
 	}
 }

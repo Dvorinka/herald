@@ -292,6 +292,12 @@ class WebhookTests(unittest.TestCase):
         with self.assertRaises(WebhookVerificationError):
             verify_webhook_signature(self.secret, "msg_1", old, body, sign(self.secret[6:], "msg_1", old, body), tolerance=300)
 
+    def test_empty_whsec_prefix_rejected(self):
+        ts = str(int(time.time()))
+        for secret in ("", "whsec_"):
+            with self.assertRaises(WebhookVerificationError):
+                verify_webhook_signature(secret, "msg_1", ts, b"{}", "v1,AAAA")
+
 
 if __name__ == "__main__":
     unittest.main()

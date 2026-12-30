@@ -14,7 +14,7 @@ describe("niceMax", () => {
 
 describe("exceptionLayers", () => {
   it("puts every kind of exception on one shared scale", () => {
-    const b = { start: "2026-01-01T00:00:00Z", sent: 100, delivered: 80, bounced: 10, complained: 2, failed: 3, suppressed: 5 };
+    const b = { start: "2026-01-01T00:00:00Z", sent: 100, delivered: 80, bounced: 10, complained: 2, failed: 3, suppressed: 5, opened: 0, clicked: 0 };
     const { max, layers } = exceptionLayers([b], 12);
     expect(max).toBe(20);
     expect(layers.map((l) => l.values[0])).toEqual([10, 2, 8]);

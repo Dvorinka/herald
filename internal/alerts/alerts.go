@@ -517,7 +517,14 @@ func (e *Evaluator) deliverWebhook(ctx context.Context, f firing) error {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return err
+		// Alert webhook URLs routinely embed bearer-like secrets (Slack,
+		// Discord, Teams, Telegram); *url.Error includes the full URL, so
+		// strip it before the error reaches logs.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			return fmt.Errorf("alert webhook request failed: %v", ue.Err)
+		}
+		return fmt.Errorf("alert webhook request failed")
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4097))

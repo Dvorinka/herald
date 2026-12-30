@@ -290,7 +290,7 @@ func TestInboundSourceValidationAndCredentials(t *testing.T) {
 		t.Fatalf("unknown domain_id: %d %s, want 400", rec.Code, rec.Body)
 	}
 
-	dom := jsonRequest(t, r, "POST", "/v1/domains", key, map[string]any{"name": "example.com"}, nil)
+	dom := jsonRequest(t, r, "POST", "/v1/domains", key, map[string]any{"name": "inbound.example.com"}, nil)
 	if dom.Code != http.StatusCreated {
 		t.Fatalf("create domain: %d %s", dom.Code, dom.Body)
 	}
@@ -484,7 +484,7 @@ func TestInboundSourceCredentialPatchRetriesAfterConcurrentRotation(t *testing.T
 		t.Fatal(err)
 	}
 	r := New(d)
-	dom := jsonRequest(t, r, "POST", "/v1/domains", key, map[string]any{"name": "example.com"}, nil)
+	dom := jsonRequest(t, r, "POST", "/v1/domains", key, map[string]any{"name": "inbound.example.com"}, nil)
 	if dom.Code != http.StatusCreated {
 		t.Fatalf("create domain: %d %s", dom.Code, dom.Body)
 	}

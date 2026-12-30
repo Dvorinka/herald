@@ -121,6 +121,7 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald analytics stats` | GET | `/v1/stats` | Sending outcomes over a range, aggregated from events |
 | `herald audit export` | GET | `/v1/audit-log/export` | Export the durable hash-chained audit trail, oldest first |
 | `herald audit list` | GET | `/v1/audit-log` | Audit log — every admin action in this project, newest first |
+| `herald audit verify` | GET | `/v1/audit-log/verify` | Verify integrity of the durable hash-chained audit trail |
 | `herald broadcasts cancel` | POST | `/v1/broadcasts/{id}/cancel` | Cancel a broadcast before completion |
 | `herald broadcasts create` | POST | `/v1/broadcasts` | Create a broadcast (draft or scheduled) |
 | `herald broadcasts get` | GET | `/v1/broadcasts/{id}` | One broadcast with live stats |
@@ -132,6 +133,8 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald broadcasts start` | POST | `/v1/broadcasts/{id}/start` | Start a draft or scheduled broadcast now |
 | `herald broadcasts test` | POST | `/v1/broadcasts/{id}/test` | Mail a test copy of a broadcast |
 | `herald broadcasts update` | PATCH | `/v1/broadcasts/{id}` | Edit a draft or scheduled broadcast |
+| `herald contacts consents` | GET | `/v1/contacts/{id}/consents` | Latest consent decisions for a contact |
+| `herald contacts consents-put` | PUT | `/v1/contacts/{id}/consents` | Record consent decisions for a contact |
 | `herald contacts create` | POST | `/v1/contacts` | Add a contact |
 | `herald contacts delete` | DELETE | `/v1/contacts/{id}` | Delete a contact |
 | `herald contacts erase` | POST | `/v1/contacts/{id}/erase` | GDPR erasure of one contact (idempotent) |
@@ -146,7 +149,10 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald contacts update` | PATCH | `/v1/contacts/{id}` | Update a contact |
 | `herald deliverability dmarc` | GET | `/v1/dmarc/reports` | DMARC aggregate (rua) reports ingested from inbound mail, newest first |
 | `herald deliverability dmarc-summary` | GET | `/v1/dmarc/summary` | Per-domain DMARC alignment totals over a range |
+| `herald deliverability report-create` | POST | `/v1/deliverability/reports` | Import a deliverability snapshot |
+| `herald deliverability reports` | GET | `/v1/deliverability/reports` | Imported deliverability snapshots |
 | `herald deliverability tlsrpt` | GET | `/v1/tlsrpt/reports` | TLS-RPT reports ingested from inbound mail, newest first |
+| `herald deliverability tracking-links` | GET | `/v1/tracking/links` | Per-link click stats |
 | `herald domains create` | POST | `/v1/domains` | Add a sending domain |
 | `herald domains delete` | DELETE | `/v1/domains/{id}` | Delete a domain |
 | `herald domains get` | GET | `/resend/domains/{domain_id}` | Retrieve one domain with its DNS records (Resend shape) |
@@ -154,6 +160,9 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald domains list` | GET | `/v1/domains` | Domains with their verification state |
 | `herald domains mta-sts` | GET | `/v1/domains/{id}/mta-sts.txt` | The MTA-STS policy text for a receiving domain |
 | `herald domains records` | GET | `/v1/domains/{id}/records` | The DNS records to publish, with what herald last found |
+| `herald domains tracking-get` | GET | `/v1/domains/{id}/tracking` | Per-domain tracking overrides |
+| `herald domains tracking-update` | PATCH | `/v1/domains/{id}/tracking` | Update per-domain tracking overrides |
+| `herald domains tracking-verify` | POST | `/v1/domains/{id}/tracking/verify` | Verify the domain's custom tracking host CNAME |
 | `herald domains update` | PATCH | `/v1/domains/{id}` | Change a domain's provider selection, sending or receiving |
 | `herald domains verify` | POST | `/v1/domains/{id}/verify` | Check DNS now |
 | `herald emails attachment` | GET | `/v1/emails/{id}/attachments/{index}` | One stored attachment of an outbound email, by index |

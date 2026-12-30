@@ -21,6 +21,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/domainname"
 	"github.com/Dvorinka/herald/internal/messageid"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/provider"
@@ -52,6 +53,47 @@ type sendEmailRequest struct {
 	// fields: a plain send's canonical hash stays byte-identical.
 	TopicID     string           `json:"topic_id,omitempty"`
 	Attachments []sendAttachment `json:"attachments"`
+	// Tracking narrows the project's tracking settings for this message
+	// only. Omitted fields inherit; true never enables collection the
+	// project did not opt into.
+	Tracking *sendTracking `json:"tracking,omitempty"`
+}
+
+// sendTracking is the per-message tracking override object on a send.
+type sendTracking struct {
+	Open      *bool `json:"open"`
+	Click     *bool `json:"click"`
+	Plaintext *bool `json:"plaintext"`
+}
+
+// applyTrackingOverride turns the per-message tracking object into the
+// internal X-Herald-Track header the outbox worker reads and strips before
+// provider handoff.
+func applyTrackingOverride(req *sendEmailRequest) {
+	if req.Tracking == nil {
+		return
+	}
+	var parts []string
+	add := func(name string, v *bool) {
+		if v == nil {
+			return
+		}
+		if *v {
+			parts = append(parts, name+"=on")
+		} else {
+			parts = append(parts, name+"=off")
+		}
+	}
+	add("open", req.Tracking.Open)
+	add("click", req.Tracking.Click)
+	add("plaintext", req.Tracking.Plaintext)
+	if len(parts) == 0 {
+		return
+	}
+	if req.Headers == nil {
+		req.Headers = map[string]string{}
+	}
+	req.Headers["X-Herald-Track"] = strings.Join(parts, ",")
 }
 
 type sendAttachment struct {
@@ -163,13 +205,7 @@ func (h *handlers) fetchAttachmentURLs(ctx context.Context, in []pendingAttachme
 	if guard == nil {
 		guard = netguard.NewDefault()
 	}
-	client := guard.HTTPClient(attachmentFetchTimeout)
-	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) >= maxAttachmentRedirects {
-			return errors.New("too many redirects")
-		}
-		return nil
-	}
+	client := guard.HTTPClientWithMaxRedirects(attachmentFetchTimeout, maxAttachmentRedirects)
 	total := 0
 	for _, p := range in {
 		total += len(p.att.Content)
@@ -253,6 +289,9 @@ func canonicalBody(in sendEmailRequest) []byte {
 	cp.To = append([]string{}, in.To...)
 	cp.CC = append([]string{}, in.CC...)
 	cp.BCC = append([]string{}, in.BCC...)
+	if len(cp.Attachments) == 0 {
+		cp.Attachments = nil
+	}
 	sort.Strings(cp.To)
 	sort.Strings(cp.CC)
 	sort.Strings(cp.BCC)
@@ -388,10 +427,16 @@ func normalizeEmailRequest(req *sendEmailRequest) *requestError {
 	if strings.ContainsAny(req.Subject, "\r\n") {
 		return badRequest("invalid_subject", "subject must not contain newlines.")
 	}
+	if strings.ContainsAny(req.From, "\r\n") {
+		return badRequest("invalid_sender", "from must not contain newlines.")
+	}
 	if _, err := mail.ParseAddress(req.From); err != nil {
 		return badRequest("invalid_sender", "from must be a valid RFC 5322 address.")
 	}
 	if req.ReplyTo != nil && *req.ReplyTo != "" {
+		if strings.ContainsAny(*req.ReplyTo, "\r\n") {
+			return badRequest("invalid_reply_to", "reply_to must not contain newlines.")
+		}
 		if _, err := mail.ParseAddressList(*req.ReplyTo); err != nil {
 			return badRequest("invalid_reply_to", "reply_to must be a valid RFC 5322 address list.")
 		}
@@ -469,35 +514,104 @@ func actorOf(c *gin.Context) store.EventActor {
 	return store.EventActor{APIKeyID: sendingKeyID(c), UserID: actorUserID(c), IP: peerIP(c)}
 }
 
-// senderDomainGate refuses a live send whose registered sender domain has
-// sending disabled; already-queued mail is caught again at provider handoff
-// in the worker. Test-mode sends are exempt (sandbox only, never sent), and
-// unregistered sender domains keep the v0.1 behaviour.
-func (h *handlers) senderDomainGate(ctx context.Context, projectID, mode, from string) *requestError {
-	if apikey.Mode(mode) == apikey.Test {
+// senderDomains extracts the normalized domains from the From address and
+// every Reply-To mailbox, so both must be owned by the sending project.
+func senderDomains(from string, replyTo *string) ([]string, *requestError) {
+	var domains []string
+	seen := map[string]bool{}
+	add := func(address string) *requestError {
+		addr, err := mail.ParseAddress(address)
+		if err != nil {
+			return &requestError{status: http.StatusUnprocessableEntity, code: "domain_not_owned", msg: "The sender domain must be a verified, sending-enabled domain in this project."}
+		}
+		_, rawDomain, ok := strings.Cut(addr.Address, "@")
+		if !ok {
+			return &requestError{status: http.StatusUnprocessableEntity, code: "domain_not_owned", msg: "The sender domain must be a verified, sending-enabled domain in this project."}
+		}
+		domain, ok := domainname.Normalize(rawDomain)
+		if !ok {
+			return &requestError{status: http.StatusUnprocessableEntity, code: "domain_not_owned", msg: "The sender domain must be a verified, sending-enabled domain in this project."}
+		}
+		if !seen[domain] {
+			seen[domain] = true
+			domains = append(domains, domain)
+		}
 		return nil
 	}
-	addr, err := mail.ParseAddress(from)
-	if err != nil {
-		return nil
+	if strings.TrimSpace(from) != "" {
+		if rerr := add(from); rerr != nil {
+			return nil, rerr
+		}
 	}
-	_, domain, ok := strings.Cut(addr.Address, "@")
-	if !ok || domain == "" {
-		return nil
+	if replyTo != nil && strings.TrimSpace(*replyTo) != "" {
+		addrs, err := mail.ParseAddressList(*replyTo)
+		if err != nil {
+			return nil, &requestError{status: http.StatusUnprocessableEntity, code: "domain_not_owned", msg: "The reply_to domain must be a verified, sending-enabled domain in this project."}
+		}
+		for _, a := range addrs {
+			if rerr := add(a.Address); rerr != nil {
+				return nil, rerr
+			}
+		}
 	}
-	// Lightweight read: name + sending only. The full DomainByName row
-	// carries the encrypted DKIM private key, which the accept path must
-	// never pull (or risk logging) just to answer this gate.
-	name, sending, found, err := h.store.DomainSendingByName(ctx, projectID, domain)
+	return domains, nil
+}
+
+// checkSenderDomain requires a live sender domain to be registered for this
+// project, verified and sending-enabled. The lightweight read avoids pulling
+// the domain row's encrypted DKIM private key on the accept path.
+func (h *handlers) checkSenderDomain(ctx context.Context, projectID, domain string) *requestError {
+	name, status, sending, found, err := h.store.DomainSendingByName(ctx, projectID, domain)
 	if err != nil {
 		h.log.ErrorContext(ctx, "read sender domain", "error", err)
 		return &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check the sender domain. Try again shortly."}
 	}
 	if !found {
-		return nil
+		return &requestError{status: http.StatusUnprocessableEntity, code: "domain_not_owned", msg: "The sender domain must be a verified, sending-enabled domain in this project."}
+	}
+	if status != "verified" {
+		return &requestError{status: http.StatusUnprocessableEntity, code: "domain_not_verified", msg: "The sender domain " + name + " is not verified. Verify its DNS records in the Domains screen before sending from it."}
 	}
 	if !sending {
 		return &requestError{status: http.StatusUnprocessableEntity, code: "domain_sending_disabled", msg: "Sending is disabled for the domain " + name + ". Re-enable it in the Domains screen to send from it."}
+	}
+	return nil
+}
+
+// senderDomainGate refuses a live send whose From or Reply-To domains are not
+// verified sending domains owned by the project. Already-queued mail is
+// caught again at provider handoff in the worker. Test-mode sends are exempt
+// (sandbox only, never handed to a provider).
+func (h *handlers) senderDomainGate(ctx context.Context, projectID, mode, from string, replyTo *string) *requestError {
+	if apikey.Mode(mode) == apikey.Test {
+		return nil
+	}
+	domains, rerr := senderDomains(from, replyTo)
+	if rerr != nil {
+		return rerr
+	}
+	for _, domain := range domains {
+		if rerr := h.checkSenderDomain(ctx, projectID, domain); rerr != nil {
+			return rerr
+		}
+	}
+	return nil
+}
+
+// replyToDomainGate applies the sender-domain ownership rules to Reply-To
+// when the From domain was already checked by the combined preflight query.
+func (h *handlers) replyToDomainGate(ctx context.Context, projectID, mode string, replyTo *string) *requestError {
+	if apikey.Mode(mode) == apikey.Test || replyTo == nil || strings.TrimSpace(*replyTo) == "" {
+		return nil
+	}
+	domains, rerr := senderDomains("", replyTo)
+	if rerr != nil {
+		return rerr
+	}
+	for _, domain := range domains {
+		if rerr := h.checkSenderDomain(ctx, projectID, domain); rerr != nil {
+			return rerr
+		}
 	}
 	return nil
 }
@@ -534,6 +648,7 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 			return e, true, nil
 		}
 	}
+	applyTrackingOverride(&req)
 	// Plain sends (no template, no attachments) have nothing between the
 	// three read gates, so one combined statement answers the sender-domain
 	// switch, organization quota and suppression check before the write.
@@ -555,8 +670,19 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 			return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check the sender domain. Try again shortly."}
 		}
 		preflight = pf
-		if live && preflight.DomainFound && !preflight.DomainSending {
-			return store.Email{}, false, &requestError{status: http.StatusUnprocessableEntity, code: "domain_sending_disabled", msg: "Sending is disabled for the domain " + preflight.DomainName + ". Re-enable it in the Domains screen to send from it."}
+		if live {
+			if !preflight.DomainFound {
+				return store.Email{}, false, &requestError{status: http.StatusUnprocessableEntity, code: "domain_not_owned", msg: "The sender domain must be a verified, sending-enabled domain in this project."}
+			}
+			if preflight.DomainStatus != "verified" {
+				return store.Email{}, false, &requestError{status: http.StatusUnprocessableEntity, code: "domain_not_verified", msg: "The sender domain " + preflight.DomainName + " is not verified. Verify its DNS records in the Domains screen before sending from it."}
+			}
+			if !preflight.DomainSending {
+				return store.Email{}, false, &requestError{status: http.StatusUnprocessableEntity, code: "domain_sending_disabled", msg: "Sending is disabled for the domain " + preflight.DomainName + ". Re-enable it in the Domains screen to send from it."}
+			}
+			if rerr := h.replyToDomainGate(ctx, projectID, mode, req.ReplyTo); rerr != nil {
+				return store.Email{}, false, rerr
+			}
 		}
 		if live && preflight.OrgQuotaExceeded {
 			return store.Email{}, false, &requestError{status: http.StatusTooManyRequests, code: "org_quota_exceeded", msg: "The monthly message limit for this organization is exhausted."}
@@ -565,7 +691,7 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 			return store.Email{}, false, &requestError{status: http.StatusTooManyRequests, code: "project_quota_exceeded", msg: "The monthly message limit for this project is exhausted."}
 		}
 	} else {
-		if rerr := h.senderDomainGate(ctx, projectID, mode, req.From); rerr != nil {
+		if rerr := h.senderDomainGate(ctx, projectID, mode, req.From, req.ReplyTo); rerr != nil {
 			return store.Email{}, false, rerr
 		}
 		if mode != string(apikey.Test) {
@@ -991,6 +1117,8 @@ func (h *handlers) getEmailAttachment(c *gin.Context) {
 		fail(c, http.StatusGone, "attachment_purged", "This attachment was removed by the project retention policy.")
 		return
 	}
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
 	c.Header("Content-Disposition", attachmentDisposition(a.Filename))
 	c.Data(http.StatusOK, a.ContentType, a.Content)
 }

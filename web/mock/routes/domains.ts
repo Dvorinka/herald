@@ -2,6 +2,15 @@ import type { Route, S } from "../shared.ts";
 import { addDomain, checkDns, domainInstructions, iso } from "../data.ts";
 import { HttpError, field, find, isObj, page, readJson, storeFor } from "../shared.ts";
 
+function defaultDomainTracking(id: string): S["DomainTrackingSettings"] {
+  return {
+    domain_id: id, tracking_open: null, tracking_click: null, tracking_plaintext: null,
+    tracking_metadata: null, tracking_require_consent: null, tracking_domain: null,
+    tracking_domain_status: "unset", tracking_domain_checked_at: null,
+    tracking_target_host: "mail.example.com", tracking_domain_caa: [],
+  };
+}
+
 export const routes: Route[] = [
   ["GET", /^\/v1\/api-keys$/, (_m, req) => [200, { data: storeFor(req).apiKeys }]],
   ["GET", /^\/v1\/domains$/, (_m, req) => {
@@ -71,6 +80,45 @@ export const routes: Route[] = [
     const s = storeFor(req);
     const d = find(s.domains, id, "domain");
     return [200, s.dnsClock.has(d.id) ? checkDns(s, d) : { domain: d, records: s.records.get(d.id) ?? [], instructions: domainInstructions(d) }];
+  }],
+  ["GET", /^\/v1\/domains\/([\w-]+)\/tracking$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.domains, id, "domain");
+    const cur = s.domainTracking.get(id) ?? defaultDomainTracking(id);
+    return [200, cur];
+  }],
+  ["PATCH", /^\/v1\/domains\/([\w-]+)\/tracking$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.domains, id, "domain");
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid tracking JSON.");
+    const cur = s.domainTracking.get(id) ?? defaultDomainTracking(id);
+    const next = { ...cur };
+    for (const key of ["tracking_open", "tracking_click", "tracking_plaintext", "tracking_metadata", "tracking_require_consent"] as const) {
+      if (!(key in body)) continue;
+      const v = field(body, key);
+      if (v !== null && typeof v !== "boolean") throw new HttpError(400, "invalid_request", `${key} must be a boolean or null.`);
+      next[key] = v;
+    }
+    if ("tracking_domain" in body) {
+      const v = field(body, "tracking_domain");
+      if (v === null) { next.tracking_domain = null; next.tracking_domain_status = "unset"; next.tracking_domain_checked_at = null; }
+      else if (typeof v === "string" && /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(v.trim().toLowerCase())) {
+        if (v.trim().toLowerCase() !== next.tracking_domain) { next.tracking_domain_status = "pending"; next.tracking_domain_checked_at = null; }
+        next.tracking_domain = v.trim().toLowerCase();
+      } else throw new HttpError(400, "invalid_tracking_domain", "tracking_domain must be a lowercase DNS domain such as track.example.com.");
+    }
+    s.domainTracking.set(id, next);
+    return [200, next];
+  }],
+  ["POST", /^\/v1\/domains\/([\w-]+)\/tracking\/verify$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.domains, id, "domain");
+    const cur = s.domainTracking.get(id);
+    if (!cur?.tracking_domain) throw new HttpError(422, "tracking_domain_not_set", "Set tracking_domain before verifying it.");
+    const next: S["DomainTrackingSettings"] = { ...cur, tracking_domain_status: "verified", tracking_domain_checked_at: new Date().toISOString(), tracking_domain_caa: [] };
+    s.domainTracking.set(id, next);
+    return [200, next];
   }],
   ["GET", /^\/v1\/domains\/([\w-]+)\/health-history$/, ([, id = ""], req, url) => {
     const s = storeFor(req);

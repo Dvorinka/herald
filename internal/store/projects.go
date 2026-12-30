@@ -396,17 +396,35 @@ func (s *Store) CountProjects(ctx context.Context) (int, error) {
 	return n, nil
 }
 
-// TrackingSettings is the project's tracking switch plus its custom
-// tracking domain and verification state.
+// TrackingSettings is the project's tracking controls (each kind of
+// collection is an explicit opt-in) plus its custom tracking domain and
+// verification state. Enabled is the master switch, true when Open or Click
+// is on.
 type TrackingSettings struct {
-	Enabled   bool
-	Domain    *string
-	Status    string
-	CheckedAt *time.Time
+	Enabled        bool
+	Open           bool
+	Click          bool
+	Plaintext      bool
+	Metadata       bool
+	RequireConsent bool
+	Domain         *string
+	Status         string
+	CheckedAt      *time.Time
 }
 
-// TrackingEnabled reports the project's open/click tracking opt-in. It
-// defaults to false (privacy by default) until an operator enables it.
+// TrackingFlags are the writable collection controls. Plaintext and
+// Metadata only take effect while there is something to collect (Open or
+// Click); with both off they are stored off.
+type TrackingFlags struct {
+	Open           bool
+	Click          bool
+	Plaintext      bool
+	Metadata       bool
+	RequireConsent bool
+}
+
+// TrackingEnabled reports the project's tracking opt-in. It defaults to
+// false (privacy by default) until an operator enables it.
 func (s *Store) TrackingEnabled(ctx context.Context, projectID string) (bool, error) {
 	ts, err := s.TrackingSettings(ctx, projectID)
 	if err != nil {
@@ -417,7 +435,8 @@ func (s *Store) TrackingEnabled(ctx context.Context, projectID string) (bool, er
 
 func (s *Store) TrackingSettings(ctx context.Context, projectID string) (TrackingSettings, error) {
 	var ts TrackingSettings
-	err := s.db.QueryRow(ctx, `SELECT tracking_enabled, tracking_domain, tracking_domain_status, tracking_domain_checked_at FROM projects WHERE id = $1`, projectID).Scan(&ts.Enabled, &ts.Domain, &ts.Status, &ts.CheckedAt)
+	err := s.db.QueryRow(ctx, `SELECT tracking_enabled, tracking_open, tracking_click, tracking_plaintext, tracking_metadata, tracking_require_consent, tracking_domain, tracking_domain_status, tracking_domain_checked_at FROM projects WHERE id = $1`, projectID).
+		Scan(&ts.Enabled, &ts.Open, &ts.Click, &ts.Plaintext, &ts.Metadata, &ts.RequireConsent, &ts.Domain, &ts.Status, &ts.CheckedAt)
 	if err == pgx.ErrNoRows {
 		return TrackingSettings{}, ErrNotFound
 	}
@@ -427,26 +446,48 @@ func (s *Store) TrackingSettings(ctx context.Context, projectID string) (Trackin
 	return ts, nil
 }
 
+// SetTrackingEnabled is the legacy all-or-nothing switch: true turns on
+// open, click and metadata collection, false turns every flag off.
 func (s *Store) SetTrackingEnabled(ctx context.Context, projectID string, enabled bool, actor EventActor) error {
+	return s.SetTrackingFlags(ctx, projectID, TrackingFlags{Open: enabled, Click: enabled, Metadata: enabled}, actor)
+}
+
+// SetTrackingFlags stores the collection controls in one transaction.
+// tracking_enabled mirrors Open || Click; when neither is on, Plaintext and
+// Metadata are cleared so no dormant collection flags survive.
+func (s *Store) SetTrackingFlags(ctx context.Context, projectID string, flags TrackingFlags, actor EventActor) error {
+	if !flags.Open && !flags.Click {
+		flags.Plaintext = false
+		flags.Metadata = false
+	}
+	enabled := flags.Open || flags.Click
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("begin set tracking setting: %w", err)
+		return fmt.Errorf("begin set tracking flags: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	tag, err := tx.Exec(ctx, `UPDATE projects SET tracking_enabled = $2 WHERE id = $1`, projectID, enabled)
+	tag, err := tx.Exec(ctx, `
+		UPDATE projects SET tracking_enabled = $2, tracking_open = $3, tracking_click = $4,
+			tracking_plaintext = $5, tracking_metadata = $6, tracking_require_consent = $7
+		WHERE id = $1`, projectID, enabled, flags.Open, flags.Click, flags.Plaintext, flags.Metadata, flags.RequireConsent)
 	if err != nil {
-		return fmt.Errorf("set tracking setting: %w", err)
+		return fmt.Errorf("set tracking flags: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
 	if _, err := insertEventActorTx(ctx, tx, projectID, "settings.tracking_changed", "project", projectID, map[string]any{
-		"tracking_enabled": enabled,
+		"tracking_enabled":         enabled,
+		"tracking_open":            flags.Open,
+		"tracking_click":           flags.Click,
+		"tracking_plaintext":       flags.Plaintext,
+		"tracking_metadata":        flags.Metadata,
+		"tracking_require_consent": flags.RequireConsent,
 	}, actor); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit set tracking setting: %w", err)
+		return fmt.Errorf("commit set tracking flags: %w", err)
 	}
 	return nil
 }

@@ -10,6 +10,24 @@ import (
 	"time"
 )
 
+// validNtfyTopic keeps the topic a single safe path segment. ntfy topics
+// allow letters, digits, underscore and hyphen (up to 64 chars); rejecting
+// path/query characters stops a caller-supplied topic from rewriting the
+// request target or steering the bearer token at another endpoint.
+func validNtfyTopic(topic string) bool {
+	if len(topic) == 0 || len(topic) > 64 {
+		return false
+	}
+	for i := 0; i < len(topic); i++ {
+		c := topic[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 // NtfyConfig configures the self-hosted ntfy adapter. Auth is an
 // optional Bearer token or Basic credentials.
 type NtfyConfig struct {
@@ -72,6 +90,9 @@ func (s *NtfySender) Send(ctx context.Context, m Message) (string, error) {
 	if topic == "" {
 		return "", &PermanentError{Err: fmt.Errorf("ntfy needs a topic")}
 	}
+	if !validNtfyTopic(topic) {
+		return "", &PermanentError{Err: fmt.Errorf("ntfy topic must be 1-64 chars of letters, digits, underscore or hyphen")}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.cfg.ServerURL+"/"+topic, strings.NewReader(m.Body))
 	if err != nil {
 		return "", &PermanentError{Err: err}
@@ -126,7 +147,7 @@ func (s *NtfySender) TestConnection(ctx context.Context) error {
 		return &TransientError{Err: fmt.Errorf("ntfy connect: %w", err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	_, _ = io.Copy(io.Discard, resp.Body)
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		return nil

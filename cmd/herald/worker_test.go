@@ -82,6 +82,12 @@ func TestWorkerProcessDrainsWithoutHTTP(t *testing.T) {
 	if adminKey == "" {
 		t.Fatalf("init did not print an admin key: %s", redactKeys(string(initOut)))
 	}
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO domains (id, project_id, name, status, dkim_private_encrypted, dkim_public_key)
+		SELECT 'dom_worker_smoke', id, 'example.com', 'verified', '\x00'::bytea, 'test-public-key'
+		FROM projects WHERE slug = 'worker-smoke'`); err != nil {
+		t.Fatalf("seed verified sender domain: %v", err)
+	}
 
 	for _, args := range [][]string{{"serve", "--bogus"}, {"worker", "extra"}} {
 		bad := exec.Command(binary, args...)

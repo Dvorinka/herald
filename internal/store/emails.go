@@ -207,21 +207,21 @@ func (s *Store) emailRecipients(ctx context.Context, emailID string) ([]Recipien
 }
 
 // DomainSendingByName is the lightweight sender-domain gate read: only the
-// stored name and the sending flag, never the domain row's key material
-// (DomainByName pulls the encrypted DKIM private key on every send). found
-// is false for an unregistered domain.
-func (s *Store) DomainSendingByName(ctx context.Context, projectID, name string) (storedName string, sending, found bool, err error) {
+// stored name, verification status and sending flag, never the domain row's
+// key material (DomainByName pulls the encrypted DKIM private key on every
+// send). found is false for an unregistered or foreign domain.
+func (s *Store) DomainSendingByName(ctx context.Context, projectID, name string) (storedName, status string, sending, found bool, err error) {
 	err = s.db.QueryRow(ctx, `
-		SELECT name, sending FROM domains
+		SELECT name, status, sending FROM domains
 		WHERE project_id = $1 AND lower(name) = lower($2)`, projectID, name,
-	).Scan(&storedName, &sending)
+	).Scan(&storedName, &status, &sending)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", false, false, nil
+		return "", "", false, false, nil
 	}
 	if err != nil {
-		return "", false, false, fmt.Errorf("read sender domain: %w", err)
+		return "", "", false, false, fmt.Errorf("read sender domain: %w", err)
 	}
-	return storedName, sending, true, nil
+	return storedName, status, sending, true, nil
 }
 
 // FindInboundBySHA is the exact-duplicate preflight for inbound ingest: it

@@ -287,6 +287,16 @@ when the reverse proxy is the only way traffic reaches herald, set
 `HERALD_TRUSTED_PROXIES` to its exact IP or CIDR (for example `127.0.0.1`
 on the same VM) so the real client IP is used instead.
 
+For hardened production deployments, also set `HERALD_STRICT_CALLBACK_AUTH=true`
+so provider webhooks, inbound webhooks, and SMS callbacks reject unsigned or
+unauthenticated requests with `401 callback_auth_required` unless signing keys,
+Basic Auth credentials, or a callback secret are configured on the row. Verify
+active controls and startup warnings via `herald config check` and
+`GET /v1/instance/posture`, verify hash-chained audit integrity via
+`GET /v1/audit-log/verify` or `herald backup verify`, and scrape
+`herald_auth_failures_total`, `herald_rate_limit_rejections_total`, and
+`herald_ssrf_blocked_total` from `/metrics`.
+
 ## Air-gap mode
 
 Set `HERALD_AIRGAP=true` for a restricted-egress deployment: DNSBL

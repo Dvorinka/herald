@@ -236,23 +236,23 @@ export async function createPushSender(project: string, form: CreatePushSenderFo
 }
 
 export async function updatePushSender(project: string, id: string, patch: Schemas["UpdatePushSenderRequest"]): Promise<PushSender> {
-  return request<PushSender>(project, "PATCH", `/v1/push/senders/${id}`, patch);
+  return request<PushSender>(project, "PATCH", `/v1/push/senders/${encodeURIComponent(id)}`, patch);
 }
 
 export async function deletePushSender(project: string, id: string): Promise<void> {
-  await request<void>(project, "DELETE", `/v1/push/senders/${id}`);
+  await request<void>(project, "DELETE", `/v1/push/senders/${encodeURIComponent(id)}`);
 }
 
 export async function testPushSender(project: string, id: string): Promise<{ id: string; kind: string; ok: boolean }> {
-  return request<{ id: string; kind: string; ok: boolean }>(project, "POST", `/v1/push/senders/${id}/test`, {});
+  return request<{ id: string; kind: string; ok: boolean }>(project, "POST", `/v1/push/senders/${encodeURIComponent(id)}/test`, {});
 }
 
 export async function getPushSubscription(project: string, id: string): Promise<PushSubscription> {
-  return request<PushSubscription>(project, "GET", `/v1/push/subscriptions/${id}`);
+  return request<PushSubscription>(project, "GET", `/v1/push/subscriptions/${encodeURIComponent(id)}`);
 }
 
 export async function deletePushSubscription(project: string, id: string): Promise<void> {
-  await request<void>(project, "DELETE", `/v1/push/subscriptions/${id}`);
+  await request<void>(project, "DELETE", `/v1/push/subscriptions/${encodeURIComponent(id)}`);
 }
 
 export async function getVapidPublicKey(project: string): Promise<string> {
@@ -283,7 +283,7 @@ export async function listPushMessages(project: string, filters: PushMessageFilt
 }
 
 export async function getPushMessage(project: string, id: string): Promise<PushMessage> {
-  return request<PushMessage>(project, "GET", `/v1/push/messages/${id}`);
+  return request<PushMessage>(project, "GET", `/v1/push/messages/${encodeURIComponent(id)}`);
 }
 
 export async function createPushMessage(project: string, form: CreatePushMessageForm): Promise<PushMessage> {
@@ -291,7 +291,7 @@ export async function createPushMessage(project: string, form: CreatePushMessage
 }
 
 export async function cancelPushMessage(project: string, id: string): Promise<PushMessage> {
-  return request<PushMessage>(project, "POST", `/v1/push/messages/${id}/cancel`, {});
+  return request<PushMessage>(project, "POST", `/v1/push/messages/${encodeURIComponent(id)}/cancel`, {});
 }
 
 /**

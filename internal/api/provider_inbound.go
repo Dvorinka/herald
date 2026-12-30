@@ -198,10 +198,15 @@ func (h *handlers) mailgunInbound(c *gin.Context) {
 			token = firstHeader(c, "token", "X-Mailgun-Token", "Mailgun-Token")
 		}
 		if !verifyMailgunFormSignature(creds.SigningKey, timestamp, token, signature) {
+			h.metrics.RecordAuthFailure("invalid_callback_auth")
 			h.log.WarnContext(ctx, "mailgun inbound rejected", "source", src.ID)
 			fail(c, http.StatusUnauthorized, "unauthorized", "The Mailgun signature is missing or wrong.")
 			return
 		}
+	} else if h.strictCallbackAuth {
+		h.metrics.RecordAuthFailure("invalid_callback_auth")
+		fail(c, http.StatusUnauthorized, "callback_auth_required", "Strict callback authentication requires a signing key on this Mailgun inbound source.")
+		return
 	}
 
 	raw := fields["message"]
@@ -343,10 +348,15 @@ func (h *handlers) postmarkInbound(c *gin.Context) {
 	if creds.WebhookUsername != "" {
 		user, pass, hasAuth := c.Request.BasicAuth()
 		if !hasAuth || subtle.ConstantTimeCompare([]byte(user), []byte(creds.WebhookUsername)) != 1 || subtle.ConstantTimeCompare([]byte(pass), []byte(creds.WebhookPassword)) != 1 {
+			h.metrics.RecordAuthFailure("invalid_callback_auth")
 			c.Header("WWW-Authenticate", `Basic realm="herald-postmark-inbound"`)
 			fail(c, http.StatusUnauthorized, "unauthorized", "The Postmark webhook credentials are missing or wrong.")
 			return
 		}
+	} else if h.strictCallbackAuth {
+		h.metrics.RecordAuthFailure("invalid_callback_auth")
+		fail(c, http.StatusUnauthorized, "callback_auth_required", "Strict callback authentication requires webhook credentials on this Postmark inbound source.")
+		return
 	}
 	jsonLimit := ((h.inboundMaxBytes+2)/3)*4 + (1 << 20)
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, jsonLimit)

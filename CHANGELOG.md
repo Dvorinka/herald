@@ -6,6 +6,57 @@ follows the additive-only compatibility policy in
 
 ## [Unreleased]
 
+## [v1.13.0] - 2026-12-30
+
+### Added
+- Privacy-first engagement tracking across email, SMS, and push: granular
+  default-off open, click, plaintext, and metadata controls; per-message
+  narrowing via `tracking` and `X-Herald-Track`; consent ledger
+  (`contact_consents`) with a `tracking_require_consent` gate; server-side
+  `tracking_links` and click stats; HTML button/link and plaintext rewriting;
+  SMS/push click redirects; and `sms.read`/`sms.delivery_unknown` states.
+- Per-domain tracking overrides and custom tracking host with CAA visibility
+  on tracking-domain verification.
+- Deliverability snapshots (`GET/POST /v1/deliverability/reports`) plus a
+  Google Postmaster Tools API v2 poller using operator OAuth credentials,
+  idempotent daily snapshots, and dashboard Deliverability views.
+- Dashboard Tracking settings, Domain tracking controls, and Analytics
+  tracked-link/deliverability tables; OpenAPI, TypeScript SDK, mock API, CLI
+  and MCP coverage updated.
+
+### Security
+- Hardened SSRF/egress controls, mail protocol parsing, API authentication and
+  rate limiting, cryptographic key separation, webhook callback authentication,
+  MCP path/header safety, deployment defaults, and durable audit records.
+
+### Fixed
+- TOTP lifecycle changes revoke other live sessions while preserving the
+  current session and appending audit records.
+- Live email, opt-in, and trigger sends enforce verified project-owned sender
+  domains after the latest security fixes.
+
+## [v1.12.1] - 2026-12-30
+
+### Fixed
+- Live email sends require `From` and `Reply-To` domains owned by the
+  caller's project in a verified, sending-enabled state
+  (`422 domain_not_owned`, `422 domain_not_verified`,
+  `422 domain_sending_disabled`); test-mode sandbox sends remain exempt.
+- Sending-domain names are normalized (trimmed, lowercase, trailing dot
+  removed, IDNA labels converted to punycode) and globally unique across
+  projects, rejecting cross-tenant duplicate claims with `409 domain_exists`.
+- `POST /resend/emails/batch` shares its first item's `Idempotency-Key`
+  namespace with single sends, so retries replay across routes and changed
+  payloads conflict instead of double-sending.
+- Double opt-in confirmation tokens are single-use and bound to the pending
+  subscription transition, rejecting replays after confirmation or
+  unsubscribe while fresh opt-in requests still confirm normally.
+- Confirming TOTP enrollment, rotating recovery codes and disabling TOTP
+  revoke every other live session (the current session stays signed in) and
+  append durable `auth.totp.*` audit records.
+- Daily-cap SMS and voice deferral tests assert the next UTC-day boundary,
+  removing a last-hour-before-UTC-midnight CI failure.
+
 ## [v1.11.0] - 2026-12-29
 
 ### Added

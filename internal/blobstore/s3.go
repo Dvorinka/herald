@@ -34,7 +34,7 @@ type Config struct {
 	SecretKey    string
 	Prefix       string // optional key prefix, trailing slash normalized
 	HTTP         *http.Client
-	MaxReadBytes int64 // optional cap on response body bytes; 0 keeps unbounded reads
+	MaxReadBytes int64 // response body cap in bytes; 0 uses the 64 MiB default
 }
 
 type s3Store struct {
@@ -43,7 +43,26 @@ type s3Store struct {
 	now    func() time.Time
 }
 
+const defaultMaxReadBytes int64 = 64 << 20
+
 var bucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+
+func validObjectKey(key string) bool {
+	if key == "" || len(key) > 1024 || strings.HasPrefix(key, "/") {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		if key[i] < 0x20 || key[i] == 0x7f || key[i] == '\\' {
+			return false
+		}
+	}
+	for _, seg := range strings.Split(key, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
 
 // ValidBucketName checks the DNS component before constructing a signed S3 request.
 func ValidBucketName(name string) bool {
@@ -65,21 +84,27 @@ func NewS3(cfg Config) (Store, error) {
 	if cfg.Prefix != "" && !strings.HasSuffix(cfg.Prefix, "/") {
 		cfg.Prefix += "/"
 	}
+	if cfg.MaxReadBytes <= 0 {
+		cfg.MaxReadBytes = defaultMaxReadBytes
+	}
 	client := cfg.HTTP
 	if client == nil {
-		client = http.DefaultClient
+		client = &http.Client{Timeout: 30 * time.Second}
 	}
 	return &s3Store{cfg: cfg, client: client, now: time.Now}, nil
 }
 
-func (s *s3Store) objectURL(key string) (string, string) {
+func (s *s3Store) objectURL(key string) (string, string, error) {
+	if !validObjectKey(key) {
+		return "", "", fmt.Errorf("blobstore: invalid object key")
+	}
 	full := s.cfg.Prefix + key
 	escaped := escapeKey(full)
 	if s.cfg.Endpoint != "" {
-		return s.cfg.Endpoint + "/" + s.cfg.Bucket + "/" + escaped, "/" + s.cfg.Bucket + "/" + escaped
+		return s.cfg.Endpoint + "/" + s.cfg.Bucket + "/" + escaped, "/" + s.cfg.Bucket + "/" + escaped, nil
 	}
 	host := s.cfg.Bucket + ".s3." + s.cfg.Region + ".amazonaws.com"
-	return "https://" + host + "/" + escaped, "/" + escaped
+	return "https://" + host + "/" + escaped, "/" + escaped, nil
 }
 
 func escapeKey(key string) string {
@@ -102,7 +127,10 @@ func (s *s3Store) do(ctx context.Context, method, key string, body []byte) ([]by
 }
 
 func (s *s3Store) doHeaders(ctx context.Context, method, key string, body []byte) ([]byte, http.Header, error) {
-	rawURL, canonicalURI := s.objectURL(key)
+	rawURL, canonicalURI, err := s.objectURL(key)
+	if err != nil {
+		return nil, nil, err
+	}
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -143,15 +171,15 @@ func (s *s3Store) doHeaders(ctx context.Context, method, key string, body []byte
 		return nil, nil, fmt.Errorf("blobstore %s %s: %w", strings.ToLower(method), key, err)
 	}
 	defer resp.Body.Close()
-	limit := int64(1 << 62)
-	if s.cfg.MaxReadBytes > 0 {
-		limit = s.cfg.MaxReadBytes + 1
+	limit := s.cfg.MaxReadBytes
+	if limit <= 0 {
+		limit = defaultMaxReadBytes
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, nil, err
 	}
-	if s.cfg.MaxReadBytes > 0 && resp.StatusCode >= 200 && resp.StatusCode < 300 && int64(len(data)) > s.cfg.MaxReadBytes {
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && int64(len(data)) > limit {
 		return nil, nil, ErrTooLarge
 	}
 	if resp.StatusCode == http.StatusNotFound && (method == http.MethodGet || method == http.MethodHead) {
@@ -267,7 +295,11 @@ func (s *s3Store) List(ctx context.Context, prefix string) ([]Object, error) {
 	fullPrefix := s.cfg.Prefix + prefix
 	var out []Object
 	token := ""
-	for {
+	const maxListPages = 10000
+	for pageNum := 0; ; pageNum++ {
+		if pageNum >= maxListPages {
+			return nil, fmt.Errorf("blobstore list: exceeded %d pages", maxListPages)
+		}
 		query := url.Values{"list-type": {"2"}, "prefix": {fullPrefix}}
 		if token != "" {
 			query.Set("continuation-token", token)
@@ -313,10 +345,17 @@ func (s *s3Store) List(ctx context.Context, prefix string) ([]Object, error) {
 		if err != nil {
 			return nil, fmt.Errorf("blobstore list: %w", err)
 		}
-		data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<62))
+		limit := s.cfg.MaxReadBytes
+		if limit <= 0 {
+			limit = defaultMaxReadBytes
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 		resp.Body.Close()
 		if err != nil {
 			return nil, err
+		}
+		if int64(len(data)) > limit {
+			return nil, fmt.Errorf("blobstore list: response exceeds %d bytes", limit)
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return nil, fmt.Errorf("blobstore list: status %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))

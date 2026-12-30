@@ -22,6 +22,39 @@ export function useDomainRecords(id: string | undefined) {
   });
 }
 
+export function useDomainTracking(id: string | undefined) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "domain-tracking", id],
+    enabled: id !== undefined,
+    queryFn: () => unwrap(api.GET("/v1/domains/{id}/tracking", { params: { header: scoped(p), path: { id: id ?? "" } } })),
+  });
+}
+
+export function useUpdateDomainTracking() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { id: string; body: Schemas["DomainTrackingUpdate"] }) =>
+      unwrap(api.PATCH("/v1/domains/{id}/tracking", { params: { header: scoped(p), path: { id: args.id } }, body: args.body })),
+    onSuccess: (_data, args) => {
+      void qc.invalidateQueries({ queryKey: [p, "domain-tracking", args.id] });
+    },
+  });
+}
+
+export function useVerifyDomainTracking() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.POST("/v1/domains/{id}/tracking/verify", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: (_data, id) => {
+      void qc.invalidateQueries({ queryKey: [p, "domain-tracking", id] });
+    },
+  });
+}
+
 export function useDomainHealthHistory(id: string | undefined) {
   const p = useProject();
   return useQuery({

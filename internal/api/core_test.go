@@ -33,12 +33,43 @@ func jsonRequest(t *testing.T, h http.Handler, method, path, token string, body 
 	return rec
 }
 
-func projectAndKey(t *testing.T, d Deps) string {
+// ensureTestDomain inserts a verified sending domain for fixtures that do
+// not exercise the domain lifecycle. It is direct SQL so creating a project
+// fixture adds no domain.created event to tests that count events.
+func ensureTestDomain(t *testing.T, d Deps, projectID, name string) {
 	t.Helper()
-	_, _, key, err := d.Store.CreateProject(context.Background(), "acme", "Acme", []apikey.Scope{apikey.Admin})
+	_, err := d.DB.Exec(context.Background(), `
+		INSERT INTO domains (id, project_id, name, status, dkim_private_encrypted, dkim_public_key)
+		VALUES ($1, $2, $3, 'verified', '\x00'::bytea, 'test-public-key')
+		ON CONFLICT DO NOTHING`,
+		"dom_test_"+projectID+"_"+strings.ReplaceAll(name, ".", "_"), projectID, name)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = d.DB.Exec(context.Background(), `
+		UPDATE domains SET status = 'verified', sending = true
+		WHERE project_id = $1 AND name = $2`, projectID, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func projectIDBySlug(t *testing.T, d Deps, slug string) string {
+	t.Helper()
+	var id string
+	if err := d.DB.QueryRow(context.Background(), `SELECT id FROM projects WHERE slug = $1`, slug).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func projectAndKey(t *testing.T, d Deps) string {
+	t.Helper()
+	proj, _, key, err := d.Store.CreateProject(context.Background(), "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ensureTestDomain(t, d, proj.ID, "example.com")
 	return key
 }
 

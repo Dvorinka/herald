@@ -4,10 +4,10 @@
 
 Every operation in [api/openapi.yaml](../api/openapi.yaml) has a decision: a CLI command, an MCP task tool and action, or an explicit reason it is deliberately excluded from agent surfaces. [internal/surface/coverage.yaml](../internal/surface/coverage.yaml) is the source of truth; `TestAPICoverageComplete` and `go run ./scripts/surface_docs --check` fail CI when a new API operation lacks a decision.
 
-- API operations: **341**
-- Non-excluded operations: **274**
-- CLI decisions: **274** (mapping to **224** unique CLI commands)
-- MCP decisions: **261** (mapping to **213** unique tool/action pairs)
+- API operations: **350**
+- Non-excluded operations: **283**
+- CLI decisions: **283** (mapping to **233** unique CLI commands)
+- MCP decisions: **270** (mapping to **222** unique tool/action pairs)
 - MCP-excluded operations: **13**
 - Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **67**
 
@@ -36,6 +36,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `createBroadcast` | POST | `/v1/broadcasts` | `herald broadcasts create` | `broadcasts` / `create` |  |
 | `createContact` | POST | `/v1/contacts` | `herald contacts create` | `contacts` / `create` |  |
 | `createCostEntry` | POST | `/v1/costs/entries` | `herald analytics cost-entries create` | `analytics` / `cost_add` |  |
+| `createDeliverabilityReport` | POST | `/v1/deliverability/reports` | `herald deliverability report-create` | `deliverability` / `report_create` |  |
 | `createDirectWarmupSchedule` | POST | `/v1/direct-warmup-schedules` | `herald warmup create` | `warmup` / `create` |  |
 | `createDomain` | POST | `/v1/domains` | `herald domains create` | `domains` / `create` |  |
 | `createInboundAddress` | POST | `/v1/inbound-addresses` | `herald inbound-addresses create` | `inbound_addresses` / `create` |  |
@@ -98,6 +99,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `getDirectWarmupSchedule` | GET | `/v1/direct-warmup-schedules/{id}` | `herald warmup get` | `warmup` / `get` |  |
 | `getDmarcSummary` | GET | `/v1/dmarc/summary` | `herald deliverability dmarc-summary` | `deliverability` / `dmarc_summary` |  |
 | `getDomainMtaStsPolicy` | GET | `/v1/domains/{id}/mta-sts.txt` | `herald domains mta-sts` | `domains` / `mta_sts` |  |
+| `getDomainTracking` | GET | `/v1/domains/{id}/tracking` | `herald domains tracking-get` | `domains` / `tracking_get` |  |
 | `getEmail` | GET | `/v1/emails/{id}` | `herald emails get` | `emails` / `get` |  |
 | `getEmailAttachment` | GET | `/v1/emails/{id}/attachments/{index}` | `herald emails attachment` | excluded: Binary attachment download; open the email in the dashboard or fetch the attachment URL with the CLI. |  |
 | `getEvent` | GET | `/v1/events/{id}` | `herald events get` | `events` / `get` |  |
@@ -152,8 +154,10 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `listApiKeys` | GET | `/v1/api-keys` | `herald keys list` | `api_keys` / `list` |  |
 | `listAuditLog` | GET | `/v1/audit-log` | `herald audit list` | `audit` / `list` |  |
 | `listBroadcasts` | GET | `/v1/broadcasts` | `herald broadcasts list` | `broadcasts` / `list` |  |
+| `listContactConsents` | GET | `/v1/contacts/{id}/consents` | `herald contacts consents` | `contacts` / `consents` |  |
 | `listContactSubscriptions` | GET | `/v1/contacts/{id}/subscriptions` | `herald contacts subscriptions` | `contacts` / `subscriptions` |  |
 | `listContacts` | GET | `/v1/contacts` | `herald contacts list` | `contacts` / `list` |  |
+| `listDeliverabilityReports` | GET | `/v1/deliverability/reports` | `herald deliverability reports` | `deliverability` / `reports` |  |
 | `listDirectWarmupSchedules` | GET | `/v1/direct-warmup-schedules` | `herald warmup list` | `warmup` / `list` |  |
 | `listDmarcReports` | GET | `/v1/dmarc/reports` | `herald deliverability dmarc` | `deliverability` / `dmarc` |  |
 | `listDomainHealthHistory` | GET | `/v1/domains/{id}/health-history` | `herald domains health-history` | `domains` / `health_history` |  |
@@ -191,6 +195,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `listTemplates` | GET | `/v1/templates` | `herald templates list` | `templates` / `list` |  |
 | `listTlsrptReports` | GET | `/v1/tlsrpt/reports` | `herald deliverability tlsrpt` | `deliverability` / `tlsrpt` |  |
 | `listTopics` | GET | `/v1/topics` | `herald topics list` | `topics` / `list` |  |
+| `listTrackingLinks` | GET | `/v1/tracking/links` | `herald deliverability tracking-links` | `deliverability` / `tracking_links` |  |
 | `listTriggerFirings` | GET | `/v1/triggers/{id}/firings` | `herald triggers firings` | `triggers` / `firings` |  |
 | `listTriggers` | GET | `/v1/triggers` | `herald triggers list` | `triggers` / `list` |  |
 | `listVerifications` | GET | `/v1/verifications` | `herald verifications list` | `verifications` / `list` |  |
@@ -203,6 +208,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `logout` | POST | `/v1/auth/logout` | excluded | excluded | Dashboard session login plumbing. |
 | `lookupSMSNumber` | POST | `/v1/sms/lookup` | `herald sms lookup` | `sms` / `lookup` |  |
 | `mailgunInbound` | POST | `/v1/inbound/mailgun/{token}` | excluded | excluded | Inbound provider webhook receiver authenticated by source token. |
+| `patchDomainTracking` | PATCH | `/v1/domains/{id}/tracking` | `herald domains tracking-update` | `domains` / `tracking_update` |  |
 | `patchTrackingSettings` | PATCH | `/v1/settings/tracking` | `herald settings tracking update` | `settings` / `tracking_update` |  |
 | `pauseBroadcast` | POST | `/v1/broadcasts/{id}/pause` | `herald broadcasts pause` | `broadcasts` / `pause` |  |
 | `plivoSMSInboundWebhook` | POST | `/v1/sms-gateway/plivo/{sender_id}` | excluded | excluded | Provider/Android device webhook and polling protocol; not an agent API operation. |
@@ -225,6 +231,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `previewSegment` | POST | `/v1/segments/preview` | `herald segments preview` | `segments` / `preview` |  |
 | `previewTemplate` | POST | `/v1/templates/{id}/preview` | `herald templates preview` | `templates` / `preview` |  |
 | `pushToInboundSource` | POST | `/v1/inbound-sources/{id}/push` | excluded | excluded | Inbound source ingest endpoint authenticated by the source token, not an API key. |
+| `putContactConsents` | PUT | `/v1/contacts/{id}/consents` | `herald contacts consents-put` | `contacts` / `consents_put` |  |
 | `regenerateTotpRecoveryCodes` | POST | `/v1/me/totp/recovery-codes` | excluded | excluded | Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing. |
 | `removeMember` | DELETE | `/v1/members/{userId}` | excluded | excluded | Project membership management is session-only; dashboard plumbing. |
 | `removeOrganizationMember` | DELETE | `/v1/organizations/{orgId}/members/{userId}` | excluded | excluded | Organization management is session-only (API keys cannot call it); dashboard plumbing. |
@@ -351,7 +358,9 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `updateUsageLimits` | PATCH | `/v1/settings/usage-limits` | `herald settings limits update` | `settings` / `limits_update` |  |
 | `updateVoiceSender` | PATCH | `/v1/voice/senders/{id}` | `herald voice senders update` | `voice` / `senders_update` |  |
 | `updateWebhookEndpoint` | PATCH | `/v1/webhook-endpoints/{id}` | `herald webhooks update` | `webhooks` / `update` |  |
+| `verifyAuditLog` | GET | `/v1/audit-log/verify` | `herald audit verify` | `audit` / `verify` |  |
 | `verifyDomain` | POST | `/v1/domains/{id}/verify` | `herald domains verify` | `domains` / `verify` |  |
+| `verifyDomainTracking` | POST | `/v1/domains/{id}/tracking/verify` | `herald domains tracking-verify` | `domains` / `tracking_verify` |  |
 | `verifyTrackingDomain` | POST | `/v1/settings/tracking/verify` | `herald settings tracking verify` | `settings` / `tracking_verify` |  |
 | `vonageSMSInboundWebhook` | POST | `/v1/sms-gateway/vonage/{sender_id}` | excluded | excluded | Provider/Android device webhook and polling protocol; not an agent API operation. |
 | `vonageSMSStatusWebhook` | POST | `/v1/sms-gateway/vonage/{sender_id}/status` | excluded | excluded | Provider/Android device webhook and polling protocol; not an agent API operation. |

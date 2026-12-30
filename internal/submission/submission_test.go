@@ -524,3 +524,38 @@ func TestSubmissionIdempotencyIsolatedFromHTTPAndArbitraryMessageIDs(t *testing.
 		t.Fatalf("total distinct emails across namespaces = %d, want 6", count)
 	}
 }
+
+func TestSubmissionRejectsDeeplyNestedMultipartAndThrottlesAuth(t *testing.T) {
+	// Nested multipart exceeding maxWalkDepth must fail cleanly instead of overflowing stack.
+	var raw strings.Builder
+	raw.WriteString("From: alice@example.com\r\nSubject: deep\r\nContent-Type: multipart/mixed; boundary=b0\r\n\r\n")
+	for i := 0; i < maxWalkDepth+2; i++ {
+		fmt.Fprintf(&raw, "--b%d\r\nContent-Type: multipart/mixed; boundary=b%d\r\n\r\n", i, i+1)
+	}
+	fmt.Fprintf(&raw, "--b%d\r\nContent-Type: text/plain\r\n\r\nhi\r\n", maxWalkDepth+2)
+	for i := maxWalkDepth + 2; i >= 0; i-- {
+		fmt.Fprintf(&raw, "--b%d--\r\n", i)
+	}
+	if _, err := parseMessage([]byte(raw.String())); err == nil || !strings.Contains(err.Error(), "nesting depth") {
+		t.Fatalf("deep multipart err = %v, want nesting depth error", err)
+	}
+
+	// Auth failure throttle caps repeated bad attempts from one IP.
+	b := &backend{authFails: map[string]authFailureState{}}
+	for i := 0; i < maxAuthFailuresPerWindow; i++ {
+		if b.authThrottled("203.0.113.5") {
+			t.Fatalf("throttled early at attempt %d", i)
+		}
+		b.recordAuthFailure("203.0.113.5")
+	}
+	if !b.authThrottled("203.0.113.5") {
+		t.Fatal("expected IP to be throttled after maxAuthFailuresPerWindow failures")
+	}
+	if b.authThrottled("203.0.113.6") {
+		t.Fatal("throttle leaked across distinct IPs")
+	}
+	b.clearAuthFailure("203.0.113.5")
+	if b.authThrottled("203.0.113.5") {
+		t.Fatal("expected clearAuthFailure to reset throttle")
+	}
+}

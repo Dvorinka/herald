@@ -18,6 +18,7 @@ func TestSendWithTopicIDDropsUnsubscribed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ensureTestDomain(t, d, proj.ID, "example.com")
 	r := New(d)
 
 	topic, err := d.Store.CreateTopic(ctx, proj.ID, "Newsletter")
@@ -110,6 +111,7 @@ func TestResendSendWithTopicID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ensureTestDomain(t, d, proj.ID, "example.com")
 	r := New(d)
 	topic, err := d.Store.CreateTopic(ctx, proj.ID, "Newsletter")
 	if err != nil {
@@ -136,6 +138,7 @@ func TestBatchTopicIDPerItem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ensureTestDomain(t, d, proj.ID, "example.com")
 	r := New(d)
 	topic, err := d.Store.CreateTopic(ctx, proj.ID, "Newsletter")
 	if err != nil {

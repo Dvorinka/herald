@@ -298,6 +298,15 @@ func (s *Store) ListVerifications(ctx context.Context, projectID string, f Verif
 // CheckVerification atomically validates a candidate HMAC digest under row
 // lock so concurrent guesses cannot bypass max_attempts.
 func (s *Store) CheckVerification(ctx context.Context, projectID, mode, verID string, digestFn func(salt []byte) []byte, actor EventActor) (Verification, bool, error) {
+	return s.CheckVerificationAny(ctx, projectID, mode, verID, func(salt, hash []byte) bool {
+		return subtle.ConstantTimeCompare(digestFn(salt), hash) == 1
+	}, actor)
+}
+
+// CheckVerificationAny is CheckVerification accepting any caller-defined
+// constant-time matcher (used to verify derived subkeys and legacy raw keys
+// across a rotated keyring).
+func (s *Store) CheckVerificationAny(ctx context.Context, projectID, mode, verID string, matchFn func(salt, hash []byte) bool, actor EventActor) (Verification, bool, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return Verification{}, false, fmt.Errorf("begin check verification: %w", err)
@@ -334,8 +343,7 @@ func (s *Store) CheckVerification(ctx context.Context, projectID, mode, verID st
 		return v, false, tx.Commit(ctx)
 	}
 
-	gotDigest := digestFn(v.CodeSalt)
-	if subtle.ConstantTimeCompare(gotDigest, v.CodeHash) == 1 {
+	if matchFn(v.CodeSalt, v.CodeHash) {
 		v, err = scanVerification(tx.QueryRow(ctx, `
 			UPDATE verifications SET status = 'verified', verified_at = now()
 			WHERE id = $1 RETURNING `+verificationCols, v.ID))

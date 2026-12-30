@@ -127,6 +127,7 @@ func verifyStdWebhookSig(t *testing.T, whsec, msgID, ts string, body []byte, hea
 func TestProductionMailIntegration(t *testing.T) {
 	ctx := context.Background()
 	d := deps(testdb.New(t))
+	d.SecretKey = testSecretKey()
 	guard, err := netguard.New("127.0.0.1")
 	if err != nil {
 		t.Fatal(err)
@@ -153,6 +154,19 @@ func TestProductionMailIntegration(t *testing.T) {
 	proj, _, adminKey, err := d.Store.CreateProject(ctx, "invico-prod", "Invico Prod", []apikey.Scope{apikey.Admin})
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, name := range []string{"mail.invico.org", "in.invico.org"} {
+		sealed, pub, err := generateDKIMWith(d.SecretKeyring, d.SecretKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dom, err := d.Store.CreateDomain(ctx, proj.ID, name, nil, nil, nil, sealed, &pub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.Store.MarkDomainChecked(ctx, dom.ID, "verified"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	_, sendKey, err := d.Store.CreateAPIKey(ctx, proj.ID, "app-outbound", []apikey.Scope{apikey.EmailsSend}, apikey.Live)
 	if err != nil {
@@ -285,7 +299,9 @@ func TestProductionMailIntegration(t *testing.T) {
 			t.Fatalf("wire message missing base64 attachment bytes")
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("SMTP sink received no outbound message")
+		em, _ := d.Store.GetEmail(ctx, proj.ID, sent.ID)
+		evs, _, _ := d.Store.ListEvents(ctx, proj.ID, sent.ID, "", "", 20)
+		t.Fatalf("SMTP sink received no outbound message (email status=%q events=%+v)", em.Status, evs)
 	}
 
 	// Dispatch email.sent webhook and verify signature + message_id correlation.

@@ -162,11 +162,71 @@ func authenticate(log *slog.Logger, st *store.Store, lim store.RateLimit) gin.Ha
 // allowSession=false (/resend/*) accepts API keys only: dashboard sessions
 // are never accepted there and the hint in the unauthorized message is
 // dropped with them.
+func securityHeaders(secureCookies bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("X-Frame-Options", "DENY")
+		c.Header("Referrer-Policy", "strict-origin-when-cross-origin")
+		c.Header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+		if secureCookies || c.Request.TLS != nil {
+			c.Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		c.Next()
+	}
+}
+
+func noStore() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		c.Next()
+	}
+}
+
+func isLargeBodyPath(p string) bool {
+	for _, prefix := range []string{
+		"/v1/emails",
+		"/v1/inbound",
+		"/v1/templates",
+		"/v1/broadcasts",
+		"/v1/contacts",
+		"/v1/suppressions",
+		"/v1/dmarc",
+		"/v1/tlsrpt",
+		"/v1/sms",
+		"/v1/voice",
+		"/resend/emails",
+		"/resend/batch",
+	} {
+		if p == prefix || strings.HasPrefix(p, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func bodySizeLimit(defaultMax, largeMax int64) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.Request.Body != nil {
+			limit := defaultMax
+			if isLargeBodyPath(c.Request.URL.Path) {
+				limit = largeMax
+			}
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+		}
+		c.Next()
+	}
+}
+
 func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, failFn failFunc, allowSession bool) gin.HandlerFunc {
+	return authenticateWithMetrics(log, st, lim, failFn, allowSession, nil)
+}
+
+func authenticateWithMetrics(log *slog.Logger, st *store.Store, lim store.RateLimit, failFn failFunc, allowSession bool, m *Metrics) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if auth := c.GetHeader("Authorization"); auth != "" {
 			token, ok := strings.CutPrefix(auth, "Bearer ")
 			if !ok || !apikey.Plausible(token) {
+				m.RecordAuthFailure("invalid_key")
 				c.Header("WWW-Authenticate", `Bearer realm="herald"`)
 				msg := "Send an API key as `Authorization: Bearer hk_...`."
 				if allowSession {
@@ -177,6 +237,7 @@ func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, fa
 			}
 			key, err := st.Authenticate(c.Request.Context(), apikey.Hash(token))
 			if errors.Is(err, store.ErrNotFound) {
+				m.RecordAuthFailure("invalid_key")
 				c.Header("WWW-Authenticate", `Bearer realm="herald", error="invalid_token"`)
 				failFn(c, http.StatusUnauthorized, "unauthorized", "That API key is not valid, or it was revoked.")
 				return
@@ -189,6 +250,7 @@ func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, fa
 			if len(key.AllowedCIDRs) > 0 {
 				ip, err := netip.ParseAddr(c.ClientIP())
 				if err != nil || !apikey.IPAllowed(key.AllowedCIDRs, ip) {
+					m.RecordAuthFailure("cidr_denied")
 					failFn(c, http.StatusForbidden, "ip_not_allowed", "This API key is restricted to specific client IP ranges.")
 					return
 				}
@@ -228,6 +290,7 @@ func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, fa
 					return
 				}
 				if !allowed {
+					m.RecordRateLimitRejection("api_key")
 					secs := int64(math.Ceil(wait.Seconds()))
 					if secs < 1 {
 						secs = 1
@@ -241,17 +304,20 @@ func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, fa
 			return
 		}
 		if !allowSession {
+			m.RecordAuthFailure("missing_credentials")
 			c.Header("WWW-Authenticate", `Bearer realm="herald"`)
 			failFn(c, http.StatusUnauthorized, "unauthorized", "Send an API key as `Authorization: Bearer hk_...`.")
 			return
 		}
 		if _, err := c.Cookie(sessionCookieName); err != nil {
+			m.RecordAuthFailure("missing_credentials")
 			c.Header("WWW-Authenticate", `Bearer realm="herald"`)
 			fail(c, http.StatusUnauthorized, "unauthorized", "Send an API key as `Authorization: Bearer hk_...`, or sign in to the dashboard.")
 			return
 		}
 		sess, u, err := sessionFromCookie(c, st)
 		if errors.Is(err, store.ErrNotFound) {
+			m.RecordAuthFailure("invalid_session")
 			fail(c, http.StatusUnauthorized, "unauthorized", "That session is not valid or has expired.")
 			return
 		}
@@ -260,7 +326,7 @@ func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, fa
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the session. Try again shortly.")
 			return
 		}
-		if !checkCSRF(c, sess) {
+		if !checkCSRFWithMetrics(c, sess, m) {
 			return
 		}
 		if !resolveSessionProject(c, st, sess, u) {
@@ -282,7 +348,7 @@ func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, fa
 		if k.ProjectID != "" {
 			bucketKey = "session:" + k.ProjectID + ":" + u.ID
 		}
-		if eff.Enabled() && !isInternalMCP(c.Request.Context()) && !enforceSessionRateLimit(c, log, st, eff, failFn, k.ProjectID, bucketKey) {
+		if eff.Enabled() && !isInternalMCP(c.Request.Context()) && !enforceSessionRateLimitWithMetrics(c, log, st, eff, failFn, k.ProjectID, bucketKey, m) {
 			return
 		}
 		c.Next()
@@ -303,6 +369,10 @@ var sessionRateLimit = store.RateLimit{}
 // writes the 429/503 response itself and reports false when the caller
 // must stop. A disabled limiter always allows and touches no store.
 func enforceSessionRateLimit(c *gin.Context, log *slog.Logger, st *store.Store, lim store.RateLimit, failFn failFunc, projectID, keyID string) bool {
+	return enforceSessionRateLimitWithMetrics(c, log, st, lim, failFn, projectID, keyID, nil)
+}
+
+func enforceSessionRateLimitWithMetrics(c *gin.Context, log *slog.Logger, st *store.Store, lim store.RateLimit, failFn failFunc, projectID, keyID string, m *Metrics) bool {
 	if !lim.Enabled() {
 		return true
 	}
@@ -313,6 +383,7 @@ func enforceSessionRateLimit(c *gin.Context, log *slog.Logger, st *store.Store, 
 		return false
 	}
 	if !allowed {
+		m.RecordRateLimitRejection("session")
 		secs := int64(math.Ceil(wait.Seconds()))
 		if secs < 1 {
 			secs = 1
@@ -363,6 +434,10 @@ func agentAuditWrites(log *slog.Logger, st *store.Store) gin.HandlerFunc {
 // retry 5xx, and an unbounded unauthenticated write surface is worse
 // than a retryable outage.
 func callbackRateLimit(log *slog.Logger, st *store.Store, perMinute int) gin.HandlerFunc {
+	return callbackRateLimitWithMetrics(log, st, perMinute, nil)
+}
+
+func callbackRateLimitWithMetrics(log *slog.Logger, st *store.Store, perMinute int, m *Metrics) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if perMinute <= 0 {
 			c.Next()
@@ -376,6 +451,7 @@ func callbackRateLimit(log *slog.Logger, st *store.Store, perMinute int) gin.Han
 			return
 		}
 		if !allowed {
+			m.RecordRateLimitRejection("callback")
 			secs := int64(math.Ceil(wait.Seconds()))
 			if secs < 1 {
 				secs = 1
@@ -386,6 +462,45 @@ func callbackRateLimit(log *slog.Logger, st *store.Store, perMinute int) gin.Han
 		}
 		c.Next()
 	}
+}
+
+// SecurityPostureInput supplies non-secret runtime toggles for extended
+// enterprise security posture warnings (startup log, config check, API).
+type SecurityPostureInput struct {
+	PublicURL             string
+	SecureCookies         bool
+	TrustedProxies        []string
+	StrictCallbackAuth    bool
+	RateLimitKeyPerMinute int
+	CallbackRateLimitPM   int
+	OIDCEnabled           bool
+	KeyRotationConfigured bool
+}
+
+// CheckExtendedSecurityPosture builds on CheckSecurityPosture with checks
+// for callback authentication enforcement, rate limiting, OIDC HTTPS, and
+// versioned secret-key rotation.
+func CheckExtendedSecurityPosture(in SecurityPostureInput) []string {
+	warnings := CheckSecurityPosture(in.PublicURL, in.SecureCookies, in.TrustedProxies)
+	if !in.StrictCallbackAuth {
+		warnings = append(warnings, "HERALD_STRICT_CALLBACK_AUTH is disabled; provider webhooks without configured signing keys or Basic Auth will accept unsigned requests")
+	}
+	if in.RateLimitKeyPerMinute <= 0 {
+		warnings = append(warnings, "HERALD_RATE_LIMIT_KEY_PER_MINUTE is disabled (0); API key and dashboard session routes are unthrottled")
+	}
+	if in.CallbackRateLimitPM <= 0 {
+		warnings = append(warnings, "HERALD_CALLBACK_RATE_LIMIT_PER_MINUTE is disabled (0); unauthenticated provider callback routes are unthrottled")
+	}
+	if in.OIDCEnabled {
+		u, err := url.Parse(strings.TrimSpace(in.PublicURL))
+		if err != nil || !strings.EqualFold(u.Scheme, "https") {
+			warnings = append(warnings, "OIDC is enabled without an HTTPS HERALD_PUBLIC_URL; OAuth callbacks and cookies should run over HTTPS")
+		}
+	}
+	if !in.KeyRotationConfigured {
+		warnings = append(warnings, "HERALD_SECRET_KEYS keyring is not configured; using legacy single HERALD_SECRET_KEY without versioned key rotation")
+	}
+	return warnings
 }
 
 // CheckSecurityPosture flags operator-facing misconfigurations that weaken
@@ -431,6 +546,10 @@ func sessionFromCookie(c *gin.Context, st *store.Store) (store.Session, store.Us
 // cookie's value, and that value must be the token bound to this session.
 // Bearer API keys are not ambient credentials and never reach this check.
 func checkCSRF(c *gin.Context, sess store.Session) bool {
+	return checkCSRFWithMetrics(c, sess, nil)
+}
+
+func checkCSRFWithMetrics(c *gin.Context, sess store.Session, m *Metrics) bool {
 	switch c.Request.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return true
@@ -438,11 +557,13 @@ func checkCSRF(c *gin.Context, sess store.Session) bool {
 	cookie, err := c.Cookie(csrfCookieName)
 	header := c.GetHeader("X-Herald-CSRF")
 	if err != nil || header == "" || header != cookie {
+		m.RecordAuthFailure("invalid_csrf")
 		fail(c, http.StatusForbidden, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.")
 		return false
 	}
 	sum := sha256.Sum256([]byte(header))
 	if subtle.ConstantTimeCompare(sum[:], sess.CSRFHash) != 1 {
+		m.RecordAuthFailure("invalid_csrf")
 		fail(c, http.StatusForbidden, "invalid_csrf", "The CSRF token does not belong to this session.")
 		return false
 	}
@@ -454,13 +575,17 @@ func checkCSRF(c *gin.Context, sess store.Session) bool {
 // /v1/me: on an instance with no users it answers bootstrap_required so
 // first-run setup offers account creation instead of the login form.
 func authenticateSession(log *slog.Logger, st *store.Store, bootstrapHint bool) gin.HandlerFunc {
-	return authenticateSessionWithLimit(log, st, bootstrapHint, sessionRateLimit)
+	return authenticateSessionWithMetrics(log, st, bootstrapHint, sessionRateLimit, nil)
 }
 
 // authenticateSessionWithLimit is authenticateSession with an explicit
 // limiter. Only the per-user bucket applies here: these routes have no
 // resolved project, so the project bucket is not spent.
 func authenticateSessionWithLimit(log *slog.Logger, st *store.Store, bootstrapHint bool, lim store.RateLimit) gin.HandlerFunc {
+	return authenticateSessionWithMetrics(log, st, bootstrapHint, lim, nil)
+}
+
+func authenticateSessionWithMetrics(log *slog.Logger, st *store.Store, bootstrapHint bool, lim store.RateLimit, m *Metrics) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		sess, u, err := sessionFromCookie(c, st)
 		if errors.Is(err, store.ErrNotFound) {
@@ -476,6 +601,7 @@ func authenticateSessionWithLimit(log *slog.Logger, st *store.Store, bootstrapHi
 					return
 				}
 			}
+			m.RecordAuthFailure("invalid_session")
 			fail(c, http.StatusUnauthorized, "unauthorized", "Sign in to continue.")
 			return
 		}
@@ -484,10 +610,10 @@ func authenticateSessionWithLimit(log *slog.Logger, st *store.Store, bootstrapHi
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the session. Try again shortly.")
 			return
 		}
-		if !checkCSRF(c, sess) {
+		if !checkCSRFWithMetrics(c, sess, m) {
 			return
 		}
-		if lim.KeyPerMinute > 0 && !enforceSessionRateLimit(c, log, st, store.RateLimit{KeyPerMinute: lim.KeyPerMinute}, fail, "", "user:"+u.ID) {
+		if lim.KeyPerMinute > 0 && !enforceSessionRateLimitWithMetrics(c, log, st, store.RateLimit{KeyPerMinute: lim.KeyPerMinute}, fail, "", "user:"+u.ID, m) {
 			return
 		}
 		c.Set(ctxSession, sess)
@@ -604,9 +730,13 @@ func needWith(s apikey.Scope, failFn failFunc) gin.HandlerFunc {
 // mint real credentials: managing API keys and pushing inbound mail. A
 // sandbox credential must never be able to escalate itself into a live one.
 func needLiveKey() gin.HandlerFunc {
+	return needLiveKeyWith(fail)
+}
+
+func needLiveKeyWith(failFn func(*gin.Context, int, string, string)) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if apikey.Mode(keyOf(c).Mode) == apikey.Test {
-			fail(c, http.StatusForbidden, "test_mode_forbidden", "A test-mode key cannot do this; use a live key.")
+			failFn(c, http.StatusForbidden, "test_mode_forbidden", "A test-mode key cannot do this; use a live key.")
 			return
 		}
 		c.Next()

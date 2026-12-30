@@ -44,9 +44,14 @@ func (h *handlers) mailgunWebhook(c *gin.Context) {
 	}
 	if creds.SigningKey != "" {
 		if err := feedback.VerifyMailgunSignature(raw, creds.SigningKey); err != nil {
+			h.metrics.RecordAuthFailure("invalid_callback_auth")
 			fail(c, http.StatusUnauthorized, "unauthorized", "The Mailgun webhook signature is missing or wrong.")
 			return
 		}
+	} else if h.strictCallbackAuth {
+		h.metrics.RecordAuthFailure("invalid_callback_auth")
+		fail(c, http.StatusUnauthorized, "callback_auth_required", "Strict callback authentication requires a signing key on this Mailgun provider.")
+		return
 	}
 	svc := feedback.NewService(h.store, h.log, h.softBounceThreshold, h.secretKey, h.bounceDomain)
 	if _, err := svc.HandleMailgun(c.Request.Context(), p.ProjectID, raw); err != nil {

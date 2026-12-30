@@ -192,13 +192,44 @@ func addressDomain(address string) string {
 // SuppressedAddresses returns the matching suppression for each address.
 // Exact address entries and domain entries both block; an exact entry wins.
 func (s *Store) SuppressedAddresses(ctx context.Context, projectID string, addresses []string) (map[string]Suppression, error) {
+	return s.suppressedAddresses(ctx, projectID, nil, addresses)
+}
+
+// SuppressionTypesForChannel maps a delivery channel to the suppression
+// row types that apply to it. Email-like channels share bounce/complaint/
+// manual rows; SMS and voice each key on their own type so one channel's
+// suppression never masks (or collides with) another's for the same E.164
+// number.
+func SuppressionTypesForChannel(channel string) []string {
+	switch channel {
+	case "sms":
+		return []string{"sms"}
+	case "voice":
+		return []string{"voice"}
+	case "email", "":
+		return []string{"bounce", "complaint", "manual"}
+	default:
+		return nil
+	}
+}
+
+// SuppressedAddressesForChannel is SuppressedAddresses restricted to the
+// suppression types that govern one delivery channel. Callers handing off
+// to a channel provider must use this so cross-channel rows neither hide a
+// block nor leak one.
+func (s *Store) SuppressedAddressesForChannel(ctx context.Context, projectID, channel string, addresses []string) (map[string]Suppression, error) {
+	return s.suppressedAddresses(ctx, projectID, SuppressionTypesForChannel(channel), addresses)
+}
+
+func (s *Store) suppressedAddresses(ctx context.Context, projectID string, types []string, addresses []string) (map[string]Suppression, error) {
 	if len(addresses) == 0 {
 		return map[string]Suppression{}, nil
 	}
 	// Fetch only rows that can match one of these addresses: an exact
 	// (case-insensitive) address entry or a domain entry for a recipient
-	// domain. The partial unique indexes on (project_id, lower(address))
-	// and (project_id, lower(domain)) serve both halves. The Go match
+	// domain. The partial unique indexes on
+	// (project_id, channel, lower(address)) and
+	// (project_id, channel, lower(domain)) serve both halves. The Go match
 	// below is unchanged, so precedence (exact beats domain) is preserved.
 	lowers := make([]string, 0, len(addresses))
 	domains := make([]string, 0, len(addresses))
@@ -209,11 +240,17 @@ func (s *Store) SuppressedAddresses(ctx context.Context, projectID string, addre
 			domains = append(domains, d)
 		}
 	}
-	rows, err := s.db.Query(ctx, `
+	query := `
 		SELECT id, project_id, type, address, domain, reason, notes, created_at
 		FROM suppressions WHERE project_id = $1
 			AND ((address IS NOT NULL AND lower(address) = ANY($2))
-				OR (domain IS NOT NULL AND lower(domain) = ANY($3)))`, projectID, lowers, domains)
+				OR (domain IS NOT NULL AND lower(domain) = ANY($3)))`
+	args := []any{projectID, lowers, domains}
+	if len(types) > 0 {
+		query += ` AND type = ANY($4)`
+		args = append(args, types)
+	}
+	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read suppressions: %w", err)
 	}

@@ -141,6 +141,11 @@ test("verifyWebhookSignature valid, rotated, tampered, expired", async () => {
   await assert.rejects(() =>
     verifyWebhookSignature(secret, "msg_1", old, body, sign(secret.slice(6), "msg_1", old, body)),
   );
+  await assert.rejects(() => verifyWebhookSignature("whsec_", "msg_1", ts, body, good));
+  await assert.rejects(() => verifyWebhookSignature("", "msg_1", ts, body, good));
+  // A hostile header with many signature entries is capped.
+  const flood = Array.from({ length: 40 }, () => "v1," + "A".repeat(43)).join(" ");
+  await assert.rejects(() => verifyWebhookSignature(secret, "msg_1", ts, body, flood));
 });
 
 test("inbound.getRaw returns non-UTF-8 bytes byte-identical", async () => {

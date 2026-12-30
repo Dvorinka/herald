@@ -54,6 +54,8 @@ func TestDomainSendingGate(t *testing.T) {
 	key := projectAndKey(t, d)
 	r := New(d)
 	dom := createGateDomain(t, r, key, "mail.example.com")
+	ensureTestDomain(t, d, projectIDBySlug(t, d, "acme"), "mail.example.com")
+	dom.Status = "verified"
 
 	// Empty and mistyped patches are refused; omitted-provider patches work.
 	rec := jsonRequest(t, r, "PATCH", "/v1/domains/"+dom.ID, key, map[string]any{}, nil)
@@ -95,8 +97,7 @@ func TestDomainSendingGate(t *testing.T) {
 		t.Fatalf("test send from disabled domain: %d %s, want 202", rec.Code, rec.Body)
 	}
 
-	// Re-enabling sending lets live mail queue again; unregistered sender
-	// domains were never gated.
+	// Re-enabling sending lets live mail queue again.
 	updated = patchDomain(t, r, key, dom.ID, map[string]any{"sending": true})
 	if !updated.Sending {
 		t.Fatalf("after sending=true: %+v", updated)
@@ -112,6 +113,8 @@ func TestDomainSendingGateBatch(t *testing.T) {
 	key := projectAndKey(t, d)
 	r := New(d)
 	dom := createGateDomain(t, r, key, "mail.example.com")
+	ensureTestDomain(t, d, projectIDBySlug(t, d, "acme"), "mail.example.com")
+	ensureTestDomain(t, d, projectIDBySlug(t, d, "acme"), "other.example.com")
 	patchDomain(t, r, key, dom.ID, map[string]any{"sending": false})
 
 	item := func(from, subject string) map[string]any {
@@ -119,7 +122,7 @@ func TestDomainSendingGateBatch(t *testing.T) {
 	}
 	rec := jsonRequest(t, r, "POST", "/v1/emails/batch", key, map[string]any{"emails": []any{
 		item("Sender <sender@mail.example.com>", "Gate"),
-		item("Sender <sender@other.example.com>", "Ungated"),
+		item("Sender <sender@other.example.com>", "Owned"),
 	}}, nil)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("batch: %d %s, want 202", rec.Code, rec.Body)

@@ -22,8 +22,10 @@ import (
 	"mime/quotedprintable"
 	"net"
 	"net/mail"
+	"net/netip"
 	"net/textproto"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Dvorinka/herald/internal/mailproto/sasl"
@@ -36,18 +38,31 @@ import (
 )
 
 const (
-	defaultMaxMessageBytes = 40 << 20 // same cap as every other source
-	defaultMaxRecipients   = 100
-	acceptTimeout          = 30 * time.Second
+	defaultMaxMessageBytes     = 40 << 20 // same cap as every other source
+	defaultMaxRecipients       = 100
+	defaultMaxConnectionsPerIP = 32
+	defaultMaxConnections      = 512
+	maxWalkDepth               = 32
+	maxAuthFailuresPerWindow   = 20
+	authFailureWindowDuration  = 5 * time.Minute
+	maxTrackedAuthIPs          = 1024
+	acceptTimeout              = 30 * time.Second
 )
 
 type Options struct {
-	Addr            string      // listen address, e.g. ":587"
-	Domain          string      // greeting/EHLO name
-	TLSConfig       *tls.Config // required: STARTTLS on 587, termination on 465
-	ImplicitTLS     bool        // true wraps the listener in TLS (port 465)
-	MaxMessageBytes int64       // 0 uses the shared default
-	MaxRecipients   int         // 0 uses the default
+	Addr                string      // listen address, e.g. ":587"
+	Domain              string      // greeting/EHLO name
+	TLSConfig           *tls.Config // required: STARTTLS on 587, termination on 465
+	ImplicitTLS         bool        // true wraps the listener in TLS (port 465)
+	MaxMessageBytes     int64       // 0 uses the shared default
+	MaxRecipients       int         // 0 uses the default
+	MaxConnectionsPerIP int         // 0 uses the default (32)
+	MaxConnections      int         // 0 uses the default (512)
+}
+
+type authFailureState struct {
+	count   int
+	resetAt time.Time
 }
 
 type backend struct {
@@ -55,6 +70,11 @@ type backend struct {
 	log        *slog.Logger
 	maxMessage int64
 	maxRcpts   int
+	maxPerIP   int
+
+	mu        sync.Mutex
+	conns     map[string]int
+	authFails map[string]authFailureState
 }
 
 func New(st *store.Store, log *slog.Logger, opts Options) *smtp.Server {
@@ -66,12 +86,24 @@ func New(st *store.Store, log *slog.Logger, opts Options) *smtp.Server {
 	if maxRcpts <= 0 {
 		maxRcpts = defaultMaxRecipients
 	}
-	b := &backend{st: st, log: log, maxMessage: maxMessage, maxRcpts: maxRcpts}
+	maxPerIP := opts.MaxConnectionsPerIP
+	if maxPerIP <= 0 {
+		maxPerIP = defaultMaxConnectionsPerIP
+	}
+	maxConns := opts.MaxConnections
+	if maxConns <= 0 {
+		maxConns = defaultMaxConnections
+	}
+	b := &backend{
+		st: st, log: log, maxMessage: maxMessage, maxRcpts: maxRcpts, maxPerIP: maxPerIP,
+		conns: map[string]int{}, authFails: map[string]authFailureState{},
+	}
 	s := smtp.NewServer(b)
 	s.Domain = opts.Domain
 	s.TLSConfig = opts.TLSConfig
 	s.MaxMessageBytes = maxMessage
 	s.MaxRecipients = maxRcpts
+	s.MaxConnections = maxConns
 	s.ErrorLog = logWriter{log}
 	return s
 }
@@ -117,17 +149,92 @@ func smtpError(code int, enhanced [3]int, msg string) error {
 }
 
 type session struct {
-	b         *backend
-	projectID string
-	apiKeyID  string
-	mode      string
-	keyHash   []byte
-	from      string
-	rcpts     []string
+	b           *backend
+	ipKey       string
+	releaseOnce sync.Once
+	projectID   string
+	apiKeyID    string
+	mode        string
+	keyHash     []byte
+	from        string
+	rcpts       []string
 }
 
-func (b *backend) NewSession(*smtp.Conn) (smtp.Session, error) {
-	return &session{b: b}, nil
+func remoteIPKey(c *smtp.Conn) string {
+	if c == nil || c.Conn() == nil || c.Conn().RemoteAddr() == nil {
+		return "unknown"
+	}
+	addr := c.Conn().RemoteAddr()
+	if tcp, ok := addr.(*net.TCPAddr); ok {
+		return tcp.IP.String()
+	}
+	host, _, err := net.SplitHostPort(addr.String())
+	if err == nil {
+		return host
+	}
+	return addr.String()
+}
+
+func (b *backend) NewSession(c *smtp.Conn) (smtp.Session, error) {
+	key := remoteIPKey(c)
+	b.mu.Lock()
+	if b.conns == nil {
+		b.conns = map[string]int{}
+	}
+	if b.maxPerIP > 0 && b.conns[key] >= b.maxPerIP {
+		b.mu.Unlock()
+		return nil, smtpError(421, [3]int{4, 7, 0}, "Too many concurrent connections from this address.")
+	}
+	b.conns[key]++
+	b.mu.Unlock()
+	return &session{b: b, ipKey: key}, nil
+}
+
+func (b *backend) authThrottled(ip string) bool {
+	now := time.Now()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	st, ok := b.authFails[ip]
+	if !ok {
+		return false
+	}
+	if now.After(st.resetAt) {
+		delete(b.authFails, ip)
+		return false
+	}
+	return st.count >= maxAuthFailuresPerWindow
+}
+
+func (b *backend) recordAuthFailure(ip string) {
+	now := time.Now()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.authFails == nil {
+		b.authFails = map[string]authFailureState{}
+	}
+	if len(b.authFails) >= maxTrackedAuthIPs {
+		for k, v := range b.authFails {
+			if now.After(v.resetAt) {
+				delete(b.authFails, k)
+			}
+		}
+		if len(b.authFails) >= maxTrackedAuthIPs {
+			return
+		}
+	}
+	st, ok := b.authFails[ip]
+	if !ok || now.After(st.resetAt) {
+		st = authFailureState{count: 1, resetAt: now.Add(authFailureWindowDuration)}
+	} else {
+		st.count++
+	}
+	b.authFails[ip] = st
+}
+
+func (b *backend) clearAuthFailure(ip string) {
+	b.mu.Lock()
+	delete(b.authFails, ip)
+	b.mu.Unlock()
 }
 
 // AuthMechanisms offers PLAIN and LOGIN: credentials never cross the
@@ -139,7 +246,11 @@ func (s *session) AuthMechanisms() []string { return []string{sasl.Plain, sasl.L
 
 func (s *session) Auth(mech string) (sasl.Server, error) {
 	authenticate := func(password string) error {
+		if s.b.authThrottled(s.ipKey) {
+			return smtpError(421, [3]int{4, 7, 0}, "Too many failed authentication attempts; try again later.")
+		}
 		if !apikey.Plausible(password) {
+			s.b.recordAuthFailure(s.ipKey)
 			return smtp.ErrAuthFailed
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -147,6 +258,7 @@ func (s *session) Auth(mech string) (sasl.Server, error) {
 		key, err := s.b.st.Authenticate(ctx, apikey.Hash(password))
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
+				s.b.recordAuthFailure(s.ipKey)
 				return smtp.ErrAuthFailed
 			}
 			return err
@@ -155,8 +267,17 @@ func (s *session) Auth(mech string) (sasl.Server, error) {
 		// leaked app config cannot read mail (docs/transports.md). The
 		// granular emails:send alone is the same privilege as send alone.
 		if !apikey.SendOnly(key.Scopes) {
+			s.b.recordAuthFailure(s.ipKey)
 			return smtp.ErrAuthFailed
 		}
+		if len(key.AllowedCIDRs) > 0 {
+			ip, err := netip.ParseAddr(s.ipKey)
+			if err != nil || !apikey.IPAllowed(key.AllowedCIDRs, ip) {
+				s.b.recordAuthFailure(s.ipKey)
+				return smtp.ErrAuthFailed
+			}
+		}
+		s.b.clearAuthFailure(s.ipKey)
 		s.projectID = key.ProjectID
 		s.apiKeyID = key.ID
 		s.mode = key.Mode
@@ -265,7 +386,10 @@ func decodeBody(r io.Reader, cte string) ([]byte, error) {
 	}
 }
 
-func walkPart(r io.Reader, header textproto.MIMEHeader, out *parsed) error {
+func walkPart(r io.Reader, header textproto.MIMEHeader, out *parsed, depth int) error {
+	if depth > maxWalkDepth {
+		return errors.New("message MIME nesting depth exceeds limit")
+	}
 	ct := header.Get("Content-Type")
 	mt, params, err := mime.ParseMediaType(ct)
 	if ct == "" {
@@ -283,7 +407,7 @@ func walkPart(r io.Reader, header textproto.MIMEHeader, out *parsed) error {
 			if err != nil {
 				return err
 			}
-			if err := walkPart(p, p.Header, out); err != nil {
+			if err := walkPart(p, p.Header, out, depth+1); err != nil {
 				return err
 			}
 		}
@@ -398,7 +522,7 @@ func parseMessage(raw []byte) (parsed, error) {
 			out.headers[name] = v
 		}
 	}
-	if err := walkPart(msg.Body, textproto.MIMEHeader(msg.Header), &out); err != nil {
+	if err := walkPart(msg.Body, textproto.MIMEHeader(msg.Header), &out, 0); err != nil {
 		return out, err
 	}
 	if out.text == "" && out.html == "" {
@@ -548,8 +672,19 @@ func (s *session) Data(r io.Reader) error {
 	return &smtp.SMTPError{Code: 250, EnhancedCode: smtp.EnhancedCode{2, 0, 0}, Message: "queued as " + e.ID}
 }
 
-func (s *session) Reset()        { s.from, s.rcpts = "", nil }
-func (s *session) Logout() error { return nil }
+func (s *session) Reset() { s.from, s.rcpts = "", nil }
+func (s *session) Logout() error {
+	s.releaseOnce.Do(func() {
+		s.b.mu.Lock()
+		if s.b.conns[s.ipKey] <= 1 {
+			delete(s.b.conns, s.ipKey)
+		} else {
+			s.b.conns[s.ipKey]--
+		}
+		s.b.mu.Unlock()
+	})
+	return nil
+}
 
 type logWriter struct{ log *slog.Logger }
 

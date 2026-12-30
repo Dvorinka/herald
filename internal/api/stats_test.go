@@ -22,6 +22,8 @@ type statsTestResponse struct {
 		Complained int `json:"complained"`
 		Failed     int `json:"failed"`
 		Suppressed int `json:"suppressed"`
+		Opened     int `json:"opened"`
+		Clicked    int `json:"clicked"`
 	} `json:"totals"`
 	Received int `json:"received"`
 	Groups   []struct {
@@ -48,6 +50,8 @@ type statsTestResponse struct {
 		Complained int       `json:"complained"`
 		Failed     int       `json:"failed"`
 		Suppressed int       `json:"suppressed"`
+		Opened     int       `json:"opened"`
+		Clicked    int       `json:"clicked"`
 	} `json:"buckets"`
 }
 
@@ -61,6 +65,43 @@ func getStats(t *testing.T, h http.Handler, path, key string) (int, statsTestRes
 		}
 	}
 	return rec.Code, body
+}
+
+func TestStatsCountsHumanOpensAndClicks(t *testing.T) {
+	d := deps(testdb.New(t))
+	ctx := context.Background()
+	p, _, key, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+	record := func(typ, subjectID string, data map[string]any) {
+		t.Helper()
+		if _, err := d.Store.RecordEvent(ctx, p.ID, typ, "email", subjectID, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record("email.opened", "em_1", map[string]any{"bot": false})
+	record("email.opened", "em_1", map[string]any{"bot": true})
+	record("email.clicked", "em_1", map[string]any{"bot": false, "url": "https://example.com"})
+	record("email.clicked", "em_1", map[string]any{"bot": true, "url": "https://example.com"})
+	// Events without a metadata flag count as human (metadata tracking off).
+	record("email.opened", "em_2", map[string]any{})
+	code, body := getStats(t, r, "/v1/stats?range=24h", key)
+	if code != http.StatusOK {
+		t.Fatalf("stats status=%d", code)
+	}
+	if body.Totals.Opened != 2 || body.Totals.Clicked != 1 {
+		t.Fatalf("totals opened=%d clicked=%d, want 2/1", body.Totals.Opened, body.Totals.Clicked)
+	}
+	var opened, clicked int
+	for _, b := range body.Buckets {
+		opened += b.Opened
+		clicked += b.Clicked
+	}
+	if opened != 2 || clicked != 1 {
+		t.Fatalf("bucket sums opened=%d clicked=%d, want 2/1", opened, clicked)
+	}
 }
 
 func TestStatsEndpointAggregatesProjectEvents(t *testing.T) {

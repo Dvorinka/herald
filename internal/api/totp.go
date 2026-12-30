@@ -9,9 +9,11 @@ import (
 	"crypto/subtle"
 	"encoding/base32"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -150,6 +152,25 @@ func (h *handlers) totpState(c *gin.Context, userID string) (store.TotpState, bo
 	return st, true
 }
 
+// revokeOtherTotpSessions revokes every live session except the current
+// one after a TOTP lifecycle change and records a durable audit entry.
+func (h *handlers) revokeOtherTotpSessions(c *gin.Context, u store.User, action string) bool {
+	revoked, err := h.store.RevokeOtherSessions(c.Request.Context(), u.ID, sessionOf(c).ID)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "revoke other sessions after totp change", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not revoke your other sessions. Try again shortly.")
+		return false
+	}
+	details, _ := json.Marshal(map[string]any{"revoked_sessions": revoked, "current_session_kept": true})
+	if _, err := h.store.AppendAuditRecord(c.Request.Context(), store.AuditRecordInput{
+		ActorType: "user", ActorID: u.ID, ActorName: u.Name, ActorIP: peerIP(c),
+		Action: action, ResourceType: "user", ResourceID: u.ID, Details: details,
+	}); err != nil {
+		h.log.WarnContext(c.Request.Context(), "totp audit record", "error", err)
+	}
+	return true
+}
+
 func (h *handlers) enrollTotp(c *gin.Context) {
 	u := userOf(c)
 	st, ok := h.totpState(c, u.ID)
@@ -180,16 +201,19 @@ func (h *handlers) enrollTotp(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"secret":      encoded,
-		"otpauth_url": fmt.Sprintf("otpauth://totp/herald:%s?secret=%s&issuer=herald&digits=6&period=30", u.Email, encoded),
+		"otpauth_url": fmt.Sprintf("otpauth://totp/herald:%s?secret=%s&issuer=herald&digits=6&period=30", url.PathEscape(u.Email), encoded),
 	})
 }
 
 func (h *handlers) confirmTotp(c *gin.Context) {
+	u := userOf(c)
+	if !h.allowAttemptSurface(c, "account:"+u.ID, loginEmailLimit, "account") {
+		return
+	}
 	code, ok := h.bindTotpCode(c)
 	if !ok {
 		return
 	}
-	u := userOf(c)
 	st, okState := h.totpState(c, u.ID)
 	if !okState {
 		return
@@ -212,7 +236,8 @@ func (h *handlers) confirmTotp(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the pending enrollment. Try again shortly.")
 		return
 	}
-	if _, matched := matchTotpCode(raw, code, time.Now()); !matched {
+	step, matched := matchTotpCode(raw, code, time.Now())
+	if !matched {
 		fail(c, http.StatusBadRequest, "invalid_totp_code", "That code is not right. Check the time on your authenticator app and try again.")
 		return
 	}
@@ -221,11 +246,14 @@ func (h *handlers) confirmTotp(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "internal_error", "Could not create recovery codes.")
 		return
 	}
-	if err := h.store.EnableTotp(c.Request.Context(), u.ID, hashes); errors.Is(err, store.ErrNotFound) {
+	if err := h.store.EnableTotp(c.Request.Context(), u.ID, step, hashes); errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusConflict, "totp_not_enrolling", "Start enrollment before confirming a code.")
 		return
 	} else if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not enable authenticator sign-in. Try again shortly.")
+		return
+	}
+	if !h.revokeOtherTotpSessions(c, u, "auth.totp.enabled") {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"recovery_codes": codes})
@@ -256,6 +284,10 @@ func (h *handlers) verifyTotpForSession(c *gin.Context, code string) bool {
 }
 
 func (h *handlers) disableTotp(c *gin.Context) {
+	u := userOf(c)
+	if !h.allowAttemptSurface(c, "account:"+u.ID, loginEmailLimit, "account") {
+		return
+	}
 	code, ok := h.bindTotpCode(c)
 	if !ok {
 		return
@@ -263,14 +295,21 @@ func (h *handlers) disableTotp(c *gin.Context) {
 	if !h.verifyTotpForSession(c, code) {
 		return
 	}
-	if err := h.store.DisableTotp(c.Request.Context(), userOf(c).ID); err != nil {
+	if err := h.store.DisableTotp(c.Request.Context(), u.ID); err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not turn off authenticator sign-in. Try again shortly.")
+		return
+	}
+	if !h.revokeOtherTotpSessions(c, u, "auth.totp.disabled") {
 		return
 	}
 	c.Status(http.StatusNoContent)
 }
 
 func (h *handlers) regenerateTotpRecoveryCodes(c *gin.Context) {
+	u := userOf(c)
+	if !h.allowAttemptSurface(c, "account:"+u.ID, loginEmailLimit, "account") {
+		return
+	}
 	code, ok := h.bindTotpCode(c)
 	if !ok {
 		return
@@ -283,8 +322,11 @@ func (h *handlers) regenerateTotpRecoveryCodes(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "internal_error", "Could not create recovery codes.")
 		return
 	}
-	if err := h.store.ReplaceRecoveryCodes(c.Request.Context(), userOf(c).ID, hashes); err != nil {
+	if err := h.store.ReplaceRecoveryCodes(c.Request.Context(), u.ID, hashes); err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not replace recovery codes. Try again shortly.")
+		return
+	}
+	if !h.revokeOtherTotpSessions(c, u, "auth.totp.recovery_codes_regenerated") {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"recovery_codes": codes})

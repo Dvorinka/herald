@@ -19,6 +19,14 @@ import (
 // the message is stored undigested, like any other mail.
 const maxDmarcXMLBytes = 5 << 20 // 5 MiB
 
+// Aggregate-report fan-out caps: one message must not be able to force
+// decompression of hundreds of attachments or persist megabytes of rows.
+const (
+	maxDmarcReportsPerMessage = 10
+	maxDmarcReportTotalBytes  = 20 << 20 // 20 MiB decompressed across attachments
+	maxDmarcRecordsPerReport  = 5000
+)
+
 // dmarcFeedback is the rua aggregate format (RFC 7489 §12.3 / dmarc.org
 // reports/1.0). Field tags carry no namespace: encoding/xml then matches
 // the local name whether or not the report declares the dmarc.org
@@ -84,7 +92,7 @@ func ParseDmarcReport(xmlData []byte) (store.DmarcReport, bool) {
 	}
 	org := strings.TrimSpace(fb.Metadata.OrgName)
 	domain := strings.ToLower(strings.TrimSpace(fb.PolicyPublished.Domain))
-	if org == "" || domain == "" || len(fb.Records) == 0 {
+	if org == "" || domain == "" || len(fb.Records) == 0 || len(fb.Records) > maxDmarcRecordsPerReport {
 		return store.DmarcReport{}, false
 	}
 	begin, end := fb.Metadata.DateRange.Begin, fb.Metadata.DateRange.End
@@ -160,7 +168,11 @@ func ParseDmarcReport(xmlData []byte) (store.DmarcReport, bool) {
 // skipped, never an error.
 func DmarcReportsIn(raw []byte) []store.DmarcReport {
 	var out []store.DmarcReport
+	totalBytes := 0
 	for _, part := range Parts(raw) {
+		if len(out) >= maxDmarcReportsPerMessage || totalBytes >= maxDmarcReportTotalBytes {
+			break
+		}
 		if part.Filename == nil {
 			continue
 		}
@@ -175,6 +187,10 @@ func DmarcReportsIn(raw []byte) []store.DmarcReport {
 		data, err := maybeGunzipLimit(body.Body, maxDmarcXMLBytes)
 		if err != nil || len(data) == 0 || len(data) > maxDmarcXMLBytes {
 			continue
+		}
+		totalBytes += len(data)
+		if totalBytes > maxDmarcReportTotalBytes {
+			break
 		}
 		if rep, ok := ParseDmarcReport(data); ok {
 			out = append(out, rep)

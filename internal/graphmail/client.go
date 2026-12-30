@@ -57,6 +57,11 @@ func New(cfg Config) (*Client, error) {
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
+	if client.CheckRedirect == nil {
+		cloned := *client
+		cloned.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &cloned
+	}
 	return &Client{cfg: cfg, client: client, base: base}, nil
 }
 
@@ -72,10 +77,31 @@ func (c *Client) token(ctx context.Context) (string, error) {
 // they are followed: a hostile or compromised endpoint must not be
 // able to bounce the poller (and its bearer token) off-origin.
 func (c *Client) validate(u *url.URL) error {
-	if u.Scheme != c.base.Scheme || u.Host != c.base.Host {
+	if u.User != nil || u.Scheme != c.base.Scheme || u.Host != c.base.Host {
 		return fmt.Errorf("graphmail: refusing off-origin URL %q (want %s://%s)", u.Redacted(), c.base.Scheme, c.base.Host)
 	}
 	return nil
+}
+
+func (c *Client) pathURL(parts ...string) *url.URL {
+	escaped := strings.TrimRight(c.base.EscapedPath(), "/")
+	for _, part := range parts {
+		escaped += "/" + url.PathEscape(part)
+	}
+	if escaped == "" {
+		escaped = "/"
+	}
+	u := *c.base
+	u.RawQuery = ""
+	u.Fragment = ""
+	if decoded, err := url.PathUnescape(escaped); err == nil {
+		u.Path = decoded
+		u.RawPath = escaped
+	} else {
+		u.Path = escaped
+		u.RawPath = ""
+	}
+	return &u
 }
 
 func (c *Client) get(ctx context.Context, u *url.URL) ([]byte, error) {
@@ -136,7 +162,7 @@ func (c *Client) DeltaPage(ctx context.Context, user, deltaToken, nextURL string
 		}
 		u = parsed
 	} else {
-		u = c.base.JoinPath("v1.0", "users", user, "messages", "delta")
+		u = c.pathURL("v1.0", "users", user, "messages", "delta")
 		q := u.Query()
 		if deltaToken != "" {
 			q.Set("$deltatoken", deltaToken)
@@ -186,7 +212,7 @@ func (c *Client) DownloadRaw(ctx context.Context, user, id string, maxBytes int6
 	if maxBytes <= 0 {
 		maxBytes = defaultMaxDownloadBytes
 	}
-	u := c.base.JoinPath("v1.0", "users", user, "messages", id, "$value")
+	u := c.pathURL("v1.0", "users", user, "messages", id, "$value")
 	token, err := c.token(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("graphmail token: %w", err)

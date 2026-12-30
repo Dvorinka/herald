@@ -82,6 +82,44 @@ func smsEventCount(t *testing.T, d Deps, id, typ string) int {
 	return n
 }
 
+func TestSMSTwilioStatusCallbackRead(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	sender := createTwilioSender(t, r, key, "topsecret")
+	msg := seedSentTwilioSMS(t, d, r, key, sender.ID, "SMread001", "+14155550133", nil)
+
+	params := url.Values{}
+	params.Set("MessageSid", "SMread001")
+	params.Set("MessageStatus", "read")
+	sig := twilioFormSignature("topsecret", twilioStatusURL(sender.ID), params)
+	for i := 0; i < 2; i++ {
+		rec := postTwilioStatus(t, r, sender.ID, sig, params)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("read callback %d: %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	got := getSMSDLR(t, r, key, msg.ID)
+	if got.Status != "delivered" || got.DeliveredAt == nil || *got.DeliveredAt == "" {
+		t.Fatalf("state after read: %+v", got)
+	}
+	if n := smsEventCount(t, d, msg.ID, "sms.read"); n != 1 {
+		t.Fatalf("sms.read events = %d, want 1", n)
+	}
+	if n := smsEventCount(t, d, msg.ID, "sms.delivered"); n != 1 {
+		t.Fatalf("sms.delivered events = %d, want 1", n)
+	}
+	// A later delivered callback is idempotent after read.
+	params.Set("MessageStatus", "delivered")
+	rec := postTwilioStatus(t, r, sender.ID, twilioFormSignature("topsecret", twilioStatusURL(sender.ID), params), params)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delivered after read: %d %s", rec.Code, rec.Body)
+	}
+	if n := smsEventCount(t, d, msg.ID, "sms.delivered"); n != 1 {
+		t.Fatalf("sms.delivered events after delivered callback = %d, want 1", n)
+	}
+}
+
 func TestSMSTwilioStatusCallbackDelivered(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)

@@ -21,6 +21,7 @@ import (
 
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/dnscheck"
+	"github.com/Dvorinka/herald/internal/domainname"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -389,7 +390,7 @@ func (h *handlers) insertDomainWithFlags(ctx context.Context, projectID, name st
 	}
 	d, err := h.store.CreateDomainWithFlags(ctx, projectID, name, sending, receiving, providerPtr, providerID, region, sealed, publicKey, actor)
 	if errors.Is(err, store.ErrExists) {
-		return store.Domain{}, &requestError{status: http.StatusConflict, code: "domain_exists", msg: "That domain is already registered in this project."}
+		return store.Domain{}, &requestError{status: http.StatusConflict, code: "domain_exists", msg: "That domain is already registered."}
 	}
 	if err != nil {
 		return store.Domain{}, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not create the domain. Try again shortly."}
@@ -403,11 +404,12 @@ func (h *handlers) createDomain(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid domain JSON.")
 		return
 	}
-	req.Name = strings.ToLower(strings.TrimSpace(req.Name))
-	if !domainName.MatchString(req.Name) {
-		fail(c, http.StatusBadRequest, "invalid_domain", "name must be a lowercase DNS domain such as example.com.")
+	normalized, ok := domainname.Normalize(req.Name)
+	if !ok {
+		fail(c, http.StatusBadRequest, "invalid_domain", "name must be a valid DNS domain such as example.com.")
 		return
 	}
+	req.Name = normalized
 	sending := true
 	if req.Sending != nil {
 		sending = *req.Sending
@@ -520,9 +522,13 @@ func (h *handlers) createDomain(c *gin.Context) {
 // least one of provider_id, provider_chain, sending, receiving or
 // mta_sts_mode must be present.
 func decodeUpdateDomain(c *gin.Context) (updateDomainRequest, bool) {
-	data, err := io.ReadAll(c.Request.Body)
+	data, err := io.ReadAll(io.LimitReader(c.Request.Body, (1<<20)+1))
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid domain JSON.")
+		return updateDomainRequest{}, false
+	}
+	if len(data) > 1<<20 {
+		fail(c, http.StatusRequestEntityTooLarge, "request_too_large", "The request body exceeds the 1 MiB limit.")
 		return updateDomainRequest{}, false
 	}
 	var probe map[string]json.RawMessage
@@ -937,4 +943,5 @@ func (h *handlers) registerDomainRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/domains/:id/health-history", need(apikey.DomainsRead), h.listDomainHealthHistory)
 	v1.GET("/domains/:id/mta-sts.txt", need(apikey.DomainsRead), h.getDomainMtaStsPolicy)
 	v1.POST("/domains/:id/verify", need(apikey.DomainsWrite), h.verifyDomain)
+	h.registerDomainTrackingRoutes(v1)
 }

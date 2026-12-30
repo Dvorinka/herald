@@ -201,7 +201,7 @@ func (w *Worker) dial(ctx context.Context, call store.VoiceCall) error {
 		return nil
 	}
 	// Always re-check DNC voice suppression before dialing a provider.
-	hits, err := w.store.SuppressedAddresses(ctx, call.ProjectID, []string{call.ToNumber})
+	hits, err := w.store.SuppressedAddressesForChannel(ctx, call.ProjectID, "voice", []string{call.ToNumber})
 	if err != nil {
 		return err
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/herald/internal/mailproto/dkim"
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
@@ -268,8 +269,13 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 		if row.HELO != nil && *row.HELO != "" {
 			helo = *row.HELO
 		}
+		guard := w.guard
+		if guard == nil {
+			guard = netguard.NewDefault()
+		}
 		p, err := provider.NewSMTP("smtp", provider.SMTPConfig{
 			Host: host, Port: port, Username: creds.Username, Password: creds.Password, Security: security, HELO: helo,
+			DialContext: guard.DialContext,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
@@ -348,7 +354,11 @@ func (w *Worker) buildProviderUncached(row store.Provider) (provider.Provider, e
 		if row.HELO != nil && *row.HELO != "" {
 			helo = *row.HELO
 		}
-		p, err := provider.NewDirect(provider.DirectConfig{HELO: helo, ProxyURL: w.directProxy, LocalAddr: w.directBind, LocalAddrs: w.directBinds})
+		guard := w.guard
+		if guard == nil {
+			guard = netguard.NewDefault()
+		}
+		p, err := provider.NewDirect(provider.DirectConfig{HELO: helo, ProxyURL: w.directProxy, LocalAddr: w.directBind, LocalAddrs: w.directBinds, Guard: guard})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
 		}

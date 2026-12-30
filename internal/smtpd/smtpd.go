@@ -29,6 +29,7 @@ const (
 	defaultMaxMessageBytes     = 40 << 20
 	defaultMaxRecipients       = 100
 	defaultMaxConnectionsPerIP = 32
+	defaultMaxConnections      = 512
 	acceptTimeout              = 30 * time.Second
 	defaultEnrichTimeout       = 5 * time.Second
 )
@@ -40,6 +41,7 @@ type Options struct {
 	MaxMessageBytes     int64
 	MaxRecipients       int
 	MaxConnectionsPerIP int
+	MaxConnections      int
 
 	// VerifyAuth turns on live SPF/DKIM/DMARC evaluation in DATA. When it
 	// is false (the default) stored raw MIME stays byte-identical. When
@@ -132,6 +134,11 @@ func New(st *store.Store, log *slog.Logger, opts Options) *smtp.Server {
 	s.TLSConfig = opts.TLSConfig
 	s.MaxMessageBytes = maxMessage
 	s.MaxRecipients = maxRcpts
+	maxConns := opts.MaxConnections
+	if maxConns <= 0 {
+		maxConns = defaultMaxConnections
+	}
+	s.MaxConnections = maxConns
 	s.MaxLineLength = 1000
 	s.ReadTimeout = 5 * time.Minute
 	s.WriteTimeout = 5 * time.Minute

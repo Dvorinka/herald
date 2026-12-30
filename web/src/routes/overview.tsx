@@ -337,12 +337,16 @@ export function Health({ stats }: { stats: Schemas["Stats"] }) {
       <div className="card">
         <div className="card-head"><h2>{t("Outcomes")}</h2><span className="meta">{t("{value}% delivered", { value: formatPercent(rate(tot.delivered)) })}</span></div>
         <DotField
-          label={t("{delivered} delivered, {bounced} bounced, {complained} complained, {stopped} failed or suppressed", { delivered: formatNumber(tot.delivered), bounced: formatNumber(tot.bounced), complained: formatNumber(tot.complained), stopped: formatNumber(stopped) })}
+          label={tot.opened > 0 || tot.clicked > 0
+            ? t("{delivered} delivered, {bounced} bounced, {complained} complained, {stopped} failed or suppressed, {opened} opened, {clicked} clicked", { delivered: formatNumber(tot.delivered), bounced: formatNumber(tot.bounced), complained: formatNumber(tot.complained), stopped: formatNumber(stopped), opened: formatNumber(tot.opened), clicked: formatNumber(tot.clicked) })
+            : t("{delivered} delivered, {bounced} bounced, {complained} complained, {stopped} failed or suppressed", { delivered: formatNumber(tot.delivered), bounced: formatNumber(tot.bounced), complained: formatNumber(tot.complained), stopped: formatNumber(stopped) })}
           parts={[
             { key: "delivered", label: t("Delivered"), value: tot.delivered, tincture: "vert", to: link("delivered") },
             { key: "bounced", label: t("Bounced"), value: tot.bounced, tincture: "gules", to: link("bounced") },
             { key: "complained", label: t("Complained"), value: tot.complained, tincture: "purpure", to: link("complained") },
             { key: "stopped", label: t("Stopped"), value: stopped, tincture: "sable", to: link("suppressed") },
+            ...(tot.opened > 0 ? [{ key: "opened", label: t("Opened"), value: tot.opened, tincture: "azure" as const }] : []),
+            ...(tot.clicked > 0 ? [{ key: "clicked", label: t("Clicked"), value: tot.clicked, tincture: "or" as const }] : []),
           ]}
         />
       </div>

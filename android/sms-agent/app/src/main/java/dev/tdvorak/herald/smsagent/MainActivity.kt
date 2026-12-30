@@ -10,7 +10,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.InputType
 import android.view.Gravity
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -39,6 +41,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         prefs = Prefs(this)
         buildUi()
         handler.post(refreshStatus)
@@ -74,6 +77,7 @@ class MainActivity : Activity() {
         tokenField = EditText(this).apply {
             hint = "Device token"
             setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setText(prefs.token)
         }
         root.addView(serverField)
@@ -128,7 +132,12 @@ class MainActivity : Activity() {
             refresh()
             return
         }
-        prefs.serverUrl = serverField.text.toString()
+        val url = serverField.text.toString().trim()
+        if (!url.startsWith("https://")) {
+            Toast.makeText(this, "The server URL must start with https://", Toast.LENGTH_LONG).show()
+            return
+        }
+        prefs.serverUrl = url
         prefs.token = tokenField.text.toString()
         if (!prefs.configured) {
             Toast.makeText(this, "Enter the server URL and the device token first", Toast.LENGTH_LONG).show()

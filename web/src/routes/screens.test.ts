@@ -40,16 +40,28 @@ if (!acme) throw new Error("mock store missing");
 describe("tracking settings", () => {
   const cur: Schemas["TrackingSettings"] = {
     tracking_enabled: false,
+    tracking_open: false,
+    tracking_click: false,
+    tracking_plaintext: false,
+    tracking_metadata: false,
+    tracking_require_consent: false,
     tracking_domain: "track.example.com",
     tracking_domain_status: "pending",
     tracking_domain_checked_at: null,
     tracking_target_host: "mail.example.com",
   };
+  const off = { open: false, click: false, plaintext: false, metadata: false, requireConsent: false };
   it("builds partial updates: changed fields only, blank domain clears", () => {
-    expect(trackingBody(cur, false, "track.example.com")).toBeNull();
-    expect(trackingBody(cur, true, "track.example.com")).toEqual({ tracking_enabled: true });
-    expect(trackingBody(cur, false, "  ")).toEqual({ tracking_domain: null });
-    expect(trackingBody(cur, false, "New.Example.NET.")).toEqual({ tracking_domain: "new.example.net" });
+    expect(trackingBody(cur, off, "track.example.com")).toBeNull();
+    expect(trackingBody(cur, { ...off, open: true }, "track.example.com")).toEqual({ tracking_open: true });
+    expect(trackingBody(cur, { ...off, click: true, metadata: true }, "track.example.com")).toEqual({ tracking_click: true, tracking_metadata: true });
+    expect(trackingBody(cur, { ...off, click: true, plaintext: true }, "track.example.com")).toEqual({ tracking_click: true, tracking_plaintext: true });
+    expect(trackingBody(cur, off, "  ")).toEqual({ tracking_domain: null });
+    expect(trackingBody(cur, off, "New.Example.NET.")).toEqual({ tracking_domain: "new.example.net" });
+  });
+  it("narrows dependent flags: plaintext needs clicks, metadata needs open or click", () => {
+    expect(trackingBody(cur, { ...off, plaintext: true, metadata: true }, "track.example.com")).toBeNull();
+    expect(trackingBody(cur, { ...off, open: true, plaintext: true }, "track.example.com")).toEqual({ tracking_open: true });
   });
   it("validates hostnames: blank clears, junk is invalid", () => {
     expect(trackingDomainValid("")).toBe(true);
@@ -597,14 +609,14 @@ describe("inboundRoutes", () => {
 });
 
 describe("analytics rates", () => {
-  const counts = { sent: 200, delivered: 190, bounced: 6, complained: 1, failed: 2, suppressed: 1 };
+  const counts = { sent: 200, delivered: 190, bounced: 6, complained: 1, failed: 2, suppressed: 1, opened: 0, clicked: 0 };
   const thresholds = { bounce_rate: 0.02, complaint_rate: 0.001 };
 
   it("computes each rate against sent and guards a zero-sent bucket", () => {
     expect(rateOf(6, 200)).toBeCloseTo(0.03);
     expect(rateOf(6, 0)).toBe(0);
     expect(ratesOf(counts)).toEqual({ delivered: 0.95, bounced: 0.03, complained: 0.005, failed: 0.01, suppressed: 0.005 });
-    expect(ratesOf({ sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 })).toEqual({
+    expect(ratesOf({ sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0, opened: 0, clicked: 0 })).toEqual({
       delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0,
     });
   });
@@ -612,7 +624,7 @@ describe("analytics rates", () => {
   it("shapes buckets into an ordered rate series", () => {
     const series = rateSeries([
       { start: "2026-12-11T00:00:00Z", ...counts },
-      { start: "2026-12-12T00:00:00Z", sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 },
+      { start: "2026-12-12T00:00:00Z", sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0, opened: 0, clicked: 0 },
     ]);
     expect(series.map((s) => s.start)).toEqual(["2026-12-11T00:00:00Z", "2026-12-12T00:00:00Z"]);
     expect(series[0]?.bounced).toBeCloseTo(0.03);
