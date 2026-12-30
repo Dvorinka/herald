@@ -88,6 +88,18 @@ follows the additive-only compatibility policy in
 - Daily-cap SMS and voice deferral tests assert the next UTC-day boundary,
   removing a last-hour-before-UTC-midnight CI failure.
 
+## [v1.12.0] - 2026-12-29
+
+### Added
+- Integrated Costs view with automatic provider usage, manual recurring monthly
+  costs, charts, and SMS lookup checks.
+- Resend-compatible API honors custom `Message-ID` headers and exposes
+  `message_id` in email events.
+
+### Fixed
+- Lowercased repository reference in release image metadata for OCI tools.
+- Guarded keyless Cosign image signing and attestation when OIDC is unavailable.
+
 ## [v1.11.0] - 2026-12-29
 
 ### Added
