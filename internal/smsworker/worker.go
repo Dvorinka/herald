@@ -13,14 +13,17 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/Dvorinka/herald/internal/egress"
 	"github.com/Dvorinka/herald/internal/netguard"
+	"github.com/Dvorinka/herald/internal/optintoken"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/smsprovider"
 	"github.com/Dvorinka/herald/internal/store"
+	"github.com/Dvorinka/herald/internal/tracking"
 )
 
 // Lease is how long a claim (device poll or provider batch) may run
@@ -39,6 +42,8 @@ type Worker struct {
 	lease         time.Duration
 	httpClient    *http.Client
 	dailyCap      int
+	publicURL     string
+	lastUnknownAt time.Time
 	// newSender builds the adapter for a row; tests inject a fake.
 	newSender func(store.SMSSender, store.SMSCredentials) (smsprovider.Sender, error)
 }
@@ -86,6 +91,9 @@ func WithKeyring(kr *secret.Keyring) Option {
 	return func(w *Worker) { w.secretKeyring = kr }
 }
 
+// WithPublicURL sets the instance public URL used to build tracked SMS links.
+func WithPublicURL(u string) Option { return func(w *Worker) { w.publicURL = u } }
+
 // WithDailyCap bounds provider handoffs per project per UTC day; zero
 // disables the cap. Messages over the cap are deferred to the next UTC day.
 func WithDailyCap(n int) Option {
@@ -129,6 +137,16 @@ func (w *Worker) Run(ctx context.Context) {
 // claimed batch. Per-message failures are logged, never fatal - an
 // outcome record failure retries on the next claim after lease lapse.
 func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
+	// Reconciliation: messages still sent after 12h get one delivery_unknown
+	// event (Twilio's documented best practice); checked at most every 10m.
+	if w.lastUnknownAt.IsZero() || time.Since(w.lastUnknownAt) >= 10*time.Minute {
+		if n, err := w.store.MarkStaleSMSDeliveryUnknown(ctx, 12*time.Hour); err != nil {
+			w.log.ErrorContext(ctx, "sms delivery-unknown reconciliation", "error", err)
+		} else if n > 0 {
+			w.log.InfoContext(ctx, "sms delivery unknown recorded", "count", n)
+		}
+		w.lastUnknownAt = time.Now()
+	}
 	if _, err := w.store.ReclaimExpiredSMS(ctx, w.lease); err != nil {
 		return false, err
 	}
@@ -192,6 +210,37 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 	return len(msgs) > 0 || promoted > 0 || broadcasts > 0, nil
 }
 
+// trackedBody wraps http(s) URLs in the outgoing SMS body through the click
+// redirect when the project opted into click tracking. The stored body keeps
+// the sender's original text; retries re-derive the same token.
+func (w *Worker) trackedBody(ctx context.Context, m store.SMSMessage) string {
+	ts, err := w.store.TrackingSettings(ctx, m.ProjectID)
+	if err != nil || !ts.Click {
+		return m.Body
+	}
+	base := tracking.Base(ts, w.publicURL)
+	if base == "" {
+		return m.Body
+	}
+	publicBase := strings.TrimRight(w.publicURL, "/")
+	key := tracking.SigningKey(w.secretKeyring, w.secretKey)
+	keyBytes := key[:]
+	return tracking.RewriteTextURLs(m.Body, func(raw string) string {
+		if tracking.SkipURL(raw, base, publicBase) {
+			return raw
+		}
+		linkID := ""
+		if link, err := w.store.EnsureTrackingLink(ctx, m.ProjectID, "sms_message", m.ID, "sms", raw, ""); err == nil {
+			linkID = link.ID
+		}
+		tok := optintoken.Mint(keyBytes, 180*24*time.Hour, optintoken.Claims{
+			Purpose: optintoken.PurposeClick, ProjectID: m.ProjectID, MessageID: m.ID,
+			URL: raw, LinkID: linkID, Channel: "sms",
+		})
+		return base + "/t/c/" + tok
+	})
+}
+
 func (w *Worker) deliver(ctx context.Context, m store.SMSMessage) error {
 	ctx = egress.WithScope(ctx, m.ProjectID)
 	// Suppression re-check before every provider handoff (always).
@@ -244,7 +293,7 @@ func (w *Worker) deliver(ctx context.Context, m store.SMSMessage) error {
 	if snd.FromNumber != nil {
 		from = *snd.FromNumber
 	}
-	providerID, serr := adapter.Send(ctx, smsprovider.Message{ID: m.ID, To: m.ToNumber, From: from, Body: m.Body, MediaURLs: m.MediaURLs})
+	providerID, serr := adapter.Send(ctx, smsprovider.Message{ID: m.ID, To: m.ToNumber, From: from, Body: w.trackedBody(ctx, m), MediaURLs: m.MediaURLs})
 	if serr == nil {
 		return w.store.RecordSMSOutcome(ctx, store.SMSOutcome{MessageID: m.ID, Sent: true, ProviderMessageID: providerID})
 	}

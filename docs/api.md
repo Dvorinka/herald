@@ -1185,11 +1185,28 @@ is set, plus an `unsubscribe_url` template variable; without it, no headers are 
 
 ## Tracking (v0.3, off by default)
 
-- `GET /v1/settings/tracking` — `{ tracking_enabled, tracking_domain, tracking_domain_status,
+- `GET /v1/settings/tracking` — `{ tracking_enabled, tracking_open, tracking_click,
+  tracking_plaintext, tracking_metadata, tracking_domain, tracking_domain_status,
   tracking_domain_checked_at, tracking_target_host }` for the project (admin).
-  `PATCH /v1/settings/tracking` is a partial update of `tracking_enabled` and
-  `tracking_domain` (null clears the domain). Nothing is tracked until the switch is on
-  and links have a host to use: a verified custom domain, else `HERALD_PUBLIC_URL`
+  Every collection point is off by default and opted into separately:
+  `tracking_open` (1 px pixel, `email.opened`), `tracking_click` (rewrites every
+  HTML link and button anchor through `/t/c/:token`, `email.clicked`),
+  `tracking_plaintext` (also rewrites plain-text URLs when click tracking is on),
+  and `tracking_metadata` (records `bot` / `machine_kind` from the User-Agent;
+  no raw User-Agent or IP is stored). `tracking_enabled` is the master switch,
+  true when open or click is on. `PATCH /v1/settings/tracking` is a partial
+  update of the flags and `tracking_domain` (null clears the domain);
+  `tracking_enabled: false` turns every flag off. Nothing is tracked until a
+  kind is on and links have a host to use: a verified custom domain, else
+  `HERALD_PUBLIC_URL`. Turning a kind off also stops new hits for already-sent
+  messages from being stored
+- Per-message narrowing: the send body accepts `tracking: { open?, click?,
+  plaintext? }` and the internal `X-Herald-Track: open=off,click=off` header
+  works on SMTP sends; `X-Herald-No-Track` opts out entirely. Overrides can
+  only narrow the project's opt-in, never widen it, and both headers are
+  stripped before provider handoff. In HTML, `data-herald-no-track` opts a
+  single link out and `data-herald-label` names a link on its click event
+  (`data.label`)
 - Custom tracking domain (v0.4): set `tracking_domain` on the project, point a CNAME at
   `tracking_target_host` (the host of `HERALD_PUBLIC_URL`), terminate TLS for the custom
   host at your proxy and forward it to herald — the same `/t/o/` and `/t/c/` endpoints
@@ -1200,14 +1217,58 @@ is set, plus an `unsubscribe_url` template variable; without it, no headers are 
   links use `https://<tracking_domain>/...`; pending, failed or absent silently falls
   back to the instance host
 - When enabled, the outbound worker rewrites `http(s)` links in HTML mail through
-  `/t/c/:token` (302 to the original URL) and appends a 1px open pixel (`/t/o/:token.gif`)
-  at handoff time; the stored email keeps the sender's original HTML. A message opts out
-  per-send with the `X-Herald-No-Track: 1` header (stripped before provider handoff)
-- Hits write `email.opened` / `email.clicked` events with `data.bot` set from a
-  user-agent heuristic (empty UA, or bot/crawler/scanner/preview/monitor markers):
-  bot hits are flagged on the event, never silently dropped, and sophisticated
-  prefetch that looks like a real client is counted as human. Tokens are signed
+  `/t/c/:token` (302 to the original URL) and, when open tracking is on, appends a
+  1px open pixel (`/t/o/:token.gif`) at handoff time; the stored email keeps the
+  sender's original HTML. Plain-text URLs are rewritten only when both click and
+  plaintext tracking are on. A message opts out per-send with the
+  `X-Herald-No-Track: 1` header (stripped before provider handoff)
+- Hits write `email.opened` / `email.clicked` events; with `tracking_metadata`
+  on, `data.bot` and `data.machine_kind` (`apple`, `gmail`, `generic`) are set
+  from a user-agent heuristic (empty UA, or bot/crawler/scanner/preview/monitor
+  markers). Bot hits are flagged on the event, never silently dropped, and
+  sophisticated prefetch that looks like a real client is counted as human.
+  With metadata off, no user-agent-derived field is stored. Tokens are signed
   and expire after 180 days
+- `GET /v1/stats` counts distinct emails with a human (non-bot-flagged)
+  `email.opened` / `email.clicked` event as `opened` / `clicked`, in totals,
+  buckets and group rows
+- SMS status callbacks: `read` (RCS/WhatsApp only, recipient enabled) moves an
+  unread message to `delivered` and writes one `sms.read` event; `sms.scheduled`
+  is catalogued alongside the other `sms.*` events
+- Consent-gated tracking (v1.14): `tracking_require_consent` (off by default)
+  makes the outbox inject opens only when every recipient contact has a
+  recorded `granted` consent for `tracking.open` and clicks only with
+  `tracking.click`. The ledger is append-only: `GET /v1/contacts/:id/consents`
+  returns the latest decision per purpose, `PUT /v1/contacts/:id/consents`
+  appends decisions (`source`, `evidence`) and emits `contact.consent_recorded`.
+  Single-recipient tokens carry the contact id, so `refused`/`withdrawn` stops
+  new hits for already-sent mail too
+- Server-side link table and stats (v1.14): each rewritten link is stored in
+  `tracking_links` (subject, channel, target URL hash, label); click tokens
+  carry the link id and the redirect resolves the target server-side (old
+  URL-embedded tokens still work). `GET /v1/tracking/links?message_id=&channel=`
+  returns calls/human/unique click counts, first/last click and label. Email
+  clicks stay `email.clicked`; SMS and push clicks record `sms.clicked` /
+  `push.clicked` against their own subject type
+- SMS and push link tracking (v1.14): when project click tracking is on, the
+  SMS worker rewrites `http(s)` URLs in the outgoing body (stored body keeps
+  the original) and the push worker wraps the notification URL through the
+  same `/t/c/:token` redirect and `tracking_links` table
+- Per-domain tracking overrides (v1.14): `GET/PATCH /v1/domains/{id}/tracking`
+  stores nullable overrides (`null` inherits the project) for open/click/
+  plaintext/metadata/require-consent plus an optional per-domain
+  `tracking_domain`; `POST /v1/domains/{id}/tracking/verify` checks its CNAME
+  and returns the host's CAA records. The outbox resolves message > domain >
+  project. Project tracking-domain verification also returns
+  `tracking_domain_caa`
+- SMS delivery reconciliation (v1.14): messages still `sent` after 12 h get one
+  `sms.delivery_unknown` event (`reason: provider_cannot_confirm`), emitted by
+  the SMS worker and idempotent across passes; status stays `sent`
+- Deliverability snapshots (v1.14): `POST /v1/deliverability/reports` imports
+  one domain-level Postmaster or seed-placement snapshot (`kind=postmaster|seed`,
+  period, summary, payload) for a registered domain; `GET` lists them newest
+  period first. Existing `/v1/dmarc/reports`, `/v1/tlsrpt/reports` and daily
+  domain DNS/DNSBL health stay separate and aggregate-only
 
 - `GET /v1/contacts/:id/timeline?cursor=<cursor>&limit=<n>` — the contact's unified
   timeline, newest first: contact-scoped events (app events, subscription changes,
@@ -1472,13 +1533,12 @@ Differences an integrator should know:
 - `reply_to` takes one address or a list; herald stores the joined
   RFC 5322 header value (`a@x.com, b@x.com`) and returns the bare
   addresses on Resend reads.
-- Domain `open_tracking`/`click_tracking` set herald's single per-project
-  tracking switch (the same one `PATCH /v1/settings/tracking` toggles):
-  present values must agree or the create is `422 unsupported_option`, and
-  domain reads report that switch in both fields.
+- Domain `open_tracking`/`click_tracking` set the project's own open and click
+  tracking switches (the same ones `PATCH /v1/settings/tracking` toggles);
+  either may be sent independently and domain reads report both stored values.
 - Fields herald cannot honor are rejected `422 unsupported_option` rather
   than silently ignored: a `template` given by alias only, mismatched
-  `open_tracking`/`click_tracking`, `tls: enforced`, non-empty
+  `tls: enforced`, non-empty
   `custom_return_path` or `tracking_subdomain`, and
   `domain_id` on key creation, and `before` on
   the paginated email list.
@@ -1517,9 +1577,9 @@ Differences an integrator should know:
   `400 invalid_request`.
 - `PATCH /resend/domains/:domain_id` partially updates domain capabilities
   (`capabilities.sending` / `receiving`, omitted fields keep their stored
-  value, at least one must stay enabled) and the project's single tracking
-  switch (`open_tracking` / `click_tracking`, which must agree when both are
-  sent), returning `200 { "object": "domain", "id" }`.
+  value, at least one must stay enabled) and the project's open/click tracking
+  switches (`open_tracking` / `click_tracking`, independent),
+  returning `200 { "object": "domain", "id" }`.
 - Templates map onto herald's template store and are always live
   (`status: "published"`, `published_at` is the current version's
   timestamp, `has_unpublished_versions: false`); `POST .../publish` checks

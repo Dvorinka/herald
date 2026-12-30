@@ -10,13 +10,17 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/Dvorinka/herald/internal/egress"
+	"github.com/Dvorinka/herald/internal/optintoken"
 	"github.com/Dvorinka/herald/internal/pushprovider"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
+	"github.com/Dvorinka/herald/internal/tracking"
 )
 
 const Lease = 2 * time.Minute
@@ -32,6 +36,7 @@ type Worker struct {
 	lease         time.Duration
 	httpClient    *http.Client
 	vapid         pushprovider.Config
+	publicURL     string
 	// newSender builds the WebPush sender; tests inject a fake client via WithHTTPClient or a fake sender.
 	newSender func() (pushprovider.Sender, error)
 	// Endpoint overrides for FCM/APNs adapters (tests point these at
@@ -74,6 +79,9 @@ func WithConcurrency(n int) Option {
 func WithKeyring(kr *secret.Keyring) Option { return func(w *Worker) { w.secretKeyring = kr } }
 
 func WithHTTPClient(c *http.Client) Option { return func(w *Worker) { w.httpClient = c } }
+
+// WithPublicURL sets the instance public URL used to build tracked push links.
+func WithPublicURL(u string) Option { return func(w *Worker) { w.publicURL = u } }
 
 // WithFCMEndpoints overrides the FCM send URL and OAuth token URL
 // (tests). Empty keeps the production defaults (token_uri from the
@@ -154,7 +162,52 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 	return len(msgs) > 0, nil
 }
 
+// trackedURL wraps the notification's target URL through the click redirect
+// when the project opted into click tracking. Relative paths are resolved
+// against HERALD_PUBLIC_URL first.
+func (w *Worker) trackedURL(ctx context.Context, m store.PushMessage) string {
+	raw := strOrEmpty(m.URL)
+	if raw == "" {
+		return ""
+	}
+	ts, err := w.store.TrackingSettings(ctx, m.ProjectID)
+	if err != nil || !ts.Click {
+		return raw
+	}
+	base := tracking.Base(ts, w.publicURL)
+	if base == "" {
+		return raw
+	}
+	publicBase := strings.TrimRight(w.publicURL, "/")
+	target := raw
+	if strings.HasPrefix(raw, "/") && publicBase != "" {
+		target = publicBase + raw
+	}
+	u, err := url.Parse(target)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return raw
+	}
+	if tracking.SkipURL(target, base, publicBase) {
+		return target
+	}
+	key := tracking.SigningKey(w.secretKeyring, w.secretKey)
+	keyBytes := key[:]
+	linkID := ""
+	if link, err := w.store.EnsureTrackingLink(ctx, m.ProjectID, "push_message", m.ID, "push", target, ""); err == nil {
+		linkID = link.ID
+	}
+	tok := optintoken.Mint(keyBytes, 180*24*time.Hour, optintoken.Claims{
+		Purpose: optintoken.PurposeClick, ProjectID: m.ProjectID, MessageID: m.ID,
+		URL: target, LinkID: linkID, Channel: "push",
+	})
+	return base + "/t/c/" + tok
+}
+
 func (w *Worker) deliver(ctx context.Context, m store.PushMessage) error {
+	if tracked := w.trackedURL(ctx, m); tracked != "" {
+		u := tracked
+		m.URL = &u
+	}
 	ctx = egress.WithScope(ctx, m.ProjectID)
 	if m.SubscriptionID == nil {
 		return w.store.RecordPushOutcome(ctx, store.PushOutcome{MessageID: m.ID, Permanent: true, ErrorDetail: "push message has no subscription"})

@@ -1075,6 +1075,8 @@ type SMSProviderStatusInput struct {
 // event):
 //   - delivered: sent/sending/queued -> delivered (+delivered_at,
 //     sms.delivered event); already delivered/failure-terminal ignored.
+//   - read (RCS/WhatsApp only): behaves like delivered when not yet
+//     terminal and additionally writes one sms.read event.
 //   - failed/undelivered (Vonage aliases rejected/expired): non-terminal
 //     -> failed (+sms.failed event with the error detail; a permanent
 //     recipient code also suppresses the number); already
@@ -1120,6 +1122,45 @@ func (s *Store) ApplySMSProviderStatus(ctx context.Context, in SMSProviderStatus
 		detail = provider + ": " + in.ErrorMessage
 	}
 	switch in.Status {
+	case "read":
+		// RCS/WhatsApp read receipts (recipient-enabled only). "read" implies
+		// delivered, so an unread message also moves to delivered; the event
+		// is written once however many provider callbacks repeat it.
+		if !terminal(m.Status) {
+			if _, err := tx.Exec(ctx, `
+				UPDATE sms_messages SET status = 'delivered', delivered_at = COALESCE(delivered_at, $2),
+					sent_at = COALESCE(sent_at, $2), claimed_at = NULL, updated_at = now()
+				WHERE id = $1`, m.ID, now); err != nil {
+				return SMSMessage{}, false, fmt.Errorf("mark sms delivered on read: %w", err)
+			}
+			if _, err := insertEventTx(ctx, tx, m.ProjectID, "sms.delivered", "sms_message", m.ID, map[string]any{
+				"to": m.ToNumber, "status": "delivered", "sender_id": in.SenderID,
+				"provider_message_id": in.ProviderMessageID,
+			}); err != nil {
+				return SMSMessage{}, false, err
+			}
+			m.Status = "delivered"
+			if m.DeliveredAt == nil {
+				m.DeliveredAt = &now
+			}
+			if m.SentAt == nil {
+				m.SentAt = &now
+			}
+		}
+		var seen bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM events WHERE project_id = $1 AND subject_id = $2 AND type = 'sms.read'
+		)`, m.ProjectID, m.ID).Scan(&seen); err != nil {
+			return SMSMessage{}, false, fmt.Errorf("check existing sms read event: %w", err)
+		}
+		if !seen {
+			if _, err := insertEventTx(ctx, tx, m.ProjectID, "sms.read", "sms_message", m.ID, map[string]any{
+				"to": m.ToNumber, "status": "read", "sender_id": in.SenderID,
+				"provider_message_id": in.ProviderMessageID,
+			}); err != nil {
+				return SMSMessage{}, false, err
+			}
+		}
 	case "delivered":
 		if terminal(m.Status) {
 			break

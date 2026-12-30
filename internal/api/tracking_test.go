@@ -109,6 +109,150 @@ func TestTrackingSettingsAndEndpoints(t *testing.T) {
 	}
 }
 
+// TestTrackingGranularFlagsAndMetadata proves each collection point is an
+// independent opt-in (default off), that metadata is only recorded when
+// opted in, and that turning a kind off stops new hits from being stored.
+func TestTrackingGranularFlagsAndMetadata(t *testing.T) {
+	ctx := context.Background()
+	sk := testSecretKey()
+	d := deps(testdb.New(t))
+	d.SecretKey = sk
+	d.PublicURL = "https://mail.example.com"
+	proj, _, key, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+
+	rec := jsonRequest(t, r, "GET", "/v1/settings/tracking", key, nil, nil)
+	ts := mustJSON[trackingSettings](t, rec.Body.Bytes())
+	if ts.TrackingEnabled || ts.TrackingOpen || ts.TrackingClick || ts.TrackingPlaintext || ts.TrackingMetadata {
+		t.Fatalf("default tracking should be all off: %+v", ts)
+	}
+
+	// Open only: open hits record events without metadata, click hits redirect
+	// but record nothing.
+	rec = jsonRequest(t, r, "PATCH", "/v1/settings/tracking", key, map[string]any{"tracking_open": true}, nil)
+	ts = mustJSON[trackingSettings](t, rec.Body.Bytes())
+	if !ts.TrackingOpen || ts.TrackingClick || !ts.TrackingEnabled {
+		t.Fatalf("open-only settings: %+v", ts)
+	}
+	em, _, err := d.Store.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: proj.ID, Sender: "news@example.com", Subject: "Hi",
+		To: []string{"ada@example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	openTok := optintoken.Mint(sk[:], time.Hour, optintoken.Claims{Purpose: optintoken.PurposeOpen, ProjectID: proj.ID, EmailID: em.ID})
+	clickTok := optintoken.Mint(sk[:], time.Hour, optintoken.Claims{Purpose: optintoken.PurposeClick, ProjectID: proj.ID, EmailID: em.ID, URL: "https://example.com/landing", Label: "Buy"})
+	hit := func(path, ua string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("User-Agent", ua)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+	hit("/t/o/"+openTok+".gif", "Mozilla/5.0 Safari")
+	hit("/t/c/"+clickTok, "Mozilla/5.0 Safari")
+
+	events, _, err := d.Store.ListEvents(ctx, proj.ID, em.ID, "", "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	countTypes := func(evs []store.Event) (opens, clicks int) {
+		for _, e := range evs {
+			switch e.Type {
+			case "email.opened":
+				opens++
+			case "email.clicked":
+				clicks++
+			}
+		}
+		return opens, clicks
+	}
+	opens, clicks := countTypes(events)
+	if opens != 1 || clicks != 0 {
+		t.Fatalf("open-only events opens %d clicks %d: %+v", opens, clicks, events)
+	}
+	for _, e := range events {
+		if e.Type == "email.opened" {
+			if _, has := e.Data["bot"]; has {
+				t.Fatalf("metadata recorded while tracking_metadata is off: %+v", e.Data)
+			}
+		}
+	}
+
+	// Metadata on: machine classification recorded; clicks still off.
+	rec = jsonRequest(t, r, "PATCH", "/v1/settings/tracking", key, map[string]any{"tracking_metadata": true}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("enable metadata: %d %s", rec.Code, rec.Body)
+	}
+	hit("/t/o/"+openTok+".gif", "GoogleImageProxy bot")
+	events, _, err = d.Store.ListEvents(ctx, proj.ID, em.ID, "", "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var botOpen *store.Event
+	for i := range events {
+		if events[i].Type == "email.opened" && events[i].Data["bot"] == true {
+			botOpen = &events[i]
+		}
+	}
+	if botOpen == nil || botOpen.Data["machine_kind"] != "gmail" {
+		t.Fatalf("machine open with metadata: %+v", events)
+	}
+
+	// Click on, open off: click events carry url + label + metadata, opens
+	// stop being recorded.
+	rec = jsonRequest(t, r, "PATCH", "/v1/settings/tracking", key, map[string]any{"tracking_open": false, "tracking_click": true}, nil)
+	ts = mustJSON[trackingSettings](t, rec.Body.Bytes())
+	if ts.TrackingOpen || !ts.TrackingClick || !ts.TrackingEnabled {
+		t.Fatalf("click-only settings: %+v", ts)
+	}
+	hit("/t/o/"+openTok+".gif", "Mozilla/5.0 Safari")
+	hit("/t/c/"+clickTok, "Mozilla/5.0 Safari")
+	events, _, err = d.Store.ListEvents(ctx, proj.ID, em.ID, "", "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opens, clicks = countTypes(events)
+	var clickEvent *store.Event
+	for i := range events {
+		if events[i].Type == "email.clicked" {
+			clickEvent = &events[i]
+		}
+	}
+	if opens != 2 || clicks != 1 {
+		t.Fatalf("click-only opens %d clicks %d (want 2, 1): %+v", opens, clicks, events)
+	}
+	if clickEvent.Data["url"] != "https://example.com/landing" || clickEvent.Data["label"] != "Buy" || clickEvent.Data["bot"] != false {
+		t.Fatalf("click event data: %+v", clickEvent.Data)
+	}
+
+	// Master off clears every flag; new hits record nothing.
+	rec = jsonRequest(t, r, "PATCH", "/v1/settings/tracking", key, map[string]any{"tracking_enabled": false}, nil)
+	ts = mustJSON[trackingSettings](t, rec.Body.Bytes())
+	if ts.TrackingEnabled || ts.TrackingOpen || ts.TrackingClick || ts.TrackingPlaintext || ts.TrackingMetadata {
+		t.Fatalf("master off settings: %+v", ts)
+	}
+	hit("/t/o/"+openTok+".gif", "Mozilla/5.0 Safari")
+	hit("/t/c/"+clickTok, "Mozilla/5.0 Safari")
+	events, _, err = d.Store.ListEvents(ctx, proj.ID, em.ID, "", "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o, c := countTypes(events); o != 2 || c != 1 {
+		t.Fatalf("events after master off: opens %d clicks %d, want 2, 1", o, c)
+	}
+
+	// Contradictory legacy update is rejected.
+	rec = jsonRequest(t, r, "PATCH", "/v1/settings/tracking", key, map[string]any{"tracking_enabled": false, "tracking_open": true}, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("contradictory tracking update: %d %s", rec.Code, rec.Body)
+	}
+}
+
 // TestTrackingCustomDomain covers the per-project custom tracking domain:
 // hostname validation, CNAME verification state transitions against a fake
 // resolver, and the pixel/click endpoints answering on the custom Host

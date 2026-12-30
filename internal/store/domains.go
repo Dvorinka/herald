@@ -47,13 +47,23 @@ type Domain struct {
 	// MtaStsMode is the MTA-STS hosting switch for a receiving domain:
 	// off, testing or enforce (see GET /v1/domains/{id}/mta-sts.txt).
 	MtaStsMode string
-	CreatedAt  time.Time
+	// Per-domain tracking overrides: nil inherits the project setting.
+	TrackingOpen           *bool
+	TrackingClick          *bool
+	TrackingPlaintext      *bool
+	TrackingMetadata       *bool
+	TrackingRequireConsent *bool
+	TrackingDomain         *string
+	TrackingDomainStatus   string
+	TrackingDomainChecked  *time.Time
+	CreatedAt              time.Time
 }
 
 func scanDomain(row pgx.Row) (Domain, error) {
 	var d Domain
 	err := row.Scan(&d.ID, &d.ProjectID, &d.Name, &d.Status, &d.Sending, &d.Receiving, &d.Provider, &d.ProviderID, &d.Region,
-		&d.DKIMSelector, &d.DKIMPrivateEncrypted, &d.DKIMPublicKey, &d.CheckedAt, &d.DNSDrift, &d.DNSCheckedAt, &d.MtaStsMode, &d.CreatedAt, &d.ProviderChain, &d.Blocklisted, &d.BlocklistCheckedAt)
+		&d.DKIMSelector, &d.DKIMPrivateEncrypted, &d.DKIMPublicKey, &d.CheckedAt, &d.DNSDrift, &d.DNSCheckedAt, &d.MtaStsMode, &d.CreatedAt, &d.ProviderChain, &d.Blocklisted, &d.BlocklistCheckedAt,
+		&d.TrackingOpen, &d.TrackingClick, &d.TrackingPlaintext, &d.TrackingMetadata, &d.TrackingRequireConsent, &d.TrackingDomain, &d.TrackingDomainStatus, &d.TrackingDomainChecked)
 	if err == nil && d.ProviderChain == nil {
 		d.ProviderChain = []string{}
 	}
@@ -64,7 +74,8 @@ func scanDomain(row pgx.Row) (Domain, error) {
 }
 
 const domainColumns = `id, project_id, name, status, sending, receiving, provider, provider_id, region, dkim_selector,
-	dkim_private_encrypted, dkim_public_key, checked_at, dns_drift, dns_checked_at, mta_sts_mode, created_at, provider_chain, blocklisted, blocklist_checked_at`
+	dkim_private_encrypted, dkim_public_key, checked_at, dns_drift, dns_checked_at, mta_sts_mode, created_at, provider_chain, blocklisted, blocklist_checked_at,
+	tracking_open, tracking_click, tracking_plaintext, tracking_metadata, tracking_require_consent, tracking_domain, tracking_domain_status, tracking_domain_checked_at`
 
 func (s *Store) CreateDomain(ctx context.Context, projectID, name string, provider, providerID, region *string, privateEncrypted []byte, publicKey *string, actors ...EventActor) (Domain, error) {
 	d := Domain{ID: id.New("dom"), ProjectID: projectID, Name: name, Status: "pending", Sending: true, Receiving: true,

@@ -52,6 +52,7 @@ import (
 	"github.com/Dvorinka/herald/internal/jmppoll"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/outbox"
+	"github.com/Dvorinka/herald/internal/postmaster"
 	mailprovider "github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/pushprovider"
 	"github.com/Dvorinka/herald/internal/pushworker"
@@ -570,6 +571,9 @@ type background struct {
 	// for the outbox worker; nil (worker-only mode) leaves attempts
 	// uncounted.
 	providerObserver outbox.ProviderObserver
+	// postmasterWorker is nil unless Google Postmaster OAuth credentials
+	// are configured; it imports deliverability snapshots daily.
+	postmasterWorker *postmaster.Worker
 }
 
 func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
@@ -592,7 +596,15 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 	}
 	pushClient := guard.HTTPClient(15 * time.Second)
 	voiceClient := guard.HTTPClient(30 * time.Second)
-	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, keyring: kr, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, dnsblDomainZones: cfg.dnsblDomainZones, dnsblIPZones: cfg.dnsblIPZones, inboundMaxBytes: cfg.inboundMaxBytes, smsDailyCap: cfg.smsDailyCap, voiceDailyCap: cfg.voiceDailyCap, vapid: vapidConfigFrom(cfg), pushClient: pushClient, voiceClient: voiceClient}, nil
+	st := store.New(pool, store.WithBlobStore(blobs))
+	var postmasterWorker *postmaster.Worker
+	if cfg.postmasterClientID != "" {
+		pc := postmaster.NewClient(cfg.postmasterClientID, cfg.postmasterClientSecret, cfg.postmasterRefreshToken,
+			postmaster.WithHTTPClient(guard.HTTPClient(30*time.Second)))
+		postmasterWorker = postmaster.NewWorker(st, pc, slog.Default(),
+			postmaster.WithInterval(cfg.postmasterPollInterval), postmaster.WithLookbackDays(cfg.postmasterLookbackDays))
+	}
+	return background{store: st, secret: key, keyring: kr, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, dnsblDomainZones: cfg.dnsblDomainZones, dnsblIPZones: cfg.dnsblIPZones, inboundMaxBytes: cfg.inboundMaxBytes, smsDailyCap: cfg.smsDailyCap, voiceDailyCap: cfg.voiceDailyCap, vapid: vapidConfigFrom(cfg), pushClient: pushClient, voiceClient: voiceClient, postmasterWorker: postmasterWorker}, nil
 }
 
 // backgroundLoops is how many background goroutines start runs:
@@ -602,6 +614,14 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 // pollers, the SMS worker, the push worker and the voice worker. The instance health
 // endpoint reports it.
 const backgroundLoops = 13
+
+// loopCount includes the optional Postmaster poller when configured.
+func (b background) loopCount() int {
+	if b.postmasterWorker != nil {
+		return backgroundLoops + 1
+	}
+	return backgroundLoops
+}
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
 	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithKeyring(b.keyring), outbox.WithHTTPClient(b.guard.HTTPClient(30*time.Second)), outbox.WithGuard(b.guard), outbox.WithDirectHELO(b.directHELO), outbox.WithDirectProxy(b.directProxy), outbox.WithDirectBind(b.directBind), outbox.WithDirectLocalAddrs(b.directBinds), outbox.WithTracerProvider(b.tracerProvider), outbox.WithMetricsObserver(b.providerObserver)).Run(ctx)
@@ -654,9 +674,12 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 		gmailPoller.HTTPClient = b.guard.HTTPClient(30 * time.Second)
 	}
 	go gmailPoller.Run(ctx)
-	go smsworker.New(b.store, b.secret, log, smsworker.WithKeyring(b.keyring), smsworker.WithHTTPClient(b.guard.HTTPClient(30*time.Second)), smsworker.WithDailyCap(b.smsDailyCap)).Run(ctx)
-	go pushworker.New(b.store, b.secret, b.vapid, log, pushworker.WithKeyring(b.keyring), pushworker.WithHTTPClient(b.pushClient)).Run(ctx)
+	go smsworker.New(b.store, b.secret, log, smsworker.WithKeyring(b.keyring), smsworker.WithHTTPClient(b.guard.HTTPClient(30*time.Second)), smsworker.WithDailyCap(b.smsDailyCap), smsworker.WithPublicURL(b.publicURL)).Run(ctx)
+	go pushworker.New(b.store, b.secret, b.vapid, log, pushworker.WithKeyring(b.keyring), pushworker.WithHTTPClient(b.pushClient), pushworker.WithPublicURL(b.publicURL)).Run(ctx)
 	go voiceworker.New(b.store, b.secret, log, voiceworker.WithKeyring(b.keyring), voiceworker.WithPublicURL(b.publicURL), voiceworker.WithHTTPClient(b.voiceClient), voiceworker.WithGuard(b.guard), voiceworker.WithDailyCap(b.voiceDailyCap)).Run(ctx)
+	if b.postmasterWorker != nil {
+		go b.postmasterWorker.Run(ctx)
+	}
 }
 
 // worker runs only the background loops — outbox drain, webhook
@@ -695,7 +718,8 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	} else {
 		b.start(ctx, log)
 	}
-	workersRunning := backgroundLoops
+	workersTotal := b.loopCount()
+	workersRunning := workersTotal
 	if noWorker {
 		workersRunning = 0
 	}
@@ -773,7 +797,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, SecretKeyring: b.keyring, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, PushHTTPClient: b.pushClient, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, AllowedDestinationPrefixes: cfg.allowedDestPrefixes, SMSDailyCap: cfg.smsDailyCap, VoiceDailyCap: cfg.voiceDailyCap, StrictCallbackAuth: cfg.strictCallbackAuth, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: backgroundLoops, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg, Posture: posture}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, SecretKeyring: b.keyring, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, PushHTTPClient: b.pushClient, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, AllowedDestinationPrefixes: cfg.allowedDestPrefixes, SMSDailyCap: cfg.smsDailyCap, VoiceDailyCap: cfg.voiceDailyCap, StrictCallbackAuth: cfg.strictCallbackAuth, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: workersTotal, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg, Posture: posture}),
 		ReadHeaderTimeout: 10 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 		IdleTimeout:       2 * time.Minute,

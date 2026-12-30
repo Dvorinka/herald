@@ -33,6 +33,16 @@ type Claims struct {
 	TopicID   string `json:"t,omitempty"`
 	EmailID   string `json:"e,omitempty"`
 	URL       string `json:"u,omitempty"`
+	// Label is the optional author-provided label of a tracked link
+	// (`data-herald-label`), recorded on the click event.
+	Label string `json:"l,omitempty"`
+	// LinkID names a server-side tracking_links row whose URL is the
+	// authoritative target. Old tokens omit it and carry URL directly.
+	LinkID string `json:"k,omitempty"`
+	// Channel is "email" (default/empty), "sms" or "push".
+	Channel string `json:"ch,omitempty"`
+	// MessageID names the SMS or push message for non-email click events.
+	MessageID string `json:"m,omitempty"`
 	// BroadcastID names the campaign a consent link was sent in.
 	BroadcastID string `json:"b,omitempty"`
 	ExpiresAt   int64  `json:"x"`

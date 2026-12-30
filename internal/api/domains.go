@@ -828,4 +828,5 @@ func (h *handlers) registerDomainRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/domains/:id/health-history", need(apikey.DomainsRead), h.listDomainHealthHistory)
 	v1.GET("/domains/:id/mta-sts.txt", need(apikey.DomainsRead), h.getDomainMtaStsPolicy)
 	v1.POST("/domains/:id/verify", need(apikey.DomainsWrite), h.verifyDomain)
+	h.registerDomainTrackingRoutes(v1)
 }

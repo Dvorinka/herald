@@ -52,6 +52,47 @@ type sendEmailRequest struct {
 	// fields: a plain send's canonical hash stays byte-identical.
 	TopicID     string           `json:"topic_id,omitempty"`
 	Attachments []sendAttachment `json:"attachments"`
+	// Tracking narrows the project's tracking settings for this message
+	// only. Omitted fields inherit; true never enables collection the
+	// project did not opt into.
+	Tracking *sendTracking `json:"tracking,omitempty"`
+}
+
+// sendTracking is the per-message tracking override object on a send.
+type sendTracking struct {
+	Open      *bool `json:"open"`
+	Click     *bool `json:"click"`
+	Plaintext *bool `json:"plaintext"`
+}
+
+// applyTrackingOverride turns the per-message tracking object into the
+// internal X-Herald-Track header the outbox worker reads and strips before
+// provider handoff.
+func applyTrackingOverride(req *sendEmailRequest) {
+	if req.Tracking == nil {
+		return
+	}
+	var parts []string
+	add := func(name string, v *bool) {
+		if v == nil {
+			return
+		}
+		if *v {
+			parts = append(parts, name+"=on")
+		} else {
+			parts = append(parts, name+"=off")
+		}
+	}
+	add("open", req.Tracking.Open)
+	add("click", req.Tracking.Click)
+	add("plaintext", req.Tracking.Plaintext)
+	if len(parts) == 0 {
+		return
+	}
+	if req.Headers == nil {
+		req.Headers = map[string]string{}
+	}
+	req.Headers["X-Herald-Track"] = strings.Join(parts, ",")
 }
 
 type sendAttachment struct {
@@ -534,6 +575,7 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 			return e, true, nil
 		}
 	}
+	applyTrackingOverride(&req)
 	// Plain sends (no template, no attachments) have nothing between the
 	// three read gates, so one combined statement answers the sender-domain
 	// switch, organization quota and suppression check before the write.

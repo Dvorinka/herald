@@ -426,14 +426,34 @@ export function trackingDomainValid(domain: string): boolean {
   return d === "" || trackingHostRe.test(d);
 }
 
+export interface TrackingFlags {
+  open: boolean;
+  click: boolean;
+  plaintext: boolean;
+  metadata: boolean;
+  requireConsent: boolean;
+}
+
 /** Only the fields that changed, or null when nothing changed. A blank domain field clears the stored one. */
-export function trackingBody(cur: Tracking, enabled: boolean, domain: string): Schemas["TrackingSettingsUpdate"] | null {
+export function trackingBody(cur: Tracking, flags: TrackingFlags, domain: string): Schemas["TrackingSettingsUpdate"] | null {
   const body: Schemas["TrackingSettingsUpdate"] = {};
-  if (enabled !== cur.tracking_enabled) body.tracking_enabled = enabled;
+  const active = flags.open || flags.click;
+  const next: TrackingFlags = {
+    open: flags.open,
+    click: flags.click,
+    plaintext: flags.click && flags.plaintext,
+    metadata: active && flags.metadata,
+    requireConsent: flags.requireConsent,
+  };
+  if (next.open !== cur.tracking_open) body.tracking_open = next.open;
+  if (next.click !== cur.tracking_click) body.tracking_click = next.click;
+  if (next.plaintext !== cur.tracking_plaintext) body.tracking_plaintext = next.plaintext;
+  if (next.metadata !== cur.tracking_metadata) body.tracking_metadata = next.metadata;
+  if (next.requireConsent !== cur.tracking_require_consent) body.tracking_require_consent = next.requireConsent;
   const cleaned = domain.trim().toLowerCase().replace(/\.$/, "");
-  const next = cleaned === "" ? null : cleaned;
-  if (next !== (cur.tracking_domain ?? null)) body.tracking_domain = next;
-  return body.tracking_enabled === undefined && body.tracking_domain === undefined ? null : body;
+  const cleanedNext = cleaned === "" ? null : cleaned;
+  if (cleanedNext !== (cur.tracking_domain ?? null)) body.tracking_domain = cleanedNext;
+  return Object.keys(body).length === 0 ? null : body;
 }
 
 function TrackingTab() {
@@ -450,17 +470,25 @@ function TrackingTab() {
     return <ErrorState error={q.error} retry={() => void q.refetch()} />;
   }
   if (!q.data) return <Loading rows={3} />;
-  return <TrackingForm key={`${q.data.tracking_enabled}/${q.data.tracking_domain ?? ""}/${q.data.tracking_domain_status}`} cur={q.data} />;
+  return <TrackingForm key={`${q.data.tracking_open}/${q.data.tracking_click}/${q.data.tracking_plaintext}/${q.data.tracking_metadata}/${q.data.tracking_require_consent}/${q.data.tracking_domain ?? ""}/${q.data.tracking_domain_status}`} cur={q.data} />;
 }
 
 function TrackingForm({ cur }: { cur: Tracking }) {
   useLocale();
   const save = useUpdateTrackingSettings();
   const verify = useVerifyTrackingDomain();
-  const [enabled, setEnabled] = useState(cur.tracking_enabled);
+  const [flags, setFlags] = useState<TrackingFlags>({
+    open: cur.tracking_open,
+    click: cur.tracking_click,
+    plaintext: cur.tracking_plaintext,
+    metadata: cur.tracking_metadata,
+    requireConsent: cur.tracking_require_consent,
+  });
   const [domain, setDomain] = useState(cur.tracking_domain ?? "");
+  const setFlag = (name: keyof TrackingFlags, value: boolean) => setFlags((f) => ({ ...f, [name]: value }));
+  const enabled = flags.open || flags.click;
 
-  const body = trackingBody(cur, enabled, domain);
+  const body = trackingBody(cur, flags, domain);
   const invalid = !trackingDomainValid(domain);
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -482,15 +510,44 @@ function TrackingForm({ cur }: { cur: Tracking }) {
     <form className="twin" onSubmit={onSubmit} data-testid="tracking-form">
       <div className="twin-main">
       <p className="sub">
-        {t("Open and click tracking is off by default for recipient privacy. When enabled, messages include a 1 px pixel and rewritten links, using your verified custom domain once its CNAME resolves.")}
+        {t("Every collection point is off by default for recipient privacy. Choose only what you need: nothing is recorded for a kind you have not enabled, and turning a kind off stops new hits from being stored.")}
       </p>
       <div className="field">
-        <label className="field-label" htmlFor="tracking-enabled">
-          <input id="tracking-enabled" type="checkbox" className="mr-2 size-4 accent-current align-[-2px]" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} data-testid="tracking-enabled" />
-          {t("Track opens and clicks")}
+        <label className="field-label" htmlFor="tracking-open">
+          <input id="tracking-open" type="checkbox" className="mr-2 size-4 accent-current align-[-2px]" checked={flags.open} onChange={(e) => setFlag("open", e.target.checked)} data-testid="tracking-open" />
+          {t("Track opens")}
         </label>
-        <span className="field-help">{t("Per project. A message opts out with the X-Herald-No-Track header.")}</span>
+        <span className="field-help">{t("Injects a 1 px pixel into HTML mail to record email.opened. Apple Mail Privacy Protection and Gmail image proxies also load it, so opens are a best-effort signal, not proof a person read the message.")}</span>
       </div>
+      <div className="field">
+        <label className="field-label" htmlFor="tracking-click">
+          <input id="tracking-click" type="checkbox" className="mr-2 size-4 accent-current align-[-2px]" checked={flags.click} onChange={(e) => setFlag("click", e.target.checked)} data-testid="tracking-click" />
+          {t("Track clicks")}
+        </label>
+        <span className="field-help">{t("Rewrites every HTML link and button anchor through the click redirect to record email.clicked. Links marked data-herald-no-track are left alone; data-herald-label names a link on the event. Spam-folder placement cannot be observed.")}</span>
+      </div>
+      <div className="field">
+        <label className="field-label" htmlFor="tracking-plaintext">
+          <input id="tracking-plaintext" type="checkbox" className="mr-2 size-4 accent-current align-[-2px]" checked={flags.click && flags.plaintext} disabled={!flags.click} onChange={(e) => setFlag("plaintext", e.target.checked)} data-testid="tracking-plaintext" />
+          {t("Also rewrite plain-text links")}
+        </label>
+        <span className="field-help">{t("With click tracking on, rewrites http(s) URLs in the plain-text part too; trailing punctuation stays intact.")}</span>
+      </div>
+      <div className="field">
+        <label className="field-label" htmlFor="tracking-metadata">
+          <input id="tracking-metadata" type="checkbox" className="mr-2 size-4 accent-current align-[-2px]" checked={enabled && flags.metadata} disabled={!enabled} onChange={(e) => setFlag("metadata", e.target.checked)} data-testid="tracking-metadata" />
+          {t("Record client metadata")}
+        </label>
+        <span className="field-help">{t("Adds a machine classification (bot, machine_kind: apple, gmail, generic) derived from the User-Agent to open and click events. No raw User-Agent or IP is stored.")}</span>
+      </div>
+      <div className="field">
+        <label className="field-label" htmlFor="tracking-require-consent">
+          <input id="tracking-require-consent" type="checkbox" className="mr-2 size-4 accent-current align-[-2px]" checked={flags.requireConsent} onChange={(e) => setFlag("requireConsent", e.target.checked)} data-testid="tracking-require-consent" />
+          {t("Require recorded consent")}
+        </label>
+        <span className="field-help">{t("Only inject open and click tracking when every recipient contact has a recorded granted consent for tracking.open and tracking.click. Refusal or withdrawal stops new hits, including for already-sent single-recipient links. Off by default.")}</span>
+      </div>
+      <p className="sub">{t("Per message: X-Herald-No-Track opts out; X-Herald-Track open=off,click=off narrows a single send. Per link: data-herald-no-track opts out and data-herald-label labels the click.")}</p>
       <div className="field">
         <Label htmlFor="tracking-domain">{t("Custom tracking domain")}</Label>
         <Input id="tracking-domain" data-testid="tracking-domain" type="text" autoComplete="off" placeholder="track.example.com" value={domain} onChange={(e) => setDomain(e.target.value)} />

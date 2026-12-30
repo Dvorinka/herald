@@ -20,6 +20,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	openapi "github.com/Dvorinka/herald/api"
+	"github.com/Dvorinka/herald/internal/dnscheck"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/oidc"
 	"github.com/Dvorinka/herald/internal/pushprovider"
@@ -45,6 +46,9 @@ type Deps struct {
 	// LookupCNAME resolves a custom tracking domain's CNAME target;
 	// nil uses the default resolver. Tests inject a fake.
 	LookupCNAME func(context.Context, string) (string, error)
+	// LookupCAA resolves a tracking domain's CAA records for verification
+	// visibility; nil uses the default resolver.
+	LookupCAA func(context.Context, string) ([]string, error)
 	// WebFS is the dashboard asset tree (its index.html at the root);
 	// nil embeds web/dist from the production build (web/webui.go).
 	WebFS               fs.FS
@@ -131,6 +135,7 @@ type handlers struct {
 	outboundProvider    string
 	lookupTXT           func(context.Context, string) ([]string, error)
 	lookupCNAME         func(context.Context, string) (string, error)
+	lookupCAA           func(context.Context, string) ([]string, error)
 	sesTopicARN         string
 	softBounceThreshold int
 	bounceDomain        string
@@ -221,11 +226,15 @@ func New(d Deps) *gin.Engine {
 	if lookupCNAME == nil {
 		lookupCNAME = lookupCNAMEs
 	}
+	lookupCAA := d.LookupCAA
+	if lookupCAA == nil {
+		lookupCAA = dnscheck.LookupCAA
+	}
 	attachmentGuard := d.AttachmentGuard
 	if attachmentGuard == nil {
 		attachmentGuard = webhookGuard
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, secretKeyring: d.SecretKeyring, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupCNAME: lookupCNAME, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC, vapid: d.VAPID, pushHTTPClient: d.PushHTTPClient, posture: d.Posture, allowedDestPrefixes: d.AllowedDestinationPrefixes, smsDailyCap: d.SMSDailyCap, voiceDailyCap: d.VoiceDailyCap, strictCallbackAuth: d.StrictCallbackAuth, sessionLimit: store.RateLimit{KeyPerMinute: d.RateLimitKeyPerMinute}, metrics: m}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, secretKeyring: d.SecretKeyring, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupCNAME: lookupCNAME, lookupCAA: lookupCAA, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC, vapid: d.VAPID, pushHTTPClient: d.PushHTTPClient, posture: d.Posture, allowedDestPrefixes: d.AllowedDestinationPrefixes, smsDailyCap: d.SMSDailyCap, voiceDailyCap: d.VoiceDailyCap, strictCallbackAuth: d.StrictCallbackAuth, sessionLimit: store.RateLimit{KeyPerMinute: d.RateLimitKeyPerMinute}, metrics: m}
 	if d.OIDC.Enabled() {
 		h.oidcClient = oidc.New(d.OIDC)
 	}
@@ -242,6 +251,8 @@ func New(d Deps) *gin.Engine {
 	h.registerInboundRoutes(v1)
 	h.registerSuppressionRoutes(v1)
 	h.registerContactRoutes(v1)
+	h.registerConsentRoutes(v1)
+	h.registerDeliverabilityRoutes(v1)
 	h.registerInboundAddressRoutes(v1)
 	h.registerInboundRouteRoutes(v1)
 	h.registerAudienceRoutes(v1)

@@ -123,3 +123,71 @@ func Rewrite(doc string, rewrite func(string) string) string {
 		b.WriteString(raw)
 	}
 }
+
+// Attr returns the unescaped value of the first attribute named name
+// (case-insensitive) on a raw start tag. A boolean attribute (no "=") exists
+// with an empty value. The tag is not required to be well-formed.
+func Attr(raw, name string) (string, bool) {
+	if len(raw) < 2 || raw[0] != '<' {
+		return "", false
+	}
+	i := 1
+	for i < len(raw) && !isHTMLSpace(raw[i]) && raw[i] != '>' && raw[i] != '/' {
+		i++
+	}
+	for i < len(raw) {
+		for i < len(raw) && isHTMLSpace(raw[i]) {
+			i++
+		}
+		if i >= len(raw) || raw[i] == '>' || raw[i] == '/' {
+			return "", false
+		}
+		nameStart := i
+		for i < len(raw) && !isHTMLSpace(raw[i]) && raw[i] != '=' && raw[i] != '>' && raw[i] != '/' {
+			i++
+		}
+		nameEnd := i
+		if nameEnd == nameStart {
+			i++
+			continue
+		}
+		for i < len(raw) && isHTMLSpace(raw[i]) {
+			i++
+		}
+		if i >= len(raw) || raw[i] != '=' {
+			if strings.EqualFold(raw[nameStart:nameEnd], name) {
+				return "", true
+			}
+			continue
+		}
+		i++
+		for i < len(raw) && isHTMLSpace(raw[i]) {
+			i++
+		}
+		if i >= len(raw) {
+			return "", false
+		}
+		valStart, valEnd := i, i
+		if raw[i] == '"' || raw[i] == '\'' {
+			quote := raw[i]
+			valStart = i + 1
+			i++
+			for i < len(raw) && raw[i] != quote {
+				i++
+			}
+			valEnd = i
+			if i < len(raw) {
+				i++
+			}
+		} else {
+			for i < len(raw) && !isHTMLSpace(raw[i]) && raw[i] != '>' {
+				i++
+			}
+			valEnd = i
+		}
+		if strings.EqualFold(raw[nameStart:nameEnd], name) {
+			return html.UnescapeString(raw[valStart:valEnd]), true
+		}
+	}
+	return "", false
+}

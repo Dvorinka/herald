@@ -13,6 +13,8 @@ type StatsCounts struct {
 	Complained int
 	Failed     int
 	Suppressed int
+	Opened     int
+	Clicked    int
 }
 
 type StatsBucket struct {
@@ -136,6 +138,10 @@ func (s *Store) EmailStats(ctx context.Context, projectID, rangeName string, fil
 			out.Buckets[bucket].Failed += count
 		case "email.suppressed":
 			out.Buckets[bucket].Suppressed += count
+		case "email.opened":
+			out.Buckets[bucket].Opened += count
+		case "email.clicked":
+			out.Buckets[bucket].Clicked += count
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -148,6 +154,8 @@ func (s *Store) EmailStats(ctx context.Context, projectID, rangeName string, fil
 		out.Totals.Complained += bucket.Complained
 		out.Totals.Failed += bucket.Failed
 		out.Totals.Suppressed += bucket.Suppressed
+		out.Totals.Opened += bucket.Opened
+		out.Totals.Clicked += bucket.Clicked
 	}
 	if filter.GroupBy != "" {
 		groupWhere, groupArgs := statsWhere(projectID, start, end, filter, 1)
@@ -170,7 +178,8 @@ func statsWhere(projectID string, start, end time.Time, filter StatsFilter, base
 	where := fmt.Sprintf(`
 		WHERE events.project_id = $%d
 		  AND events.created_at >= $%d AND events.created_at < $%d
-		  AND events.type IN ('email.sent', 'email.delivered', 'email.bounced', 'email.complained', 'email.failed', 'email.suppressed', 'inbound.received')`, base, base+1, base+2)
+		  AND events.type IN ('email.sent', 'email.delivered', 'email.bounced', 'email.complained', 'email.failed', 'email.suppressed', 'email.opened', 'email.clicked', 'inbound.received')
+		  AND NOT (events.type IN ('email.opened', 'email.clicked') AND coalesce(events.data->>'bot', 'false') = 'true')`, base, base+1, base+2)
 	if filter.Domain != "" {
 		args = append(args, filter.Domain)
 		senderDomain := fmt.Sprintf(statsSenderDomain, "e.sender", "e.sender")
@@ -300,6 +309,10 @@ func (s *Store) statsGroups(ctx context.Context, where string, args []any, group
 			groups[i].Totals.Failed += count
 		case "email.suppressed":
 			groups[i].Totals.Suppressed += count
+		case "email.opened":
+			groups[i].Totals.Opened += count
+		case "email.clicked":
+			groups[i].Totals.Clicked += count
 		}
 	}
 	if err := rows.Err(); err != nil {

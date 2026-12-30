@@ -110,6 +110,115 @@ func TestTrackingRewriterAnchorsOnlyPreservesBytesAndUsesRealBody(t *testing.T) 
 	}
 }
 
+func TestApplyTrackingGranularFlagsAndText(t *testing.T) {
+	ctx := context.Background()
+	st := store.New(testdb.New(t))
+	proj, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var key secret.Key
+	for i := range key {
+		key[i] = byte(i + 1)
+	}
+	w := NewWorker(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "", "https://mail.example.com")
+	htmlIn := `<html><body>` +
+		`<a class="btn" style="display:inline-block" href="https://example.com/buy">Buy</a>` +
+		`<a data-herald-no-track href="https://example.com/skip">Skip</a>` +
+		`<a data-herald-label="Docs" href="https://example.com/docs">Docs</a>` +
+		`<a href="https://mail.example.com/unsubscribe/abc">Unsub</a>` +
+		`</body></html>`
+	textIn := "Visit https://example.com/landing. Or https://mail.example.com/t/c/existing."
+	email := func() store.Email {
+		h, txt := htmlIn, textIn
+		return store.Email{ID: "em_g", ProjectID: proj.ID, HTML: &h, Text: &txt, Headers: map[string]string{}}
+	}
+
+	// Open only: pixel, no click rewriting, text untouched.
+	if err := st.SetTrackingFlags(ctx, proj.ID, store.TrackingFlags{Open: true}, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	out := w.applyTracking(ctx, email())
+	if strings.Count(*out.HTML, "/t/o/") != 1 || strings.Contains(*out.HTML, "/t/c/") || *out.Text != textIn {
+		t.Fatalf("open-only output: %s / %s", *out.HTML, *out.Text)
+	}
+
+	// Click + plaintext: button anchor rewritten, data-herald-no-track and
+	// herald consent link left alone, label carried in the token, and text
+	// URLs rewritten with trailing punctuation preserved.
+	if err := st.SetTrackingFlags(ctx, proj.ID, store.TrackingFlags{Click: true, Plaintext: true}, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	out = w.applyTracking(ctx, email())
+	got := *out.HTML
+	if strings.Contains(got, "/t/o/") {
+		t.Fatalf("click-only output has pixel: %s", got)
+	}
+	if strings.Count(got, "https://mail.example.com/t/c/") != 2 {
+		t.Fatalf("click rewrites = %d, want 2 (button + labeled): %s", strings.Count(got, "https://mail.example.com/t/c/"), got)
+	}
+	if !strings.Contains(got, `data-herald-no-track href="https://example.com/skip"`) {
+		t.Fatalf("data-herald-no-track link rewritten: %s", got)
+	}
+	if !strings.Contains(got, `href="https://mail.example.com/unsubscribe/abc"`) {
+		t.Fatalf("unsubscribe link rewritten: %s", got)
+	}
+	docsAt := strings.Index(got, `data-herald-label="Docs"`)
+	if docsAt < 0 {
+		t.Fatalf("labeled anchor missing: %s", got)
+	}
+	if claims := clickClaimsFrom(t, key, got[docsAt:], `href="https://mail.example.com/t/c/`); claims.Label != "Docs" || claims.URL != "https://example.com/docs" {
+		t.Fatalf("labeled link claims: %+v", claims)
+	}
+	if !strings.Contains(got, `class="btn"`) {
+		t.Fatalf("button styling lost: %s", got)
+	}
+	parts := strings.SplitN(*out.Text, " Or ", 2)
+	if len(parts) != 2 || !strings.HasPrefix(parts[0], "Visit https://mail.example.com/t/c/") || !strings.HasSuffix(parts[0], ".") {
+		t.Fatalf("plaintext first URL rewrite: %q", *out.Text)
+	}
+	if parts[1] != "https://mail.example.com/t/c/existing." {
+		t.Fatalf("plaintext already-tracked URL should stay intact: %q", *out.Text)
+	}
+
+	// Plaintext off with click on: HTML rewritten, text untouched.
+	if err := st.SetTrackingFlags(ctx, proj.ID, store.TrackingFlags{Click: true}, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	out = w.applyTracking(ctx, email())
+	if *out.Text != textIn {
+		t.Fatalf("plaintext rewrote while off: %q", *out.Text)
+	}
+
+	// Per-message header narrows open off while keeping clicks, and is stripped.
+	if err := st.SetTrackingFlags(ctx, proj.ID, store.TrackingFlags{Open: true, Click: true}, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	e := email()
+	e.Headers = map[string]string{"X-Herald-Track": "open=off,click=on"}
+	out = w.applyTracking(ctx, e)
+	if strings.Contains(*out.HTML, "/t/o/") || !strings.Contains(*out.HTML, "/t/c/") {
+		t.Fatalf("narrowed override output: %s", *out.HTML)
+	}
+	if _, leaked := out.Headers["X-Herald-Track"]; leaked {
+		t.Fatalf("X-Herald-Track leaked: %v", out.Headers)
+	}
+
+	// A header cannot widen a project that has tracking off.
+	if err := st.SetTrackingFlags(ctx, proj.ID, store.TrackingFlags{}, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	e = email()
+	e.Headers = map[string]string{"X-Herald-Track": "click=on,open=on"}
+	out = w.applyTracking(ctx, e)
+	if *out.HTML != htmlIn || *out.Text != textIn {
+		t.Fatalf("header widened tracking: %s / %s", *out.HTML, *out.Text)
+	}
+	if _, leaked := out.Headers["X-Herald-Track"]; leaked {
+		t.Fatalf("X-Herald-Track leaked when off: %v", out.Headers)
+	}
+}
+
 func TestTrackingRewriterMalformedAndNoBody(t *testing.T) {
 	w, _, projectID, _ := trackingWorkerForTest(t, "https://mail.example.com")
 	for _, tc := range []struct {

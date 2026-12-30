@@ -1107,8 +1107,9 @@ A finished message (`sent`, `delivered`, `failed`) can be resent at
 to/body/sender/metadata with `metadata.resend_of` naming the source,
 through the same suppression pre-check and assignment as a fresh send
 (queued/sending/suppressed/canceled answer 409 `sms_not_resendable`).
-Events are `sms.queued`, `sms.sent`, `sms.delivered`, `sms.failed`,
-`sms.suppressed`, `sms.canceled`.
+Events are `sms.queued`, `sms.scheduled`, `sms.sent`, `sms.delivered`,
+`sms.read` (RCS/WhatsApp only), `sms.failed`, `sms.suppressed`,
+`sms.canceled`.
 
 Delivery receipts are Twilio- and Vonage-only. For Vonage, point the
 application's delivery receipt webhook (POST) at
@@ -1139,7 +1140,8 @@ by `(sender_id, provider_message_id = MessageSid)`; an unknown sid is
 answered 200 and ignored (signature-verified callback races are
 normal, and a non-2xx would only make Twilio retry). Mapping:
 `delivered` → status `delivered` + `delivered_at` + `sms.delivered`;
-`failed`/`undelivered` → status `failed` + `sms.failed` (detail from
+`read` (RCS/WhatsApp, recipient-enabled) → status `delivered` + one
+`sms.read` event; `failed`/`undelivered` → status `failed` + `sms.failed` (detail from
 `ErrorCode`/`ErrorMessage`; permanent recipient codes 30006, 30007,
 21610, 21614 also suppress the number); `sent` stamps `sent_at` only;
 `queued`/`sending`/unknown are no-ops. Terminal states

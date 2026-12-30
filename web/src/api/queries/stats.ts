@@ -68,6 +68,30 @@ export function useTlsrptReports(domain?: string) {
   });
 }
 
+/** Per-link click stats, optionally filtered by message id or channel. */
+export function useTrackingLinks(filter: { messageId?: string; channel?: "email" | "sms" | "push" } = {}) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "tracking-links", filter],
+    queryFn: () =>
+      unwrap(api.GET("/v1/tracking/links", { params: { header: scoped(p), query: { message_id: filter.messageId || undefined, channel: filter.channel || undefined } } })),
+    placeholderData: keepPreviousData,
+    refetchInterval: LIVE,
+  });
+}
+
+/** Imported Postmaster/seed deliverability snapshots. */
+export function useDeliverabilityReports(filter: { domain?: string; kind?: "postmaster" | "seed" } = {}) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "deliverability-reports", filter],
+    queryFn: () =>
+      unwrap(api.GET("/v1/deliverability/reports", { params: { header: scoped(p), query: { domain: filter.domain || undefined, kind: filter.kind || undefined } } })),
+    placeholderData: keepPreviousData,
+    refetchInterval: LIVE,
+  });
+}
+
 /** The domain's MTA-STS policy text (text/plain), fetched only when the domain publishes one. */
 export function useMtaStsPolicy(domainId: string, enabled: boolean) {
   const p = useProject();

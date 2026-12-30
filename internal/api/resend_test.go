@@ -686,8 +686,6 @@ func TestResendDomainUnsupportedOptions(t *testing.T) {
 	key := projectAndKey(t, d)
 	r := New(d)
 	for _, field := range []map[string]any{
-		map[string]any{"open_tracking": true, "click_tracking": false},
-		map[string]any{"open_tracking": false, "click_tracking": true},
 		map[string]any{"tls": "enforced"},
 		map[string]any{"custom_return_path": "bounce.example.com"},
 		map[string]any{"tracking_subdomain": "track.example.com"},
@@ -1027,7 +1025,7 @@ func TestResendUpdateDomain(t *testing.T) {
 		t.Fatalf("invalid capability: %d %s", rec.Code, rec.Body)
 	}
 
-	// open_tracking/click_tracking set the project's single tracking switch.
+	// open_tracking/click_tracking set the project's own switches.
 	rec = jsonRequest(t, r, "PATCH", "/resend/domains/"+created.ID, key, map[string]any{
 		"open_tracking": true, "click_tracking": true,
 	}, nil)
@@ -1035,16 +1033,26 @@ func TestResendUpdateDomain(t *testing.T) {
 		t.Fatalf("tracking on: %d %s", rec.Code, rec.Body)
 	}
 	rec = jsonRequest(t, r, "GET", "/v1/settings/tracking", key, nil, nil)
-	if rec.Code != http.StatusOK || !mustJSON[trackingSettings](t, rec.Body.Bytes()).TrackingEnabled {
+	ts := mustJSON[trackingSettings](t, rec.Body.Bytes())
+	if rec.Code != http.StatusOK || !ts.TrackingEnabled || !ts.TrackingOpen || !ts.TrackingClick {
 		t.Fatalf("project tracking after patch: %d %s", rec.Code, rec.Body)
 	}
 	rec = jsonRequest(t, r, "PATCH", "/resend/domains/"+created.ID, key, map[string]any{"open_tracking": false}, nil)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("tracking off: %d %s", rec.Code, rec.Body)
+		t.Fatalf("open tracking off: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/settings/tracking", key, nil, nil)
+	ts = mustJSON[trackingSettings](t, rec.Body.Bytes())
+	if rec.Code != http.StatusOK || !ts.TrackingEnabled || ts.TrackingOpen || !ts.TrackingClick {
+		t.Fatalf("project tracking after disabling opens: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "PATCH", "/resend/domains/"+created.ID, key, map[string]any{"click_tracking": false}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("click tracking off: %d %s", rec.Code, rec.Body)
 	}
 	rec = jsonRequest(t, r, "GET", "/v1/settings/tracking", key, nil, nil)
 	if rec.Code != http.StatusOK || mustJSON[trackingSettings](t, rec.Body.Bytes()).TrackingEnabled {
-		t.Fatalf("project tracking after disabling: %d %s", rec.Code, rec.Body)
+		t.Fatalf("project tracking after disabling both: %d %s", rec.Code, rec.Body)
 	}
 	rec = jsonRequest(t, r, "PATCH", "/resend/domains/"+created.ID, key, map[string]any{
 		"tls": "opportunistic",
@@ -1053,7 +1061,6 @@ func TestResendUpdateDomain(t *testing.T) {
 		t.Fatalf("opportunistic tls: %d %s", rec.Code, rec.Body)
 	}
 	for _, body := range []map[string]any{
-		{"open_tracking": true, "click_tracking": false},
 		{"tls": "enforced"},
 		{"tracking_subdomain": "links.example.com"},
 		{"custom_return_path": "bounce.example.com"},

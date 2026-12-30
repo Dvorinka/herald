@@ -5,7 +5,7 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-r
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useDeleteDomain, useDomainHealthHistory, useDomainRecords, useDomains, useUpdateDomain } from "@/api/queries/domains";
+import { useDeleteDomain, useDomainHealthHistory, useDomainRecords, useDomainTracking, useDomains, useUpdateDomain, useUpdateDomainTracking, useVerifyDomainTracking } from "@/api/queries/domains";
 import { useProviders, useUpdateDomainProvider } from "@/api/queries/providers";
 import { useMtaStsPolicy, useTlsrptReports } from "@/api/queries/stats";
 import { Seal } from "@/components/brand/devices";
@@ -277,6 +277,93 @@ function MtaStsPolicy({ d }: { d: Domain }) {
  * provider selection itself lives in the Outbound provider section below;
  * this dialog only carries the two switches, so a save that changes neither
  * field the operator toggled never resets DNS verification. */
+function overrideValue(v: boolean | null | undefined): string {
+  return v === null || v === undefined ? "inherit" : v ? "on" : "off";
+}
+
+type TrackingField = "tracking_open" | "tracking_click" | "tracking_plaintext" | "tracking_metadata" | "tracking_require_consent";
+
+function DomainTrackingForm({ id, cur }: { id: string; cur: Schemas["DomainTrackingSettings"] }) {
+  useLocale();
+  const update = useUpdateDomainTracking();
+  const verify = useVerifyDomainTracking();
+  const [domain, setDomain] = useState(cur.tracking_domain ?? "");
+  const fields: { key: TrackingField; label: string }[] = [
+    { key: "tracking_open", label: t("Track opens") },
+    { key: "tracking_click", label: t("Track clicks") },
+    { key: "tracking_plaintext", label: t("Also rewrite plain-text links") },
+    { key: "tracking_metadata", label: t("Record client metadata") },
+    { key: "tracking_require_consent", label: t("Require recorded consent") },
+  ];
+  const patchField = (key: TrackingField, raw: string) => {
+    const body: Schemas["DomainTrackingUpdate"] = {};
+    body[key] = raw === "inherit" ? null : raw === "on";
+    update.mutate({ id, body }, { onError: (err) => toast.error(t("Not saved"), { description: err instanceof ApiError ? err.message : t("The request failed.") }) });
+  };
+  const saveDomain = (e: FormEvent) => {
+    e.preventDefault();
+    const cleaned = domain.trim().toLowerCase().replace(/\.$/, "");
+    const next = cleaned === "" ? null : cleaned;
+    update.mutate({ id, body: { tracking_domain: next } }, {
+      onSuccess: () => toast.success(t("Tracking settings updated")),
+      onError: (err) => toast.error(t("Not saved"), { description: err instanceof ApiError ? err.message : t("The request failed.") }),
+    });
+  };
+  const onVerify = () => verify.mutate(id, {
+    onSuccess: (d) => toast.success(d.tracking_domain_status === "verified" ? t("Tracking domain verified") : t("CNAME not pointing at herald yet")),
+    onError: (err) => toast.error(t("Not checked"), { description: err instanceof ApiError ? err.message : t("The request failed.") }),
+  });
+  return (
+    <section className="section" data-testid="domain-tracking">
+      <div className="section-head">
+        <h2>{t("Domain tracking")}</h2>
+        <span className="meta">{t("Overrides this sending domain; inherit uses the project setting")}</span>
+      </div>
+      <div className="field">
+        {fields.map((f) => (
+          <label key={f.key} className="field-label flex items-center justify-between gap-4" htmlFor={`domain-${f.key}`}>
+            <span>{f.label}</span>
+            <Select
+              id={`domain-${f.key}`}
+              className="h-9 w-40 rounded-md border border-border-strong bg-bg px-2 text-sm text-fg outline-none focus-visible:border-fg"
+              value={overrideValue(cur[f.key])}
+              disabled={update.isPending}
+              onChange={(e) => patchField(f.key, e.target.value)}
+              data-testid={`domain-${f.key}`}
+            >
+              <option value="inherit">{t("Inherit")}</option>
+              <option value="on">{t("On")}</option>
+              <option value="off">{t("Off")}</option>
+            </Select>
+          </label>
+        ))}
+      </div>
+      <form className="field" onSubmit={saveDomain}>
+        <Label htmlFor="domain-tracking-domain">{t("Custom tracking domain")}</Label>
+        <div className="flex gap-2">
+          <Input id="domain-tracking-domain" data-testid="domain-tracking-domain" placeholder="links.example.com" value={domain} onChange={(e) => setDomain(e.target.value)} />
+          <Button type="submit" variant="secondary" disabled={update.isPending} data-testid="domain-tracking-save">{t("Save")}</Button>
+          <Button type="button" variant="secondary" onClick={onVerify} disabled={verify.isPending || !cur.tracking_domain} data-testid="domain-tracking-verify">
+            {verify.isPending ? t("Checking…") : t("Verify CNAME")}
+          </Button>
+        </div>
+        <span className="field-help">
+          {t("Status:")} <span data-testid="domain-tracking-status">{cur.tracking_domain_status}</span>
+          {cur.tracking_domain_caa?.length ? <> · CAA: <span className="mono">{cur.tracking_domain_caa.join(", ")}</span></> : null}
+        </span>
+      </form>
+    </section>
+  );
+}
+
+function DomainTracking({ d }: { d: Domain }) {
+  useLocale();
+  const q = useDomainTracking(d.id);
+  if (q.isError) return <ErrorState error={q.error} retry={() => void q.refetch()} />;
+  if (!q.data) return <Loading rows={2} />;
+  return <DomainTrackingForm key={`${q.data.tracking_domain ?? ""}/${q.data.tracking_domain_status}/${q.data.tracking_open}/${q.data.tracking_click}/${q.data.tracking_plaintext}/${q.data.tracking_metadata}/${q.data.tracking_require_consent}`} id={d.id} cur={q.data} />;
+}
+
 function SendingSettings({ d }: { d: Domain }) {
   useLocale();
   const update = useUpdateDomain();
@@ -595,6 +682,7 @@ export default function Domains() {
               <Verify d={d} records={records.data.records} />
               {d.sending && <DomainProvider d={d} />}
               <SendingSettings d={d} />
+              <DomainTracking d={d} />
               <TlsrptReports d={d} />
               <MtaStsPolicy d={d} />
               <ProviderInstructions instructions={records.data.instructions} />
