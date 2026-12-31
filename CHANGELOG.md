@@ -6,6 +6,21 @@ follows the additive-only compatibility policy in
 
 ## [Unreleased]
 
+## [v1.15.0] - 2026-12-31
+
+### Added
+- Live AWS SNS spending and delivery monitoring for SNS SMS senders:
+  `GET /v1/sms/senders/{id}/monitoring` reads `MonthlySpendLimit` and
+  `DefaultSMSType` from SNS account attributes plus CloudWatch
+  `SMSMonthToDateSpentUSD` and `AWS/SMSVoice` month-to-date sent/delivered
+  text-message parts with the sender's stored SigV4 credentials; the Costs
+  dashboard renders a live spend/limit and delivery card per SNS sender with
+  80%/100% spend warnings, and `herald sms senders monitoring <id>` exposes
+  the same data in the CLI.
+
+### Changed
+- License moved to FSL-1.1-ALv2 with commercial licensing options.
+
 ## [v1.14.0] - 2026-12-30
 
 ### Added
