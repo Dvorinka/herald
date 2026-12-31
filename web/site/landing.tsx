@@ -331,7 +331,7 @@ function Cost() {
     <section className="cost" id="cost" aria-labelledby="cost-title">
       <div className="wrap">
         <Head n="05" tag="Cost" id="cost-title" title="What a month of mail costs">
-          herald itself is MIT and costs nothing; the only per-message bill is your provider's. Pick a volume, edit the rates, and watch the arithmetic -
+          herald itself is free to self-host under FSL-1.1-ALv2; the only per-message bill is your provider's. Pick a volume, edit the rates, and watch the arithmetic -
           every number here is an illustration computed from what you see, not a quote. In the app the Cost screen adds SMS volumes, manual monthly costs,
           a cost-over-time chart and Invico's own SES and SNS reference rates.
         </Head>
@@ -441,7 +441,7 @@ function Footer() {
         <div className="foot-brand">
           <Glyph className="brand-glyph" />
           <span>herald</span>
-          <p>Self-hosted email, SMS and push, MIT licensed.</p>
+          <p>Self-hosted email, SMS and push, source-available under FSL-1.1-ALv2.</p>
         </div>
         <nav aria-label="Project">
           <h2>Project</h2>

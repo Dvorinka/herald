@@ -31,7 +31,7 @@ inbound MIME, two-way SMS, push notifications, tracking, suppression, and
 signed webhooks - plus the things hosted APIs never give: the raw data, the
 event log, and the keys.
 
-Designed from first principles under the MIT license (see the
+Designed from first principles under the FSL-1.1-ALv2 license (see the
 [clean-room policy](docs/architecture.md#clean-room-policy)), herald combines:
 
 - **Predictable API-first contract** - OpenAPI 3.1 drives backend validation,
@@ -70,7 +70,7 @@ one wins.
    user could make themselves. Nothing is UI-only.
 5. **Dogfood before release.** Every release is proven in a production app
    before it is tagged.
-6. **Clean room, permissive license.** Original code, MIT licensed,
+6. **Clean room, source-available license.** Original code, FSL-1.1-ALv2 licensed,
    permissive dependencies only. See [CONTRIBUTING.md](CONTRIBUTING.md).
 7. **Boring and complete beats clever and partial.** A feature ships with
    its API, docs, tests, events and UI — or not at all. No stubs.
@@ -304,7 +304,7 @@ upgrade path is River (Postgres-native) before anything external.
 ### v0.0 — Foundations ✓
 
 - [x] Name, positioning, clean-room license analysis
-- [x] Public repo, MIT license, README, architecture + API docs
+- [x] Public repo, README, architecture + API docs (license now FSL-1.1-ALv2; foundational release was MIT)
 - [x] Contributor surface: issue forms, PR template with license attestation,
       CONTRIBUTING, Code of Conduct, SECURITY, development guide, CI skeleton
 - [x] Brand: monochrome trumpet mark, badge, lockups, hero

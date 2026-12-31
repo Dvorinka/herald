@@ -26,7 +26,8 @@ info:
     those paths use Resend's `{ "statusCode", "name", "message" }` shape;
     `name` carries herald's stable error code. See docs/api.md.
   license:
-    name: MIT
+    name: FSL-1.1-ALv2
+    url: https://fsl.software/
 servers:
   - url: /
 security:

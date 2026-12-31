@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: FSL-1.1-ALv2](https://img.shields.io/badge/license-FSL--1.1--ALv2-blue.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/Dvorinka/herald)](CHANGELOG.md)
 [![Go: 1.27+](https://img.shields.io/badge/go-1.27%2B-00ADD8.svg)](go.mod)
 [![OpenAPI: 3.1](https://img.shields.io/badge/OpenAPI-3.1-6BA539.svg)](api/openapi.yaml)
@@ -301,4 +301,4 @@ go privately per [SECURITY.md](SECURITY.md).
 
 ## License
 
-MIT - see [LICENSE](LICENSE).
+FSL-1.1-ALv2 - source-available, free for internal use and self-hosting; competing commercial use requires a commercial license. See [LICENSE](LICENSE) and [LICENSING.md](LICENSING.md). Each release converts to Apache-2.0 after two years.

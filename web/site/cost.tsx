@@ -26,7 +26,7 @@ const clampVolume = (v: number) => Math.min(COST_VOLUME_MAX, Math.max(COST_VOLUM
 
 /**
  * The cost estimator: pick a monthly volume, edit the assumptions, and watch
- * the arithmetic. herald itself is MIT and costs nothing; the self-hosted
+ * the arithmetic. herald itself is free to self-host; the self-hosted
  * line is the provider's per-1,000 rate (or no per-message fee on direct
  * delivery or your own SMTP), against a clearly labelled hosted-API example
  * from public pricing pages checked 2026-12-09. Every number is an illustration computed
@@ -175,7 +175,7 @@ export function Estimator() {
             <code>{selfFormula}</code>
           </p>
           <p className="cost-sub">
-            The software is MIT and costs nothing. {mode === "direct" ? "Direct delivery adds no per-message fee." : "The only bill is your provider's."}
+            The software is free to self-host under FSL-1.1-ALv2. {mode === "direct" ? "Direct delivery adds no per-message fee." : "The only bill is your provider's."}
           </p>
         </div>
         <div className="cost-line">

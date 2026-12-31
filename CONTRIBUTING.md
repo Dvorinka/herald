@@ -24,9 +24,9 @@ you're trying to do is a contribution.
 
 ## License hygiene — read this before writing code
 
-Herald is MIT-licensed and stays that way. That imposes one hard rule:
+Herald is source-available under the FSL-1.1-ALv2 license (see [LICENSE](LICENSE) and [LICENSING.md](LICENSING.md)). That imposes one hard rule:
 
-- **Never copy code** from AGPL-3.0, clause-restricted, MPL-2.0, or proprietary
+- **Never copy code** from AGPL-3.0, SSPL, BUSL, clause-restricted, MPL-2.0, or proprietary
   mail projects or provider frameworks. API shapes may follow de-facto
   conventions; implementations must be original and written clean-room.
 - Dependencies must be permissively licensed (MIT, Apache-2.0, BSD, ISC).
@@ -35,8 +35,10 @@ Herald is MIT-licensed and stays that way. That imposes one hard rule:
   dependency, name it in the PR description and justify why the standard
   library or existing `internal/mailproto` packages don't cover it.
 - By submitting a PR you certify you wrote the code or have the right to
-  submit it under the MIT license (that's the whole DCO — we don't require
-  sign-off trailers).
+  submit it, that your contribution is licensed under FSL-1.1-ALv2, and that
+  you grant TDvorak a perpetual, worldwide, royalty-free, irrevocable license
+  to relicense your contribution under the commercial license. No sign-off
+  trailer is required.
 
 Violations get reverted and the contributor is asked to rewrite. This isn't
 bureaucracy — it's the difference between an adoptable project and a lawsuit

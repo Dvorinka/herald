@@ -183,7 +183,7 @@ export const DEFAULT_CHANNEL: Channel = EMAIL_CHANNEL;
 export const FACTS = [
   "Email, SMS and push in one core",
   "One Go binary and PostgreSQL",
-  "MIT, written clean-room",
+  "FSL-1.1-ALv2, written clean-room",
   "OpenAPI first; MCP + Go, TS and Python SDKs",
   "English + Czech, WCAG 2.2 AA",
   "Resend-compatible /resend/*",
@@ -271,7 +271,7 @@ export const RUN_FACTS = [
   { k: "One Go binary and PostgreSQL", v: "No queue, no cache, no second service. A Postgres outbox does the work, so a second replica is safe." },
   { k: "Your mail stays in your database", v: "Raw inbound messages, events and suppressions live in your Postgres. Nothing reports back anywhere." },
   { k: "The contract comes first", v: "The OpenAPI spec is written before the code; the dashboard client, Go, TypeScript and Python SDKs, CLI and MCP tools all follow it." },
-  { k: "MIT, written clean-room", v: "No code taken from the projects it learned from. Dependencies stay MIT, Apache or BSD; the Terraform provider and n8n node live in their own modules." },
+  { k: "FSL-1.1-ALv2, written clean-room", v: "No code taken from the projects it learned from. Dependencies stay MIT, Apache or BSD; the Terraform provider and n8n node live in their own modules." },
 ];
 
 /** The dashboard's screens. `file` is the screenshot's name in docs/web/screens; each has a light and a dark one. */
@@ -345,7 +345,7 @@ export const COST_VOLUME_MAX = 2_000_000;
 export const COST_VOLUME_STEP = 1_000;
 export const COST_DEFAULT_VOLUME = 50_000;
 
-/** The self-hosted assumption: herald is MIT and costs nothing; the provider bills per 1,000. */
+/** The self-hosted assumption: herald is free to self-host; the provider bills per 1,000. */
 export const COST_DEFAULT_RATE = 0.1;
 export const COST_RATE_NOTE = "Amazon SES is about $0.10 per 1,000 (public pricing, checked 2026-12-09). Edit it to match your provider.";
 
