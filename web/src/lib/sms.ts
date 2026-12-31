@@ -19,6 +19,20 @@ export type SmsMessageStatus = "queued" | "scheduled" | "sending" | "sent" | "de
 export type SmsConfigValue = string | number | boolean | null;
 export type SmsConfig = Record<string, SmsConfigValue>;
 
+export interface SnsMonitoring {
+  sender_id: string;
+  region: string;
+  sms_type: string;
+  monthly_spend_limit_usd: number;
+  month_to_date_spend_usd: number;
+  remaining_budget_usd: number;
+  month_to_date_sent_parts: number;
+  month_to_date_delivered_parts: number;
+  delivery_rate: number;
+  spend_metric_at: string | null;
+  checked_at: string;
+}
+
 export interface SmsSender {
   id: string;
   kind: SmsSenderKind;
@@ -545,6 +559,10 @@ export async function rotateSmsSenderToken(project: string, id: string): Promise
 
 export async function testSmsSender(project: string, id: string): Promise<{ ok: boolean; detail?: string }> {
   return request<{ ok: boolean; detail?: string }>(project, "POST", `/v1/sms/senders/${encodeURIComponent(id)}/test`, {});
+}
+
+export async function getSmsSenderMonitoring(project: string, id: string): Promise<SnsMonitoring> {
+  return request<SnsMonitoring>(project, "GET", `/v1/sms/senders/${encodeURIComponent(id)}/monitoring`);
 }
 
 export async function listSmsMessages(project: string, filters: SmsMessageFilters): Promise<SmsList<SmsMessage>> {

@@ -4,11 +4,11 @@
 
 Every operation in [api/openapi.yaml](../api/openapi.yaml) has a decision: a CLI command, an MCP task tool and action, or an explicit reason it is deliberately excluded from agent surfaces. [internal/surface/coverage.yaml](../internal/surface/coverage.yaml) is the source of truth; `TestAPICoverageComplete` and `go run ./scripts/surface_docs --check` fail CI when a new API operation lacks a decision.
 
-- API operations: **355**
-- Non-excluded operations: **288**
-- CLI decisions: **288** (mapping to **238** unique CLI commands)
+- API operations: **356**
+- Non-excluded operations: **289**
+- CLI decisions: **289** (mapping to **239** unique CLI commands)
 - MCP decisions: **270** (mapping to **222** unique tool/action pairs)
-- MCP-excluded operations: **18**
+- MCP-excluded operations: **19**
 - Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **67**
 
 Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with the native or compatibility capability where one exists; they are not additional distinct reachable operations. Three Resend-only operations (`resendGetDomain`, `resendUpdateBroadcast`, `resendUpdateEmail`) route through `/resend/*` with API-key auth only, so dashboard sessions cannot call them; `resendGetReceivedEmailAttachment` is CLI-shared with native `getInboundAttachment` and MCP-excluded because agent surfaces use the native binary attachment action. All other CLI/MCP traffic speaks the native `/v1` contract.
@@ -131,6 +131,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `getSMSInbound` | GET | `/v1/sms/inbound/{id}` | `herald sms inbound get` | `sms` / `inbound_get` |  |
 | `getSMSMessage` | GET | `/v1/sms/messages/{id}` | `herald sms get` | `sms` / `get` |  |
 | `getSMSSender` | GET | `/v1/sms/senders/{id}` | `herald sms senders get` | `sms_senders` / `get` |  |
+| `getSMSSenderMonitoring` | GET | `/v1/sms/senders/{id}/monitoring` | `herald sms senders monitoring` | excluded: Live AWS account and CloudWatch lookup using stored sender credentials; keeps the MCP tool catalog within budget. |  |
 | `getSMSTemplate` | GET | `/v1/sms/templates/{id}` | `herald sms templates get` | `sms_templates` / `get` |  |
 | `getSegment` | GET | `/v1/segments/{id}` | `herald segments get` | `segments` / `get` |  |
 | `getStats` | GET | `/v1/stats` | `herald analytics stats` | `analytics` / `stats` |  |

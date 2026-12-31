@@ -2441,6 +2441,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sms/senders/{id}/monitoring": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Live AWS SNS spending and delivery metrics for an SNS sender
+         * @description Requires the `sms:read` scope. AWS SNS senders only (400 otherwise). Uses the sender's stored SigV4 credentials to read the account's `MonthlySpendLimit` and `DefaultSMSType` via SNS GetSMSAttributes, the CloudWatch `AWS/SNS` `SMSMonthToDateSpentUSD` metric, and the `AWS/SMSVoice` text-message parts sent and delivered for the current UTC month. Requires `sns:GetSMSAttributes` and `cloudwatch:GetMetricStatistics` on the IAM principal.
+         */
+        get: operations["getSMSSenderMonitoring"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sms/messages": {
         parameters: {
             query?: never;
@@ -7939,6 +7959,31 @@ export interface components {
             id: string;
             kind: components["schemas"]["SMSSenderKind"];
             ok: boolean;
+        };
+        SNSMonitoring: {
+            sender_id: string;
+            region: string;
+            /** @description AWS SNS DefaultSMSType (Transactional or Promotional). */
+            sms_type: string;
+            /** @description SNS MonthlySpendLimit account attribute in USD. */
+            monthly_spend_limit_usd: number;
+            /** @description Latest CloudWatch AWS/SNS SMSMonthToDateSpentUSD datapoint; 0 when no datapoint exists. */
+            month_to_date_spend_usd: number;
+            /** @description monthly_spend_limit_usd minus month_to_date_spend_usd, floored at 0. */
+            remaining_budget_usd: number;
+            /** @description AWS/SMSVoice NumberOfTextMessagePartsSent sum for the current UTC month. */
+            month_to_date_sent_parts: number;
+            /** @description AWS/SMSVoice NumberOfTextMessagePartsDelivered sum for the current UTC month. */
+            month_to_date_delivered_parts: number;
+            /** @description delivered parts divided by sent parts (0 when nothing was sent yet). */
+            delivery_rate: number;
+            /**
+             * Format: date-time
+             * @description Timestamp of the latest SMSMonthToDateSpentUSD datapoint, null when none exists.
+             */
+            spend_metric_at?: string | null;
+            /** Format: date-time */
+            checked_at: string;
         };
         SMSMessage: {
             /** @example sms_01J */
@@ -14927,6 +14972,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SMSSenderTestResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSMSSenderMonitoring: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SNSMonitoring"];
                 };
             };
             default: components["responses"]["Error"];

@@ -94,6 +94,7 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald sms senders delete` | DELETE | `/v1/sms/senders/{id}` | Delete an SMS sender |
 | `herald sms senders get` | GET | `/v1/sms/senders/{id}` | One SMS sender, without credentials |
 | `herald sms senders list` | GET | `/v1/sms/senders` | SMS senders configured in this project, without credentials |
+| `herald sms senders monitoring` | GET | `/v1/sms/senders/{id}/monitoring` | Live AWS SNS spending and delivery metrics for an SNS sender |
 | `herald sms senders rotate-token` | POST | `/v1/sms/senders/{id}/rotate-token` | Rotate an Android sender's device token (shown once) |
 | `herald sms senders test` | POST | `/v1/sms/senders/{id}/test` | Probe a provider sender without sending a message |
 | `herald sms senders update` | PATCH | `/v1/sms/senders/{id}` | Update an SMS sender (credentials merge, write-only) |

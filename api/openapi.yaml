@@ -4642,6 +4642,31 @@ paths:
               schema: { $ref: "#/components/schemas/SMSSenderTestResult" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/sms/senders/{id}/monitoring:
+    get:
+      tags: [sms]
+      operationId: getSMSSenderMonitoring
+      summary: Live AWS SNS spending and delivery metrics for an SNS sender
+      description: >-
+        Requires the `sms:read` scope. AWS SNS senders only (400 otherwise).
+        Uses the sender's stored SigV4 credentials to read the account's
+        `MonthlySpendLimit` and `DefaultSMSType` via SNS GetSMSAttributes, the
+        CloudWatch `AWS/SNS` `SMSMonthToDateSpentUSD` metric, and the
+        `AWS/SMSVoice` text-message parts sent and delivered for the current
+        UTC month. Requires `sns:GetSMSAttributes` and
+        `cloudwatch:GetMetricStatistics` on the IAM principal.
+      x-herald-since: v1.15
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SNSMonitoring" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/sms/messages:
     get:
       tags: [sms]
@@ -13379,6 +13404,43 @@ components:
         id: { type: string }
         kind: { $ref: "#/components/schemas/SMSSenderKind" }
         ok: { type: boolean }
+
+    SNSMonitoring:
+      type: object
+      required: [sender_id, region, sms_type, monthly_spend_limit_usd, month_to_date_spend_usd, remaining_budget_usd, month_to_date_sent_parts, month_to_date_delivered_parts, delivery_rate, checked_at]
+      properties:
+        sender_id: { type: string }
+        region: { type: string }
+        sms_type:
+          type: string
+          description: AWS SNS DefaultSMSType (Transactional or Promotional).
+        monthly_spend_limit_usd:
+          type: number
+          description: SNS MonthlySpendLimit account attribute in USD.
+        month_to_date_spend_usd:
+          type: number
+          description: Latest CloudWatch AWS/SNS SMSMonthToDateSpentUSD datapoint; 0 when no datapoint exists.
+        remaining_budget_usd:
+          type: number
+          description: monthly_spend_limit_usd minus month_to_date_spend_usd, floored at 0.
+        month_to_date_sent_parts:
+          type: integer
+          minimum: 0
+          description: AWS/SMSVoice NumberOfTextMessagePartsSent sum for the current UTC month.
+        month_to_date_delivered_parts:
+          type: integer
+          minimum: 0
+          description: AWS/SMSVoice NumberOfTextMessagePartsDelivered sum for the current UTC month.
+        delivery_rate:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: delivered parts divided by sent parts (0 when nothing was sent yet).
+        spend_metric_at:
+          type: [string, "null"]
+          format: date-time
+          description: Timestamp of the latest SMSMonthToDateSpentUSD datapoint, null when none exists.
+        checked_at: { type: string, format: date-time }
 
     SMSMessage:
       type: object

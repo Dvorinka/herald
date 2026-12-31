@@ -1932,6 +1932,19 @@ v1.7 SMS phase 2 adds:
   Quiet-hour deliveries are deferred to the end of the window without
   counting an attempt; paced senders claim at most one in-flight message
   while waiting out the interval.
+- **AWS SNS live monitoring (v1.15)**: `GET /v1/sms/senders/{id}/monitoring`
+  (`sms:read`, live key, SNS senders only) uses the sender's stored SigV4
+  credentials to read the account `MonthlySpendLimit` and `DefaultSMSType`
+  (SNS `GetSMSAttributes`), the latest CloudWatch `AWS/SNS`
+  `SMSMonthToDateSpentUSD` datapoint, and the current UTC month's
+  `AWS/SMSVoice` text-message parts sent/delivered. The response carries
+  `monthly_spend_limit_usd`, `month_to_date_spend_usd`,
+  `remaining_budget_usd`, `month_to_date_sent_parts`,
+  `month_to_date_delivered_parts`, `delivery_rate`, `spend_metric_at` and
+  `checked_at`. Requires `sns:GetSMSAttributes` and
+  `cloudwatch:GetMetricStatistics`; AccessDenied answers
+  `502 sms_monitoring_rejected`. The Costs dashboard shows a live card per
+  SNS sender with spend-vs-limit and CloudWatch counts.
 
 Full detail: [transports.md](transports.md#sms-text-messages-out-v10) and
 the spec operations under `api/openapi.yaml`.

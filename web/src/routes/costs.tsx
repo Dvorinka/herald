@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 
 import { ApiError, api, scoped, unwrap, type Schemas } from "@/api/client";
+import { useSmsSenderMonitoring, useSmsSenders } from "@/api/queries/sms";
 import { useCosts, useStats } from "@/api/queries/stats";
 import { CapCells, Meter } from "@/components/brand/devices";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
@@ -29,9 +30,10 @@ import {
   parseRatePerThousand,
   providerShare,
 } from "@/lib/cost";
-import { formatNumber } from "@/lib/format";
+import { formatNumber, formatRelative } from "@/lib/format";
 import { t, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
+import type { SmsSender } from "@/lib/sms";
 
 type Range = Schemas["StatsRange"];
 type CostEntry = Schemas["CostEntry"];
@@ -56,6 +58,64 @@ function bucketLabel(isoStart: string, range: Range): string {
 const CATEGORIES = ["hosting", "provider", "software", "domain", "other"] as const;
 type CostCategory = (typeof CATEGORIES)[number];
 
+function SnsMonitoringCard({ sender }: { sender: SmsSender }) {
+  useLocale();
+  const q = useSmsSenderMonitoring(sender.id, sender.credentials_set);
+  const region = typeof sender.config.region === "string" ? sender.config.region : "";
+  return (
+    <div className="card" data-testid="sns-monitor-card">
+      <div className="card-head">
+        <h3 className="text-base font-semibold">{sender.name}</h3>
+        <span className="meta">{[region, q.data?.sms_type].filter(Boolean).join(" · ") || "AWS SNS"}</span>
+      </div>
+      {q.isError ? (
+        <div className="mt-3 flex flex-wrap items-center gap-3" role="alert">
+          <p className="text-sm t-gules-text">
+            {t("Live AWS monitoring failed: {error}", { error: q.error instanceof ApiError ? q.error.message : t("The request failed.") })}
+          </p>
+          <Button variant="secondary" size="sm" onClick={() => void q.refetch()} data-testid="sns-monitor-retry">{t("Retry")}</Button>
+        </div>
+      ) : !sender.credentials_set ? (
+        <p className="mt-3 text-sm t-gules-text" role="status">{t("No credentials are stored for this sender.")}</p>
+      ) : !q.data ? (
+        <p className="mt-3 text-sm text-fg-muted" aria-busy="true">{t("Loading…")}</p>
+      ) : (
+        (() => {
+          const m = q.data;
+          const limit = m.monthly_spend_limit_usd;
+          const spend = m.month_to_date_spend_usd;
+          const rate = m.month_to_date_sent_parts > 0 ? `${Math.round(m.delivery_rate * 100)}%` : "—";
+          return (
+            <div className="mt-3 grid gap-3">
+              <div>
+                <div className="figure">
+                  {formatUsd(spend)}{limit > 0 ? <small> / {formatUsd(limit)}</small> : null}
+                </div>
+                <div className="figure-l">{t("Monthly spend")} · {t("Checked {when}", { when: formatRelative(m.checked_at) })}</div>
+                {limit > 0 && <div className="mt-2"><CapCells used={spend} cap={limit} n={24} /></div>}
+              </div>
+              {limit <= 0 ? (
+                <p className="text-sm t-gules-text" role="status">{t("SNS MonthlySpendLimit is not configured.")}</p>
+              ) : spend >= limit ? (
+                <p className="text-sm t-gules-text" role="status">{t("Monthly spend limit reached")}</p>
+              ) : spend >= limit * 0.8 ? (
+                <p className="text-sm t-or" role="status">{t("Above 80% of monthly spend limit")}</p>
+              ) : null}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div><div className="gate-k">{t("Remaining budget")}</div><div className="font-medium tabular-nums">{formatUsd(m.remaining_budget_usd)}</div></div>
+                <div><div className="gate-k">{t("Parts sent")}</div><div className="font-medium tabular-nums">{formatNumber(m.month_to_date_sent_parts)}</div></div>
+                <div><div className="gate-k">{t("Parts delivered")}</div><div className="font-medium tabular-nums">{formatNumber(m.month_to_date_delivered_parts)}</div></div>
+                <div><div className="gate-k">{t("Delivery rate")}</div><div className="font-medium tabular-nums">{rate}</div></div>
+              </div>
+              <p className="field-help">{t("Requires sns:GetSMSAttributes and cloudwatch:GetMetricStatistics on the sender's IAM principal.")}</p>
+            </div>
+          );
+        })()
+      )}
+    </div>
+  );
+}
+
 export default function Costs() {
   useLocale();
   const project = useProject();
@@ -63,6 +123,8 @@ export default function Costs() {
   const [range, setRange] = useState<Range>("30d");
   const stats = useStats(range, { groupBy: "provider" });
   const costs = useCosts(range);
+  const senders = useSmsSenders();
+  const snsSenders = (senders.data?.data ?? []).filter((s) => s.kind === "sns");
   const initialPrefs = useMemo(() => loadCostPreferences(), []);
   const [rates, setRates] = useState<RateBook>(() => initialPrefs.rates);
   const [smsRates, setSmsRates] = useState<RateBook>(() => initialPrefs.smsRates);
@@ -323,6 +385,18 @@ export default function Costs() {
                   <span className="inline-flex items-center gap-2 t-vert"><i className="cell" aria-hidden="true" />{t("SMS")}: <b className="tabular-nums text-fg">{formatUsd(summary.monthlySmsCost)}</b></span>
                   <span className="inline-flex items-center gap-2 t-purpure"><i className="cell" aria-hidden="true" />{t("Manual recurring")}: <b className="tabular-nums text-fg">{formatUsd(summary.manualMonthly)}</b></span>
                 </div>
+              </div>
+            </section>
+          )}
+
+          {snsSenders.length > 0 && (
+            <section className="section card" aria-labelledby="costs-sns-title" data-testid="costs-sns-monitoring">
+              <div className="card-head">
+                <h2 id="costs-sns-title">{t("AWS SNS live monitoring")}</h2>
+                <span className="meta">{t("SNS account attributes and CloudWatch usage")}</span>
+              </div>
+              <div className="mt-4 grid gap-4 md:grid-cols-2">
+                {snsSenders.map((sender) => <SnsMonitoringCard key={sender.id} sender={sender} />)}
               </div>
             </section>
           )}
