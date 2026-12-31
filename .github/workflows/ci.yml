@@ -71,6 +71,8 @@ jobs:
           node-version: 24
       - name: Release image alias policy
         run: sh scripts/release-latest-test.sh
+      - name: Release OIDC policy
+        run: sh scripts/release-oidc-test.sh
       - name: no merge-conflict markers
         run: "! git grep -nE '^(<<<<<<<|>>>>>>>) '"
       - name: gofmt

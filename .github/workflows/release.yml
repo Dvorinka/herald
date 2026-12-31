@@ -177,13 +177,7 @@ jobs:
           echo "IMAGE_REF=$ref" >> "$GITHUB_ENV"
       - name: Check OIDC support
         id: oidc
-        run: |
-          if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "OIDC token issuer not configured; skipping keyless image signing and attestation."
-          fi
+        run: sh scripts/release-oidc.sh >> "$GITHUB_OUTPUT"
       - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
         if: (steps.build-ghcr.outputs.digest != '' || steps.build-dockerhub.outputs.digest != '') && steps.oidc.outputs.enabled == 'true'
       - name: Sign image (keyless)
