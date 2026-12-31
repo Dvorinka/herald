@@ -1970,6 +1970,7 @@ export const SMS_TWILIO_ID = "smss_7TwilioAcme1";
 export const SMS_ANDROID_ID = "smss_7AndroidPh1";
 export const SMS_VONAGE_ID = "smss_7VonageAcme1";
 export const SMS_TELNYX_ID = "smss_7TelnyxAcme1";
+export const SMS_SNS_ID = "smss_7SnsInvico1";
 
 /** SMS fixtures mirroring the fixed gateway contract: provider senders, one online device, mixed-status and two-way messages. */
 function seedSms(store: ProjectStore) {
@@ -1988,6 +1989,12 @@ function seedSms(store: ProjectStore) {
       id: SMS_TELNYX_ID, kind: "telnyx", name: "Telnyx (EU)", enabled: true,
       from_number: "+420777555019", credentials_set: true, config: {},
       last_seen_at: null, created_at: iso(T0 - 6 * DAY), updated_at: iso(T0 - 6 * DAY),
+    },
+    {
+      id: SMS_SNS_ID, kind: "sns", name: "Amazon SNS (INVICO)", enabled: true,
+      from_number: "INVICO", credentials_set: true,
+      config: { region: "eu-north-1", sms_type: "transactional" },
+      last_seen_at: null, created_at: iso(T0 - 8 * DAY), updated_at: iso(T0 - 8 * DAY),
     },
     {
       id: SMS_ANDROID_ID, kind: "android", name: "Pixel 8 (office)", enabled: true,

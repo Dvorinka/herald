@@ -1,6 +1,6 @@
 import { DateTimeField } from "@/components/ui/date-time-field";
 import { Select } from "@/components/ui/select";
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
@@ -21,7 +21,6 @@ import {
   createSmsSender,
   listSmsInbound,
   listSmsMessages,
-  listSmsSenders,
   measureSmsBody,
   smsRoleAllows,
   type CreateSmsSenderForm,
@@ -42,14 +41,7 @@ export const SMS_SENDER_KINDS: { value: SmsSenderKind; label: string }[] = [
   { value: "android", label: "Android device" },
 ];
 
-export function useSmsSenders() {
-  const project = useProject();
-  return useQuery({
-    queryKey: ["sms-senders", project],
-    queryFn: () => listSmsSenders(project),
-    staleTime: 10_000,
-  });
-}
+export { useSmsSenders } from "@/api/queries/sms";
 
 /** Paged list of outbound SMS messages; `rows` flattens every loaded page. */
 export function useSmsMessages(filters: { status?: string; senderId?: string; q?: string }) {

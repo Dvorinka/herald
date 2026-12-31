@@ -348,6 +348,9 @@ operations:
   getSMSSender:
     cli: sms senders get
     mcp: sms_senders/get
+  getSMSSenderMonitoring:
+    cli: sms senders monitoring
+    mcp_excluded: Live AWS account and CloudWatch lookup using stored sender credentials; keeps the MCP tool catalog within budget.
   getSMSTemplate:
     cli: sms templates get
     mcp: sms_templates/get

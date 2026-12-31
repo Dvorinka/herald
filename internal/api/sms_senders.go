@@ -632,4 +632,54 @@ func (h *handlers) testSMSSender(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"id": snd.ID, "kind": snd.Kind, "ok": true})
 }
 
+func (h *handlers) getSMSSenderMonitoring(c *gin.Context) {
+	projectID := keyOf(c).ProjectID
+	snd, err := h.store.GetSMSSender(c.Request.Context(), projectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "sms_sender_not_found", "No such SMS sender in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the SMS sender. Try again shortly.")
+		return
+	}
+	if snd.Kind != "sns" {
+		fail(c, http.StatusBadRequest, "invalid_request", "Only AWS SNS senders expose live spend and CloudWatch monitoring.")
+		return
+	}
+	creds, err := h.openSMSCreds(snd)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the stored credentials. Try again shortly.")
+		return
+	}
+	guard := h.webhookGuard
+	if guard == nil {
+		guard = netguard.NewDefault()
+	}
+	adapter, err := smsprovider.NewForSender(snd, creds, guard.HTTPClient(15*time.Second))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_request", "This sender is not configured completely enough to monitor: "+err.Error())
+		return
+	}
+	monitor, ok := adapter.(smsprovider.SNSMonitor)
+	if !ok {
+		fail(c, http.StatusBadRequest, "invalid_request", "This sender kind does not expose live monitoring.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
+	defer cancel()
+	out, err := monitor.Monitoring(ctx)
+	if err != nil {
+		status := http.StatusServiceUnavailable
+		code := "sms_monitoring_failed"
+		if smsprovider.IsPermanent(err) {
+			status, code = http.StatusBadGateway, "sms_monitoring_rejected"
+		}
+		fail(c, status, code, "The AWS monitoring query failed: "+err.Error())
+		return
+	}
+	out.SenderID = snd.ID
+	c.JSON(http.StatusOK, out)
+}
+
 // --- messages ---

@@ -920,6 +920,11 @@ test("costs estimates provider spend from editable rates and a benchmark", async
   await expect(page.getByRole("alert")).toContainText("Some rates are not valid non-negative numbers");
   await page.getByTestId("costs-rate-ses").fill("0.10");
   await page.getByTestId("costs-benchmark-rate").fill("0.40");
+  await expect(page.getByTestId("costs-sns-monitoring")).toContainText("Amazon SNS (INVICO)");
+  const snsCard = page.getByTestId("sns-monitor-card").filter({ hasText: "Amazon SNS (INVICO)" });
+  await expect(snsCard).toContainText("$50.00");
+  await expect(snsCard).toContainText("Parts sent");
+  await expect(snsCard).toContainText("Delivery rate");
 });
 
 test("creates an expiring agent inbox address and deletes it", async ({ page }) => {

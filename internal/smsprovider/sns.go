@@ -167,14 +167,20 @@ func (s *SNS) do(ctx context.Context, form url.Values) ([]byte, int, error) {
 // x-amz-content-sha256, x-amz-date and, when temporary credentials are in
 // use, x-amz-security-token — the same approach as the SESv2 signer.
 func (s *SNS) sign(req *http.Request, payload []byte) {
-	now := s.cfg.Now().UTC()
+	signAWSSigV4(req, payload, "sns", s.cfg.Region, s.cfg.AccessKeyID, s.cfg.SecretAccessKey, s.cfg.SessionToken, s.cfg.Now())
+}
+
+// signAWSSigV4 signs an AWS Query API request with SigV4. service is the
+// SigV4 signing name ("sns", "monitoring", ...).
+func signAWSSigV4(req *http.Request, payload []byte, service, region, accessKey, secretKey, sessionToken string, now time.Time) {
+	now = now.UTC()
 	payloadHash := sha256.Sum256(payload)
 	payloadHashHex := hex.EncodeToString(payloadHash[:])
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
 	req.Header.Set("X-Amz-Date", now.Format("20060102T150405Z"))
 	req.Header.Set("X-Amz-Content-Sha256", payloadHashHex)
-	if s.cfg.SessionToken != "" {
-		req.Header.Set("X-Amz-Security-Token", s.cfg.SessionToken)
+	if sessionToken != "" {
+		req.Header.Set("X-Amz-Security-Token", sessionToken)
 	}
 
 	headers := map[string]string{
@@ -183,8 +189,8 @@ func (s *SNS) sign(req *http.Request, payload []byte) {
 		"x-amz-content-sha256": payloadHashHex,
 		"x-amz-date":           req.Header.Get("X-Amz-Date"),
 	}
-	if s.cfg.SessionToken != "" {
-		headers["x-amz-security-token"] = s.cfg.SessionToken
+	if sessionToken != "" {
+		headers["x-amz-security-token"] = sessionToken
 	}
 	names := make([]string, 0, len(headers))
 	for n := range headers {
@@ -202,14 +208,14 @@ func (s *SNS) sign(req *http.Request, payload []byte) {
 	}
 	canonical := strings.Join([]string{req.Method, canonURI, req.URL.RawQuery, canonHeaders.String(), signedHeaders, payloadHashHex}, "\n")
 	dateStamp := now.Format("20060102")
-	scope := fmt.Sprintf("%s/%s/sns/aws4_request", dateStamp, s.cfg.Region)
+	scope := fmt.Sprintf("%s/%s/%s/aws4_request", dateStamp, region, service)
 	canonHash := sha256.Sum256([]byte(canonical))
 	toSign := "AWS4-HMAC-SHA256\n" + now.Format("20060102T150405Z") + "\n" + scope + "\n" + hex.EncodeToString(canonHash[:])
-	signature := hex.EncodeToString(snsHMACChain(s.cfg.SecretAccessKey, dateStamp, s.cfg.Region, toSign))
-	req.Header.Set("Authorization", fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s", s.cfg.AccessKeyID, scope, signedHeaders, signature))
+	signature := hex.EncodeToString(awsHMACChain(secretKey, dateStamp, region, service, toSign))
+	req.Header.Set("Authorization", fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s", accessKey, scope, signedHeaders, signature))
 }
 
-func snsHMACChain(secret, date, region, toSign string) []byte {
+func awsHMACChain(secret, date, region, service, toSign string) []byte {
 	h := func(key []byte, data string) []byte {
 		m := hmac.New(sha256.New, key)
 		m.Write([]byte(data))
@@ -217,7 +223,7 @@ func snsHMACChain(secret, date, region, toSign string) []byte {
 	}
 	kDate := h([]byte("AWS4"+secret), date)
 	kRegion := h(kDate, region)
-	kService := h(kRegion, "sns")
+	kService := h(kRegion, service)
 	kSigning := h(kService, "aws4_request")
 	return h(kSigning, toSign)
 }

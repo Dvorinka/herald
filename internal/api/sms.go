@@ -946,6 +946,7 @@ func (h *handlers) registerSMSRoutes(v1 *gin.RouterGroup) {
 	v1.DELETE("/sms/senders/:id", need(apikey.SMSAdmin), h.deleteSMSSender)
 	v1.POST("/sms/senders/:id/rotate-token", need(apikey.SMSAdmin), h.rotateSMSToken)
 	v1.POST("/sms/senders/:id/test", need(apikey.SMSAdmin), needLiveKey(), h.testSMSSender)
+	v1.GET("/sms/senders/:id/monitoring", need(apikey.SMSRead), needLiveKey(), h.getSMSSenderMonitoring)
 	v1.POST("/sms/batch", need(apikey.SMSSend), needLiveKey(), h.sendSMSBatch)
 	v1.POST("/sms/lookup", need(apikey.SMSRead), needLiveKey(), h.lookupSMSNumber)
 	v1.POST("/sms/templates", need(apikey.SMSAdmin), h.createSMSTemplate)

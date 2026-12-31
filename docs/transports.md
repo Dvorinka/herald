@@ -973,6 +973,19 @@ never imply them; only legacy `admin` passes). A sender is one of:
   callback on this path, so `sent` is terminal, like `http`. See
   [AWS SNS SMS pricing](https://aws.amazon.com/sns/sms-pricing/) for
   per-country rates (linked, not copied — they change).
+  **Spend and delivery monitoring (v1.15):** `GET
+  /v1/sms/senders/{id}/monitoring` reads `sns:GetSMSAttributes` for the
+  account `MonthlySpendLimit` and `DefaultSMSType`, the CloudWatch
+  `AWS/SNS` `SMSMonthToDateSpentUSD` latest datapoint, and the
+  `AWS/SMSVoice` `NumberOfTextMessagePartsSent`/`Delivered` month-to-date
+  sums using the same sealed SigV4 credentials. Requires
+  `sns:GetSMSAttributes` and `cloudwatch:GetMetricStatistics`; non-SNS
+  senders answer 400 and rejected AWS credentials answer `502
+  sms_monitoring_rejected`. The Costs dashboard renders a live card per SNS
+  sender (spend vs limit, remaining budget, parts sent/delivered, delivery
+  rate) and warns when `MonthlySpendLimit` is unset or spend crosses 80% or
+  100% of it. These are aggregate account/region metrics, not per-message
+  delivery receipts; SNS SMS delivery receipts still rely on DLR logs.
 - **`vonage`** — Vonage (Nexmo) through its SMS API (`POST
   https://rest.nexmo.com/sms/json`, Basic Auth with the sealed
   `api_key`/`api_secret`, JSON body `{from, to, text, type: "text"}`).
