@@ -693,13 +693,28 @@ Exit criteria: every API operation has a generated, CI-enforced CLI/MCP/exclusio
 - [x] Onboarding: `herald mcp install claude|codex|cursor|opencode|vscode` previews a masked diff, atomically merges existing JSON/TOML configs (mode `0600`), `--dry-run`/`--json`; Connect page at `/connect` creates a scoped token (default read), copies five client configs and shows last agent connection (`last_mcp_at`) and key list; verified at 1440x900 and 390x844 in light/dark with zero overflow, DOM/a11y checks on desktop and mobile (including Connect at 390px in light/dark) plus manual screenshot inspection of the Connect desktop/mobile captures; generated `docs/cli.md`, `docs/mcp.md`, `docs/api-coverage.md`, `llms.txt`, docs site pages; README/dependencies refreshed.
 - [x] Real E2E proofs (`cmd/herald/phase2_e2e_test.go`) against scratch Postgres + loopback SMTP sink using only CLI, only streamable HTTP MCP and only stdio MCP: verify domain, send test-mode email, trace event chain, check audit; sink connection count asserted zero. Metrics: MCP advertised tools 71 -> 32; serialized tools/list 34,252 B (~8,563 tokens) -> 33,827 B (~8,457 tokens); surface decisions before ~66/328 (~20.1%) -> 261/328 non-excluded (79.6%) with 261 CLI decisions / 212 unique CLI commands, 248 MCP decisions / 201 unique tool/action pairs, 13 MCP-excluded, 67 explicit exclusions, shared Resend aliases not counted as distinct operations, and a checked-in decision map + CI gate.
 
-### v1.11 - Dashboard 2: ten pages, one-press connections *(next)*
+### v1.11.0 - v1.16.1 - Shipped release history *(shipped)*
+
+Tagged releases on `main` recorded in [CHANGELOG.md](CHANGELOG.md); the
+Dashboard 2 (`H1`-`H16`) and Settings sovereignty (`S11.1`-`S11.5`)
+workstreams remain tracked separately below.
+
+- [x] `v1.11.0`-`v1.11.1`: Campaign compliance (`/v1/settings/campaigns`, preflight, insights, pacing, reputation guard), dashboard cell-based restyle, hub navigation, project usage guardrails (`/v1/settings/usage-limits`), SES inbound source probe, SMS `q` search/pagination, and Resend custom `Message-ID` compatibility.
+- [x] `v1.12.0`-`v1.12.1`: Integrated Costs view with automatic provider usage and manual recurring monthly costs, verified project-owned sender domain gates, global domain uniqueness, shared batch idempotency namespace, single-use double opt-in tokens, and TOTP session revocation.
+- [x] `v1.13.0`: Privacy-first engagement tracking across email/SMS/push (`contact_consents`, `tracking_links`, domain tracking overrides), deliverability snapshots + Google Postmaster Tools API v2 poller, and security hardening across netguard, mailproto, auth, key separation, strict callback auth, OIDC, and security telemetry.
+- [x] `v1.14.0`: Mailgun Inbox Placement runner, unified machine-open flags, multi-sender identities (`/v1/senders`), alert minimum sample size + SES simulator exclusion, built-in SMTP MX posture & `herald doctor mx` & TLS hot-reload, Spend snapshot on Overview, Connect client marks, and in-dashboard changelog viewer.
+- [x] `v1.15.0`: FSL-1.1-ALv2 licensing transition and initial SMS spending monitoring release.
+- [x] `v1.16.0`-`v1.16.1`: Per-message overviews on Sent/Received lists, dashboard feedback polish, and removal of paid AWS CloudWatch/SNS/SES monitoring calls and polling (monitoring endpoints return `410 monitoring_disabled`; local-data Costs view).
+
+### v1.11 - Dashboard 2: ten pages, one-press connections *(active)*
 
 From the 2026-12-27 examination of every page. Evidence, screens, page map and
 acceptance checks are in the [Dashboard 2 plan](docs/dashboard-2-plan.md).
+Sub-parts already landed on `main` are noted honestly; checkboxes stay open
+until every acceptance line passes.
 
-- [ ] [H1](docs/dashboard-2-plan.md#h1-correct-the-active-menu-entry-and-the-trail) Correct the active menu entry and the trail
-- [ ] [H2](docs/dashboard-2-plan.md#h2-messages-that-can-be-found-and-read) Messages that can be found and read
+- [ ] [H1](docs/dashboard-2-plan.md#h1-correct-the-active-menu-entry-and-the-trail) Correct the active menu entry and the trail *(note: `activeNavKey` and `crumbLeaf` landed; exhaustive route-walk test remains)*
+- [ ] [H2](docs/dashboard-2-plan.md#h2-messages-that-can-be-found-and-read) Messages that can be found and read *(note: viewer read scopes and SMS `q` substring match landed; normalized phone search, bidirectional UI pagination, and shared mock/real contract suite remain)*
 - [ ] [H3](docs/dashboard-2-plan.md#h3-conversations) Conversations
 - [ ] [H4](docs/dashboard-2-plan.md#h4-menu-and-shell) Menu and shell
 - [ ] [H5](docs/dashboard-2-plan.md#h5-overview) Overview
@@ -760,6 +775,29 @@ over ENV and update the managed ENV file. Bootstrap-only values stay ENV-only.
   restart persistence, ENV drift/sync, unset fallback, and secret redaction.
   Done when the settings contract acceptance gates pass in CI and the Helm,
   Compose, Fly/Railway, and systemd docs name the managed ENV path.
+
+### v1.17 - Post-Quantum Security & Enterprise Hardening *(active)*
+
+- [ ] Hybrid post-quantum TLS (`HERALD_TLS_PQ_MODE=hybrid|strict|classic`, Go 1.27 stdlib `X25519MLKEM768` / `SecP256r1MLKEM768` / `SecP384r1MLKEM1024`) across all HTTP/SMTP/IMAP/netguard clients and listeners, PQ handshake Prometheus metrics (`herald_tls_handshakes_total`), and `herald doctor pq`.
+- [ ] RFC 5869 HKDF per-tenant/per-purpose key separation (`v2:` keyring format with AAD binding and legacy/`v1:` fallback) and hybrid PQ HPKE (`MLKEM768X25519`) offline backup seal/open (`herald secrets pq-keygen`, `herald backup seal|open`).
+- [ ] FIPS 204 ML-DSA-65 dual-signed webhooks (`webhook-signature-pq`, `webhook-signature-pq-key-id`, `GET /v1/webhook-endpoints/public-keys`, `GET /.well-known/herald-webhook-keys.json`) plus Go/TS/Python SDK verification helpers.
+- [ ] ML-DSA-65 signed audit log checkpoints (`GET /v1/audit-log/checkpoint`, `herald audit verify-checkpoint`) and checkpoint check in `GET /v1/audit-log/verify`.
+- [ ] Opt-in application-level encryption at rest (`hbenc1:`) for inbound raw MIME (bytea and S3) and outbound email bodies (`HERALD_ENCRYPT_BODIES_AT_REST`, per-project `encrypt_bodies_at_rest`).
+- [ ] Project security policy (`GET/PATCH /v1/settings/security`): `require_totp` enforcement on project routes (keeping `/v1/me*` open for enrollment), background SIEM audit forwarder via `netguard`, and clean `sessionRateLimit` wiring through `Deps`.
+
+### v1.18 - Scale, Unified Conversations, OAuth 2.1 MCP & Deeper Analytics *(active)*
+
+- [ ] Materialized `conversations` table with transactional upserts, unread count, `POST /v1/sms/conversations/{number}/read`, normalized phone search (`"777 000"` matches `+420777000123`), contact names, bidirectional cursor pagination, and shared mock/real contract suite (`H2` + `H3`).
+- [ ] Rollup-backed fast `EmailStats` for `7d`/`30d`/`90d` windows, `mode=live|test` on events/voice/stats (`H7`), delivery latency percentiles (`p50`/`p95`/`p99`), mailbox-provider breakdown, and `GET /v1/stats/export` (CSV/JSON).
+- [ ] Consolidated `GET /v1/dashboard/bootstrap` endpoint with true server counts plus shared SSE-first React Query cache sync with automatic polling fallback (`H5` + `H12`).
+- [ ] MCP OAuth 2.1 + PKCE (S256) + RFC 7591 Dynamic Client Registration + RFC 9728 protected-resource metadata + consent screen + active grants revocation (`H9`).
+- [ ] Dashboard 2 completion: real system-wide density tokens & Appearance tab (`H6`), persistent `ui_prefs` customization (`H15`), zero raw native controls with static guard (`H10`), exhaustive route & Czech i18n parity audits (`H1` + `H14`), mobile bottom bar & nav pin/hide (`H4`), smart one-field connections + QR pairing + OAuth mailbox consent (`H8`), page-by-page polish + inbound `status_counts` + keyboard route reordering + font preloads (`H11` + `H13` + `H16`).
+
+### v1.19 - Agent-Grade CLI, Connectors & One-Click Deployments *(active)*
+
+- [ ] Agent-grade CLI: `--output json|jsonl|table|yaml`, `--fields` dot-path projection, `--quiet`, `--all`/`--max-pages` auto-pagination, `herald schema [noun] [verb]`, `herald status`, `herald setup`, and `herald webhooks listen --forward`.
+- [ ] Connectors: AWS SNS two-way inbound SMS (`POST /v1/sms-gateway/sns/:sender_id`), native webhook payload formatters (`herald|slack|discord|teams|pagerduty`) with sealed write-only custom headers, expanded `integrations/n8n-nodes-herald` and zero-MPL `integrations/terraform-provider-herald` resources, and Go/TS/Python SDK parity.
+- [ ] One-click deployments: `docker-compose.prod.yml` with optional Caddy PQ TLS 1.3 profile, `deploy/caddy/Caddyfile`, `deploy/nginx/herald.conf`, `render.yaml`, `deploy/railway/railway.json`, `deploy/coolify/docker-compose.yml`, `deploy/dokploy/docker-compose.yml`, `deploy/digitalocean/app.yaml`, Helm `NetworkPolicy`/env-file/PQ defaults, and upgraded `scripts/install-app.sh` (`--image`, `--build`, `--caddy --domain`, `--ha`).
 
 ### Beyond 1.x (v2.0 - do not start until explicitly opened)
 
