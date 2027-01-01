@@ -132,19 +132,13 @@ func (s *SNS) Send(ctx context.Context, msg Message) (string, error) {
 	return out.Result.MessageID, nil
 }
 
-// TestConnection probes with a ListTopics call; no message is sent.
-func (s *SNS) TestConnection(ctx context.Context) error {
-	form := url.Values{}
-	form.Set("Action", "ListTopics")
-	form.Set("Version", "2010-03-31")
-	body, status, err := s.do(ctx, form)
-	if err != nil {
-		return err
+// TestConnection validates the stored configuration locally and makes no AWS
+// API call (SNS ListTopics is not used; credentials are proven by sending).
+func (s *SNS) TestConnection(context.Context) error {
+	if strings.TrimSpace(s.cfg.Region) == "" || strings.TrimSpace(s.cfg.AccessKeyID) == "" || strings.TrimSpace(s.cfg.SecretAccessKey) == "" {
+		return Permanent(fmt.Errorf("sns credentials are incomplete"), "")
 	}
-	if status >= 200 && status < 300 {
-		return nil
-	}
-	return s.classifyError(status, body, "")
+	return nil
 }
 
 func (s *SNS) do(ctx context.Context, form url.Values) ([]byte, int, error) {

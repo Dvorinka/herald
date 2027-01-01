@@ -94,7 +94,7 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald sms senders delete` | DELETE | `/v1/sms/senders/{id}` | Delete an SMS sender |
 | `herald sms senders get` | GET | `/v1/sms/senders/{id}` | One SMS sender, without credentials |
 | `herald sms senders list` | GET | `/v1/sms/senders` | SMS senders configured in this project, without credentials |
-| `herald sms senders monitoring` | GET | `/v1/sms/senders/{id}/monitoring` | Live AWS SNS spending and delivery metrics for an SNS sender |
+| `herald sms senders monitoring` | GET | `/v1/sms/senders/{id}/monitoring` | Disabled live AWS SNS monitoring |
 | `herald sms senders rotate-token` | POST | `/v1/sms/senders/{id}/rotate-token` | Rotate an Android sender's device token (shown once) |
 | `herald sms senders test` | POST | `/v1/sms/senders/{id}/test` | Probe a provider sender without sending a message |
 | `herald sms senders update` | PATCH | `/v1/sms/senders/{id}` | Update an SMS sender (credentials merge, write-only) |
@@ -222,7 +222,7 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald providers get` | GET | `/v1/providers/{id}` | One provider, without credentials |
 | `herald providers health` | GET | `/v1/providers/health` | Per-provider outbound health for this project |
 | `herald providers list` | GET | `/v1/providers` | Outbound providers configured in this project, without credentials |
-| `herald providers monitoring` | GET | `/v1/providers/{id}/monitoring` | Live Amazon SES quota and CloudWatch usage for an SES provider |
+| `herald providers monitoring` | GET | `/v1/providers/{id}/monitoring` | Disabled live Amazon SES monitoring |
 | `herald providers test` | POST | `/v1/providers/{id}/test-connection` | Test a provider's connection and credentials without sending mail |
 | `herald providers update` | PATCH | `/v1/providers/{id}` | Update a provider's name, routing fields or credentials |
 | `herald push cancel` | POST | `/v1/push/messages/{id}/cancel` | Cancel a queued push message |

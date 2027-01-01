@@ -2432,7 +2432,7 @@ export interface paths {
         put?: never;
         /**
          * Probe a provider sender without sending a message
-         * @description Requires the `sms:admin` scope. Twilio probes GET /2010-04-01/Accounts/{sid}.json; http probes GET on config.endpoint with the configured auth (405 counts as reachable); sns probes ListTopics with the stored SigV4 credentials. Android senders answer 400 invalid_request — the device heartbeat is their liveness signal.
+         * @description Requires the `sms:admin` scope. Twilio probes GET /2010-04-01/Accounts/{sid}.json; http probes GET on config.endpoint with the configured auth (405 counts as reachable); sns validates the stored configuration locally without calling AWS (credentials are proven by sending). Android senders answer 400 invalid_request — the device heartbeat is their liveness signal.
          */
         post: operations["testSMSSender"];
         delete?: never;
@@ -2449,8 +2449,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Live AWS SNS spending and delivery metrics for an SNS sender
-         * @description Requires the `sms:read` scope. AWS SNS senders only (400 otherwise). Uses the sender's stored SigV4 credentials to read the account's `MonthlySpendLimit` and `DefaultSMSType` via SNS GetSMSAttributes, the CloudWatch `AWS/SNS` `SMSMonthToDateSpentUSD` metric, and the `AWS/SMSVoice` text-message parts sent and delivered for the current UTC month. Requires `sns:GetSMSAttributes` and `cloudwatch:GetMetricStatistics` on the IAM principal.
+         * Disabled live AWS SNS monitoring
+         * @deprecated
+         * @description Requires the `sms:read` scope and a live key. Permanently disabled: Herald never calls AWS SNS (`GetSMSAttributes`) or CloudWatch (`GetMetricStatistics`) monitoring APIs. Always answers `410 monitoring_disabled`; use `/v1/costs` and `/v1/stats` for zero-cost local SMS usage and estimates.
          */
         get: operations["getSMSSenderMonitoring"];
         put?: never;
@@ -3801,8 +3802,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Live Amazon SES quota and CloudWatch usage for an SES provider
-         * @description Requires the `providers:read` scope and a live key. Amazon SES providers (`ses` or `sesv2`) only (400 otherwise). Uses the provider's stored SigV4 credentials to read the account SendQuota, SendingEnabled, ProductionAccessEnabled and EnforcementStatus via SESv2 GetAccount, and sums the CloudWatch `AWS/SES` `Send` metric for the current UTC month. Requires `ses:GetAccount` and `cloudwatch:GetMetricStatistics` on the provider's IAM principal.
+         * Disabled live Amazon SES monitoring
+         * @deprecated
+         * @description Requires the `providers:read` scope and a live key. Permanently disabled: Herald never calls AWS SESv2 `GetAccount` or CloudWatch (`GetMetricStatistics`) monitoring APIs. Always answers `410 monitoring_disabled`; use `/v1/costs` and `/v1/stats` for zero-cost local email usage and estimates.
          */
         get: operations["getProviderMonitoring"];
         put?: never;
@@ -15041,13 +15043,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description OK */
-            200: {
+            /** @description Live AWS monitoring is disabled; no AWS API was called. */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SNSMonitoring"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             default: components["responses"]["Error"];
@@ -17421,13 +17423,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description OK */
-            200: {
+            /** @description Live AWS monitoring is disabled; no AWS API was called. */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SESMonitoring"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             default: components["responses"]["Error"];

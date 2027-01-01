@@ -49,27 +49,8 @@ export const routes: Route[] = [
     }
     return [200, { provider_id: p.id, ok: true, latency_ms: 25 }];
   }],
-  ["GET", /^\/v1\/providers\/([\w-]+)\/monitoring$/, ([, id = ""], req) => {
-    const s = storeFor(req);
-    const p = find(s.providers, id, "provider");
-    if (p.type !== "ses" && p.type !== "sesv2") {
-      throw new HttpError(400, "invalid_request", "Only Amazon SES providers expose live monitoring.");
-    }
-    const now = Date.now();
-    return [200, {
-      provider_id: p.id,
-      provider_type: p.type,
-      region: p.region ?? "",
-      max_24_hour_send: 50000,
-      max_send_rate: 14,
-      sent_last_24_hours: 127,
-      month_to_date_sent: 4128,
-      sending_enabled: true,
-      production_access_enabled: true,
-      enforcement_status: "HEALTHY",
-      usage_metric_at: iso(now - 3_600_000),
-      checked_at: iso(now),
-    } satisfies S["SESMonitoring"]];
+  ["GET", /^\/v1\/providers\/([\w-]+)\/monitoring$/, () => {
+    throw new HttpError(410, "monitoring_disabled", "Live AWS monitoring is disabled because Herald does not call paid AWS monitoring APIs. Use /v1/costs for local usage and estimates.");
   }],
   ["GET", /^\/v1\/providers\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);

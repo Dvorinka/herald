@@ -920,16 +920,8 @@ test("costs estimates provider spend from editable rates and a benchmark", async
   await expect(page.getByRole("alert")).toContainText("Some rates are not valid non-negative numbers");
   await page.getByTestId("costs-rate-ses").fill("0.10");
   await page.getByTestId("costs-benchmark-rate").fill("0.40");
-  await expect(page.getByTestId("costs-sns-monitoring")).toContainText("Amazon SNS (INVICO)");
-  const snsCard = page.getByTestId("sns-monitor-card").filter({ hasText: "Amazon SNS (INVICO)" });
-  await expect(snsCard).toContainText("$50.00");
-  await expect(snsCard).toContainText("Parts sent");
-  await expect(snsCard).toContainText("Delivery rate");
-  await expect(page.getByTestId("costs-ses-monitoring")).toContainText("Amazon SES live monitoring");
-  const sesCard = page.getByTestId("ses-monitor-card").filter({ hasText: "Amazon SES (eu-west-1)" });
-  await expect(sesCard).toContainText("Sent this month");
-  await expect(sesCard).toContainText("4,128");
-  await expect(sesCard).toContainText("Production access");
+  await expect(page.getByTestId("costs-aws-monitoring-disabled")).toContainText("AWS account monitoring disabled");
+  await expect(page.getByTestId("costs-aws-monitoring-disabled")).toContainText("Herald no longer calls AWS SNS, CloudWatch or SES monitoring APIs.");
 });
 
 test("creates an expiring agent inbox address and deletes it", async ({ page }) => {

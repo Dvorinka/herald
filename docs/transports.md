@@ -414,14 +414,11 @@ authentication is handled by SES. Herald nevertheless treats its
 provider baseline it can check. The optional custom
 MAIL FROM MX/SPF records remain AWS console/control-plane setup in v0.1.
 
-**Live monitoring (v1.16):** `GET /v1/providers/{id}/monitoring` reads the
-account's SESv2 `GetAccount` quota, sending/production flags and enforcement
-status, plus the month-to-date CloudWatch `AWS/SES` `Send` sum using the
-provider's sealed SigV4 credentials. It requires `ses:GetAccount` and
-`cloudwatch:GetMetricStatistics`; the Costs dashboard shows an estimated
-month-to-date cost from that live send count and the editable email rate.
-SES has no built-in month-to-date spend metric like SNS, so actual AWS
-billing remains authoritative.
+**AWS monitoring disabled (v1.17):** Herald makes no paid AWS monitoring
+calls. `GET /v1/providers/{id}/monitoring` answers `410 monitoring_disabled`
+and never calls SESv2 `GetAccount` or CloudWatch `GetMetricStatistics`.
+The Costs dashboard derives zero-cost local usage and estimates from
+`/v1/costs` and `/v1/stats`; sending through SES is unchanged.
 
 ### `smtp`: any relay (v0.1)
 
@@ -977,25 +974,17 @@ never imply them; only legacy `admin` passes). A sender is one of:
   5xx are transient; `InvalidParameterValue`/`InvalidParameter` are
   permanent recipient rejections (auto-suppressed), while
   `KMSOptedOut`, `InvalidSecurity` and authorization failures are
-  permanent without suppressing. The test-connection probe is a
-  `ListTopics` call and sends nothing. SNS has no delivery-receipt
-  callback on this path, so `sent` is terminal, like `http`. See
+  permanent without suppressing. The test-connection probe validates the
+  stored configuration locally and makes no AWS API call; credentials are
+  proven by sending. SNS has no delivery-receipt callback on this path, so
+  `sent` is terminal, like `http`. See
   [AWS SNS SMS pricing](https://aws.amazon.com/sns/sms-pricing/) for
   per-country rates (linked, not copied — they change).
-  **Spend and delivery monitoring (v1.15):** `GET
-  /v1/sms/senders/{id}/monitoring` reads `sns:GetSMSAttributes` for the
-  account `MonthlySpendLimit` and `DefaultSMSType`, the CloudWatch
-  `AWS/SNS` `SMSMonthToDateSpentUSD` latest datapoint, and the
-  `AWS/SMSVoice` `NumberOfTextMessagePartsSent`/`Delivered` month-to-date
-  sums using the same sealed SigV4 credentials. Requires
-  `sns:GetSMSAttributes`, `cloudwatch:GetMetricStatistics` and
-  `sms-voice:DescribeSpendLimits`; non-SNS
-  senders answer 400 and rejected AWS credentials answer `502
-  sms_monitoring_rejected`. The Costs dashboard renders a live card per SNS
-  sender (spend vs limit, remaining budget, parts sent/delivered, delivery
-  rate) and warns when `MonthlySpendLimit` is unset or spend crosses 80% or
-  100% of it. These are aggregate account/region metrics, not per-message
-  delivery receipts; SNS SMS delivery receipts still rely on DLR logs.
+  **AWS monitoring disabled (v1.17):** `GET /v1/sms/senders/{id}/monitoring`
+  answers `410 monitoring_disabled` and never calls SNS
+  `GetSMSAttributes`/`ListTopics` or CloudWatch `GetMetricStatistics`. The
+  Costs dashboard uses zero-cost local SMS usage and estimates from
+  `/v1/costs` and `/v1/stats`; sending through SNS is unchanged.
 - **`vonage`** — Vonage (Nexmo) through its SMS API (`POST
   https://rest.nexmo.com/sms/json`, Basic Auth with the sealed
   `api_key`/`api_secret`, JSON body `{from, to, text, type: "text"}`).

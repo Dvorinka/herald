@@ -153,8 +153,7 @@ func (p *SESv2) sign(req *http.Request, payload []byte) {
 	p.signAWS(req, payload, "ses", "application/json")
 }
 
-// signAWS signs a request with SigV4 for one service. CloudWatch monitoring
-// reuses the provider's IAM principal with service "monitoring".
+// signAWS signs a request with SigV4 for one service.
 func (p *SESv2) signAWS(req *http.Request, payload []byte, service, contentType string) {
 	now := p.cfg.Now().UTC()
 	payloadHash := sha256.Sum256(payload)

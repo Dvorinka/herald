@@ -295,24 +295,22 @@ func TestSNSErrorClassification(t *testing.T) {
 	}
 }
 
-func TestSNSTestConnectionListTopics(t *testing.T) {
-	var gotAction string
+func TestSNSTestConnectionMakesNoAWSCall(t *testing.T) {
+	hits := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		form, _ := url.ParseQuery(string(body))
-		gotAction = form.Get("Action")
-		if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 ") {
-			t.Errorf("probe not SigV4-signed: %q", r.Header.Get("Authorization"))
-		}
-		_, _ = w.Write([]byte(`<ListTopicsResponse xmlns="https://sns.amazonaws.com/doc/2010-03-31/"><ListTopicsResult><Topics/></ListTopicsResult><ResponseMetadata><RequestId>r</RequestId></ResponseMetadata></ListTopicsResponse>`))
+		hits++
+		http.Error(w, "AWS API must not be called", http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	p, _ := NewSNS(SNSConfig{Region: "eu-west-1", AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "s", BaseURL: srv.URL})
+	p, err := NewSNS(SNSConfig{Region: "eu-west-1", AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "s", BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := p.TestConnection(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if gotAction != "ListTopics" {
-		t.Fatalf("probe action = %q want ListTopics", gotAction)
+	if hits != 0 {
+		t.Fatalf("TestConnection called AWS %d times, want 0", hits)
 	}
 }
 
