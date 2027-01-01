@@ -68,7 +68,7 @@ export const cs = {
   "Forwards the original RFC 822 message to an email address (skips auto-replies and loops).": "Přepošle původní zprávu RFC 822 na e-mailovou adresu (vynechá automatické odpovědi a smyčky).",
   "Forward to": "Přeposlat na",
   "From number or Sender ID": "Číslo nebo ID odesílatele",
-  "E.164 origination number (e.g. +15551234567, sent as AWS.MM.SMS.OriginationNumber) or alphanumeric Sender ID of 1-11 chars starting with a letter (sent as AWS.SNS.SMS.SenderID; cannot receive replies). IAM needs sns:Publish (plus sns:ListTopics for connection test).": "Číslo ve formátu E.164 (např. +15551234567, AWS.MM.SMS.OriginationNumber) nebo alfanumerické ID odesílatele o délce 1 až 11 znaků začínající písmenem (AWS.SNS.SMS.SenderID, bez možnosti odpovědi). IAM vyžaduje sns:Publish a pro test připojení také sns:ListTopics.",
+  "E.164 origination number (e.g. +15551234567, sent as AWS.MM.SMS.OriginationNumber) or alphanumeric Sender ID of 1-11 chars starting with a letter (sent as AWS.SNS.SMS.SenderID; cannot receive replies). IAM needs sns:Publish; connection tests validate configuration locally without AWS API calls.": "Číslo ve formátu E.164 (např. +15551234567, AWS.MM.SMS.OriginationNumber) nebo alfanumerické ID odesílatele o délce 1 až 11 znaků začínající písmenem (AWS.SNS.SMS.SenderID, bez možnosti odpovědi). IAM vyžaduje sns:Publish; test připojení ověřuje konfiguraci lokálně bez volání AWS API.",
   "Copy signing secret": "Zkopírovat podpisové tajemství",
   "Inbound source": "Zdroj příchozí pošty",
   "{running} of {total} workers running. {queued} jobs queued, oldest {oldest} s. herald {version}.": "Běží {running} z {total} procesů. Ve frontě je {queued} úloh, nejstarší čeká {oldest} s. herald {version}.",
@@ -3373,5 +3373,8 @@ export const cs = {
   "Estimated from live SES sends and your editable email rate; AWS billing stays authoritative. Requires ses:GetAccount and cloudwatch:GetMetricStatistics on the provider's IAM principal.": "Odhad z živých odeslání SES a vaší upravitelné e-mailové sazby; závazné je vyúčtování AWS. Vyžaduje ses:GetAccount a cloudwatch:GetMetricStatistics pro IAM principal poskytovatele.",
   "Amazon SES live monitoring": "Živé sledování Amazon SES",
   "Account send quota and CloudWatch usage": "Kvóta odesílání účtu a využití CloudWatch",
+  "AWS account monitoring disabled": "Sledování účtu AWS je vypnuto",
+  "zero-cost local data": "bezplatná místní data",
+  "Herald no longer calls AWS SNS, CloudWatch or SES monitoring APIs. The usage and estimates on this page come from Herald's local database.": "Herald již nevolá monitorovací API AWS SNS, CloudWatch ani SES. Využití a odhady na této stránce pocházejí z místní databáze Herald.",
   "SPF/DKIM/DMARC pass": "SPF/DKIM/DMARC pass",
 } as const;

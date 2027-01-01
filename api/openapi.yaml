@@ -4627,9 +4627,10 @@ paths:
         Requires the `sms:admin` scope. Twilio probes GET
         /2010-04-01/Accounts/{sid}.json; http probes GET on
         config.endpoint with the configured auth (405 counts as
-        reachable); sns probes ListTopics with the stored SigV4
-        credentials. Android senders answer 400 invalid_request — the
-        device heartbeat is their liveness signal.
+        reachable); sns validates the stored configuration locally
+        without calling AWS (credentials are proven by sending). Android
+        senders answer 400 invalid_request — the device heartbeat is their
+        liveness signal.
       x-herald-since: v1.0
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -4646,25 +4647,24 @@ paths:
     get:
       tags: [sms]
       operationId: getSMSSenderMonitoring
-      summary: Live AWS SNS spending and delivery metrics for an SNS sender
+      deprecated: true
+      summary: Disabled live AWS SNS monitoring
       description: >-
-        Requires the `sms:read` scope. AWS SNS senders only (400 otherwise).
-        Uses the sender's stored SigV4 credentials to read the account's
-        `MonthlySpendLimit` and `DefaultSMSType` via SNS GetSMSAttributes, the
-        CloudWatch `AWS/SNS` `SMSMonthToDateSpentUSD` metric, and the
-        `AWS/SMSVoice` text-message parts sent and delivered for the current
-        UTC month. Requires `sns:GetSMSAttributes` and
-        `cloudwatch:GetMetricStatistics` on the IAM principal.
+        Requires the `sms:read` scope and a live key. Permanently disabled:
+        Herald never calls AWS SNS (`GetSMSAttributes`) or CloudWatch
+        (`GetMetricStatistics`) monitoring APIs. Always answers `410
+        monitoring_disabled`; use `/v1/costs` and `/v1/stats` for zero-cost
+        local SMS usage and estimates.
       x-herald-since: v1.15
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
-        "200":
-          description: OK
+        "410":
+          description: Live AWS monitoring is disabled; no AWS API was called.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/SNSMonitoring" }
+              schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/sms/messages:
@@ -6696,25 +6696,24 @@ paths:
     get:
       tags: [providers]
       operationId: getProviderMonitoring
-      summary: Live Amazon SES quota and CloudWatch usage for an SES provider
+      deprecated: true
+      summary: Disabled live Amazon SES monitoring
       description: >-
-        Requires the `providers:read` scope and a live key. Amazon SES
-        providers (`ses` or `sesv2`) only (400 otherwise). Uses the provider's
-        stored SigV4 credentials to read the account SendQuota,
-        SendingEnabled, ProductionAccessEnabled and EnforcementStatus via
-        SESv2 GetAccount, and sums the CloudWatch `AWS/SES` `Send` metric for
-        the current UTC month. Requires `ses:GetAccount` and
-        `cloudwatch:GetMetricStatistics` on the provider's IAM principal.
+        Requires the `providers:read` scope and a live key. Permanently
+        disabled: Herald never calls AWS SESv2 `GetAccount` or CloudWatch
+        (`GetMetricStatistics`) monitoring APIs. Always answers `410
+        monitoring_disabled`; use `/v1/costs` and `/v1/stats` for zero-cost
+        local email usage and estimates.
       x-herald-since: v1.16
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
-        "200":
-          description: OK
+        "410":
+          description: Live AWS monitoring is disabled; no AWS API was called.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/SESMonitoring" }
+              schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/providers/{id}/test-connection:

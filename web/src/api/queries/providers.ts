@@ -12,19 +12,6 @@ export function useProviders() {
   });
 }
 
-/** Live AWS SES quota and CloudWatch usage for one SES provider row. */
-export function useProviderMonitoring(id: string, enabled: boolean) {
-  const p = useProject();
-  return useQuery({
-    queryKey: [p, "provider-monitoring", id],
-    queryFn: () => unwrap(api.GET("/v1/providers/{id}/monitoring", { params: { header: scoped(p), path: { id } } })),
-    enabled: enabled && !!id,
-    staleTime: 30_000,
-    refetchInterval: 60_000,
-    retry: false,
-  });
-}
-
 export function useProviderHealth() {
   const p = useProject();
   return useQuery({

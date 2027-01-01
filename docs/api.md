@@ -1453,13 +1453,10 @@ routing fields plus `credentials_set`, never the secrets.
   dial, TLS handshake or credential check is `ok: false` with the failure
   in `detail` (never credential material), like domain verification.
   Unknown ids are `404`
-- `GET /v1/providers/:id/monitoring` (read, live key; v1.16) — Amazon SES
-  providers only (`ses` or `sesv2`; others `400`). Uses the stored SigV4
-  credentials to call SESv2 `GetAccount` for `SendQuota`, `SendingEnabled`,
-  `ProductionAccessEnabled` and `EnforcementStatus`, and sums CloudWatch
-  `AWS/SES` `Send` for the current UTC month. Requires `ses:GetAccount` and
-  `cloudwatch:GetMetricStatistics`; denied credentials answer
-  `502 provider_monitoring_rejected`. Responses never contain credentials.
+- `GET /v1/providers/:id/monitoring` (read, live key; v1.16; deprecated) —
+  disabled: always answers `410 monitoring_disabled` and makes no AWS API
+  call (no SESv2 `GetAccount`, no CloudWatch `GetMetricStatistics`). Use
+  `/v1/costs` and `/v1/stats` for zero-cost local usage and estimates.
 - `GET /v1/direct-warmup-schedules` (read), `GET /v1/direct-warmup-schedules/:id`
   (read), `POST /v1/direct-warmup-schedules` (admin),
   `PATCH /v1/direct-warmup-schedules/:id` (admin), and
@@ -1939,19 +1936,12 @@ v1.7 SMS phase 2 adds:
   Quiet-hour deliveries are deferred to the end of the window without
   counting an attempt; paced senders claim at most one in-flight message
   while waiting out the interval.
-- **AWS SNS live monitoring (v1.15)**: `GET /v1/sms/senders/{id}/monitoring`
-  (`sms:read`, live key, SNS senders only) uses the sender's stored SigV4
-  credentials to read the account `MonthlySpendLimit` and `DefaultSMSType`
-  (SNS `GetSMSAttributes`), the latest CloudWatch `AWS/SNS`
-  `SMSMonthToDateSpentUSD` datapoint, and the current UTC month's
-  `AWS/SMSVoice` text-message parts sent/delivered. The response carries
-  `monthly_spend_limit_usd`, `month_to_date_spend_usd`,
-  `remaining_budget_usd`, `month_to_date_sent_parts`,
-  `month_to_date_delivered_parts`, `delivery_rate`, `spend_metric_at` and
-  `checked_at`. Requires `sns:GetSMSAttributes`,
-  `cloudwatch:GetMetricStatistics` and `sms-voice:DescribeSpendLimits`; AccessDenied answers
-  `502 sms_monitoring_rejected`. The Costs dashboard shows a live card per
-  SNS sender with spend-vs-limit and CloudWatch counts.
+- **AWS SNS live monitoring disabled (v1.15; deprecated)**: `GET
+  /v1/sms/senders/{id}/monitoring` (`sms:read`, live key) always answers
+  `410 monitoring_disabled` and makes no AWS API call (no SNS
+  `GetSMSAttributes`/`ListTopics`, no CloudWatch `GetMetricStatistics`).
+  Use `/v1/costs` and `/v1/stats` for zero-cost local SMS usage and
+  estimates.
 
 Full detail: [transports.md](transports.md#sms-text-messages-out-v10) and
 the spec operations under `api/openapi.yaml`.

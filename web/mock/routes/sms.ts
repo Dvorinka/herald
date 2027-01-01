@@ -1,5 +1,5 @@
 import type { SmsBroadcast, SmsMessage, SmsSender, SmsTemplate } from "../../src/lib/sms.ts";
-import type { Route, S } from "../shared.ts";
+import type { Route } from "../shared.ts";
 import { asJsonObject } from "../../src/lib/contacts.ts";
 import { iso, newId, templateVariables } from "../data.ts";
 import { HttpError, digitsOnly, field, find, forbidTestMode, isObj, mockE164, page, readJson, readText, renderSmsMock, smsConfigMap, smsFromMockError, smsSenderView, storeFor, strValue } from "../shared.ts";
@@ -334,25 +334,8 @@ export const routes: Route[] = [
     if (sender.kind === "android") throw new HttpError(400, "invalid_request", "Android devices are tested by sending them a message.");
     return [200, { ok: sender.credentials_set, latency_ms: 18, detail: sender.credentials_set ? undefined : "No credentials are stored for this sender." }];
   }],
-  ["GET", /^\/v1\/sms\/senders\/([\w-]+)\/monitoring$/, ([, id = ""], req) => {
-    forbidTestMode(req);
-    const s = storeFor(req);
-    const sender = find(s.smsSenders, id, "SMS sender");
-    if (sender.kind !== "sns") throw new HttpError(400, "invalid_request", "Only AWS SNS senders expose live spend and CloudWatch monitoring.");
-    const now = Date.now();
-    return [200, {
-      sender_id: sender.id,
-      region: typeof sender.config.region === "string" ? sender.config.region : "eu-north-1",
-      sms_type: typeof sender.config.sms_type === "string" && sender.config.sms_type !== "" ? sender.config.sms_type : "Transactional",
-      monthly_spend_limit_usd: 50,
-      month_to_date_spend_usd: 0.06609,
-      remaining_budget_usd: 49.93391,
-      month_to_date_sent_parts: 1,
-      month_to_date_delivered_parts: 1,
-      delivery_rate: 1,
-      spend_metric_at: iso(now - 300_000),
-      checked_at: iso(now),
-    } satisfies S["SNSMonitoring"]];
+  ["GET", /^\/v1\/sms\/senders\/([\w-]+)\/monitoring$/, () => {
+    throw new HttpError(410, "monitoring_disabled", "Live AWS monitoring is disabled because Herald does not call paid AWS monitoring APIs. Use /v1/costs for local usage and estimates.");
   }],
   ["GET", /^\/v1\/sms\/senders\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);

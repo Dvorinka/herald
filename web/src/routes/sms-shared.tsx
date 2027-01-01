@@ -589,7 +589,7 @@ export function CreateSenderDialog({
               <div className="field">
                 <Label htmlFor="sms-sns-from">{t("From number or Sender ID")}</Label>
                 <Input id="sms-sns-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} placeholder="ACME" data-testid="sms-sns-from" />
-                <p className="field-help">{t("E.164 origination number (e.g. +15551234567, sent as AWS.MM.SMS.OriginationNumber) or alphanumeric Sender ID of 1-11 chars starting with a letter (sent as AWS.SNS.SMS.SenderID; cannot receive replies). IAM needs sns:Publish (plus sns:ListTopics for connection test).")}</p>
+                <p className="field-help">{t("E.164 origination number (e.g. +15551234567, sent as AWS.MM.SMS.OriginationNumber) or alphanumeric Sender ID of 1-11 chars starting with a letter (sent as AWS.SNS.SMS.SenderID; cannot receive replies). IAM needs sns:Publish; connection tests validate configuration locally without AWS API calls.")}</p>
               </div>
               <div className="field">
                 <Label htmlFor="sms-sns-sms-type">{t("SMS type")}</Label>
