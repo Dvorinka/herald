@@ -168,7 +168,7 @@ func round4(v float64) float64 { return math.Round(v*10000) / 10000 }
 func round6(v float64) float64 { return math.Round(v*1e6) / 1e6 }
 
 // Monitoring reads the sender's live SNS spend limit and CloudWatch usage.
-// It requires sns:GetSMSAttributes and cloudwatch:GetMetricStatistics on the
+// It requires sns:GetSMSAttributes, cloudwatch:GetMetricStatistics and sms-voice:DescribeSpendLimits on the
 // stored IAM principal; access errors are classified like send errors.
 func (s *SNS) Monitoring(ctx context.Context) (SNSMonitoring, error) {
 	attrs, err := s.smsAttributes(ctx)

@@ -48,6 +48,7 @@ export function verifyCopy(d: Domain, records: Rec[]): VerifyCopy {
     };
   }
   const left = outstanding(records);
+  const mismatched = left.filter((r) => r.state === "mismatch");
   const n = records.filter((r) => r.required).length;
   const goal = d.sending ? t("herald starts sending from {name}", { name: d.name }) : t("Mail to {name} reaches herald", { name: d.name });
   if (left.length === 0) {
@@ -57,6 +58,13 @@ export function verifyCopy(d: Domain, records: Rec[]): VerifyCopy {
     };
   }
   if (d.status === "failing") {
+    if (mismatched.length === left.length && mismatched.length > 0) {
+      const first = mismatched[0];
+      return {
+        title: left.length === 1 ? t("{purpose} points elsewhere", { purpose: first?.purpose ?? t("A record") }) : tn(left.length, "{count} record points elsewhere"),
+        text: t("DNS for {name} resolves, but to a different target than herald expects. Found {found}; expected {expected}. Mail still routes to the found host; update DNS if Herald should receive this domain, or turn off receiving here if another service handles it.", { name: d.name, found: first?.found || t("another target"), expected: first?.value || "" }),
+      };
+    }
     return {
       title: left.length === 1 ? t("{purpose} stopped resolving", { purpose: left[0]?.purpose ?? t("A record") }) : tn(left.length, "{count} record stopped resolving"),
       text: t("herald found {it} before, but not on the last check. Put {it} back at your DNS host; receivers may reject mail from {name} until then.", { it: itWord(left.length), name: d.name }),
@@ -94,7 +102,7 @@ function Verify({ d, records, allDomains }: { d: Domain; records: Rec[]; allDoma
     <section className="card verify" aria-label={t("Verification")} data-testid="verify">
       <Seal of={d.records_required} done={d.records_found} tincture={d.status === "failing" ? "gules" : "vert"}>
         <div className="figure">{d.records_found}<small>/{d.records_required}</small></div>
-        <div className="figure-l">{t("records found")}</div>
+        <div className="figure-l">{t("records matched")}</div>
       </Seal>
       <div className="min-w-0">
         <div className="eyebrow-st">
@@ -107,7 +115,9 @@ function Verify({ d, records, allDomains }: { d: Domain; records: Rec[]; allDoma
         <p>{copy.text}</p>
         {!done && missing.length > 0 && (
           <p className="subtle text-sm mt-2" data-testid="missing-records-summary">
-            {t("Missing: {list}", { list: missing.map((r) => `${r.purpose} (${r.type})`).join(", ") })}
+            {missing.some((r) => r.state === "mismatch")
+              ? t("Needs update: {list}", { list: missing.map((r) => `${r.purpose} (${r.type})`).join(", ") })
+              : t("Missing: {list}", { list: missing.map((r) => `${r.purpose} (${r.type})`).join(", ") })}
           </p>
         )}
         {verifiedSub && (
@@ -739,15 +749,15 @@ function SenderAddresses() {
       <form className="mt-4 grid gap-3 sm:grid-cols-4 sm:items-end" onSubmit={(e) => void submit(e)} data-testid="sender-form">
         <div className="field">
           <Label htmlFor="sender-email">{t("Email address")}</Label>
-          <Input id="sender-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="billing@example.org" data-testid="sender-email" />
+          <Input id="sender-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="e.g. billing@example.org" data-testid="sender-email" />
         </div>
         <div className="field">
           <Label htmlFor="sender-name">{t("Display name")}</Label>
-          <Input id="sender-name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Acme Billing" data-testid="sender-name" />
+          <Input id="sender-name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="e.g. Acme Billing" data-testid="sender-name" />
         </div>
         <div className="field">
           <Label htmlFor="sender-reply">{t("Default reply-to")}</Label>
-          <Input id="sender-reply" type="email" value={replyTo} onChange={(e) => setReplyTo(e.target.value)} placeholder="replies@example.org" data-testid="sender-reply-to" />
+          <Input id="sender-reply" type="email" value={replyTo} onChange={(e) => setReplyTo(e.target.value)} placeholder="e.g. replies@example.org" data-testid="sender-reply-to" />
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex min-h-6 items-center gap-2 text-sm">

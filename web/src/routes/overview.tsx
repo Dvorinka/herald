@@ -43,6 +43,9 @@ function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
   const [hover, setHover] = useState<number | null>(null);
   const hourly = range === "24h";
   const tot = stats.totals;
+  const sms = stats.sms;
+  const smsSent = sms?.sent ?? 0;
+  const totalSent = tot.sent + smsSent;
   const rate = (n: number) => (tot.sent > 0 ? n / tot.sent : 0);
   const values = useMemo(() => stats.buckets.map((b) => b.sent), [stats.buckets]);
   const below = useMemo(() => exceptionLayers(stats.buckets, 7), [stats.buckets]);
@@ -60,6 +63,7 @@ function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
     { status: "bounced", v: `${formatPercent(rate(tot.bounced))}%`, l: "Bounced", to: emailLink("bounced") },
     { status: "complained", v: `${formatPercent(rate(tot.complained))}%`, l: "Complaints", to: emailLink("complained") },
     { status: "", v: formatNumber(stats.received), l: "Received", to: `/p/${project}/inbound${modeSuffix(mode)}` },
+    ...(sms ? [{ status: "", v: formatNumber(smsSent), l: "SMS", to: `/p/${project}/sms${modeSuffix(mode)}` }] : []),
   ];
   return (
     <section className="hero on-ink" aria-label={t("Last {range}", { range: tText(RANGE_WORDS[range]) })} data-testid="hero">
@@ -69,7 +73,7 @@ function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
           <span className="live">{t("Live")}</span>
         </div>
         <div className="big" data-testid="hero-figure">
-          <CountUp value={tot.sent} play={play} />
+          <CountUp value={totalSent} play={play} />
         </div>
         <div className="hero-facts">
           {facts.map((f, i) => (

@@ -191,6 +191,11 @@ describe("verifyCopy", () => {
     expect(verifyCopy(d, records).text).toBe("The MX record resolves, so mail to in.acme.test reaches herald.");
     const noMx = { ...d, records_required: 0, records_found: 0 };
     expect(verifyCopy(noMx, []).text).toBe("Receiving is enabled for in.acme.test via inbound sources.");
+    const mismatch = records.map((r) => ({ ...r, found: "10 inbound-smtp.eu-west-1.amazonaws.com", value: "10 mx.herald.example", state: "mismatch" as const }));
+    const copy = verifyCopy({ ...d, status: "failing" }, mismatch);
+    expect(copy.title).toBe("Inbound mail points elsewhere");
+    expect(copy.text).toContain("10 inbound-smtp.eu-west-1.amazonaws.com");
+    expect(copy.text).toContain("10 mx.herald.example");
   });
 });
 

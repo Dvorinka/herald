@@ -312,6 +312,9 @@ operations:
   getProjectRateLimits:
     cli: projects rate-limits get
     mcp: projects/rate_limits_get
+  getProviderMonitoring:
+    cli: providers monitoring
+    mcp_excluded: Live AWS account quota and CloudWatch lookup with stored provider credentials; kept on the dashboard and CLI.
   getProvider:
     cli: providers get
     mcp: providers/get

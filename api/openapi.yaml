@@ -6692,6 +6692,31 @@ paths:
               schema: { $ref: "#/components/schemas/ProviderHealthList" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/providers/{id}/monitoring:
+    get:
+      tags: [providers]
+      operationId: getProviderMonitoring
+      summary: Live Amazon SES quota and CloudWatch usage for an SES provider
+      description: >-
+        Requires the `providers:read` scope and a live key. Amazon SES
+        providers (`ses` or `sesv2`) only (400 otherwise). Uses the provider's
+        stored SigV4 credentials to read the account SendQuota,
+        SendingEnabled, ProductionAccessEnabled and EnforcementStatus via
+        SESv2 GetAccount, and sums the CloudWatch `AWS/SES` `Send` metric for
+        the current UTC month. Requires `ses:GetAccount` and
+        `cloudwatch:GetMetricStatistics` on the provider's IAM principal.
+      x-herald-since: v1.16
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SESMonitoring" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/providers/{id}/test-connection:
     post:
       tags: [providers]
@@ -10830,6 +10855,15 @@ components:
         tags: { $ref: "#/components/schemas/Tags" }
         created_at: { type: string, format: date-time }
         last_event_at: { type: [string, "null"], format: date-time }
+        provider:
+          type: [string, "null"]
+          examples: [ses]
+          description: Provider kind the email was handed to, or null before handoff.
+        attempts:
+          type: integer
+          minimum: 0
+          description: Provider handoff attempts claimed so far (0 until the worker first claims the email).
+        sent_at: { type: [string, "null"], format: date-time }
 
     Email:
       allOf:
@@ -10838,8 +10872,6 @@ components:
           properties:
             reply_to: { type: [string, "null"] }
             scheduled_at: { type: [string, "null"], format: date-time }
-            sent_at: { type: [string, "null"], format: date-time }
-            provider: { type: [string, "null"], examples: [ses] }
             provider_message_id: { type: [string, "null"] }
             message_id:
               type: string
@@ -10895,9 +10927,6 @@ components:
                 suppressed at acceptance are not listed; see the
                 `email.suppressed` events on the timeline instead.
               items: { $ref: "#/components/schemas/EmailRecipient" }
-            attempts:
-              type: integer
-              description: Provider handoff attempts claimed so far (0 until the worker first claims the email).
             idempotency_key:
               type: [string, "null"]
               description: >-
@@ -12566,6 +12595,19 @@ components:
       type: string
       enum: [pass, fail, none]
 
+    InboundAuth:
+      type: object
+      description: >-
+        SPF/DKIM/DMARC verdicts derived at read time from the stored
+        message's `Authentication-Results` header(s) (first verdict
+        per method). `none` when a method is absent, its verdict is
+        outside `pass|fail|softfail`, or the raw body was swept.
+      required: [spf, dkim, dmarc]
+      properties:
+        spf: { $ref: "#/components/schemas/AuthResult" }
+        dkim: { $ref: "#/components/schemas/AuthResult" }
+        dmarc: { $ref: "#/components/schemas/AuthResult" }
+
     InboundSummary:
       type: object
       required: [id, status, from, to, cc, recipients, subject, date, size_bytes, received_at, source]
@@ -12595,6 +12637,14 @@ components:
         date: { type: [string, "null"], format: date-time, description: Parsed Date header }
         size_bytes: { type: integer }
         received_at: { type: string, format: date-time }
+        auth: { $ref: "#/components/schemas/InboundAuth" }
+        route_rule_id:
+          type: [string, "null"]
+          description: >-
+            Id of the inbound routing rule (`inr_...`) that matched
+            this message at ingest, or null when no enabled rule
+            matched. Set for `webhook`, `store` and `drop` matches
+            alike; see `status` for the `drop` outcome.
 
     MimePart:
       type: object
@@ -12656,18 +12706,7 @@ components:
                 by herald. Null for non-HTTP transports and rows stored
                 before this field existed. Behind a proxy this is the
                 proxy's address, not the original client's.
-            auth:
-              type: object
-              description: >-
-                SPF/DKIM/DMARC verdicts derived at read time from the stored
-                message's `Authentication-Results` header(s) (first verdict
-                per method). `none` when a method is absent, its verdict is
-                outside `pass|fail|softfail`, or the raw body was swept.
-              required: [spf, dkim, dmarc]
-              properties:
-                spf: { $ref: "#/components/schemas/AuthResult" }
-                dkim: { $ref: "#/components/schemas/AuthResult" }
-                dmarc: { $ref: "#/components/schemas/AuthResult" }
+            auth: { $ref: "#/components/schemas/InboundAuth" }
             verdicts:
               type: object
               description: >-
@@ -12697,13 +12736,6 @@ components:
                 conditions as `text`.
             headers: { type: array, items: { $ref: "#/components/schemas/Header" } }
             route: { type: [string, "null"], description: The route that took the message, if any }
-            route_rule_id:
-              type: [string, "null"]
-              description: >-
-                Id of the inbound routing rule (`inr_...`) that matched
-                this message at ingest, or null when no enabled rule
-                matched. Set for `webhook`, `store` and `drop` matches
-                alike; see `status` for the `drop` outcome.
             raw_retention_days:
               type: integer
               description: >-
@@ -13440,6 +13472,40 @@ components:
           type: [string, "null"]
           format: date-time
           description: Timestamp of the latest SMSMonthToDateSpentUSD datapoint, null when none exists.
+        checked_at: { type: string, format: date-time }
+
+    SESMonitoring:
+      type: object
+      required: [provider_id, provider_type, region, max_24_hour_send, max_send_rate, sent_last_24_hours, month_to_date_sent, sending_enabled, production_access_enabled, enforcement_status, checked_at]
+      properties:
+        provider_id: { type: string }
+        provider_type: { type: string, enum: [ses, sesv2] }
+        region: { type: string }
+        max_24_hour_send:
+          type: number
+          minimum: 0
+          description: SES SendQuota Max24HourSend.
+        max_send_rate:
+          type: number
+          minimum: 0
+          description: SES SendQuota MaxSendRate (messages per second).
+        sent_last_24_hours:
+          type: number
+          minimum: 0
+          description: SES SendQuota SentLast24Hours.
+        month_to_date_sent:
+          type: integer
+          minimum: 0
+          description: CloudWatch AWS/SES Send sum for the current UTC month.
+        sending_enabled: { type: boolean }
+        production_access_enabled: { type: boolean }
+        enforcement_status:
+          type: string
+          description: SES account EnforcementStatus (for example HEALTHY).
+        usage_metric_at:
+          type: [string, "null"]
+          format: date-time
+          description: Timestamp of the latest CloudWatch AWS/SES Send datapoint, null when none exists.
         checked_at: { type: string, format: date-time }
 
     SMSMessage:

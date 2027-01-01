@@ -925,6 +925,11 @@ test("costs estimates provider spend from editable rates and a benchmark", async
   await expect(snsCard).toContainText("$50.00");
   await expect(snsCard).toContainText("Parts sent");
   await expect(snsCard).toContainText("Delivery rate");
+  await expect(page.getByTestId("costs-ses-monitoring")).toContainText("Amazon SES live monitoring");
+  const sesCard = page.getByTestId("ses-monitor-card").filter({ hasText: "Amazon SES (eu-west-1)" });
+  await expect(sesCard).toContainText("Sent this month");
+  await expect(sesCard).toContainText("4,128");
+  await expect(sesCard).toContainText("Production access");
 });
 
 test("creates an expiring agent inbox address and deletes it", async ({ page }) => {

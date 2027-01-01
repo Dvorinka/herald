@@ -414,6 +414,15 @@ authentication is handled by SES. Herald nevertheless treats its
 provider baseline it can check. The optional custom
 MAIL FROM MX/SPF records remain AWS console/control-plane setup in v0.1.
 
+**Live monitoring (v1.16):** `GET /v1/providers/{id}/monitoring` reads the
+account's SESv2 `GetAccount` quota, sending/production flags and enforcement
+status, plus the month-to-date CloudWatch `AWS/SES` `Send` sum using the
+provider's sealed SigV4 credentials. It requires `ses:GetAccount` and
+`cloudwatch:GetMetricStatistics`; the Costs dashboard shows an estimated
+month-to-date cost from that live send count and the editable email rate.
+SES has no built-in month-to-date spend metric like SNS, so actual AWS
+billing remains authoritative.
+
 ### `smtp`: any relay (v0.1)
 
 Any server that accepts authenticated SMTP with STARTTLS or implicit TLS.
@@ -979,7 +988,8 @@ never imply them; only legacy `admin` passes). A sender is one of:
   `AWS/SNS` `SMSMonthToDateSpentUSD` latest datapoint, and the
   `AWS/SMSVoice` `NumberOfTextMessagePartsSent`/`Delivered` month-to-date
   sums using the same sealed SigV4 credentials. Requires
-  `sns:GetSMSAttributes` and `cloudwatch:GetMetricStatistics`; non-SNS
+  `sns:GetSMSAttributes`, `cloudwatch:GetMetricStatistics` and
+  `sms-voice:DescribeSpendLimits`; non-SNS
   senders answer 400 and rejected AWS credentials answer `502
   sms_monitoring_rejected`. The Costs dashboard renders a live card per SNS
   sender (spend vs limit, remaining budget, parts sent/delivered, delivery

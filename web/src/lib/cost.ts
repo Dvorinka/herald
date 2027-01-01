@@ -67,6 +67,11 @@ export function formatUsd(value: number): string {
   return value.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
+/** Per-1,000/per-message rates: trims trailing zeros while keeping sub-cent precision. */
+export function formatUsdRate(value: number): string {
+  return value.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 });
+}
+
 export const COST_RATES_KEY = "herald.costRates";
 export const COST_SMS_RATES_KEY = "herald.costSmsRates";
 export const COST_BENCHMARK_KEY = "herald.costBenchmark";

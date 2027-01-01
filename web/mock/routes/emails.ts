@@ -52,7 +52,7 @@ export const routes: Route[] = [
     for (const e of matched) statusCounts[e.status] = Math.min((statusCounts[e.status] ?? 0) + 1, 10001);
     const list = matched
       .filter((e) => !status || e.status === status)
-      .map(({ id, status: st, mode: m, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, mode: m, from, to, subject, tags, created_at, last_event_at }));
+      .map(({ id, status: st, mode: m, from, to, subject, tags, created_at, last_event_at, provider: handedTo, attempts, sent_at }): S["EmailSummary"] => ({ id, status: st, mode: m, from, to, subject, tags, created_at, last_event_at, provider: handedTo, attempts, sent_at }));
     return [200, { ...page(list, url), status_counts: statusCounts }];
   }],
   ["POST", /^\/v1\/sandbox\/simulate$/, async (_m, req) => {

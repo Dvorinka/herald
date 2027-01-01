@@ -38,9 +38,17 @@ func inboundSummary(m store.InboundMessage) gin.H {
 	if m.HeaderDate != nil {
 		date = m.HeaderDate.UTC()
 	}
+	authHeaders := make([]string, 0, 1)
+	for _, h := range m.Headers {
+		if strings.EqualFold(h["name"], "Authentication-Results") {
+			authHeaders = append(authHeaders, h["value"])
+		}
+	}
+	spf, dkim, dmarc := inbound.AuthResultsFromHeaders(authHeaders)
 	return gin.H{"id": m.ID, "status": m.Status, "source": m.Source, "from": from, "to": m.To, "cc": m.Cc,
 		"recipients": m.EnvelopeRecipients, "subject": subject, "date": date,
-		"size_bytes": m.SizeBytes, "received_at": m.ReceivedAt.UTC()}
+		"size_bytes": m.SizeBytes, "received_at": m.ReceivedAt.UTC(),
+		"auth": gin.H{"spf": spf, "dkim": dkim, "dmarc": dmarc}, "route_rule_id": m.RouteRuleID}
 }
 
 func inboundDetail(m store.InboundMessage, parts []inbound.Part, text, html string, authSPF, authDKIM, authDMARC string, verdictSpam, verdictVirus string) gin.H {

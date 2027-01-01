@@ -12,7 +12,7 @@ import { useProject } from "@/lib/project";
 import { checkPhoneFormat, lookupSmsNumber, type SmsLookupResult } from "@/lib/sms";
 import { errorText, useSmsSenders } from "./sms-shared";
 
-const EXAMPLES = ["+420 778 701 838", "+1 415 555 0132", "+44 20 7946 0958"] as const;
+const EXAMPLES = ["+420 777 123 456", "+1 415 555 0132", "+44 20 7946 0958"] as const;
 
 export default function SmsLookup() {
   useLocale();
@@ -76,8 +76,38 @@ export default function SmsLookup() {
         sub={t("Validate an E.164 number, or look up its carrier through a Twilio or Telnyx sender.")}
         actions={<CurlButton method="POST" path="/v1/sms/lookup" body={{ number: number || "+14155550132", ...(effectiveSenderId ? { sender_id: effectiveSenderId } : {}) }} />}
       />
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="card flex items-start gap-3 p-4" data-testid="sms-lookup-intro-format">
+          <span className="inline-grid size-9 shrink-0 place-items-center rounded-lg bg-bg-selected text-fg"><Radar size={17} aria-hidden="true" /></span>
+          <div>
+            <div className="text-sm font-semibold">{t("Live format check")}</div>
+            <p className="mt-1 text-xs leading-5 text-fg-muted">{t("Instant and free. Spaces, hyphens and brackets are normalized; nothing leaves the browser.")}</p>
+          </div>
+        </div>
+        <div className="card flex items-start gap-3 p-4" data-testid="sms-lookup-intro-carrier">
+          <span className="inline-grid size-9 shrink-0 place-items-center rounded-lg bg-bg-selected text-fg"><CheckCircle2 size={17} aria-hidden="true" /></span>
+          <div>
+            <div className="text-sm font-semibold">{t("Carrier lookup sender (optional)")}</div>
+            <p className="mt-1 text-xs leading-5 text-fg-muted">{hasCarrierSender ? t("Pick a Twilio or Telnyx sender to add carrier and line type. Leave validation only to keep the lookup free and offline.") : t("No Twilio or Telnyx sender is configured in this project, so only offline validation is available.")}</p>
+          </div>
+        </div>
+        <div className="card flex items-start gap-3 p-4" data-testid="sms-lookup-intro-safe">
+          <span className="inline-grid size-9 shrink-0 place-items-center rounded-lg bg-bg-selected text-fg"><Copy size={17} aria-hidden="true" /></span>
+          <div>
+            <div className="text-sm font-semibold">{t("Validation only (offline)")}</div>
+            <p className="mt-1 text-xs leading-5 text-fg-muted">{t("No SMS is sent by this lookup.")}</p>
+          </div>
+        </div>
+      </div>
       <div className="grid gap-5 lg:grid-cols-2">
-        <form className="card grid content-start gap-4 p-5" onSubmit={(e) => void submit(e)} data-testid="sms-lookup-form">
+        <form className="card grid content-start gap-4 p-6" onSubmit={(e) => void submit(e)} data-testid="sms-lookup-form">
+          <div className="flex items-center gap-3 border-b border-border pb-4">
+            <span className="inline-grid size-9 shrink-0 place-items-center rounded-lg bg-bg-selected text-fg"><Radar size={17} aria-hidden="true" /></span>
+            <div>
+              <h2 className="text-sm font-semibold">{t("Phone number")}</h2>
+              <p className="text-xs text-fg-muted">{t("Validate an E.164 number, or look up its carrier through a Twilio or Telnyx sender.")}</p>
+            </div>
+          </div>
           <div className="field">
             <Label htmlFor="sms-lookup-number">{t("Phone number")}</Label>
             <Input
@@ -85,7 +115,7 @@ export default function SmsLookup() {
               required
               value={number}
               onChange={(e) => changeNumber(e.target.value)}
-              placeholder="+420 778 701 838"
+              placeholder="+420 777 123 456"
               inputMode="tel"
               autoComplete="tel"
               data-testid="sms-lookup-number"
@@ -97,7 +127,7 @@ export default function SmsLookup() {
               <button
                 key={ex}
                 type="button"
-                className="rounded-full border border-border-strong bg-bg px-2.5 py-1 font-mono text-xs text-fg-muted transition-colors hover:border-fg hover:text-fg"
+                className="rounded-full border border-border-strong bg-bg px-2.5 py-1 font-mono text-xs text-fg-muted transition-colors hover:border-fg hover:bg-bg-hover hover:text-fg"
                 onClick={() => changeNumber(ex)}
                 data-testid="sms-lookup-example"
               >
@@ -136,7 +166,7 @@ export default function SmsLookup() {
           </div>
         </form>
 
-        <section className="card grid content-start gap-3 p-5" aria-labelledby="sms-lookup-check-title" data-testid="sms-lookup-check">
+        <section className="card grid content-start gap-4 p-6" aria-labelledby="sms-lookup-check-title" data-testid="sms-lookup-check">
           <div className="flex items-center justify-between gap-3">
             <div>
               <h2 id="sms-lookup-check-title" className="text-sm font-semibold">{t("Live format check")}</h2>
@@ -150,19 +180,19 @@ export default function SmsLookup() {
             )}
           </div>
           <dl className="grid gap-2 text-sm" data-testid="sms-lookup-checks">
-            <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center justify-between gap-4 rounded-lg border border-border px-3 py-2">
               <dt className="text-fg-muted">{t("Starts with +")}</dt>
               <dd className="font-medium">{check.startsPlus && check.e164 ? t("Yes") : t("No")}</dd>
             </div>
-            <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center justify-between gap-4 rounded-lg border border-border px-3 py-2">
               <dt className="text-fg-muted">{t("Digits only after +")}</dt>
               <dd className="font-medium">{check.digitsOnly && check.startsPlus ? t("Yes") : t("No")}</dd>
             </div>
-            <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center justify-between gap-4 rounded-lg border border-border px-3 py-2">
               <dt className="text-fg-muted">{t("Digits (need 8-15)")}</dt>
               <dd className="font-medium tabular-nums">{check.digits}</dd>
             </div>
-            <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center justify-between gap-4 rounded-lg border border-border px-3 py-2">
               <dt className="text-fg-muted">{t("Deliverable format")}</dt>
               <dd className="flex min-w-0 items-center gap-1.5 font-mono text-xs">
                 <span className="truncate">{check.e164 || "—"}</span>
@@ -185,10 +215,10 @@ export default function SmsLookup() {
 
       {error && <p className="text-sm text-gules-text" role="alert" data-testid="sms-lookup-error">{error}</p>}
       {result && (
-        <section className="card grid max-w-2xl gap-2.5 p-5 text-sm" aria-label={t("Lookup result")} data-testid="sms-lookup-result">
+        <section className="card grid max-w-2xl gap-3 p-6 text-sm" aria-label={t("Lookup result")} data-testid="sms-lookup-result">
           <div className="mb-1 flex items-center justify-between gap-3">
             <h2 className="text-sm font-semibold">{t("Lookup result")}</h2>
-            <span className="rounded-full border border-border-strong px-2 py-0.5 font-mono text-xs">{result.source}</span>
+            <span className={`rounded-full border px-2.5 py-1 text-xs font-medium ${result.valid ? "border-success/35 bg-success-subtle text-success" : "border-gules/35 bg-gules-subtle text-gules-text"}`}>{result.valid ? t("Looks valid") : t("Not valid yet")} · <span className="font-mono">{result.source}</span></span>
           </div>
           <div className="flex justify-between gap-4"><span className="text-fg-muted">{t("Valid")}</span><strong className="tabular-nums">{result.valid ? t("Yes") : t("No")}</strong></div>
           <div className="flex justify-between gap-4"><span className="text-fg-muted">{t("E.164")}</span><span className="font-mono text-xs tabular-nums">{result.e164 ?? "—"}</span></div>

@@ -4,11 +4,11 @@
 
 Every operation in [api/openapi.yaml](../api/openapi.yaml) has a decision: a CLI command, an MCP task tool and action, or an explicit reason it is deliberately excluded from agent surfaces. [internal/surface/coverage.yaml](../internal/surface/coverage.yaml) is the source of truth; `TestAPICoverageComplete` and `go run ./scripts/surface_docs --check` fail CI when a new API operation lacks a decision.
 
-- API operations: **356**
-- Non-excluded operations: **289**
-- CLI decisions: **289** (mapping to **239** unique CLI commands)
+- API operations: **357**
+- Non-excluded operations: **290**
+- CLI decisions: **290** (mapping to **240** unique CLI commands)
 - MCP decisions: **270** (mapping to **222** unique tool/action pairs)
-- MCP-excluded operations: **19**
+- MCP-excluded operations: **20**
 - Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **67**
 
 Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with the native or compatibility capability where one exists; they are not additional distinct reachable operations. Three Resend-only operations (`resendGetDomain`, `resendUpdateBroadcast`, `resendUpdateEmail`) route through `/resend/*` with API-key auth only, so dashboard sessions cannot call them; `resendGetReceivedEmailAttachment` is CLI-shared with native `getInboundAttachment` and MCP-excluded because agent surfaces use the native binary attachment action. All other CLI/MCP traffic speaks the native `/v1` contract.
@@ -121,6 +121,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `getProject` | GET | `/v1/projects/{slug}` | `herald projects get` | `projects` / `get` |  |
 | `getProjectRateLimits` | GET | `/v1/projects/{slug}/rate-limits` | `herald projects rate-limits get` | `projects` / `rate_limits_get` |  |
 | `getProvider` | GET | `/v1/providers/{id}` | `herald providers get` | `providers` / `get` |  |
+| `getProviderMonitoring` | GET | `/v1/providers/{id}/monitoring` | `herald providers monitoring` | excluded: Live AWS account quota and CloudWatch lookup with stored provider credentials; kept on the dashboard and CLI. |  |
 | `getPushMessage` | GET | `/v1/push/messages/{id}` | `herald push get` | `push` / `get` |  |
 | `getPushSender` | GET | `/v1/push/senders/{id}` | `herald push senders get` | `push` / `senders_get` |  |
 | `getPushSubscription` | GET | `/v1/push/subscriptions/{id}` | `herald push subscriptions get` | `push` / `subscriptions_get` |  |

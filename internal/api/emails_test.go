@@ -101,6 +101,35 @@ func TestListEmailFilters(t *testing.T) {
 	}
 }
 
+func TestListEmailSummaryOverviewFields(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	id := sendListedEmail(t, r, key, "jordan.lee@example.com", "Overview fields", nil)
+	if _, err := d.DB.Exec(context.Background(), `UPDATE emails SET status = 'delivered', provider = 'ses', attempts = 2, sent_at = now() WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	rec := jsonRequest(t, r, "GET", "/v1/emails", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list emails: %d %s", rec.Code, rec.Body)
+	}
+	var list struct {
+		Data []struct {
+			ID       string  `json:"id"`
+			Provider *string `json:"provider"`
+			Attempts *int    `json:"attempts"`
+			SentAt   *string `json:"sent_at"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Data) != 1 || list.Data[0].ID != id || list.Data[0].Provider == nil || *list.Data[0].Provider != "ses" ||
+		list.Data[0].Attempts == nil || *list.Data[0].Attempts != 2 || list.Data[0].SentAt == nil {
+		t.Fatalf("list summary overview fields %+v", list.Data)
+	}
+}
+
 func TestListEmailFilterValidation(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)

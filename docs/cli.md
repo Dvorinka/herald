@@ -222,6 +222,7 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald providers get` | GET | `/v1/providers/{id}` | One provider, without credentials |
 | `herald providers health` | GET | `/v1/providers/health` | Per-provider outbound health for this project |
 | `herald providers list` | GET | `/v1/providers` | Outbound providers configured in this project, without credentials |
+| `herald providers monitoring` | GET | `/v1/providers/{id}/monitoring` | Live Amazon SES quota and CloudWatch usage for an SES provider |
 | `herald providers test` | POST | `/v1/providers/{id}/test-connection` | Test a provider's connection and credentials without sending mail |
 | `herald providers update` | PATCH | `/v1/providers/{id}` | Update a provider's name, routing fields or credentials |
 | `herald push cancel` | POST | `/v1/push/messages/{id}/cancel` | Cancel a queued push message |

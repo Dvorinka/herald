@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import type { Schemas } from "@/api/client";
 import { useCreateInboundSource, useDeleteInboundSource, useInboundSources, useRotateInboundSourceToken, useTestInboundSource, useUpdateInboundSource } from "@/api/queries/providers";
+import { usePosture } from "@/api/queries/stats";
 import { CopyButton } from "@/components/brand/copy-button";
 import { DispatchMap, type MapLink, type MapNode } from "@/components/brand/dispatch-map";
 import { Status } from "@/components/brand/marks";
@@ -518,6 +519,8 @@ export function InboundSourcesTab({
   const navigate = useNavigate();
   const { id } = useParams();
   const sources = useInboundSources();
+  const posture = usePosture();
+  const mx = posture.data?.mx;
   const rotate = useRotateInboundSourceToken();
   const testSource = useTestInboundSource();
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -593,9 +596,25 @@ export function InboundSourcesTab({
 
   return (
     <>
+      {mx?.enabled && (
+        <section className="section card" data-testid="inbound-builtin-mx">
+          <div className="card-head">
+            <h2 className="inline-flex items-center gap-2"><Server size={16} aria-hidden="true" />{t("Built-in MX listener")}</h2>
+            <span className="pill"><Status status="ok">{t("Built-in MX enabled")}</Status></span>
+          </div>
+          <div className="cols cols-3 gap-4">
+            <div><div className="gate-k">{t("Hostname")}</div><div className="font-mono text-sm">{mx.domain || t("Configured host")}</div></div>
+            <div><div className="gate-k">{t("TLS")}</div><div className="font-medium">{mx.tls_mode}</div></div>
+            <div><div className="gate-k">{t("Sender authentication")}</div><div className="font-medium">{mx.verify_auth ? t("On") : t("Off")}</div></div>
+          </div>
+          <p className="field-help mt-4">{t("Herald accepts SMTP mail for receiving domains pointed at this host. Outbound providers such as SES or SMTP do not create an inbound source automatically; add a source below only for provider-managed or mailbox inbound.")}</p>
+        </section>
+      )}
       {list.length === 0 ? (
-        <Empty title={t("No inbound sources yet")} action={<Button onClick={() => setCreatingLocal(true)}><Plus />{t("Add inbound source")}</Button>}>
-          {t("A push source gives one pusher its own token and endpoint; SMTP, provider and IMAP sources hold the encrypted configuration their transports use to deliver mail into this project.")}
+        <Empty title={mx?.enabled ? t("No additional inbound sources") : t("No inbound sources yet")} action={<Button onClick={() => setCreatingLocal(true)}><Plus />{t("Add inbound source")}</Button>}>
+          {mx?.enabled
+            ? t("Built-in MX delivers mail for receiving domains pointed at {host}. Add a push, provider or mailbox source only for another inbound path.", { host: mx.domain || t("Configured host") })
+            : t("A push source gives one pusher its own token and endpoint; SMTP, provider and IMAP sources hold the encrypted configuration their transports use to deliver mail into this project.")}
         </Empty>
       ) : (
         <>
