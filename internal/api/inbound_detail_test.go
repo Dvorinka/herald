@@ -87,3 +87,39 @@ func TestGetInboundReturnsMimeParts(t *testing.T) {
 		}
 	}
 }
+
+func TestInboundListSummaryCarriesAuth(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	raw := []byte("From: Sender <sender@example.com>\r\nTo: rcpt@example.com\r\nSubject: Auth summary\r\n" +
+		"Authentication-Results: mx.example.net; spf=pass smtp.mailfrom=example.com; dkim=fail header.d=example.com; dmarc=softfail header.from=example.com\r\n\r\nbody\r\n")
+	req := httptest.NewRequest("POST", "/v1/inbound", bytes.NewReader(raw))
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "message/rfc822")
+	req.Header.Set("X-Herald-Rcpt-To", "rcpt@example.com")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("inbound accept: %d %s", rec.Code, rec.Body)
+	}
+	listRec := jsonRequest(t, r, "GET", "/v1/inbound", key, nil, nil)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("inbound list: %d %s", listRec.Code, listRec.Body)
+	}
+	var list struct {
+		Data []struct {
+			Auth struct {
+				SPF   string `json:"spf"`
+				DKIM  string `json:"dkim"`
+				DMARC string `json:"dmarc"`
+			} `json:"auth"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Data) != 1 || list.Data[0].Auth.SPF != "pass" || list.Data[0].Auth.DKIM != "fail" || list.Data[0].Auth.DMARC != "softfail" {
+		t.Fatalf("inbound list auth %+v", list.Data)
+	}
+}

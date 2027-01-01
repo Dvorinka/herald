@@ -1,9 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Coins, Pencil, Plus, Trash2 } from "lucide-react";
+import { Coins, Pencil, Plus, Send, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 
 import { ApiError, api, scoped, unwrap, type Schemas } from "@/api/client";
+import { useProviderMonitoring, useProviders } from "@/api/queries/providers";
 import { useSmsSenderMonitoring, useSmsSenders } from "@/api/queries/sms";
 import { useCosts, useStats } from "@/api/queries/stats";
 import { CapCells, Meter } from "@/components/brand/devices";
@@ -26,6 +27,7 @@ import {
   estimateCost,
   estimateSmsCost,
   formatUsd,
+  formatUsdRate,
   loadCostPreferences,
   parseRatePerThousand,
   providerShare,
@@ -33,6 +35,7 @@ import {
 import { formatNumber, formatRelative } from "@/lib/format";
 import { t, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
+import { useShell } from "@/shell/shell-context";
 import type { SmsSender } from "@/lib/sms";
 
 type Range = Schemas["StatsRange"];
@@ -57,6 +60,66 @@ function bucketLabel(isoStart: string, range: Range): string {
 
 const CATEGORIES = ["hosting", "provider", "software", "domain", "other"] as const;
 type CostCategory = (typeof CATEGORIES)[number];
+
+function SesMonitoringCard({ provider, rates }: { provider: Schemas["Provider"]; rates: RateBook }) {
+  useLocale();
+  const q = useProviderMonitoring(provider.id, provider.credentials_set);
+  const rawRate = rates[provider.type] ?? defaultRateFor(provider.type);
+  const rate = parseRatePerThousand(rawRate);
+  const region = provider.region ?? "";
+  const m = q.data;
+  const est = m && rate !== null ? estimateCost(m.month_to_date_sent, rate) : 0;
+  return (
+    <div className="card" data-testid="ses-monitor-card">
+      <div className="card-head">
+        <h3 className="text-base font-semibold">{provider.name}</h3>
+        <span className="meta">{[region, m?.provider_type?.toUpperCase() ?? provider.type.toUpperCase()].filter(Boolean).join(" · ")}</span>
+      </div>
+      {q.isError ? (
+        <div className="mt-3 flex flex-wrap items-center gap-3" role="alert">
+          <p className="text-sm t-gules-text">
+            {t("Live AWS monitoring failed: {error}", { error: q.error instanceof ApiError ? q.error.message : t("The request failed.") })}
+          </p>
+          <Button variant="secondary" size="sm" onClick={() => void q.refetch()} data-testid="ses-monitor-retry">{t("Retry")}</Button>
+        </div>
+      ) : !provider.credentials_set ? (
+        <p className="mt-3 text-sm t-gules-text" role="status">{t("No credentials are stored for this provider.")}</p>
+      ) : !m ? (
+        <p className="mt-3 text-sm text-fg-muted" aria-busy="true">{t("Loading…")}</p>
+      ) : (
+        <div className="mt-3 grid gap-3">
+          <div>
+            <div className="figure">{rate === null ? "—" : formatUsd(est)}</div>
+            <div className="figure-l">
+              {rate === null
+                ? t("Fix the {provider} rate below to estimate cost.", { provider: provider.type })
+                : t("Estimated at {rate} / 1,000 from {sent} live SES sends", { rate: formatUsdRate(rate), sent: formatNumber(m.month_to_date_sent) })}
+              {" · "}{t("Checked {when}", { when: formatRelative(m.checked_at) })}
+            </div>
+          </div>
+          {!m.sending_enabled && <p className="text-sm t-gules-text" role="status">{t("SES sending is disabled on this account.")}</p>}
+          {m.enforcement_status && m.enforcement_status !== "HEALTHY" && (
+            <p className="text-sm t-or" role="status">{t("SES enforcement status: {status}", { status: m.enforcement_status })}</p>
+          )}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div><div className="gate-k">{t("Sent this month")}</div><div className="font-medium tabular-nums">{formatNumber(m.month_to_date_sent)}</div></div>
+            <div>
+              <div className="gate-k">{t("Sent last 24 h")}</div>
+              <div className="font-medium tabular-nums">
+                {formatNumber(Math.round(m.sent_last_24_hours))}
+                {m.max_24_hour_send > 0 ? <span className="subtle"> / {formatNumber(Math.round(m.max_24_hour_send))}</span> : null}
+              </div>
+              {m.max_24_hour_send > 0 && <div className="mt-2"><CapCells used={m.sent_last_24_hours} cap={m.max_24_hour_send} n={24} /></div>}
+            </div>
+            <div><div className="gate-k">{t("Max send rate")}</div><div className="font-medium tabular-nums">{t("{rate} per second", { rate: formatNumber(m.max_send_rate) })}</div></div>
+            <div><div className="gate-k">{t("Production access")}</div><div className="font-medium">{m.production_access_enabled ? t("Enabled") : t("Sandbox")}</div></div>
+          </div>
+          <p className="field-help">{t("Estimated from live SES sends and your editable email rate; AWS billing stays authoritative. Requires ses:GetAccount and cloudwatch:GetMetricStatistics on the provider's IAM principal.")}</p>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function SnsMonitoringCard({ sender }: { sender: SmsSender }) {
   useLocale();
@@ -107,7 +170,7 @@ function SnsMonitoringCard({ sender }: { sender: SmsSender }) {
                 <div><div className="gate-k">{t("Parts delivered")}</div><div className="font-medium tabular-nums">{formatNumber(m.month_to_date_delivered_parts)}</div></div>
                 <div><div className="gate-k">{t("Delivery rate")}</div><div className="font-medium tabular-nums">{rate}</div></div>
               </div>
-              <p className="field-help">{t("Requires sns:GetSMSAttributes and cloudwatch:GetMetricStatistics on the sender's IAM principal.")}</p>
+              <p className="field-help">{t("Requires sns:GetSMSAttributes, cloudwatch:GetMetricStatistics and sms-voice:DescribeSpendLimits on the sender's IAM principal.")}</p>
             </div>
           );
         })()
@@ -119,12 +182,15 @@ function SnsMonitoringCard({ sender }: { sender: SmsSender }) {
 export default function Costs() {
   useLocale();
   const project = useProject();
+  const { openSendTest } = useShell();
   const qc = useQueryClient();
   const [range, setRange] = useState<Range>("30d");
   const stats = useStats(range, { groupBy: "provider" });
   const costs = useCosts(range);
   const senders = useSmsSenders();
   const snsSenders = (senders.data?.data ?? []).filter((s) => s.kind === "sns");
+  const providers = useProviders();
+  const sesProviders = (providers.data?.data ?? []).filter((p) => p.type === "ses" || p.type === "sesv2");
   const initialPrefs = useMemo(() => loadCostPreferences(), []);
   const [rates, setRates] = useState<RateBook>(() => initialPrefs.rates);
   const [smsRates, setSmsRates] = useState<RateBook>(() => initialPrefs.smsRates);
@@ -297,6 +363,10 @@ export default function Costs() {
         actions={
           <>
             <CurlButton path={`/v1/costs?range=${range}`} />
+            <Button variant="secondary" onClick={openSendTest} data-testid="costs-send-test-email">
+              <Send size={14} aria-hidden="true" />
+              {t("Send test email")}
+            </Button>
             <Seg
               label={t("Range")}
               value={range}
@@ -340,7 +410,7 @@ export default function Costs() {
             </div>
             <div className="card" data-testid="costs-effective-rate">
               <div className="card-head"><h2>{t("Effective email rate")}</h2><span className="meta">$ / 1,000</span></div>
-              <div className="figure">{formatUsd(summary.avgEmailCostPerThousand)}</div>
+              <div className="figure">{formatUsdRate(summary.avgEmailCostPerThousand)}</div>
               <div className="figure-l">
                 {t("per 1,000 emails ({email} sent in {range})", {
                   email: formatNumber(summary.emailMessages),
@@ -389,13 +459,25 @@ export default function Costs() {
             </section>
           )}
 
+          {sesProviders.length > 0 && (
+            <section className="section card" aria-labelledby="costs-ses-title" data-testid="costs-ses-monitoring">
+              <div className="card-head flex-wrap gap-x-3 gap-y-1">
+                <h2 id="costs-ses-title">{t("Amazon SES live monitoring")}</h2>
+                <span className="meta">{t("Account send quota and CloudWatch usage")}</span>
+              </div>
+              <div className={`mt-4 grid gap-4 ${sesProviders.length > 1 ? "md:grid-cols-2" : ""}`}>
+                {sesProviders.map((provider) => <SesMonitoringCard key={provider.id} provider={provider} rates={rates} />)}
+              </div>
+            </section>
+          )}
+
           {snsSenders.length > 0 && (
             <section className="section card" aria-labelledby="costs-sns-title" data-testid="costs-sns-monitoring">
-              <div className="card-head">
+              <div className="card-head flex-wrap gap-x-3 gap-y-1">
                 <h2 id="costs-sns-title">{t("AWS SNS live monitoring")}</h2>
                 <span className="meta">{t("SNS account attributes and CloudWatch usage")}</span>
               </div>
-              <div className="mt-4 grid gap-4 md:grid-cols-2">
+              <div className={`mt-4 grid gap-4 ${snsSenders.length > 1 ? "md:grid-cols-2" : ""}`}>
                 {snsSenders.map((sender) => <SnsMonitoringCard key={sender.id} sender={sender} />)}
               </div>
             </section>
@@ -470,11 +552,16 @@ export default function Costs() {
             </section>
           )}
 
-          <section className="section cols cols-3" aria-label={t("Volume and recurring breakdown")}>
+          <section className="section cols cols-4" aria-label={t("Volume and recurring breakdown")}>
             <div className="card" data-testid="costs-manual-total">
               <div className="card-head"><h2>{t("Manual monthly costs")}</h2><span className="meta">{t("recurring")}</span></div>
               <div className="figure">{formatUsd(manualMonthly)}</div>
               <div className="figure-l">{t("{count} manual entries", { count: manualEntries.length })}</div>
+            </div>
+            <div className="card" data-testid="costs-email-volume">
+              <div className="card-head"><h2>{t("Email messages")}</h2><span className="meta">{RANGE_WORDS[range]}</span></div>
+              <div className="figure">{formatNumber(totalMessages)}</div>
+              <div className="figure-l">{t("Estimated email cost")}: {formatUsd(emailCost)}</div>
             </div>
             <div className="card">
               <div className="card-head"><h2>{t("Provider messages")}</h2><span className="meta">{RANGE_WORDS[range]}</span></div>
@@ -503,7 +590,7 @@ export default function Costs() {
                 />
               </div>
               <div className="overflow-x-auto">
-                <svg viewBox="0 0 760 210" className="h-auto w-full" role="img" aria-label={t("Chart of {metric} per bucket over {range}", { metric: chartMetric, range: RANGE_WORDS[range] })}>
+                <svg viewBox="0 0 760 210" className="h-auto w-full min-w-[560px]" role="img" aria-label={t("Chart of {metric} per bucket over {range}", { metric: chartMetric, range: RANGE_WORDS[range] })}>
                   <line x1="44" x2="748" y1="168" y2="168" stroke="currentColor" strokeOpacity="0.18" />
                   <line x1="44" x2="748" y1="96" y2="96" stroke="currentColor" strokeOpacity="0.08" />
                   <line x1="44" x2="748" y1="24" y2="24" stroke="currentColor" strokeOpacity="0.08" />
@@ -554,7 +641,7 @@ export default function Costs() {
                 <span className="meta">{t("messages handed off in the last {range}", { range: RANGE_WORDS[range] })}</span>
               </div>
               <div className="overflow-x-auto">
-                <table className="table table-stack" aria-label={t("Provider costs")}>
+                <table className="table table-stack cost-rows" aria-label={t("Provider costs")}>
                   <thead>
                     <tr>
                       <th scope="col">{t("Provider")}</th>
@@ -570,18 +657,23 @@ export default function Costs() {
                       const share = providerShare(r.messages, totalMessages);
                       return (
                         <tr key={r.key} data-testid="costs-provider-row">
-                          <td className="font-medium">{r.key}</td>
-                          <td className="num">{formatNumber(r.messages)}</td>
+                          <td className="font-medium">
+                            <span className="gl-l">{t("Provider")}</span>
+                            <Link className="link" to={`/p/${project}/emails?provider=${encodeURIComponent(r.key)}`}>{r.key}</Link>
+                          </td>
+                          <td className="num"><span className="gl-l">{t("Messages")}</span>{formatNumber(r.messages)}</td>
                           <td>
                             <div className="flex items-center gap-2">
+                              <span className="gl-l">{t("Share")}</span>
                               <div className="h-2 min-w-20 flex-1 overflow-hidden rounded-full bg-bg-selected" aria-hidden="true">
                                 <div className="h-full rounded-full" style={{ width: `${share * 100}%`, background: "var(--fg)" }} />
                               </div>
                               <span className="w-12 text-right text-xs tabular-nums text-fg-muted">{Math.round(share * 100)}%</span>
                             </div>
                           </td>
-                          <td className="num">{formatNumber(r.delivered)}</td>
+                          <td className="num"><span className="gl-l">{t("Delivered")}</span>{formatNumber(r.delivered)}</td>
                           <td className="num">
+                            <span className="gl-l">{t("Rate (USD / 1,000)")}</span>
                             <Input
                               aria-label={t("Rate for {provider} in USD per 1,000 messages", { provider: r.key })}
                               aria-invalid={!r.valid || undefined}
@@ -592,7 +684,7 @@ export default function Costs() {
                               data-testid={`costs-rate-${r.key}`}
                             />
                           </td>
-                          <td className="num font-medium" data-testid="costs-provider-cost">{r.valid ? formatUsd(r.cost) : "—"}</td>
+                          <td className="num font-medium" data-testid="costs-provider-cost"><span className="gl-l">{t("Estimated cost")}</span>{r.valid ? formatUsd(r.cost) : "—"}</td>
                         </tr>
                       );
                     })}
@@ -600,11 +692,11 @@ export default function Costs() {
                   <tfoot>
                     <tr>
                       <th scope="row">{t("Total")}</th>
-                      <td className="num">{formatNumber(totalMessages)}</td>
+                      <td className="num"><span className="gl-l">{t("Messages")}</span>{formatNumber(totalMessages)}</td>
                       <td aria-hidden="true" />
-                      <td className="num">{formatNumber(emailRows.reduce((sum, r) => sum + r.delivered, 0))}</td>
+                      <td className="num"><span className="gl-l">{t("Delivered")}</span>{formatNumber(emailRows.reduce((sum, r) => sum + r.delivered, 0))}</td>
                       <td />
-                      <td className="num font-semibold">{formatUsd(emailCost)}</td>
+                      <td className="num font-semibold"><span className="gl-l">{t("Estimated cost")}</span>{formatUsd(emailCost)}</td>
                     </tr>
                   </tfoot>
                 </table>
@@ -624,7 +716,7 @@ export default function Costs() {
                 <span className="meta">{t("messages handed off in the last {range}", { range: RANGE_WORDS[range] })}</span>
               </div>
               <div className="overflow-x-auto">
-                <table className="table table-stack" aria-label={t("SMS costs")}>
+                <table className="table table-stack cost-rows" aria-label={t("SMS costs")}>
                   <thead>
                     <tr>
                       <th scope="col">{t("Sender kind")}</th>
@@ -637,10 +729,11 @@ export default function Costs() {
                   <tbody>
                     {smsRows.map((r) => (
                       <tr key={r.key} data-testid="costs-sms-row">
-                        <td className="font-medium">{r.key}</td>
-                        <td className="num">{formatNumber(r.messages)}</td>
-                        <td className="num">{formatNumber(r.delivered)}</td>
+                        <td className="font-medium"><span className="gl-l">{t("Sender kind")}</span>{r.key}</td>
+                        <td className="num"><span className="gl-l">{t("Messages")}</span>{formatNumber(r.messages)}</td>
+                        <td className="num"><span className="gl-l">{t("Delivered")}</span>{formatNumber(r.delivered)}</td>
                         <td className="num">
+                          <span className="gl-l">{t("Rate (USD / message)")}</span>
                           <Input
                             aria-label={t("Rate for {provider} in USD per message", { provider: r.key })}
                             aria-invalid={!r.valid || undefined}
@@ -651,17 +744,17 @@ export default function Costs() {
                             data-testid={`costs-sms-rate-${r.key}`}
                           />
                         </td>
-                        <td className="num font-medium" data-testid="costs-sms-cost">{r.valid ? formatUsd(r.cost) : "—"}</td>
+                        <td className="num font-medium" data-testid="costs-sms-cost"><span className="gl-l">{t("Estimated cost")}</span>{r.valid ? formatUsd(r.cost) : "—"}</td>
                       </tr>
                     ))}
                   </tbody>
                   <tfoot>
                     <tr>
                       <th scope="row">{t("Total")}</th>
-                      <td className="num">{formatNumber(totalSms)}</td>
-                      <td className="num">{formatNumber(smsRows.reduce((sum, r) => sum + r.delivered, 0))}</td>
+                      <td className="num"><span className="gl-l">{t("Messages")}</span>{formatNumber(totalSms)}</td>
+                      <td className="num"><span className="gl-l">{t("Delivered")}</span>{formatNumber(smsRows.reduce((sum, r) => sum + r.delivered, 0))}</td>
                       <td />
-                      <td className="num font-semibold">{formatUsd(smsCost)}</td>
+                      <td className="num font-semibold"><span className="gl-l">{t("Estimated cost")}</span>{formatUsd(smsCost)}</td>
                     </tr>
                   </tfoot>
                 </table>

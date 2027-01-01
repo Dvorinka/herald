@@ -12,9 +12,11 @@ import { CurlButton, Empty, ErrorState, LiveIndicator, Loading, PageHead } from 
 import { QueryInput } from "@/components/query-input";
 import { Button } from "@/components/ui/button";
 import { splitArrivals } from "@/lib/arrivals";
+import { formatUsd, formatUsdRate, loadCostPreferences } from "@/lib/cost";
 import { useListKeys } from "@/lib/keyboard";
 import { formatDateTime, formatFacetCount, formatHour, formatNumber, formatRelative } from "@/lib/format";
 import { t, tn, tText, useLocale } from "@/lib/i18n";
+import { estimatedEmailCost } from "@/lib/message-overview";
 import { modeSuffix, useMode } from "@/lib/mode";
 import { EMAIL_QUERY_KEYS, paramsToTokens } from "@/lib/query-syntax";
 import { statusOf } from "@/lib/status";
@@ -91,6 +93,7 @@ export default function Emails() {
   });
   const streamState = useLiveArrivals("emails");
   const now = useNow(60_000);
+  const rates = useMemo(() => loadCostPreferences().rates, []);
   const rows = useMemo(() => emails.data?.pages.flatMap((p) => p.data) ?? [], [emails.data]);
   const statusCounts = emails.data?.pages[0]?.status_counts ?? {};
   const facetCount = (value: FacetValue) =>
@@ -243,14 +246,16 @@ export default function Emails() {
             <colgroup>
               <col style={{ width: 56 }} />
               <col />
-              <col style={{ width: "28%" }} className="hide-sm" />
+              <col style={{ width: 220 }} className="hide-sm" />
+              <col style={{ width: "24%" }} className="hide-sm" />
               <col style={{ width: 96 }} />
             </colgroup>
             <thead>
               <tr>
                 <th scope="col">{t("Status")}</th>
                 <th scope="col">{t("Recipient and subject")}</th>
-                <th scope="col">{t("Tag")}</th>
+                <th scope="col" className="hide-sm">{t("Overview")}</th>
+                <th scope="col" className="hide-sm">{t("Tag")}</th>
                 <th scope="col" className="num">{t("Sent")}</th>
               </tr>
             </thead>
@@ -258,6 +263,8 @@ export default function Emails() {
               <AnimatePresence initial={false}>
                 {shown.map((e, i) => {
                   const [tk, tv] = Object.entries(e.tags)[0] ?? [];
+                  const cost = estimatedEmailCost(e.provider, rates);
+                  const attempts = e.attempts ?? 0;
                   return (
                     <m.tr
                       key={e.id}
@@ -276,7 +283,28 @@ export default function Emails() {
                         <a className="two" href={`/p/${project}/emails/${e.id}${isTest ? "?mode=test" : ""}`} onClick={(ev) => ev.preventDefault()}>
                           <span>{e.to[0]}{e.to.length > 1 ? ` +${e.to.length - 1}` : ""}</span>
                           <span className="s">{e.subject}</span>
+                          <span className="overview-sm">
+                            {[
+                              e.provider ? t("via {provider}", { provider: e.provider.toUpperCase() }) : t("Not handed off"),
+                              attempts > 0 ? tn(attempts, "{count} attempt") : "",
+                              cost ? formatUsd(cost.perMessageUsd) : "",
+                            ].filter(Boolean).join(" · ")}
+                          </span>
                         </a>
+                      </td>
+                      <td data-sm="hide" data-testid="email-overview">
+                        <div className="row flex-wrap gap-x-2 gap-y-1 text-xs text-fg-muted">
+                          <span>{e.provider ? t("via {provider}", { provider: e.provider.toUpperCase() }) : t("Not handed off")}</span>
+                          {attempts > 0 && <><span aria-hidden="true">·</span><span>{tn(attempts, "{count} attempt")}</span></>}
+                          {cost && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="tabular-nums" title={t("Estimated at {rate} per 1,000 emails", { rate: formatUsdRate(cost.ratePerThousandUsd) })}>
+                                {formatUsd(cost.perMessageUsd)}
+                              </span>
+                            </>
+                          )}
+                        </div>
                       </td>
                       <td data-sm="hide">{tk && tv !== undefined && <Pennant k={tk} v={tv} />}</td>
                       <td className="num subtle" data-sm="end" title={formatDateTime(e.created_at)}>

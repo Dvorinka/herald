@@ -6,6 +6,37 @@ follows the additive-only compatibility policy in
 
 ## [Unreleased]
 
+## [v1.16.0] - 2027-01-01
+
+### Added
+- Live Amazon SES quota and usage monitoring on Costs:
+  `GET /v1/providers/{id}/monitoring` reads the provider's SESv2 account
+  quota, sending/production flags and enforcement status plus the current
+  UTC month's CloudWatch `AWS/SES` `Send` sum using sealed SigV4
+  credentials. The Costs card shows live sends, an estimated month-to-date
+  cost using the editable email rate, 24-hour quota usage, max send rate and
+  production access; `herald providers monitoring <id>` exposes the same
+  data in the CLI. Requires `ses:GetAccount` and
+  `cloudwatch:GetMetricStatistics` on the provider IAM principal.
+- Per-message overviews on Sent and Received lists: provider, attempts and
+  estimated cost for outbound mail; transport, SPF/DKIM/DMARC verdicts and
+  route rule for inbound mail, visible on desktop and mobile. Email list
+  summaries carry `provider`, `attempts` and `sent_at`; inbound summaries
+  carry `auth` and `route_rule_id`.
+- Costs provider rows link to the Emails list filtered to that provider.
+
+### Changed
+- Dashboard feedback polish: clearer DNS drift copy for MX records pointing
+  at another host, a `records matched` seal and `Needs update` summary;
+  Overview hero counts email and SMS sends; Costs adds an Email messages
+  card and send-test action, formatted per-unit rates, labeled mobile cost
+  tables and scrollable charts; SMS lookup explains offline validation and
+  updates its example number; Providers shows the built-in MX listener; SNS
+  monitoring mentions `sms-voice:DescribeSpendLimits`; domain sending-address
+  placeholders are marked as examples.
+- Mobile card headers wrap cleanly and live monitoring cards span the full
+  width when a single provider is configured.
+
 ## [v1.15.0] - 2026-12-31
 
 ### Added

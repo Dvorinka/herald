@@ -3793,6 +3793,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/providers/{id}/monitoring": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Live Amazon SES quota and CloudWatch usage for an SES provider
+         * @description Requires the `providers:read` scope and a live key. Amazon SES providers (`ses` or `sesv2`) only (400 otherwise). Uses the provider's stored SigV4 credentials to read the account SendQuota, SendingEnabled, ProductionAccessEnabled and EnforcementStatus via SESv2 GetAccount, and sums the CloudWatch `AWS/SES` `Send` metric for the current UTC month. Requires `ses:GetAccount` and `cloudwatch:GetMetricStatistics` on the provider's IAM principal.
+         */
+        get: operations["getProviderMonitoring"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/providers/{id}/test-connection": {
         parameters: {
             query?: never;
@@ -6219,15 +6239,20 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             last_event_at?: string | null;
+            /**
+             * @description Provider kind the email was handed to, or null before handoff.
+             * @example ses
+             */
+            provider?: string | null;
+            /** @description Provider handoff attempts claimed so far (0 until the worker first claims the email). */
+            attempts?: number;
+            /** Format: date-time */
+            sent_at?: string | null;
         };
         Email: components["schemas"]["EmailSummary"] & {
             reply_to?: string | null;
             /** Format: date-time */
             scheduled_at?: string | null;
-            /** Format: date-time */
-            sent_at?: string | null;
-            /** @example ses */
-            provider?: string | null;
             provider_message_id?: string | null;
             /** @description The RFC 5322 Message-ID herald writes on the wire, angle brackets included. Stable for the life of the email and used to match inbound replies. */
             message_id?: string;
@@ -6260,8 +6285,6 @@ export interface components {
             bounce?: components["schemas"]["Bounce"] | null;
             /** @description The envelope recipients herald holds for this email (to, cc and bcc), each with its own status. Addresses dropped as suppressed at acceptance are not listed; see the `email.suppressed` events on the timeline instead. */
             recipients?: components["schemas"]["EmailRecipient"][];
-            /** @description Provider handoff attempts claimed so far (0 until the worker first claims the email). */
-            attempts?: number;
             /** @description The Idempotency-Key this email was created with, or null when the send carried none (or the key has expired). */
             idempotency_key?: string | null;
             /**
@@ -7462,6 +7485,12 @@ export interface components {
         AuthResult: "pass" | "fail" | "softfail" | "none";
         /** @enum {string} */
         Verdict: "pass" | "fail" | "none";
+        /** @description SPF/DKIM/DMARC verdicts derived at read time from the stored message's `Authentication-Results` header(s) (first verdict per method). `none` when a method is absent, its verdict is outside `pass|fail|softfail`, or the raw body was swept. */
+        InboundAuth: {
+            spf: components["schemas"]["AuthResult"];
+            dkim: components["schemas"]["AuthResult"];
+            dmarc: components["schemas"]["AuthResult"];
+        };
         InboundSummary: {
             /** @example in_01JE6Y0B2K */
             id: string;
@@ -7488,6 +7517,9 @@ export interface components {
             size_bytes: number;
             /** Format: date-time */
             received_at: string;
+            auth?: components["schemas"]["InboundAuth"];
+            /** @description Id of the inbound routing rule (`inr_...`) that matched this message at ingest, or null when no enabled rule matched. Set for `webhook`, `store` and `drop` matches alike; see `status` for the `drop` outcome. */
+            route_rule_id?: string | null;
         };
         MimePart: {
             /** @example 1.2 */
@@ -7529,12 +7561,7 @@ export interface components {
             pusher_api_key_name?: string | null;
             /** @description IP address of the TCP peer that pushed this message, as seen by herald. Null for non-HTTP transports and rows stored before this field existed. Behind a proxy this is the proxy's address, not the original client's. */
             pusher_ip?: string | null;
-            /** @description SPF/DKIM/DMARC verdicts derived at read time from the stored message's `Authentication-Results` header(s) (first verdict per method). `none` when a method is absent, its verdict is outside `pass|fail|softfail`, or the raw body was swept. */
-            auth: {
-                spf: components["schemas"]["AuthResult"];
-                dkim: components["schemas"]["AuthResult"];
-                dmarc: components["schemas"]["AuthResult"];
-            };
+            auth: components["schemas"]["InboundAuth"];
             /** @description Spam/virus verdicts surfaced from the delivering source's own headers (SES `X-SES-Spam-Verdict`/`X-SES-Virus-Verdict`, else `X-Spam-Status`), derived at read time from the stored raw message. `none` when the source sent no verdict header or the raw body was swept. Herald does not scan mail itself; these are the source's verdicts, passed through. */
             verdicts: {
                 spam: components["schemas"]["Verdict"];
@@ -7548,8 +7575,6 @@ export interface components {
             headers: components["schemas"]["Header"][];
             /** @description The route that took the message */
             route?: string | null;
-            /** @description Id of the inbound routing rule (`inr_...`) that matched this message at ingest, or null when no enabled rule matched. Set for `webhook`, `store` and `drop` matches alike; see `status` for the `drop` outcome. */
-            route_rule_id?: string | null;
             /** @description This project's raw inbound retention window in days at read time (see `GET /v1/settings/retention`). `0` means the sweeper may null raw bodies of any age. */
             raw_retention_days: number;
             /** @description False once the retention sweeper has nulled the raw MIME; metadata and events are kept, and the raw and reprocess endpoints answer `410 raw_expired`. */
@@ -7982,6 +8007,31 @@ export interface components {
              * @description Timestamp of the latest SMSMonthToDateSpentUSD datapoint, null when none exists.
              */
             spend_metric_at?: string | null;
+            /** Format: date-time */
+            checked_at: string;
+        };
+        SESMonitoring: {
+            provider_id: string;
+            /** @enum {string} */
+            provider_type: "ses" | "sesv2";
+            region: string;
+            /** @description SES SendQuota Max24HourSend. */
+            max_24_hour_send: number;
+            /** @description SES SendQuota MaxSendRate (messages per second). */
+            max_send_rate: number;
+            /** @description SES SendQuota SentLast24Hours. */
+            sent_last_24_hours: number;
+            /** @description CloudWatch AWS/SES Send sum for the current UTC month. */
+            month_to_date_sent: number;
+            sending_enabled: boolean;
+            production_access_enabled: boolean;
+            /** @description SES account EnforcementStatus (for example HEALTHY). */
+            enforcement_status: string;
+            /**
+             * Format: date-time
+             * @description Timestamp of the latest CloudWatch AWS/SES Send datapoint, null when none exists.
+             */
+            usage_metric_at?: string | null;
             /** Format: date-time */
             checked_at: string;
         };
@@ -17352,6 +17402,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProviderHealthList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProviderMonitoring: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SESMonitoring"];
                 };
             };
             default: components["responses"]["Error"];

@@ -1229,4 +1229,5 @@ func (h *handlers) registerProviderRoutes(v1 *gin.RouterGroup) {
 	v1.PATCH("/providers/:id", need(apikey.ProvidersAdmin), h.updateProvider)
 	v1.DELETE("/providers/:id", need(apikey.ProvidersAdmin), h.deleteProvider)
 	v1.POST("/providers/:id/test-connection", need(apikey.ProvidersAdmin), h.testProviderConnection)
+	v1.GET("/providers/:id/monitoring", need(apikey.ProvidersRead), needLiveKey(), h.getProviderMonitoring)
 }

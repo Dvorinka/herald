@@ -116,7 +116,7 @@ export const routes: Route[] = [
     for (const m of matched) statusCounts[m.status] = Math.min((statusCounts[m.status] ?? 0) + 1, 10001);
     const list = matched
       .filter((m) => !status || m.status === status)
-      .map(({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at }));
+      .map(({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at, auth, route_rule_id }): S["InboundSummary"] => ({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at, auth, route_rule_id }));
     return [200, { ...page(list, url), status_counts: statusCounts }];
   }],
   ["GET", /^\/v1\/inbound\/([\w-]+)$/, ([, id = ""], req) => {

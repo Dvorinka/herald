@@ -142,8 +142,16 @@ func AuthResults(raw []byte) (spf, dkim, dmarc string) {
 	if err != nil {
 		return
 	}
+	return AuthResultsFromHeaders(msg.Header["Authentication-Results"])
+}
+
+// AuthResultsFromHeaders reads the SPF/DKIM/DMARC verdicts from
+// Authentication-Results header values already parsed out of the stored
+// message, so list rows can carry the same verdicts without loading raw MIME.
+func AuthResultsFromHeaders(values []string) (spf, dkim, dmarc string) {
+	spf, dkim, dmarc = "none", "none", "none"
 	seen := map[string]bool{}
-	for _, v := range msg.Header["Authentication-Results"] {
+	for _, v := range values {
 		parsed, err := authres.Parse(v)
 		if err != nil {
 			continue

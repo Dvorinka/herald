@@ -50,3 +50,14 @@ func TestPartsMissingBoundary(t *testing.T) {
 		t.Fatalf("missing-boundary parts %+v", parts)
 	}
 }
+
+func TestAuthResultsFromHeaders(t *testing.T) {
+	values := []string{"mx.example.net; spf=pass smtp.mailfrom=example.com; dkim=fail header.d=example.com; dmarc=softfail header.from=example.com"}
+	spf, dkim, dmarc := AuthResultsFromHeaders(values)
+	if spf != "pass" || dkim != "fail" || dmarc != "softfail" {
+		t.Fatalf("AuthResultsFromHeaders = (%q, %q, %q)", spf, dkim, dmarc)
+	}
+	if spf, dkim, dmarc := AuthResultsFromHeaders(nil); spf != "none" || dkim != "none" || dmarc != "none" {
+		t.Fatalf("AuthResultsFromHeaders(nil) = (%q, %q, %q)", spf, dkim, dmarc)
+	}
+}

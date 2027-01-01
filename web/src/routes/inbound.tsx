@@ -14,9 +14,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { splitArrivals } from "@/lib/arrivals";
 import { useListKeys } from "@/lib/keyboard";
-import { formatBytes, formatDateTime, formatHour, formatRelative } from "@/lib/format";
+import { formatBytes, formatDateTime, formatFacetCount, formatHour, formatRelative } from "@/lib/format";
 import { t, tn, tText, useLocale } from "@/lib/i18n";
-import { formatFacetCount } from "@/lib/format";
+import { inboundAuthChecks } from "@/lib/message-overview";
 import { INBOUND_QUERY_KEYS, paramsToTokens } from "@/lib/query-syntax";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
@@ -270,7 +270,8 @@ export default function Inbound() {
             <colgroup>
               <col style={{ width: 56 }} />
               <col />
-              <col style={{ width: "24%" }} className="hide-sm" />
+              <col style={{ width: 230 }} className="hide-sm" />
+              <col style={{ width: "22%" }} className="hide-sm" />
               <col style={{ width: 96 }} className="hide-sm" />
               <col style={{ width: 96 }} />
             </colgroup>
@@ -278,20 +279,37 @@ export default function Inbound() {
               <tr>
                 <th scope="col">{t("Status")}</th>
                 <th scope="col">{t("Sender and subject")}</th>
-                <th scope="col">{t("To")}</th>
-                <th scope="col" className="num">{t("Size")}</th>
+                <th scope="col" className="hide-sm">{t("Overview")}</th>
+                <th scope="col" className="hide-sm">{t("To")}</th>
+                <th scope="col" className="num hide-sm">{t("Size")}</th>
                 <th scope="col" className="num">{t("Received")}</th>
               </tr>
             </thead>
             <tbody>
-              {shown.map((m, i) => (
+              {shown.map((m, i) => {
+                const auth = inboundAuthChecks(m.auth);
+                const allPass = auth.length > 0 && auth.every((c) => c.result === "pass");
+                const authText = allPass ? t("SPF/DKIM/DMARC pass") : auth.map((c) => t("{method} {result}", { method: c.method, result: c.result })).join(" · ");
+                return (
                 <tr key={m.id} aria-selected={i === sel} onClick={() => open(m.id)} onMouseEnter={() => setSel(i)} data-testid="inbound-row">
                   <td><Mark status={m.status} /></td>
                   <td>
                     <a className="two" href={`/p/${project}/inbound/${m.id}`} onClick={(e) => { e.preventDefault(); e.stopPropagation(); open(m.id); }}>
                       <span>{nameOf(m.from)}</span>
                       <span className="s">{m.subject}</span>
+                      <span className="overview-sm">
+                        {[t("via {provider}", { provider: m.source }), authText, m.route_rule_id ?? ""].filter(Boolean).join(" · ")}
+                      </span>
                     </a>
+                  </td>
+                  <td data-sm="hide" data-testid="inbound-overview">
+                    <div className="grid gap-0.5 text-xs leading-4 text-fg-muted">
+                      <span>
+                        {t("via {provider}", { provider: m.source })}
+                        {m.route_rule_id && <><span aria-hidden="true"> · </span><span className="font-mono" title={t("Route")}>{m.route_rule_id}</span></>}
+                      </span>
+                      {authText && <span>{authText}</span>}
+                    </div>
                   </td>
                   <td data-sm="hide" className="subtle">{m.to.join(", ")}</td>
                   <td data-sm="hide" className="num subtle">{formatBytes(m.size_bytes)}</td>
@@ -299,7 +317,8 @@ export default function Inbound() {
                     {now - new Date(m.received_at).getTime() < 86_400_000 ? formatHour(m.received_at) : formatRelative(m.received_at, now)}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
           <div className="list-foot">

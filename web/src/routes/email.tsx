@@ -15,8 +15,10 @@ import { CurlButton, ErrorState, LiveIndicator, Loading, PageHead, Seg, Tabs } f
 import { Timeline } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { formatUsd, formatUsdRate, loadCostPreferences } from "@/lib/cost";
 import { addressOf, formatBytes, formatDateTime, formatRelative, formatRetention, formatTime } from "@/lib/format";
 import { smtpFailureReason, type FailureReason } from "@/lib/email-reason";
+import { estimatedEmailCost } from "@/lib/message-overview";
 import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { useDetailKeys } from "@/lib/keyboard";
 import { useFirstTime } from "@/lib/motion";
@@ -391,6 +393,7 @@ export default function EmailDetail() {
   const e = email.data;
   const evs = events.data?.data ?? [];
   const s = statusOf(e.status);
+  const cost = estimatedEmailCost(e.provider, loadCostPreferences().rates);
   return (
     <>
       <PageHead
@@ -461,6 +464,14 @@ export default function EmailDetail() {
             <dd className="tabular">{formatRetention(e.body_retention_days, e.body_present)}</dd>
             {e.sent_at && (<><dt>{t("Sent")}</dt><dd className="tabular">{formatDateTime(e.sent_at)}</dd></>)}
             {e.provider && (<><dt>{t("Provider")}</dt><dd>{e.provider.toUpperCase()}</dd></>)}
+            {cost && (
+              <>
+                <dt>{t("Estimated cost")}</dt>
+                <dd className="tabular" title={t("Estimated at {rate} per 1,000 emails", { rate: formatUsdRate(cost.ratePerThousandUsd) })}>
+                  {formatUsd(cost.perMessageUsd)}
+                </dd>
+              </>
+            )}
             {e.api_key_id && (<><dt>{t("API key")}</dt><dd>{e.api_key_name ? <span className="trunc">{e.api_key_name}</span> : <span className="mono trunc">{e.api_key_id}</span>}<CopyButton value={e.api_key_id} label={t("Copy API key id")} /></dd></>)}
             {e.provider_message_id && (<><dt>{t("Provider id")}</dt><dd><span className="mono trunc">{e.provider_message_id}</span><CopyButton value={e.provider_message_id} label={t("Copy provider id")} /></dd></>)}
             {e.last_error && (<><dt>{t("Last error")}</dt><dd><span className="block trunc" title={e.last_error}>{e.last_error}</span></dd></>)}

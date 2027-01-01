@@ -9,6 +9,7 @@ import {
   defaultRateFor,
   estimateCost,
   formatUsd,
+  formatUsdRate,
   loadCostPreferences,
   parseRatePerThousand,
   providerShare,
@@ -49,6 +50,14 @@ describe("cost helpers", () => {
     expect(formatUsd(12.5)).toBe("$12.50");
     expect(formatUsd(0.1234)).toBe("$0.1234");
     expect(formatUsd(1)).toBe("$1.00");
+  });
+
+  it("formats per-unit rates without trailing zeros while keeping sub-cent values", () => {
+    expect(formatUsdRate(0.1)).toBe("$0.10");
+    expect(formatUsdRate(0.0468)).toBe("$0.0468");
+    expect(formatUsdRate(0.0009)).toBe("$0.0009");
+    expect(formatUsdRate(0)).toBe("$0.00");
+    expect(formatUsdRate(12)).toBe("$12.00");
   });
 
   it("ships editable defaults for providers and the hosted benchmark", () => {

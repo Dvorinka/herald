@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+
 	"fmt"
 	"io"
 	"net/http"
@@ -149,10 +150,16 @@ func (p *SESv2) do(ctx context.Context, method, path string, payload []byte) ([]
 // sign applies SigV4 (service "ses") over host, x-amz-content-sha256
 // and x-amz-date.
 func (p *SESv2) sign(req *http.Request, payload []byte) {
+	p.signAWS(req, payload, "ses", "application/json")
+}
+
+// signAWS signs a request with SigV4 for one service. CloudWatch monitoring
+// reuses the provider's IAM principal with service "monitoring".
+func (p *SESv2) signAWS(req *http.Request, payload []byte, service, contentType string) {
 	now := p.cfg.Now().UTC()
 	payloadHash := sha256.Sum256(payload)
 	payloadHashHex := hex.EncodeToString(payloadHash[:])
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("X-Amz-Date", now.Format("20060102T150405Z"))
 	req.Header.Set("X-Amz-Content-Sha256", payloadHashHex)
 
@@ -177,10 +184,10 @@ func (p *SESv2) sign(req *http.Request, payload []byte) {
 	}
 	canonical := strings.Join([]string{methodOr(req), canonURI, req.URL.RawQuery, canonHeaders.String(), signedHeaders, payloadHashHex}, "\n")
 	dateStamp := now.Format("20060102")
-	scope := fmt.Sprintf("%s/%s/ses/aws4_request", dateStamp, p.cfg.Region)
+	scope := fmt.Sprintf("%s/%s/%s/aws4_request", dateStamp, p.cfg.Region, service)
 	canonHash := sha256.Sum256([]byte(canonical))
 	toSign := "AWS4-HMAC-SHA256\n" + now.Format("20060102T150405Z") + "\n" + scope + "\n" + hex.EncodeToString(canonHash[:])
-	signature := hex.EncodeToString(hmacChain(p.cfg.SecretAccessKey, dateStamp, p.cfg.Region, toSign))
+	signature := hex.EncodeToString(hmacChainForService(p.cfg.SecretAccessKey, dateStamp, p.cfg.Region, service, toSign))
 	req.Header.Set("Authorization", fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s", p.cfg.AccessKeyID, scope, signedHeaders, signature))
 }
 
@@ -191,7 +198,7 @@ func methodOr(req *http.Request) string {
 	return req.Method
 }
 
-func hmacChain(secret, date, region, toSign string) []byte {
+func hmacChainForService(secret, date, region, service, toSign string) []byte {
 	h := func(key []byte, data string) []byte {
 		m := hmac.New(sha256.New, key)
 		m.Write([]byte(data))
@@ -199,7 +206,7 @@ func hmacChain(secret, date, region, toSign string) []byte {
 	}
 	kDate := h([]byte("AWS4"+secret), date)
 	kRegion := h(kDate, region)
-	kService := h(kRegion, "ses")
+	kService := h(kRegion, service)
 	kSigning := h(kService, "aws4_request")
 	return h(kSigning, toSign)
 }

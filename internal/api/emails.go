@@ -316,6 +316,7 @@ func emailSummary(e store.Email) gin.H {
 	return gin.H{
 		"id": e.ID, "status": e.Status, "mode": emailMode(e), "from": e.Sender, "to": to, "subject": e.Subject,
 		"tags": e.Tags, "created_at": e.CreatedAt, "last_event_at": e.LastEventAt,
+		"provider": e.Provider, "attempts": e.Attempts, "sent_at": e.SentAt,
 	}
 }
 
