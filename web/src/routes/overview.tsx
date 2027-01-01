@@ -35,7 +35,7 @@ type Range = Schemas["StatsRange"];
 const RANGE_WORDS: Record<Range, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days" };
 type GroupBy = "" | "domain" | "tag" | "provider";
 
-function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
+function Hero({ stats, range, includeSms }: { stats: Schemas["Stats"]; range: Range; includeSms: boolean }) {
   useLocale();
   const project = useProject();
   const mode = useMode();
@@ -43,7 +43,7 @@ function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
   const [hover, setHover] = useState<number | null>(null);
   const hourly = range === "24h";
   const tot = stats.totals;
-  const sms = stats.sms;
+  const sms = includeSms ? stats.sms : undefined;
   const smsSent = sms?.sent ?? 0;
   const totalSent = tot.sent + smsSent;
   const rate = (n: number) => (tot.sent > 0 ? n / tot.sent : 0);
@@ -507,7 +507,7 @@ export default function Overview() {
       ) : !stats.data ? (
         <Skeleton className="h-[300px] w-full rounded-[20px] bg-bg-hover" />
       ) : (
-        <Hero stats={stats.data} range={range} />
+        <Hero stats={stats.data} range={range} includeSms={!domain && !tag} />
       )}
       <div className="filterbar overview-filters">
         <form
