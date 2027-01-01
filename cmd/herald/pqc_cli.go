@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -301,4 +302,104 @@ func doctorPQCLI(ctx context.Context, args []string, getenv func(string) string,
 		return errors.New("doctor pq found failing checks")
 	}
 	return nil
+}
+
+// auditVerifyCheckpointCLI verifies an ML-DSA-65 signed audit checkpoint JSON
+// document offline (no database required):
+//
+//	herald audit verify-checkpoint --checkpoint <file|-> --public-key <hmldsa65pk_...|@file> [--json]
+func auditVerifyCheckpointCLI(args []string, stdout io.Writer) error {
+	args, jsonOut := stripJSONFlag(args)
+	f, err := parseFlags(args)
+	if err != nil {
+		return exitErr(exitUsage, err)
+	}
+	cpPath := strings.TrimSpace(f["checkpoint"])
+	pubSpec := strings.TrimSpace(f["public-key"])
+	if cpPath == "" || pubSpec == "" {
+		return exitErr(exitUsage, errors.New("usage: herald audit verify-checkpoint --checkpoint <file|-> --public-key <hmldsa65pk_...|@file> [--json]"))
+	}
+	var cpBytes []byte
+	if cpPath == "-" {
+		cpBytes, err = io.ReadAll(io.LimitReader(cliStdin, 1<<20))
+	} else {
+		cpBytes, err = os.ReadFile(cpPath)
+	}
+	if err != nil {
+		return fmt.Errorf("read checkpoint: %w", err)
+	}
+	var cp struct {
+		Seq        int64  `json:"seq"`
+		RecordID   string `json:"record_id"`
+		RecordHash string `json:"record_hash"`
+		Count      int64  `json:"count"`
+		SignedAt   string `json:"signed_at"`
+		Signed     bool   `json:"signed"`
+		Algorithm  string `json:"algorithm"`
+		Context    string `json:"context"`
+		KeyID      string `json:"key_id"`
+		Signature  string `json:"signature"`
+	}
+	if err := json.Unmarshal(cpBytes, &cp); err != nil {
+		return fmt.Errorf("parse checkpoint json: %w", err)
+	}
+	pubStr, err := readSecretOrFile(pubSpec, false)
+	if err != nil {
+		return fmt.Errorf("read public key: %w", err)
+	}
+	pub, keyID, err := pqc.ParseMLDSA65PublicKey(pubStr)
+	if err != nil {
+		return err
+	}
+	writeResult := func(ok bool, detail string) error {
+		if jsonOut {
+			_ = json.NewEncoder(stdout).Encode(map[string]any{
+				"ok": ok, "key_id": keyID, "seq": cp.Seq, "count": cp.Count, "detail": detail,
+			})
+		} else if ok {
+			fmt.Fprintf(stdout, "PASS audit checkpoint verified (seq=%d count=%d key_id=%s)\n", cp.Seq, cp.Count, keyID)
+		} else {
+			fmt.Fprintf(stdout, "FAIL audit checkpoint invalid: %s\n", detail)
+		}
+		if !ok {
+			return fmt.Errorf("audit checkpoint verification failed: %s", detail)
+		}
+		return nil
+	}
+	if !cp.Signed || cp.Signature == "" {
+		return writeResult(false, "checkpoint is unsigned")
+	}
+	if cp.Algorithm != "" && cp.Algorithm != pqc.MLDSA65Algorithm {
+		return writeResult(false, fmt.Sprintf("unsupported algorithm %q", cp.Algorithm))
+	}
+	if cp.Context != "" && cp.Context != pqc.AuditCheckpointSignCtx {
+		return writeResult(false, fmt.Sprintf("unexpected signing context %q", cp.Context))
+	}
+	if cp.KeyID != "" && cp.KeyID != keyID {
+		return writeResult(false, fmt.Sprintf("key_id mismatch (checkpoint=%s key=%s)", cp.KeyID, keyID))
+	}
+	sig, err := base64.StdEncoding.DecodeString(cp.Signature)
+	if err != nil {
+		return writeResult(false, fmt.Sprintf("invalid base64 signature: %v", err))
+	}
+	canonical, err := json.Marshal(struct {
+		Seq        int64  `json:"seq"`
+		RecordID   string `json:"record_id"`
+		RecordHash string `json:"record_hash"`
+		Count      int64  `json:"count"`
+		SignedAt   string `json:"signed_at"`
+	}{
+		Seq:        cp.Seq,
+		RecordID:   cp.RecordID,
+		RecordHash: cp.RecordHash,
+		Count:      cp.Count,
+		SignedAt:   cp.SignedAt,
+	})
+	if err != nil {
+		return err
+	}
+	if err := pqc.Verify(pub, pqc.AuditCheckpointSignCtx, canonical, sig); err != nil {
+		return writeResult(false, err.Error())
+	}
+	return writeResult(true, "signature valid")
 }

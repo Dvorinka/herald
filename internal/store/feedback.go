@@ -117,7 +117,7 @@ func (s *Store) RecordDelivery(ctx context.Context, emailID string, in DeliveryI
 // matched by the unguessable email id inside the RFC Message-ID, so the
 // lookup cannot leak across projects — it only ever writes events back.
 func (s *Store) EmailByID(ctx context.Context, emailID string) (Email, error) {
-	e, err := scanEmail(s.db.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE id = $1`, emailID))
+	e, err := s.scanEmail(s.db.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE id = $1`, emailID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Email{}, ErrNotFound
 	}
@@ -131,7 +131,7 @@ func (s *Store) EmailByID(ctx context.Context, emailID string) (Email, error) {
 // EmailByProviderMessageID finds the email a provider ids in its feedback,
 // for channels that carry the provider's own message id.
 func (s *Store) EmailByProviderMessageID(ctx context.Context, provider, messageID string) (Email, error) {
-	e, err := scanEmail(s.db.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE provider = $1 AND provider_message_id = $2`, provider, messageID))
+	e, err := s.scanEmail(s.db.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE provider = $1 AND provider_message_id = $2`, provider, messageID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Email{}, ErrNotFound
 	}
@@ -153,7 +153,7 @@ func (s *Store) EmailByMessageIDForRecipient(ctx context.Context, projectID, mes
 		return Email{}, fmt.Errorf("read email by message id: %w", err)
 	}
 	e, err := pgx.CollectExactlyOneRow(rows, func(row pgx.CollectableRow) (Email, error) {
-		return scanEmail(row)
+		return s.scanEmail(row)
 	})
 	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, pgx.ErrTooManyRows) {
 		return Email{}, ErrNotFound

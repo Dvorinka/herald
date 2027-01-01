@@ -218,6 +218,9 @@ operations:
   getAlertThresholds:
     cli: settings alerts get
     mcp: settings/alerts_get
+  getAuditCheckpoint:
+    cli: audit checkpoint
+    mcp_excluded: Cryptographic checkpoint JSON; use `herald audit checkpoint` and `herald audit verify-checkpoint`.
   getUsageLimits:
     cli: settings limits get
     mcp: settings/limits_get
@@ -333,6 +336,11 @@ operations:
   getRetentionSettings:
     cli: settings retention get
     mcp: settings/retention_get
+  getSecuritySettings:
+    cli: settings security get
+    mcp_excluded: Project security policy and write-only SIEM URL belong to operator CLI/dashboard settings.
+  getWellKnownWebhookKeys:
+    excluded: Unauthenticated public ML-DSA-65 discovery document; no API key required.
   getSegment:
     cli: segments get
     mcp: segments/get
@@ -566,6 +574,9 @@ operations:
   listWebhookEndpoints:
     cli: webhooks list
     mcp: webhooks/list
+  listWebhookPublicKeys:
+    cli: webhooks public-keys
+    mcp_excluded: Public ML-DSA-65 key discovery for webhook consumers; use `herald webhooks public-keys` or `/.well-known/herald-webhook-keys.json`.
   login:
     excluded: Dashboard session login plumbing.
   logout:
@@ -1009,6 +1020,9 @@ operations:
   updateRetentionSettings:
     cli: settings retention update
     mcp: settings/retention_update
+  updateSecuritySettings:
+    cli: settings security update
+    mcp_excluded: Project security policy and write-only SIEM URL belong to operator CLI/dashboard settings.
   updateSegment:
     cli: segments update
     mcp: segments/update

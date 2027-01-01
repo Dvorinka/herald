@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/pqc"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -115,7 +117,72 @@ func (h *handlers) listAuditLog(c *gin.Context) {
 func (h *handlers) registerAuditRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/audit-log", need(apikey.AuditAdmin), h.listAuditLog)
 	v1.GET("/audit-log/export", need(apikey.AuditAdmin), h.exportAuditLog)
+	v1.GET("/audit-log/checkpoint", need(apikey.AuditAdmin), h.getAuditCheckpoint)
 	v1.GET("/audit-log/verify", need(apikey.AuditAdmin), h.verifyAuditLog)
+}
+
+type auditCheckpointPayload struct {
+	Seq        int64  `json:"seq"`
+	RecordID   string `json:"record_id"`
+	RecordHash string `json:"record_hash"`
+	Count      int64  `json:"count"`
+	SignedAt   string `json:"signed_at"`
+}
+
+func (h *handlers) buildAuditCheckpoint(head store.AuditRecord, count int64) (gin.H, bool, bool, string, error) {
+	signedAt := time.Now().UTC().Format(time.RFC3339)
+	body := gin.H{
+		"seq":         head.Seq,
+		"record_id":   head.ID,
+		"record_hash": store.HashHex(head.RecordHash),
+		"count":       count,
+		"signed_at":   signedAt,
+		"signed":      false,
+	}
+	if !head.CreatedAt.IsZero() {
+		body["created_at"] = head.CreatedAt
+	}
+	if h.auditPQKey == nil {
+		return body, false, false, "", nil
+	}
+	canonical, err := json.Marshal(auditCheckpointPayload{
+		Seq:        head.Seq,
+		RecordID:   head.ID,
+		RecordHash: store.HashHex(head.RecordHash),
+		Count:      count,
+		SignedAt:   signedAt,
+	})
+	if err != nil {
+		return nil, false, false, "", err
+	}
+	sig, err := pqc.Sign(h.auditPQKey.Private, pqc.AuditCheckpointSignCtx, canonical)
+	if err != nil {
+		return nil, false, false, "", err
+	}
+	verified := pqc.Verify(h.auditPQKey.Public, pqc.AuditCheckpointSignCtx, canonical, sig) == nil
+	body["signed"] = true
+	body["algorithm"] = pqc.MLDSA65Algorithm
+	body["context"] = pqc.AuditCheckpointSignCtx
+	body["key_id"] = h.auditPQKey.KeyID
+	body["public_key"] = h.auditPQKey.PublicB64
+	body["signature"] = base64.StdEncoding.EncodeToString(sig)
+	return body, true, verified, h.auditPQKey.KeyID, nil
+}
+
+func (h *handlers) getAuditCheckpoint(c *gin.Context) {
+	head, count, err := h.store.AuditChainHead(c.Request.Context())
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "audit chain head", "error", err, "request_id", c.GetString(ctxRequestID))
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the audit log checkpoint. Try again shortly.")
+		return
+	}
+	body, _, _, _, err := h.buildAuditCheckpoint(head, count)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "sign audit checkpoint", "error", err, "request_id", c.GetString(ctxRequestID))
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not sign the audit log checkpoint.")
+		return
+	}
+	c.JSON(http.StatusOK, body)
 }
 
 func (h *handlers) verifyAuditLog(c *gin.Context) {
@@ -129,7 +196,18 @@ func (h *handlers) verifyAuditLog(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not verify the audit log. Try again shortly.")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": true, "checked_records": checked})
+	out := gin.H{"ok": true, "checked_records": checked}
+	head, count, headErr := h.store.AuditChainHead(c.Request.Context())
+	if headErr == nil {
+		out["head_seq"] = head.Seq
+		out["head_hash"] = store.HashHex(head.RecordHash)
+		if _, pqSigned, pqVerified, pqKeyID, cpErr := h.buildAuditCheckpoint(head, count); cpErr == nil && pqSigned {
+			out["pq_signed"] = true
+			out["pq_verified"] = pqVerified
+			out["pq_key_id"] = pqKeyID
+		}
+	}
+	c.JSON(http.StatusOK, out)
 }
 
 // csvSafeField neutralizes spreadsheet formula injection: a field whose

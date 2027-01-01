@@ -34,6 +34,9 @@ const CONTROL_ROWS = [
   { key: "oidc_enabled", label: "OIDC sign-in" },
   { key: "key_rotation_configured", label: "Secret key rotation" },
   { key: "operator_audit_token_configured", label: "Operator audit token" },
+  { key: "webhook_pq_signing_configured", label: "Post-quantum webhook signing" },
+  { key: "audit_pq_signing_configured", label: "Post-quantum audit checkpoints" },
+  { key: "encrypt_bodies_at_rest_default", label: "Body encryption at rest default" },
 ] as const satisfies readonly { key: keyof Schemas["SecurityControls"]; label: string }[];
 
 const STATUS_MARK: Record<PostureStatus, string> = {
@@ -136,6 +139,20 @@ export function PosturePanel() {
         <section className="card p-5" aria-label={t("Security controls")} data-testid="security-controls">
           <h2 className="text-base font-semibold">{t("Security controls")}</h2>
           <dl className="mt-3 grid gap-2 sm:grid-cols-2">
+            {extra.security_controls.pq_tls_mode && (
+              <div className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm sm:col-span-2">
+                <dt>{t("Post-quantum TLS mode")}</dt>
+                <dd className="inline-flex items-center gap-2 font-mono text-xs font-medium">
+                  <span>{extra.security_controls.pq_tls_mode}</span>
+                  <span className="text-fg-muted">
+                    {t("({pq} PQ / {classic} classical)", {
+                      pq: formatNumber(extra.security_controls.pq_handshakes_total ?? 0),
+                      classic: formatNumber(extra.security_controls.classical_handshakes_total ?? 0),
+                    })}
+                  </span>
+                </dd>
+              </div>
+            )}
             {CONTROL_ROWS.map((row) => {
               const on = extra.security_controls?.[row.key] === true;
               return (

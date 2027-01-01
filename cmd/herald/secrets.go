@@ -32,6 +32,7 @@ var sealedColumnsToRotate = []sealedColumn{
 	{"push_senders", "credentials_encrypted"},
 	{"push_subscriptions", "keys_encrypted"},
 	{"voice_senders", "credentials_encrypted"},
+	{"projects", "siem_webhook_url_encrypted"},
 }
 
 // RotateStats summarises one rotation pass.

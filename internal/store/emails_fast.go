@@ -115,14 +115,18 @@ func (s *Store) createEmailFastTx(ctx context.Context, tx pgx.Tx, in CreateEmail
 	eventID := id.New("ev")
 	kinds, addresses := recipientGroups(in.To, in.CC, in.BCC)
 
+	storedHTML, storedText, storedRawMIME, err := s.sealEmailBodies(ctx, e.ProjectID, e.HTML, e.Text, e.RawMIME)
+	if err != nil {
+		return Email{}, false, err
+	}
 	batch := &pgx.Batch{}
 	batch.Queue(`
 		INSERT INTO emails (id, message_id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, template_id, template_version, variables, api_key_id, mode, topic_id, raw_mime, last_event_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, now())
 		RETURNING created_at, updated_at, next_attempt_at`,
-		e.ID, e.MessageID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo,
+		e.ID, e.MessageID, e.ProjectID, e.Status, e.Sender, e.Subject, storedHTML, storedText, e.ReplyTo,
 		headersRaw, tagsRaw, e.ScheduledAt, e.TemplateID, e.TemplateVersion, varsRaw, e.APIKeyID,
-		e.Mode, e.TopicID, e.RawMIME)
+		e.Mode, e.TopicID, storedRawMIME)
 	if len(addresses) > 0 {
 		batch.Queue(`
 			INSERT INTO email_recipients (email_id, kind, address)

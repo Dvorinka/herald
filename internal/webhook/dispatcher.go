@@ -25,6 +25,7 @@ import (
 	"github.com/Dvorinka/herald/internal/egress"
 	"github.com/Dvorinka/herald/internal/inbound"
 	"github.com/Dvorinka/herald/internal/netguard"
+	"github.com/Dvorinka/herald/internal/pqc"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -39,6 +40,7 @@ type Dispatcher struct {
 	log           *slog.Logger
 	secretKey     secret.Key
 	secretKeyring *secret.Keyring
+	pqKey         *pqc.MLDSAKeypair
 	client        *http.Client
 	guard         *netguard.Guard
 	interval      time.Duration
@@ -80,6 +82,12 @@ func WithConcurrency(n int) DispatcherOption {
 // WithKeyring enables versioned keyring decryption for rotated webhook secrets.
 func WithKeyring(kr *secret.Keyring) DispatcherOption {
 	return func(d *Dispatcher) { d.secretKeyring = kr }
+}
+
+// WithPQSigningKey enables dual-signing outgoing webhooks with FIPS 204
+// ML-DSA-65 alongside the Standard Webhooks HMAC-SHA256 signature.
+func WithPQSigningKey(kp *pqc.MLDSAKeypair) DispatcherOption {
+	return func(d *Dispatcher) { d.pqKey = kp }
 }
 
 func WithTracerProvider(tp trace.TracerProvider) DispatcherOption {
@@ -309,6 +317,20 @@ func (d *Dispatcher) deliverOne(ctx context.Context, delivery store.WebhookDeliv
 				req.Header.Set("webhook-id", delivery.ID)
 				req.Header.Set("webhook-timestamp", fmt.Sprint(ts))
 				req.Header.Set("webhook-signature", strings.Join(sigs, " "))
+				if d.pqKey != nil {
+					signed := make([]byte, 0, len(delivery.ID)+32+len(body))
+					signed = append(signed, fmt.Sprintf("%s.%d.", delivery.ID, ts)...)
+					signed = append(signed, body...)
+					pqSig, pqErr := pqc.Sign(d.pqKey.Private, pqc.WebhookSignatureCtx, signed)
+					if pqErr != nil {
+						deliverErr = pqErr
+					} else {
+						req.Header.Set("webhook-signature-pq", "mldsa65,"+base64.StdEncoding.EncodeToString(pqSig))
+						req.Header.Set("webhook-signature-pq-key-id", d.pqKey.KeyID)
+					}
+				}
+			}
+			if deliverErr == nil {
 				resp, err := d.client.Do(req)
 				if err != nil {
 					deliverErr = err

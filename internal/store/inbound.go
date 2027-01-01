@@ -207,10 +207,19 @@ func (s *Store) insertInboundRaw(ctx context.Context, m *InboundMessage, route *
 	// Object storage mode: the object lands before the row commits, exactly
 	// like the bytea write did, so the source is still acknowledged only
 	// after the bytes are durable. A failed insert deletes the object again.
-	var rawParam any = m.Raw
+	payload := m.Raw
+	if enc, err := s.shouldEncryptBodies(ctx, m.ProjectID); err != nil {
+		return err
+	} else if enc {
+		payload, err = s.sealBodyBytes(m.ProjectID, "inbound_raw", m.Raw)
+		if err != nil {
+			return err
+		}
+	}
+	var rawParam any = payload
 	if s.blobs != nil {
 		key := inboundBlobKey(m.ProjectID, m.ID)
-		if err := s.blobs.Put(ctx, key, m.Raw); err != nil {
+		if err := s.blobs.Put(ctx, key, payload); err != nil {
 			return fmt.Errorf("store inbound raw object: %w", err)
 		}
 		committed := false
@@ -545,6 +554,10 @@ func (s *Store) GetInboundRaw(ctx context.Context, projectID, messageID string) 
 		if err != nil {
 			return nil, fmt.Errorf("read inbound raw object: %w", err)
 		}
+		data, err = s.openBodyBytes(projectID, "inbound_raw", data)
+		if err != nil {
+			return nil, fmt.Errorf("read inbound raw object: %w", err)
+		}
 		sum := sha256.Sum256(data)
 		if !bytes.Equal(sum[:], sha) {
 			return nil, fmt.Errorf("read inbound raw object: sha256 mismatch for %s", *blobKey)
@@ -554,7 +567,7 @@ func (s *Store) GetInboundRaw(ctx context.Context, projectID, messageID string) 
 	if raw == nil {
 		return nil, ErrRawExpired
 	}
-	return raw, nil
+	return s.openBodyBytes(projectID, "inbound_raw", raw)
 }
 
 // InboundFilter carries the exact inbound-list filters plus the free-text q.

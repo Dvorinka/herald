@@ -4,7 +4,15 @@
 import type { components } from "./schema.js";
 
 export type { components };
-export { verifyWebhookSignature } from "./webhooks.js";
+export {
+  verifyWebhookSignature,
+  verifyWebhookPQSignature,
+  verifyWebhookDualSignature,
+  parseWebhookPQPublicKey,
+  WEBHOOK_PQ_PUBLIC_KEY_PREFIX,
+  WEBHOOK_PQ_CONTEXT,
+  type WebhookPQVerifier,
+} from "./webhooks.js";
 export type SendEmailRequest = components["schemas"]["SendEmailRequest"];
 export type SendEmailResponse = components["schemas"]["SendEmailResponse"];
 export type Email = components["schemas"]["Email"];

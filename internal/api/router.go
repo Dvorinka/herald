@@ -24,6 +24,7 @@ import (
 	"github.com/Dvorinka/herald/internal/dnscheck"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/oidc"
+	"github.com/Dvorinka/herald/internal/pqc"
 	"github.com/Dvorinka/herald/internal/pushprovider"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
@@ -126,6 +127,13 @@ type Deps struct {
 	// provider webhook/inbound/SMS callback whose row has no signing key,
 	// public key, Basic Auth pair, or callback secret configured.
 	StrictCallbackAuth bool
+	// WebhookPQKeys lists active (first) and previous ML-DSA-65 signing keys
+	// published by /.well-known/herald-webhook-keys.json and /v1/webhook-endpoints/public-keys.
+	WebhookPQKeys []*pqc.MLDSAKeypair
+	// AuditPQKey optionally signs audit chain checkpoints with ML-DSA-65.
+	AuditPQKey *pqc.MLDSAKeypair
+	// EncryptBodiesAtRestDefault reflects HERALD_ENCRYPT_BODIES_AT_REST.
+	EncryptBodiesAtRestDefault bool
 }
 
 type handlers struct {
@@ -160,6 +168,9 @@ type handlers struct {
 	smsDailyCap         int
 	voiceDailyCap       int
 	strictCallbackAuth  bool
+	webhookPQKeys       []*pqc.MLDSAKeypair
+	auditPQKey          *pqc.MLDSAKeypair
+	encryptBodiesDefault bool
 	sessionLimit        store.RateLimit
 	metrics             *Metrics
 }
@@ -243,11 +254,12 @@ func New(d Deps) *gin.Engine {
 	if attachmentGuard == nil {
 		attachmentGuard = webhookGuard
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, secretKeyring: d.SecretKeyring, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupMX: lookupMX, lookupCNAME: lookupCNAME, lookupCAA: lookupCAA, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC, vapid: d.VAPID, pushHTTPClient: d.PushHTTPClient, posture: d.Posture, allowedDestPrefixes: d.AllowedDestinationPrefixes, smsDailyCap: d.SMSDailyCap, voiceDailyCap: d.VoiceDailyCap, strictCallbackAuth: d.StrictCallbackAuth, sessionLimit: store.RateLimit{KeyPerMinute: d.RateLimitKeyPerMinute}, metrics: m}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, secretKeyring: d.SecretKeyring, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupMX: lookupMX, lookupCNAME: lookupCNAME, lookupCAA: lookupCAA, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC, vapid: d.VAPID, pushHTTPClient: d.PushHTTPClient, posture: d.Posture, allowedDestPrefixes: d.AllowedDestinationPrefixes, smsDailyCap: d.SMSDailyCap, voiceDailyCap: d.VoiceDailyCap, strictCallbackAuth: d.StrictCallbackAuth, webhookPQKeys: d.WebhookPQKeys, auditPQKey: d.AuditPQKey, encryptBodiesDefault: d.EncryptBodiesAtRestDefault, sessionLimit: store.RateLimit{KeyPerMinute: d.RateLimitKeyPerMinute}, metrics: m}
 	if d.OIDC.Enabled() {
 		h.oidcClient = oidc.New(d.OIDC)
 	}
 	h.registerPublicRoutes(r)
+	h.registerWellKnownWebhookKeysRoute(r)
 	h.registerEmailRoutes(v1)
 	h.registerInstanceRoutes(v1)
 	h.registerEventRoutes(v1)
@@ -291,6 +303,7 @@ func New(d Deps) *gin.Engine {
 	h.registerVerificationRoutes(v1)
 	h.registerVoiceRoutes(v1, cb)
 	h.registerRetentionRoutes(v1)
+	h.registerSecuritySettingsRoutes(v1)
 	h.registerThresholdRoutes(v1)
 	h.registerCampaignRoutes(v1)
 	h.registerUsageLimitRoutes(v1)

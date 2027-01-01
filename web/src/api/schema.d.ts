@@ -1022,6 +1022,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/audit-log/checkpoint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an ML-DSA-65 signed checkpoint of the durable audit trail head
+         * @description Returns the latest sequence number, record id, record hash, and total record count of the durable `audit_records` chain. When `HERALD_AUDIT_PQ_SIGNING_KEY` is configured, the canonical checkpoint payload is signed with FIPS 204 ML-DSA-65 (context `herald-audit-checkpoint-v1`) so operators can verify the checkpoint offline with `herald audit verify-checkpoint`.
+         */
+        get: operations["getAuditCheckpoint"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/audit-log/verify": {
         parameters: {
             query?: never;
@@ -4349,6 +4369,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/.well-known/herald-webhook-keys.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Public ML-DSA-65 webhook signing keys (unauthenticated discovery)
+         * @description Unauthenticated discovery document exposing active and previous FIPS 204 ML-DSA-65 public keys used for dual-signed webhook deliveries (`webhook-signature-pq` and `webhook-signature-pq-key-id`).
+         */
+        get: operations["getWellKnownWebhookKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/public-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Public ML-DSA-65 webhook signing keys
+         * @description Returns active and previous FIPS 204 ML-DSA-65 public keys used to dual-sign outgoing webhooks. Requires `webhooks:read`.
+         */
+        get: operations["listWebhookPublicKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/webhook-endpoints": {
         parameters: {
             query?: never;
@@ -5411,6 +5471,30 @@ export interface paths {
         patch: operations["updateProject"];
         trace?: never;
     };
+    "/v1/settings/security": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * This project's security policy
+         * @description Requires `settings:admin`. Reports whether dashboard sessions must have TOTP enabled, whether outbound/inbound message bodies are encrypted at rest with `hbenc1:` scoped keys, and whether the SIEM audit forwarder is configured. The SIEM webhook URL is write-only.
+         */
+        get: operations["getSecuritySettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update this project's security policy
+         * @description Requires `settings:admin`. Changes at least one security policy field. `siem_webhook_url` is validated against the egress guard, sealed at rest, and never returned; send an empty string to clear it.
+         */
+        patch: operations["updateSecuritySettings"];
+        trace?: never;
+    };
     "/v1/settings/retention": {
         parameters: {
             query?: never;
@@ -5865,11 +5949,62 @@ export interface components {
             pq_tls_mode?: "hybrid" | "strict" | "classic";
             pq_handshakes_total?: number;
             classical_handshakes_total?: number;
+            webhook_pq_signing_configured?: boolean;
+            audit_pq_signing_configured?: boolean;
+            encrypt_bodies_at_rest_default?: boolean;
         };
         AuditVerifyResult: {
             ok: boolean;
             checked_records: number;
             error?: string;
+            head_seq?: number;
+            head_hash?: string;
+            pq_signed?: boolean;
+            pq_verified?: boolean;
+            pq_key_id?: string;
+        };
+        AuditCheckpoint: {
+            seq: number;
+            record_id: string;
+            record_hash: string;
+            count: number;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            signed_at: string;
+            signed: boolean;
+            algorithm?: string;
+            context?: string;
+            key_id?: string;
+            public_key?: string;
+            signature?: string;
+        };
+        WebhookPublicKey: {
+            key_id: string;
+            algorithm: string;
+            public_key: string;
+            /** @enum {string} */
+            status: "active" | "previous";
+        };
+        WebhookPublicKeySet: {
+            algorithm: string;
+            context: string;
+            keys: components["schemas"]["WebhookPublicKey"][];
+        };
+        SecuritySettings: {
+            require_totp: boolean;
+            encrypt_bodies_at_rest: boolean;
+            instance_encrypt_bodies_at_rest: boolean;
+            siem_enabled: boolean;
+            siem_webhook_set: boolean;
+            siem_last_seq: number;
+        };
+        SecuritySettingsUpdate: {
+            require_totp?: boolean;
+            encrypt_bodies_at_rest?: boolean;
+            siem_enabled?: boolean;
+            /** @description Write-only HTTPS destination for batched durable audit records. Empty string clears the stored URL. */
+            siem_webhook_url?: string;
         };
         ChangelogSection: {
             heading: string;
@@ -12090,6 +12225,30 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getAuditCheckpoint: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Audit chain head checkpoint */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditCheckpoint"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     verifyAuditLog: {
         parameters: {
             query?: never;
@@ -18039,6 +18198,51 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getWellKnownWebhookKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookPublicKeySet"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listWebhookPublicKeys: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookPublicKeySet"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listWebhookEndpoints: {
         parameters: {
             query?: never;
@@ -20243,6 +20447,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRecord"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSecuritySettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecuritySettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateSecuritySettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecuritySettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecuritySettings"];
                 };
             };
             default: components["responses"]["Error"];

@@ -4,12 +4,12 @@
 
 Every operation in [api/openapi.yaml](../api/openapi.yaml) has a decision: a CLI command, an MCP task tool and action, or an explicit reason it is deliberately excluded from agent surfaces. [internal/surface/coverage.yaml](../internal/surface/coverage.yaml) is the source of truth; `TestAPICoverageComplete` and `go run ./scripts/surface_docs --check` fail CI when a new API operation lacks a decision.
 
-- API operations: **357**
-- Non-excluded operations: **290**
-- CLI decisions: **290** (mapping to **240** unique CLI commands)
+- API operations: **362**
+- Non-excluded operations: **294**
+- CLI decisions: **294** (mapping to **244** unique CLI commands)
 - MCP decisions: **270** (mapping to **222** unique tool/action pairs)
-- MCP-excluded operations: **20**
-- Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **67**
+- MCP-excluded operations: **24**
+- Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **68**
 
 Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with the native or compatibility capability where one exists; they are not additional distinct reachable operations. Three Resend-only operations (`resendGetDomain`, `resendUpdateBroadcast`, `resendUpdateEmail`) route through `/resend/*` with API-key auth only, so dashboard sessions cannot call them; `resendGetReceivedEmailAttachment` is CLI-shared with native `getInboundAttachment` and MCP-excluded because agent surfaces use the native binary attachment action. All other CLI/MCP traffic speaks the native `/v1` contract.
 
@@ -92,6 +92,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `exportInstanceAuditLog` | GET | `/v1/instance/audit-log/export` | `herald instance audit-export` | excluded: NDJSON/CSV operator download stream; use the CLI or bounded audit list. |  |
 | `finishOIDCLogin` | GET | `/v1/auth/oidc/callback` | excluded | excluded | Browser OIDC callback/session plumbing. |
 | `getAlertThresholds` | GET | `/v1/settings/alert-thresholds` | `herald settings alerts get` | `settings` / `alerts_get` |  |
+| `getAuditCheckpoint` | GET | `/v1/audit-log/checkpoint` | `herald audit checkpoint` | excluded: Cryptographic checkpoint JSON; use `herald audit checkpoint` and `herald audit verify-checkpoint`. |  |
 | `getBroadcast` | GET | `/v1/broadcasts/{id}` | `herald broadcasts get` | `broadcasts` / `get` |  |
 | `getBroadcastInsights` | GET | `/v1/broadcasts/{id}/insights` | `herald broadcasts insights` | `broadcasts` / `insights` |  |
 | `getCampaignSettings` | GET | `/v1/settings/campaigns` | `herald settings campaigns get` | `settings` / `campaigns_get` |  |
@@ -134,6 +135,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `getSMSSender` | GET | `/v1/sms/senders/{id}` | `herald sms senders get` | `sms_senders` / `get` |  |
 | `getSMSSenderMonitoring` | GET | `/v1/sms/senders/{id}/monitoring` | `herald sms senders monitoring` | excluded: Live AWS account and CloudWatch lookup using stored sender credentials; keeps the MCP tool catalog within budget. |  |
 | `getSMSTemplate` | GET | `/v1/sms/templates/{id}` | `herald sms templates get` | `sms_templates` / `get` |  |
+| `getSecuritySettings` | GET | `/v1/settings/security` | `herald settings security get` | excluded: Project security policy and write-only SIEM URL belong to operator CLI/dashboard settings. |  |
 | `getSegment` | GET | `/v1/segments/{id}` | `herald segments get` | `segments` / `get` |  |
 | `getStats` | GET | `/v1/stats` | `herald analytics stats` | `analytics` / `stats` |  |
 | `getStatsRollups` | GET | `/v1/stats/rollups` | `herald analytics rollups` | `analytics` / `rollups` |  |
@@ -150,6 +152,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `getVoiceSender` | GET | `/v1/voice/senders/{id}` | `herald voice senders get` | `voice` / `senders_get` |  |
 | `getWebhookDelivery` | GET | `/v1/webhook-deliveries/{id}` | `herald webhooks delivery` | `webhooks` / `delivery` |  |
 | `getWebhookEndpoint` | GET | `/v1/webhook-endpoints/{id}` | `herald webhooks get` | `webhooks` / `get` |  |
+| `getWellKnownWebhookKeys` | GET | `/.well-known/herald-webhook-keys.json` | excluded | excluded | Unauthenticated public ML-DSA-65 discovery document; no API key required. |
 | `httpSMSInboundWebhook` | POST | `/v1/sms-gateway/http/{sender_id}` | excluded | excluded | Provider/Android device webhook and polling protocol; not an agent API operation. |
 | `httpSMSStatusWebhook` | POST | `/v1/sms-gateway/http/{sender_id}/status` | excluded | excluded | Provider/Android device webhook and polling protocol; not an agent API operation. |
 | `httpVoiceFeedback` | POST | `/feedback/voice/http/{sender_id}` | excluded | excluded | Provider feedback webhook receiver authenticated by provider signature, not an agent operation. |
@@ -210,6 +213,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `listVoiceSenders` | GET | `/v1/voice/senders` | `herald voice senders list` | `voice` / `senders_list` |  |
 | `listWebhookDeliveries` | GET | `/v1/webhook-endpoints/{id}/deliveries` | `herald webhooks deliveries` | `webhooks` / `deliveries` |  |
 | `listWebhookEndpoints` | GET | `/v1/webhook-endpoints` | `herald webhooks list` | `webhooks` / `list` |  |
+| `listWebhookPublicKeys` | GET | `/v1/webhook-endpoints/public-keys` | `herald webhooks public-keys` | excluded: Public ML-DSA-65 key discovery for webhook consumers; use `herald webhooks public-keys` or `/.well-known/herald-webhook-keys.json`. |  |
 | `login` | POST | `/v1/auth/login` | excluded | excluded | Dashboard session login plumbing. |
 | `logout` | POST | `/v1/auth/logout` | excluded | excluded | Dashboard session login plumbing. |
 | `lookupSMSNumber` | POST | `/v1/sms/lookup` | `herald sms lookup` | `sms` / `lookup` |  |
@@ -357,6 +361,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `updateRetentionSettings` | PATCH | `/v1/settings/retention` | `herald settings retention update` | `settings` / `retention_update` |  |
 | `updateSMSSender` | PATCH | `/v1/sms/senders/{id}` | `herald sms senders update` | `sms_senders` / `update` |  |
 | `updateSMSTemplate` | PATCH | `/v1/sms/templates/{id}` | `herald sms templates update` | `sms_templates` / `update` |  |
+| `updateSecuritySettings` | PATCH | `/v1/settings/security` | `herald settings security update` | excluded: Project security policy and write-only SIEM URL belong to operator CLI/dashboard settings. |  |
 | `updateSegment` | PATCH | `/v1/segments/{id}` | `herald segments update` | `segments` / `update` |  |
 | `updateSender` | PATCH | `/v1/senders/{id}` | `herald senders update` | excluded: Managed via dashboard/CLI; keeps MCP tool catalog within budget. |  |
 | `updateTemplate` | PATCH | `/v1/templates/{id}` | `herald templates update` | `templates` / `update` |  |

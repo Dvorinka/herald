@@ -77,6 +77,8 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald settings limits update` | PATCH | `/v1/settings/usage-limits` | Change this project's usage and spending limits |
 | `herald settings retention get` | GET | `/v1/settings/retention` | This project's retention windows |
 | `herald settings retention update` | PATCH | `/v1/settings/retention` | Change this project's retention windows |
+| `herald settings security get` | GET | `/v1/settings/security` | This project's security policy |
+| `herald settings security update` | PATCH | `/v1/settings/security` | Update this project's security policy |
 | `herald settings tracking get` | GET | `/v1/settings/tracking` | Tracking settings for this project |
 | `herald settings tracking update` | PATCH | `/v1/settings/tracking` | Update tracking for this project |
 | `herald settings tracking verify` | POST | `/v1/settings/tracking/verify` | Re-check the custom tracking domain's CNAME |
@@ -120,6 +122,7 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald analytics costs` | GET | `/v1/costs` | Automatic email and SMS usage plus manual monthly cost entries |
 | `herald analytics rollups` | GET | `/v1/stats/rollups` | Materialized daily event rollups |
 | `herald analytics stats` | GET | `/v1/stats` | Sending outcomes over a range, aggregated from events |
+| `herald audit checkpoint` | GET | `/v1/audit-log/checkpoint` | Get an ML-DSA-65 signed checkpoint of the durable audit trail head |
 | `herald audit export` | GET | `/v1/audit-log/export` | Export the durable hash-chained audit trail, oldest first |
 | `herald audit list` | GET | `/v1/audit-log` | Audit log — every admin action in this project, newest first |
 | `herald audit verify` | GET | `/v1/audit-log/verify` | Verify integrity of the durable hash-chained audit trail |
@@ -289,6 +292,7 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald webhooks delivery` | GET | `/v1/webhook-deliveries/{id}` | One webhook delivery by id |
 | `herald webhooks get` | GET | `/v1/webhook-endpoints/{id}` | One endpoint with its health |
 | `herald webhooks list` | GET | `/v1/webhook-endpoints` | Webhook endpoints |
+| `herald webhooks public-keys` | GET | `/v1/webhook-endpoints/public-keys` | Public ML-DSA-65 webhook signing keys |
 | `herald webhooks replay` | POST | `/v1/webhook-endpoints/{id}/replay` | Replay matching deliveries to one endpoint, in bulk |
 | `herald webhooks replay-delivery` | POST | `/v1/webhook-deliveries/{id}/replay` | Deliver the same event again, now |
 | `herald webhooks rotate-secret` | POST | `/v1/webhook-endpoints/{id}/rotate-secret` | Rotate the endpoint signing secret |

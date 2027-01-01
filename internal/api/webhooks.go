@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/pqc"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -481,7 +482,42 @@ func (h *handlers) replayWebhookDelivery(c *gin.Context) {
 	c.JSON(http.StatusAccepted, deliveryJSON(d))
 }
 
+func (h *handlers) webhookPublicKeysBody() gin.H {
+	keys := make([]gin.H, 0, len(h.webhookPQKeys))
+	for i, kp := range h.webhookPQKeys {
+		status := "previous"
+		if i == 0 {
+			status = "active"
+		}
+		keys = append(keys, gin.H{
+			"key_id":     kp.KeyID,
+			"algorithm":  pqc.MLDSA65Algorithm,
+			"public_key": kp.PublicB64,
+			"status":     status,
+		})
+	}
+	return gin.H{
+		"algorithm": pqc.MLDSA65Algorithm,
+		"context":   pqc.WebhookSignatureCtx,
+		"keys":      keys,
+	}
+}
+
+func (h *handlers) listWebhookPublicKeys(c *gin.Context) {
+	c.JSON(http.StatusOK, h.webhookPublicKeysBody())
+}
+
+func (h *handlers) getWellKnownWebhookKeys(c *gin.Context) {
+	c.Header("Cache-Control", "public, max-age=300")
+	c.JSON(http.StatusOK, h.webhookPublicKeysBody())
+}
+
+func (h *handlers) registerWellKnownWebhookKeysRoute(r *gin.Engine) {
+	r.GET("/.well-known/herald-webhook-keys.json", h.getWellKnownWebhookKeys)
+}
+
 func (h *handlers) registerWebhookRoutes(v1 *gin.RouterGroup) {
+	v1.GET("/webhook-endpoints/public-keys", need(apikey.WebhooksRead), h.listWebhookPublicKeys)
 	v1.POST("/webhook-endpoints", need(apikey.WebhooksWrite), h.createWebhookEndpoint)
 	v1.GET("/webhook-endpoints", need(apikey.WebhooksRead), h.listWebhookEndpoints)
 	v1.GET("/webhook-endpoints/:id", need(apikey.WebhooksRead), h.getWebhookEndpoint)

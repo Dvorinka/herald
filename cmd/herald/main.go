@@ -43,6 +43,7 @@ import (
 	"github.com/Dvorinka/herald/internal/alerts"
 	"github.com/Dvorinka/herald/internal/api"
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/auditforwarder"
 	"github.com/Dvorinka/herald/internal/blobstore"
 	"github.com/Dvorinka/herald/internal/broadcast"
 	"github.com/Dvorinka/herald/internal/dnscheck"
@@ -203,6 +204,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		}
 		if len(args) >= 2 && args[1] == "open" {
 			return backupOpenCLI(args[2:], stdout)
+		}
+	case "audit":
+		if len(args) >= 2 && args[1] == "verify-checkpoint" {
+			return auditVerifyCheckpointCLI(args[2:], stdout)
 		}
 	case "send":
 		return sendCLI(ctx, args[1:], getenv, stdout, nil)
@@ -599,6 +604,9 @@ type background struct {
 	// mailgunInboxWorker is nil unless Mailgun Inbox Placement credentials
 	// are configured; it runs periodic seed-placement tests.
 	mailgunInboxWorker *mailguninbox.Worker
+	// webhookPQKey optionally dual-signs outgoing webhooks and SIEM batches
+	// with FIPS 204 ML-DSA-65.
+	webhookPQKey *pqc.MLDSAKeypair
 }
 
 func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
@@ -625,7 +633,7 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 	if cfg.mxAddr != "" {
 		mxHost = dnscheck.NormalizeMXHost(cfg.mxDomain)
 	}
-	st := store.New(pool, store.WithBlobStore(blobs))
+	st := store.New(pool, store.WithBlobStore(blobs), store.WithBodyCrypto(kr, cfg.encryptBodiesAtRest))
 	var postmasterWorker *postmaster.Worker
 	if cfg.postmasterClientID != "" {
 		pc := postmaster.NewClient(cfg.postmasterClientID, cfg.postmasterClientSecret, cfg.postmasterRefreshToken,
@@ -641,16 +649,20 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 			mailguninbox.WithFrom(cfg.mailgunInboxFrom), mailguninbox.WithSubject(cfg.mailgunInboxSubject),
 			mailguninbox.WithSeedList(cfg.mailgunInboxSeedList), mailguninbox.WithInterval(cfg.mailgunInboxInterval))
 	}
-	return background{store: st, secret: key, keyring: kr, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, mxHost: mxHost, dnsblDomainZones: cfg.dnsblDomainZones, dnsblIPZones: cfg.dnsblIPZones, inboundMaxBytes: cfg.inboundMaxBytes, smsDailyCap: cfg.smsDailyCap, voiceDailyCap: cfg.voiceDailyCap, vapid: vapidConfigFrom(cfg), pushClient: pushClient, voiceClient: voiceClient, postmasterWorker: postmasterWorker, mailgunInboxWorker: mailgunInboxWorker}, nil
+	var webhookPQKey *pqc.MLDSAKeypair
+	if len(cfg.webhookPQKeys) > 0 {
+		webhookPQKey = cfg.webhookPQKeys[0]
+	}
+	return background{store: st, secret: key, keyring: kr, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, mxHost: mxHost, dnsblDomainZones: cfg.dnsblDomainZones, dnsblIPZones: cfg.dnsblIPZones, inboundMaxBytes: cfg.inboundMaxBytes, smsDailyCap: cfg.smsDailyCap, voiceDailyCap: cfg.voiceDailyCap, vapid: vapidConfigFrom(cfg), pushClient: pushClient, voiceClient: voiceClient, postmasterWorker: postmasterWorker, mailgunInboxWorker: mailgunInboxWorker, webhookPQKey: webhookPQKey}, nil
 }
 
 // backgroundLoops is how many background goroutines start runs:
 // outbox drain, webhook dispatcher, retention sweeper, broadcast
 // fan-out, the threshold alert evaluator, the daily domain health
 // checker, the IMAP mailbox poller, the JMAP, Graph and Gmail pull
-// pollers, the SMS worker, the push worker and the voice worker. The instance health
-// endpoint reports it.
-const backgroundLoops = 13
+// pollers, the SMS worker, the push worker, the voice worker, and the
+// SIEM audit forwarder. The instance health endpoint reports it.
+const backgroundLoops = 14
 
 // loopCount includes the optional Postmaster poller and Mailgun inbox
 // placement runner when configured.
@@ -667,7 +679,8 @@ func (b background) loopCount() int {
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
 	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithKeyring(b.keyring), outbox.WithHTTPClient(b.guard.HTTPClient(30*time.Second)), outbox.WithGuard(b.guard), outbox.WithDirectHELO(b.directHELO), outbox.WithDirectProxy(b.directProxy), outbox.WithDirectBind(b.directBind), outbox.WithDirectLocalAddrs(b.directBinds), outbox.WithTracerProvider(b.tracerProvider), outbox.WithMetricsObserver(b.providerObserver)).Run(ctx)
-	go webhook.NewDispatcher(b.store, log, b.secret, b.guard, webhook.WithKeyring(b.keyring), webhook.WithTracerProvider(b.tracerProvider)).Run(ctx)
+	go webhook.NewDispatcher(b.store, log, b.secret, b.guard, webhook.WithKeyring(b.keyring), webhook.WithPQSigningKey(b.webhookPQKey), webhook.WithTracerProvider(b.tracerProvider)).Run(ctx)
+	go auditforwarder.New(b.store, log, b.secret, b.guard, auditforwarder.WithKeyring(b.keyring), auditforwarder.WithPQSigningKey(b.webhookPQKey)).Run(ctx)
 	go retention.New(b.store, log).Run(ctx)
 	go broadcast.New(b.store, log, store.FanOutOptions{PublicURL: b.publicURL, TokenKey: func() []byte {
 		var k secret.Key
@@ -859,11 +872,14 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 			PQTLSMode:                    string(cfg.tlsPQMode),
 			PQHandshakesTotal:            pqHS,
 			ClassicalHandshakesTotal:     classicHS,
+			WebhookPQSigningConfigured:   len(cfg.webhookPQKeys) > 0,
+			AuditPQSigningConfigured:     cfg.auditPQKey != nil,
+			EncryptBodiesAtRestDefault:   cfg.encryptBodiesAtRest,
 		},
 	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, SecretKeyring: b.keyring, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, PushHTTPClient: b.pushClient, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, AllowedDestinationPrefixes: cfg.allowedDestPrefixes, SMSDailyCap: cfg.smsDailyCap, VoiceDailyCap: cfg.voiceDailyCap, StrictCallbackAuth: cfg.strictCallbackAuth, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: workersTotal, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg, Posture: posture}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, SecretKeyring: b.keyring, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, PushHTTPClient: b.pushClient, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, AllowedDestinationPrefixes: cfg.allowedDestPrefixes, SMSDailyCap: cfg.smsDailyCap, VoiceDailyCap: cfg.voiceDailyCap, StrictCallbackAuth: cfg.strictCallbackAuth, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: workersTotal, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg, Posture: posture, WebhookPQKeys: cfg.webhookPQKeys, AuditPQKey: cfg.auditPQKey, EncryptBodiesAtRestDefault: cfg.encryptBodiesAtRest}),
 		ReadHeaderTimeout: 10 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 		IdleTimeout:       2 * time.Minute,

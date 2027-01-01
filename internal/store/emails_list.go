@@ -316,7 +316,7 @@ func (s *Store) CancelScheduledEmail(ctx context.Context, projectID, emailID str
 		return Email{}, err
 	}
 	defer tx.Rollback(ctx)
-	e, err := scanEmail(tx.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, emailID))
+	e, err := s.scanEmail(tx.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, emailID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Email{}, ErrNotFound
 	}
@@ -358,7 +358,7 @@ func (s *Store) RescheduleEmail(ctx context.Context, projectID, emailID string, 
 		return Email{}, err
 	}
 	defer tx.Rollback(ctx)
-	e, err := scanEmail(tx.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, emailID))
+	e, err := s.scanEmail(tx.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, emailID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Email{}, ErrNotFound
 	}
@@ -670,7 +670,7 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 	defer rows.Close()
 	var out []Email
 	for rows.Next() {
-		e, err := scanEmail(rows)
+		e, err := s.scanEmail(rows)
 		if err != nil {
 			return nil, "", fmt.Errorf("scan email: %w", err)
 		}

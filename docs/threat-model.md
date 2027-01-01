@@ -527,6 +527,46 @@ also stated in [deploy.md](deploy.md).
     secret is configured, releases publish binaries + source SBOM without a
     pushed image digest.
 
+### Post-quantum and enterprise hardening (v1.17)
+
+- **Hybrid post-quantum TLS (`internal/pqc/tls.go`).** All outbound
+  (`internal/netguard/guard.go`, `internal/provider/{smtp,direct}.go`,
+  `internal/imap/client.go`, `cmd/herald/doctor_mx.go`) and inbound TLS
+  listeners (`cmd/herald/mx_tls.go`, ACME MX, submission TLS) use Go 1.27
+  stdlib hybrid KEM groups (`X25519MLKEM768`, `SecP256r1MLKEM768`,
+  `SecP384r1MLKEM1024`) in `hybrid` mode by default, `strict` (TLS 1.3 +
+  PQ/hybrid only), or `classic` via `HERALD_TLS_PQ_MODE`. Handshake group
+  counts are exported on `herald_tls_handshakes_total` and
+  `GET /v1/instance/posture`.
+- **HKDF v2 scoped sealing (`internal/secret/secret.go`).** Per-project,
+  per-purpose RFC 5869 HKDF-SHA256 subkeys seal values under `v2:` with AAD
+  binding `(keyid, projectID, purpose)`, falling back cleanly on read to
+  `v1:` and legacy rows. Offline backup archives support hybrid
+  `MLKEM768-X25519` HPKE chunked streaming encryption (`herald secrets
+  pq-keygen`, `herald backup seal|open`).
+- **ML-DSA-65 dual-signed webhooks & audit checkpoints
+  (`internal/pqc/mldsa.go`).** When `HERALD_WEBHOOK_PQ_SIGNING_KEY` is set,
+  outgoing webhooks and SIEM batches carry `webhook-signature-pq`
+  (`mldsa65,<b64>`) and `webhook-signature-pq-key-id` alongside Standard
+  Webhooks HMAC-SHA256; public keys are published at
+  `GET /.well-known/herald-webhook-keys.json` and
+  `GET /v1/webhook-endpoints/public-keys`. When `HERALD_AUDIT_PQ_SIGNING_KEY`
+  is set, `GET /v1/audit-log/checkpoint` emits FIPS 204 ML-DSA-65 signed
+  head checkpoints verifiable offline via `herald audit verify-checkpoint`.
+- **Opt-in body encryption at rest (`internal/store/bodycrypt.go`).**
+  Controlled globally (`HERALD_ENCRYPT_BODIES_AT_REST`) or per project
+  (`PATCH /v1/settings/security` `encrypt_bodies_at_rest`). New inbound raw
+  MIME (both bytea and S3) and outbound `html`, `text`, and `raw_mime` are
+  sealed under `hbenc1:` with project/purpose HKDF separation. Plaintext
+  SHA-256 digests and deduplication stay intact (decryption runs before the
+  integrity check on S3 reads).
+- **Project security policy & SIEM forwarder (`internal/api/security_settings.go`,
+  `internal/auditforwarder/`).** `require_totp` blocks project-scoped
+  dashboard sessions (`403 totp_required`) while leaving `/v1/me*` open for
+  TOTP enrollment. Durable `audit_records` can be streamed in signed batches
+  to a `netguard`-validated, write-only sealed SIEM webhook URL; cursor
+  advancement happens strictly after 2xx responses.
+
 ## 5. Security review status and disclosure
 
 - **External security review: pending.** No third-party audit, pen test,

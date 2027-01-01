@@ -355,15 +355,6 @@ func authenticateWithMetrics(log *slog.Logger, st *store.Store, lim store.RateLi
 	}
 }
 
-// sessionRateLimit is the limiter applied to session-only routes
-// (/v1/me, /v1/auth/logout, ...). It is a var so tests can set it; the
-// handlers struct built in router.go carries no limiter field, so
-// authenticateWith (the v1 group) is the production-wired surface and this
-// package-level value is the seam for the session-only surface.
-// shortcut: wiring Deps.RateLimit* into handlers needs a router.go field,
-// out of scope here; flip this to the Deps value once router.go is touched.
-var sessionRateLimit = store.RateLimit{}
-
 // enforceSessionRateLimit spends one token from the user's bucket (and the
 // project's, when projectID names one and that bucket is enabled). It
 // writes the 429/503 response itself and reports false when the caller
@@ -570,21 +561,10 @@ func checkCSRFWithMetrics(c *gin.Context, sess store.Session, m *Metrics) bool {
 	return true
 }
 
-// authenticateSession guards routes that need a signed-in user but no
+// authenticateSessionWithMetrics guards routes that need a signed-in user but no
 // project: /v1/me and /v1/auth/logout. bootstrapHint is set only for
 // /v1/me: on an instance with no users it answers bootstrap_required so
 // first-run setup offers account creation instead of the login form.
-func authenticateSession(log *slog.Logger, st *store.Store, bootstrapHint bool) gin.HandlerFunc {
-	return authenticateSessionWithMetrics(log, st, bootstrapHint, sessionRateLimit, nil)
-}
-
-// authenticateSessionWithLimit is authenticateSession with an explicit
-// limiter. Only the per-user bucket applies here: these routes have no
-// resolved project, so the project bucket is not spent.
-func authenticateSessionWithLimit(log *slog.Logger, st *store.Store, bootstrapHint bool, lim store.RateLimit) gin.HandlerFunc {
-	return authenticateSessionWithMetrics(log, st, bootstrapHint, lim, nil)
-}
-
 func authenticateSessionWithMetrics(log *slog.Logger, st *store.Store, bootstrapHint bool, lim store.RateLimit, m *Metrics) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		sess, u, err := sessionFromCookie(c, st)
@@ -658,6 +638,10 @@ func resolveSessionProject(c *gin.Context, st *store.Store, sess store.Session, 
 			return false
 		}
 		m = projects[0]
+	}
+	if m.RequireTOTP && !u.TOTPEnabled {
+		fail(c, http.StatusForbidden, "totp_required", "This workspace requires authenticator two-factor authentication. Enable TOTP in Account settings to continue.")
+		return false
 	}
 	c.Set(ctxKey, store.APIKey{
 		ID: "session:" + sess.ID, ProjectID: m.ProjectID, ProjectSlug: m.ProjectSlug,

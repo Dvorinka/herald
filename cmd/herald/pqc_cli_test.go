@@ -3,11 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Dvorinka/herald/internal/pqc"
 )
 
 func TestPQKeygenAndBackupSealOpenCLI(t *testing.T) {
@@ -104,5 +107,59 @@ func TestDoctorPQCLI(t *testing.T) {
 	}
 	if !rep.OK {
 		t.Fatalf("doctor pq report not ok: %+v", rep)
+	}
+}
+
+func TestAuditVerifyCheckpointCLI(t *testing.T) {
+	pubEnc, privEnc, keyID, err := pqc.GenerateMLDSA65()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kp, err := pqc.ParseMLDSA65PrivateKey(privEnc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	pubPath := filepath.Join(dir, "audit.pub")
+	if err := os.WriteFile(pubPath, []byte(pubEnc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	signedAt := "2027-01-02T00:00:00Z"
+	canonical, _ := json.Marshal(struct {
+		Seq        int64  `json:"seq"`
+		RecordID   string `json:"record_id"`
+		RecordHash string `json:"record_hash"`
+		Count      int64  `json:"count"`
+		SignedAt   string `json:"signed_at"`
+	}{Seq: 5, RecordID: "aud_5", RecordHash: "abcd", Count: 5, SignedAt: signedAt})
+	sig, err := pqc.Sign(kp.Private, pqc.AuditCheckpointSignCtx, canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpMap := map[string]any{
+		"seq": 5, "record_id": "aud_5", "record_hash": "abcd", "count": 5,
+		"signed_at": signedAt, "signed": true, "algorithm": pqc.MLDSA65Algorithm,
+		"context": pqc.AuditCheckpointSignCtx, "key_id": keyID,
+		"signature": base64.StdEncoding.EncodeToString(sig),
+	}
+	cpBytes, _ := json.Marshal(cpMap)
+	cpPath := filepath.Join(dir, "cp.json")
+	if err := os.WriteFile(cpPath, cpBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := auditVerifyCheckpointCLI([]string{"--checkpoint", cpPath, "--public-key", "@" + pubPath, "--json"}, &out); err != nil {
+		t.Fatalf("valid checkpoint rejected: %v\n%s", err, out.String())
+	}
+	// Tamper seq -> must fail.
+	cpMap["seq"] = 6
+	badBytes, _ := json.Marshal(cpMap)
+	badPath := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(badPath, badBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := auditVerifyCheckpointCLI([]string{"--checkpoint", badPath, "--public-key", pubEnc}, &out); err == nil {
+		t.Fatalf("tampered checkpoint accepted: %s", out.String())
 	}
 }

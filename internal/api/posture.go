@@ -32,6 +32,9 @@ type SecurityControls struct {
 	PQTLSMode                    string `json:"pq_tls_mode,omitempty"`
 	PQHandshakesTotal            int64  `json:"pq_handshakes_total"`
 	ClassicalHandshakesTotal     int64  `json:"classical_handshakes_total"`
+	WebhookPQSigningConfigured   bool   `json:"webhook_pq_signing_configured"`
+	AuditPQSigningConfigured     bool   `json:"audit_pq_signing_configured"`
+	EncryptBodiesAtRestDefault   bool   `json:"encrypt_bodies_at_rest_default"`
 }
 
 type PostureConfig struct {
@@ -649,6 +652,15 @@ func (h *handlers) getInstancePosture(c *gin.Context) {
 		pqHS, classicHS := pqc.HandshakeTotals()
 		sc.PQHandshakesTotal = pqHS
 		sc.ClassicalHandshakesTotal = classicHS
+		if len(h.webhookPQKeys) > 0 {
+			sc.WebhookPQSigningConfigured = true
+		}
+		if h.auditPQKey != nil {
+			sc.AuditPQSigningConfigured = true
+		}
+		if h.encryptBodiesDefault {
+			sc.EncryptBodiesAtRestDefault = true
+		}
 		body["security_controls"] = &sc
 	}
 	c.JSON(http.StatusOK, body)

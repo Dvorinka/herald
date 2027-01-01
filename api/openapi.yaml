@@ -2090,6 +2090,29 @@ paths:
               schema: { type: string, format: binary }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/audit-log/checkpoint:
+    get:
+      tags: [events]
+      operationId: getAuditCheckpoint
+      summary: Get an ML-DSA-65 signed checkpoint of the durable audit trail head
+      description: >-
+        Returns the latest sequence number, record id, record hash, and total
+        record count of the durable `audit_records` chain. When
+        `HERALD_AUDIT_PQ_SIGNING_KEY` is configured, the canonical checkpoint
+        payload is signed with FIPS 204 ML-DSA-65 (context
+        `herald-audit-checkpoint-v1`) so operators can verify the checkpoint
+        offline with `herald audit verify-checkpoint`.
+      x-herald-since: v1.17
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: Audit chain head checkpoint
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditCheckpoint" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/audit-log/verify:
     get:
       tags: [events]
@@ -7501,6 +7524,44 @@ paths:
               schema: { $ref: "#/components/schemas/DomainHealthCheckList" }
         default: { $ref: "#/components/responses/Error" }
 
+  /.well-known/herald-webhook-keys.json:
+    get:
+      tags: [webhooks]
+      operationId: getWellKnownWebhookKeys
+      summary: Public ML-DSA-65 webhook signing keys (unauthenticated discovery)
+      description: >-
+        Unauthenticated discovery document exposing active and previous
+        FIPS 204 ML-DSA-65 public keys used for dual-signed webhook deliveries
+        (`webhook-signature-pq` and `webhook-signature-pq-key-id`).
+      x-herald-since: v1.17
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookPublicKeySet" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/webhook-endpoints/public-keys:
+    get:
+      tags: [webhooks]
+      operationId: listWebhookPublicKeys
+      summary: Public ML-DSA-65 webhook signing keys
+      description: >-
+        Returns active and previous FIPS 204 ML-DSA-65 public keys used to
+        dual-sign outgoing webhooks. Requires `webhooks:read`.
+      x-herald-since: v1.17
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookPublicKeySet" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/webhook-endpoints:
     get:
       tags: [webhooks]
@@ -9661,6 +9722,50 @@ paths:
         "204": { description: Deleted }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/settings/security:
+    get:
+      tags: [settings]
+      operationId: getSecuritySettings
+      summary: This project's security policy
+      description: >-
+        Requires `settings:admin`. Reports whether dashboard sessions must
+        have TOTP enabled, whether outbound/inbound message bodies are
+        encrypted at rest with `hbenc1:` scoped keys, and whether the SIEM
+        audit forwarder is configured. The SIEM webhook URL is write-only.
+      x-herald-since: v1.17
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecuritySettings" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [settings]
+      operationId: updateSecuritySettings
+      summary: Update this project's security policy
+      description: >-
+        Requires `settings:admin`. Changes at least one security policy field.
+        `siem_webhook_url` is validated against the egress guard, sealed at
+        rest, and never returned; send an empty string to clear it.
+      x-herald-since: v1.17
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SecuritySettingsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecuritySettings" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/settings/retention:
     get:
       tags: [settings]
@@ -10423,6 +10528,9 @@ components:
         pq_tls_mode: { type: string, enum: [hybrid, strict, classic] }
         pq_handshakes_total: { type: integer, minimum: 0 }
         classical_handshakes_total: { type: integer, minimum: 0 }
+        webhook_pq_signing_configured: { type: boolean }
+        audit_pq_signing_configured: { type: boolean }
+        encrypt_bodies_at_rest_default: { type: boolean }
 
     AuditVerifyResult:
       type: object
@@ -10431,6 +10539,68 @@ components:
         ok: { type: boolean }
         checked_records: { type: integer, minimum: 0 }
         error: { type: string }
+        head_seq: { type: integer, minimum: 0 }
+        head_hash: { type: string }
+        pq_signed: { type: boolean }
+        pq_verified: { type: boolean }
+        pq_key_id: { type: string }
+
+    AuditCheckpoint:
+      type: object
+      required: [seq, record_id, record_hash, count, signed_at, signed]
+      properties:
+        seq: { type: integer, minimum: 0 }
+        record_id: { type: string }
+        record_hash: { type: string }
+        count: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+        signed_at: { type: string, format: date-time }
+        signed: { type: boolean }
+        algorithm: { type: string }
+        context: { type: string }
+        key_id: { type: string }
+        public_key: { type: string }
+        signature: { type: string }
+
+    WebhookPublicKey:
+      type: object
+      required: [key_id, algorithm, public_key, status]
+      properties:
+        key_id: { type: string }
+        algorithm: { type: string }
+        public_key: { type: string }
+        status: { type: string, enum: [active, previous] }
+
+    WebhookPublicKeySet:
+      type: object
+      required: [algorithm, context, keys]
+      properties:
+        algorithm: { type: string }
+        context: { type: string }
+        keys:
+          type: array
+          items: { $ref: "#/components/schemas/WebhookPublicKey" }
+
+    SecuritySettings:
+      type: object
+      required: [require_totp, encrypt_bodies_at_rest, instance_encrypt_bodies_at_rest, siem_enabled, siem_webhook_set, siem_last_seq]
+      properties:
+        require_totp: { type: boolean }
+        encrypt_bodies_at_rest: { type: boolean }
+        instance_encrypt_bodies_at_rest: { type: boolean }
+        siem_enabled: { type: boolean }
+        siem_webhook_set: { type: boolean }
+        siem_last_seq: { type: integer, minimum: 0 }
+
+    SecuritySettingsUpdate:
+      type: object
+      properties:
+        require_totp: { type: boolean }
+        encrypt_bodies_at_rest: { type: boolean }
+        siem_enabled: { type: boolean }
+        siem_webhook_url:
+          type: string
+          description: Write-only HTTPS destination for batched durable audit records. Empty string clears the stored URL.
 
     ChangelogSection:
       type: object
