@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/herald/internal/netguard"
+	"github.com/Dvorinka/herald/internal/pqc"
 )
 
 // MXResolver is the subset of net.Resolver direct delivery needs. Tests
@@ -534,10 +535,11 @@ func hasExtension(extensions, name string) bool {
 }
 
 func (c *directConn) wrapTLS() error {
-	t := tls.Client(c.conn, &tls.Config{ServerName: c.host, MinVersion: tls.VersionTLS12, RootCAs: c.cfg.rootCAs})
+	t := tls.Client(c.conn, pqc.ClientTLSConfig("", &tls.Config{ServerName: c.host, MinVersion: tls.VersionTLS12, RootCAs: c.cfg.rootCAs}))
 	if err := t.Handshake(); err != nil {
 		return Transient(fmt.Errorf("direct: starttls to %s: %w", c.host, err))
 	}
+	pqc.RecordHandshake(t.ConnectionState())
 	c.conn = t
 	c.tp = textproto.NewConn(t)
 	_ = c.conn.SetDeadline(time.Now().Add(30 * time.Second))
@@ -664,10 +666,11 @@ func dialViaProxy(ctx context.Context, dialer net.Dialer, proxy *url.URL, addr s
 	fail := func(err error) (net.Conn, error) { _ = conn.Close(); return nil, err }
 	if proxy.Scheme == "https" {
 		host, _, _ := net.SplitHostPort(proxyAddr)
-		tconn := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
+		tconn := tls.Client(conn, pqc.ClientTLSConfig("", &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}))
 		if err := tconn.HandshakeContext(ctx); err != nil {
 			return fail(err)
 		}
+		pqc.RecordHandshake(tconn.ConnectionState())
 		conn = tconn
 	}
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))

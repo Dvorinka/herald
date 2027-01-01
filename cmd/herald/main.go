@@ -56,6 +56,7 @@ import (
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/outbox"
 	"github.com/Dvorinka/herald/internal/postmaster"
+	"github.com/Dvorinka/herald/internal/pqc"
 	mailprovider "github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/pushprovider"
 	"github.com/Dvorinka/herald/internal/pushworker"
@@ -105,8 +106,12 @@ const usage = `usage:
   herald voice senders list|get <id>|create --kind twilio|telnyx|plivo|http --name N --from-number +E164 [--config JSON] [--credentials JSON]|update <id>|delete <id>   manage voice senders
   herald voice inbound list|get <id>   inspect inbound voice calls
   herald backup verify [--json] [--sample N]   read-only backup/restore checks (docs/backup.md)
+  herald backup seal --public-key K [--in F] [--out F]     encrypt a backup with hybrid PQ HPKE (MLKEM768-X25519)
+  herald backup open --private-key @F [--in F] [--out F]   decrypt an hpqs1: PQ backup archive
   herald secrets rotate [--dry-run]           re-encrypt sealed values under the active HERALD_SECRET_KEYS key
+  herald secrets pq-keygen [--type hpke|mldsa65] [--json]  generate post-quantum backup or signing keys
   herald doctor [--json]          check server reachability and API-key auth
+  herald doctor pq [--json] [--target host:port]           verify runtime PQ crypto, TLS mode, and optional peer handshake
   herald doctor direct [--json] [--offline] [--domain D] [--helo H] [--ip IP]   preflight checks for direct delivery (docs/transports.md)
   herald doctor mx [--json] [--domain D] [--mx-host H] [--addr host:port]       preflight checks for inbound SMTP MX (docs/transports.md)
   herald login [--url URL] [--profile NAME]   save a server profile (token from HERALD_API_KEY or stdin)
@@ -188,6 +193,17 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return mcpCLI(ctx, args[1:], getenv, stdout)
 	case "doctor":
 		return doctorCLI(ctx, args[1:], getenv, stdout)
+	case "secrets":
+		if len(args) >= 2 && args[1] == "pq-keygen" {
+			return pqKeygenCLI(args[2:], stdout)
+		}
+	case "backup":
+		if len(args) >= 2 && args[1] == "seal" {
+			return backupSealCLI(args[2:], stdout)
+		}
+		if len(args) >= 2 && args[1] == "open" {
+			return backupOpenCLI(args[2:], stdout)
+		}
 	case "send":
 		return sendCLI(ctx, args[1:], getenv, stdout, nil)
 	}
@@ -237,6 +253,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	if err != nil {
 		return err
 	}
+	pqc.SetDefaultTLSMode(cfg.tlsPQMode)
 	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.logLevel}))
 
 	pool, err := newPool(ctx, cfg)
@@ -772,7 +789,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 			if err != nil {
 				return fmt.Errorf("smtp mx acme: %w", err)
 			}
-			mxTLS = mgr.TLSConfig()
+			mxTLS = pqc.ServerTLSConfig(cfg.tlsPQMode, mgr.TLSConfig())
 			mxTLSMode = "acme"
 		}
 		mxFeedback := feedback.NewService(b.store, log, cfg.softBounceThreshold, b.secret, cfg.bounceDomain).WithKeyring(b.keyring)
@@ -813,6 +830,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	for _, w := range secWarnings {
 		log.Warn("security posture warning", "detail", w)
 	}
+	pqHS, classicHS := pqc.HandshakeTotals()
 	posture := api.PostureConfig{
 		StorageBackend:   cfg.storage,
 		S3EndpointHost:   hostOnly(cfg.s3Endpoint),
@@ -838,6 +856,9 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 			OIDCEnabled:                  oidcConfigFrom(cfg).Enabled(),
 			KeyRotationConfigured:        strings.TrimSpace(cfg.secretKeys) != "",
 			OperatorAuditTokenConfigured: strings.TrimSpace(os.Getenv("HERALD_OPERATOR_TOKEN")) != "",
+			PQTLSMode:                    string(cfg.tlsPQMode),
+			PQHandshakesTotal:            pqHS,
+			ClassicalHandshakesTotal:     classicHS,
 		},
 	}
 	srv := &http.Server{
@@ -984,7 +1005,7 @@ func serveSubmission(ctx context.Context, cfg config, log *slog.Logger, st *stor
 	if err != nil {
 		return fmt.Errorf("submission tls: %w", err)
 	}
-	tlsCfg := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	tlsCfg := pqc.ServerTLSConfig(cfg.tlsPQMode, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
 	domain := cfg.submissionDomain
 	if domain == "" {
 		domain = "localhost"

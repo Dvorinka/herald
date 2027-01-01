@@ -7,6 +7,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/Dvorinka/herald/internal/pqc"
 )
 
 const mxTLSReloadCheckInterval = 10 * time.Second
@@ -31,10 +33,10 @@ func newReloadingTLSConfig(certFile, keyFile string, log *slog.Logger) (*tls.Con
 	if err != nil {
 		return nil, err
 	}
-	return &tls.Config{
+	return pqc.ServerTLSConfig("", &tls.Config{
 		MinVersion:     tls.VersionTLS12,
 		GetCertificate: rc.getCertificate,
-	}, nil
+	}), nil
 }
 
 func newReloadingCert(certFile, keyFile string, log *slog.Logger) (*reloadingCert, error) {

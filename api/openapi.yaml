@@ -10420,6 +10420,9 @@ components:
         oidc_enabled: { type: boolean }
         key_rotation_configured: { type: boolean }
         operator_audit_token_configured: { type: boolean }
+        pq_tls_mode: { type: string, enum: [hybrid, strict, classic] }
+        pq_handshakes_total: { type: integer, minimum: 0 }
+        classical_handshakes_total: { type: integer, minimum: 0 }
 
     AuditVerifyResult:
       type: object

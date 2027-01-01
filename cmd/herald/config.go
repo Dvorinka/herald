@@ -12,6 +12,7 @@ import (
 
 	"github.com/Dvorinka/herald/internal/bounce"
 	"github.com/Dvorinka/herald/internal/oidc"
+	"github.com/Dvorinka/herald/internal/pqc"
 	"github.com/Dvorinka/herald/internal/pushprovider"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/telemetry"
@@ -105,8 +106,9 @@ type config struct {
 	vapidPrivateKey string // HERALD_VAPID_PRIVATE_KEY: WebPush VAPID private key (PEM or raw base64url), never logged; must be set together with the public key (keys must be stable - never generated)
 	vapidSubject    string // HERALD_VAPID_SUBJECT: mailto:/https `sub` claim; default HERALD_PUBLIC_URL, else mailto:herald@localhost
 
-	airgap             bool // HERALD_AIRGAP=true: disables DNSBL lookups and public-IP discovery
-	strictCallbackAuth bool // HERALD_STRICT_CALLBACK_AUTH=true: reject unsigned/unauthenticated provider callbacks
+	airgap             bool        // HERALD_AIRGAP=true: disables DNSBL lookups and public-IP discovery
+	strictCallbackAuth bool        // HERALD_STRICT_CALLBACK_AUTH=true: reject unsigned/unauthenticated provider callbacks
+	tlsPQMode          pqc.TLSMode // HERALD_TLS_PQ_MODE: hybrid (default) | strict | classic
 
 	allowedDestPrefixes []string // HERALD_ALLOWED_DESTINATION_PREFIXES: E.164 prefixes allowed for live SMS/voice/OTP; empty allows all
 	smsDailyCap         int      // HERALD_SMS_DAILY_CAP: per-project live SMS rows per UTC day, default 5000, 0 disables
@@ -502,6 +504,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 			return c, fmt.Errorf("HERALD_LOG_LEVEL %q: use debug, info, warn or error", lvl)
 		}
 	}
+	pqMode, err := pqc.ParseTLSMode(getenv("HERALD_TLS_PQ_MODE"))
+	if err != nil {
+		return config{}, err
+	}
+	c.tlsPQMode = pqMode
 	otelCfg, err := telemetry.ConfigFromEnv(getenv)
 	if err != nil {
 		return config{}, err

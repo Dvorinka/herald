@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/Dvorinka/herald/internal/pqc"
 )
 
 type SMTPConfig struct {
@@ -271,10 +273,11 @@ func (s *SMTP) connect(ctx context.Context) (*smtpConn, error) {
 }
 
 func (c *smtpConn) wrapTLS() error {
-	t := tls.Client(c.conn, &tls.Config{ServerName: c.cfg.Host, MinVersion: tls.VersionTLS12, RootCAs: c.cfg.rootCAs})
+	t := tls.Client(c.conn, pqc.ClientTLSConfig("", &tls.Config{ServerName: c.cfg.Host, MinVersion: tls.VersionTLS12, RootCAs: c.cfg.rootCAs}))
 	if err := t.Handshake(); err != nil {
 		return Transient(fmt.Errorf("smtp tls: %w", err))
 	}
+	pqc.RecordHandshake(t.ConnectionState())
 	c.conn = t
 	c.tp = textproto.NewConn(t)
 	_ = c.conn.SetDeadline(time.Now().Add(30 * time.Second))

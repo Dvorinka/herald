@@ -5861,6 +5861,10 @@ export interface components {
             oidc_enabled?: boolean;
             key_rotation_configured?: boolean;
             operator_audit_token_configured?: boolean;
+            /** @enum {string} */
+            pq_tls_mode?: "hybrid" | "strict" | "classic";
+            pq_handshakes_total?: number;
+            classical_handshakes_total?: number;
         };
         AuditVerifyResult: {
             ok: boolean;

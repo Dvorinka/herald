@@ -7,6 +7,7 @@ package secret
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -54,7 +55,10 @@ func (k Key) aead() (cipher.AEAD, error) {
 // LegacyKeyID names ciphertexts sealed before keyrings existed.
 const LegacyKeyID = "legacy"
 
-const versionPrefix = "v1:"
+const (
+	versionPrefix   = "v1:"
+	versionV2Prefix = "v2:"
+)
 
 // Seal encrypts plaintext with the legacy (unprefixed) format. Kept
 // 100% backwards-compatible for existing callers.
@@ -341,6 +345,99 @@ func (kr *Keyring) NeedsRotation(ciphertext []byte) bool {
 	}
 	_, err = aead.Open(nil, rest[:aead.NonceSize()], rest[aead.NonceSize():], aad)
 	return err != nil
+}
+
+// DeriveScopedKey derives a tenant- and purpose-separated 32-byte key via
+// RFC 5869 HKDF-SHA256. Different projectIDs or purposes always yield
+// cryptographically independent keys.
+func DeriveScopedKey(k Key, projectID, purpose string) Key {
+	info := "herald-v2:" + purpose + ":" + projectID
+	salt := []byte("herald-scoped-salt-v2")
+	derived, err := hkdf.Key(sha256.New, k[:], salt, info, len(k))
+	if err != nil {
+		// Fall back only if SHA-256 HKDF somehow reports invalid length (unreachable).
+		return deriveSubkey(k, purpose+":"+projectID)
+	}
+	var out Key
+	copy(out[:], derived)
+	return out
+}
+
+// DeriveScopedKey derives a tenant- and purpose-separated key from the active key.
+func (kr *Keyring) DeriveScopedKey(projectID, purpose string) Key {
+	return DeriveScopedKey(kr.keys[kr.activeID], projectID, purpose)
+}
+
+func scopedAAD(keyID, projectID, purpose string) []byte {
+	return []byte(versionV2Prefix + keyID + ":" + projectID + ":" + purpose)
+}
+
+// parseVersionedV2 extracts the key id and ciphertext body from a v2: blob.
+func parseVersionedV2(ciphertext []byte) (id string, body []byte, ok bool) {
+	s := string(ciphertext)
+	if !strings.HasPrefix(s, versionV2Prefix) {
+		return "", nil, false
+	}
+	restStr := s[len(versionV2Prefix):]
+	id, rest, found := strings.Cut(restStr, ":")
+	if !found || !validKeyID(id) {
+		return "", nil, false
+	}
+	return id, []byte(rest), true
+}
+
+// SealScoped encrypts plaintext under an HKDF key derived for (projectID, purpose),
+// authenticating keyID, projectID, and purpose as AAD so ciphertexts cannot be
+// swapped across tenants or purposes.
+func (kr *Keyring) SealScoped(projectID, purpose string, plaintext []byte) ([]byte, error) {
+	if projectID == "" || purpose == "" {
+		return nil, errors.New("scoped seal requires non-empty projectID and purpose")
+	}
+	derived := DeriveScopedKey(kr.keys[kr.activeID], projectID, purpose)
+	aead, err := derived.aead()
+	if err != nil {
+		return nil, err
+	}
+	prefix := []byte(versionV2Prefix + kr.activeID + ":")
+	aad := scopedAAD(kr.activeID, projectID, purpose)
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, fmt.Errorf("seal scoped nonce: %w", err)
+	}
+	out := append([]byte(nil), prefix...)
+	out = aead.Seal(append(out, nonce...), nonce, plaintext, aad)
+	return out, nil
+}
+
+// OpenScoped decrypts a v2: tenant/purpose-scoped ciphertext. For non-v2 blobs
+// (v1: or legacy unprefixed), it falls back transparently to Open so existing
+// rows continue reading cleanly until rotated.
+func (kr *Keyring) OpenScoped(projectID, purpose string, ciphertext []byte) ([]byte, error) {
+	if len(ciphertext) >= len(versionV2Prefix) && string(ciphertext[:len(versionV2Prefix)]) == versionV2Prefix {
+		id, rest, ok := parseVersionedV2(ciphertext)
+		if !ok {
+			return nil, errors.New("encrypted value has a malformed v2 header")
+		}
+		k, exists := kr.keys[id]
+		if !exists {
+			return nil, fmt.Errorf("encrypted value uses unknown key id %q", id)
+		}
+		derived := DeriveScopedKey(k, projectID, purpose)
+		aead, err := derived.aead()
+		if err != nil {
+			return nil, err
+		}
+		if len(rest) < aead.NonceSize() {
+			return nil, errors.New("encrypted value is too short")
+		}
+		aad := scopedAAD(id, projectID, purpose)
+		plain, err := aead.Open(nil, rest[:aead.NonceSize()], rest[aead.NonceSize():], aad)
+		if err != nil {
+			return nil, errors.New("scoped encrypted value cannot be opened (wrong key, tenant, or purpose)")
+		}
+		return plain, nil
+	}
+	return kr.Open(ciphertext)
 }
 
 // DeriveSubkey derives a purpose-separated key via HMAC-SHA256 domain

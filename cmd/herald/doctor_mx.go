@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/herald/internal/dnscheck"
+	"github.com/Dvorinka/herald/internal/pqc"
 )
 
 type doctorMXOptions struct {
@@ -148,17 +149,18 @@ func probeMXSMTP(ctx context.Context, addr, serverName string, timeout time.Dura
 	if tlsCode != 220 {
 		return banner, true, "", fmt.Errorf("STARTTLS refused (%d): %s", tlsCode, strings.TrimSpace(tlsReply)), nil
 	}
-	tlsCfg := &tls.Config{
+	tlsCfg := pqc.ClientTLSConfig("", &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		ServerName: serverName,
-	}
+	})
 	tconn := tls.Client(conn, tlsCfg)
 	if err := tconn.HandshakeContext(ctx); err != nil {
 		return banner, true, "", err, nil
 	}
 	defer tconn.Close()
 	state := tconn.ConnectionState()
-	info := fmt.Sprintf("TLS %s", tls.VersionName(state.Version))
+	pqc.RecordHandshake(state)
+	info := fmt.Sprintf("TLS %s (%s)", tls.VersionName(state.Version), pqc.CurveLabel(state.CurveID))
 	if len(state.PeerCertificates) > 0 {
 		days := int(time.Until(state.PeerCertificates[0].NotAfter).Hours() / 24)
 		info = fmt.Sprintf("%s; certificate expires in %d days (%s)", info, days, state.PeerCertificates[0].NotAfter.UTC().Format("2006-01-02"))

@@ -778,8 +778,8 @@ over ENV and update the managed ENV file. Bootstrap-only values stay ENV-only.
 
 ### v1.17 - Post-Quantum Security & Enterprise Hardening *(active)*
 
-- [ ] Hybrid post-quantum TLS (`HERALD_TLS_PQ_MODE=hybrid|strict|classic`, Go 1.27 stdlib `X25519MLKEM768` / `SecP256r1MLKEM768` / `SecP384r1MLKEM1024`) across all HTTP/SMTP/IMAP/netguard clients and listeners, PQ handshake Prometheus metrics (`herald_tls_handshakes_total`), and `herald doctor pq`.
-- [ ] RFC 5869 HKDF per-tenant/per-purpose key separation (`v2:` keyring format with AAD binding and legacy/`v1:` fallback) and hybrid PQ HPKE (`MLKEM768X25519`) offline backup seal/open (`herald secrets pq-keygen`, `herald backup seal|open`).
+- [x] Hybrid post-quantum TLS (`HERALD_TLS_PQ_MODE=hybrid|strict|classic`, Go 1.27 stdlib `X25519MLKEM768` / `SecP256r1MLKEM768` / `SecP384r1MLKEM1024`) across all HTTP/SMTP/IMAP/netguard clients and listeners, PQ handshake Prometheus metrics (`herald_tls_handshakes_total`), and `herald doctor pq`.
+- [x] RFC 5869 HKDF per-tenant/per-purpose key separation (`v2:` keyring format with AAD binding and legacy/`v1:` fallback) and hybrid PQ HPKE (`MLKEM768X25519`) offline backup seal/open (`herald secrets pq-keygen`, `herald backup seal|open`).
 - [ ] FIPS 204 ML-DSA-65 dual-signed webhooks (`webhook-signature-pq`, `webhook-signature-pq-key-id`, `GET /v1/webhook-endpoints/public-keys`, `GET /.well-known/herald-webhook-keys.json`) plus Go/TS/Python SDK verification helpers.
 - [ ] ML-DSA-65 signed audit log checkpoints (`GET /v1/audit-log/checkpoint`, `herald audit verify-checkpoint`) and checkpoint check in `GET /v1/audit-log/verify`.
 - [ ] Opt-in application-level encryption at rest (`hbenc1:`) for inbound raw MIME (bytea and S3) and outbound email bodies (`HERALD_ENCRYPT_BODIES_AT_REST`, per-project `encrypt_bodies_at_rest`).
