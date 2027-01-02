@@ -858,7 +858,7 @@ func TestResourcesAndPrompts(t *testing.T) {
 	fake := &fakeClient{status: 200, body: `{"id":"em_1","status":"sent","subject":"hi"}`}
 	s := &Server{Client: fake, Version: "test"}
 	list := doLine(t, s, `{"jsonrpc":"2.0","id":1,"method":"resources/list"}`)
-	if !strings.Contains(string(list.Result), "herald://openapi") || !strings.Contains(string(list.Result), "herald://docs/agent-guide") {
+	if !strings.Contains(string(list.Result), "herald://openapi") || !strings.Contains(string(list.Result), "herald://docs/agent-guide") || !strings.Contains(string(list.Result), "herald://settings/schema") {
 		t.Fatalf("resources/list = %s", list.Result)
 	}
 	tpls := doLine(t, s, `{"jsonrpc":"2.0","id":2,"method":"resources/templates/list"}`)

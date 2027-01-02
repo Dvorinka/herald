@@ -25,10 +25,12 @@ import { useProject } from "@/lib/project";
 import { routeForId } from "@/shell/nav";
 
 import { CampaignsTab } from "./settings-campaigns";
+import { InstanceSettingsTab } from "./settings-instance";
 import { UsageLimitsTab } from "./settings-limits";
+import { SecuritySettingsTab } from "./settings-security";
 import { AlertGlance, LinkGlance, RateGlance, RetentionGlance } from "./settings-glance";
 
-type Tab = "project" | "sovereignty" | "members" | "retention" | "tracking" | "rate-limits" | "campaigns" | "limits" | "alerts" | "audit";
+type Tab = "project" | "instance" | "security" | "sovereignty" | "members" | "retention" | "tracking" | "rate-limits" | "campaigns" | "limits" | "alerts" | "audit";
 type Retention = Schemas["RetentionSettings"];
 type Member = Schemas["Member"];
 type Role = Member["role"];
@@ -981,12 +983,12 @@ export default function Settings() {
   useLocale();
   const [searchParams, setSearchParams] = useSearchParams();
   const raw = searchParams.get("tab");
-  const tab: Tab = raw === "sovereignty" || raw === "members" || raw === "retention" || raw === "tracking" || raw === "rate-limits" || raw === "campaigns" || raw === "limits" || raw === "alerts" || raw === "audit" ? raw : "project";
+  const tab: Tab = raw === "instance" || raw === "security" || raw === "sovereignty" || raw === "members" || raw === "retention" || raw === "tracking" || raw === "rate-limits" || raw === "campaigns" || raw === "limits" || raw === "alerts" || raw === "audit" ? raw : "project";
   return (
     <div>
       <PageHead
         title={t("Settings")}
-        sub={tab === "campaigns" ? t("Sender identity, unsubscribe footer, and safety limits required for bulk mail.") : tab === "limits" ? t("Monthly email caps, daily SMS and voice caps, and usage alerts for this project.") : tab === "alerts" ? t("Set bounce and complaint thresholds and choose where deliverability alerts go.") : tab === "sovereignty"
+        sub={tab === "instance" ? t("Runtime instance configuration backed by the database and managed ENV file.") : tab === "security" ? t("Two-factor requirements, body encryption at rest, SIEM audit forwarding, and signed checkpoints.") : tab === "campaigns" ? t("Sender identity, unsubscribe footer, and safety limits required for bulk mail.") : tab === "limits" ? t("Monthly email caps, daily SMS and voice caps, and usage alerts for this project.") : tab === "alerts" ? t("Set bounce and complaint thresholds and choose where deliverability alerts go.") : tab === "sovereignty"
           ? t("Live audit of every subsystem and external dependency this instance relies on.")
           : tab === "retention"
           ? t("How long herald stores raw inbound mail and outbound message bodies.")
@@ -997,7 +999,7 @@ export default function Settings() {
               : tab === "audit"
                 ? t("Every administrative change in this workspace, who made it, and from which IP.")
                 : t("Workspace identity, default transport, and tenancy links.")}
-        actions={tab === "sovereignty" ? <CurlButton path="/v1/instance/posture" /> : tab === "retention" ? <CurlButton path="/v1/settings/retention" /> : tab === "campaigns" ? <CurlButton path="/v1/settings/campaigns" /> : tab === "limits" ? <CurlButton path="/v1/settings/usage-limits" /> : undefined}
+        actions={tab === "instance" ? <CurlButton path="/v1/settings/instance" /> : tab === "security" ? <CurlButton path="/v1/settings/security" /> : tab === "sovereignty" ? <CurlButton path="/v1/instance/posture" /> : tab === "retention" ? <CurlButton path="/v1/settings/retention" /> : tab === "campaigns" ? <CurlButton path="/v1/settings/campaigns" /> : tab === "limits" ? <CurlButton path="/v1/settings/usage-limits" /> : undefined}
       />
       <div className="railed">
       <Tabs
@@ -1007,6 +1009,8 @@ export default function Settings() {
         onChange={(next) => setSearchParams(next === "project" ? {} : { tab: next })}
         tabs={[
           { value: "project", label: t("Project") },
+          { value: "instance", label: t("Instance") },
+          { value: "security", label: t("Security") },
           { value: "sovereignty", label: t("Sovereignty") },
           { value: "members", label: t("Members") },
           { value: "retention", label: t("Retention") },
@@ -1020,6 +1024,8 @@ export default function Settings() {
       />
       <div role="tabpanel" id={`settings-sections-panel-${tab}`} aria-labelledby={`settings-sections-${tab}`}>
         {tab === "project" && <ProjectTab />}
+        {tab === "instance" && <InstanceSettingsTab />}
+        {tab === "security" && <SecuritySettingsTab />}
         {tab === "sovereignty" && <PosturePanel />}
         {tab === "members" && <MembersTab />}
         {tab === "retention" && <RetentionTab />}

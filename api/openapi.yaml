@@ -9722,6 +9722,110 @@ paths:
         "204": { description: Deleted }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/settings/schema:
+    get:
+      tags: [settings]
+      operationId: getSettingsSchema
+      summary: Instance settings schema registry
+      description: >-
+        Returns the single typed registry of instance settings grouped by
+        subsystem, without any secret values. Requires `settings:admin`.
+      x-herald-since: v1.17
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceSettingsSchema" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/settings/instance:
+    get:
+      tags: [settings]
+      operationId: getInstanceSettings
+      summary: Effective instance settings with source and drift metadata
+      description: >-
+        Requires `settings:admin`. Precedence is database override, then
+        environment/managed ENV file, then schema default. Secret values are
+        never returned; `secret_set` indicates presence.
+      x-herald-since: v1.17
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceSettingsSnapshot" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [settings]
+      operationId: updateInstanceSettings
+      summary: Update one or more instance settings overrides
+      description: >-
+        Requires `settings:admin`. Validates every key against the registry,
+        rejects bootstrap-only keys, seals secrets at rest, audits each key,
+        applies hot-reloadable changes, and atomically updates `HERALD_ENV_FILE`.
+      x-herald-since: v1.17
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InstanceSettingsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceSettingsUpdateResult" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/settings/instance/sync:
+    post:
+      tags: [settings]
+      operationId: syncInstanceSettings
+      summary: Reconcile managed ENV file with persisted instance overrides
+      description: >-
+        Requires `settings:admin`. Idempotently rewrites owned keys in
+        `HERALD_ENV_FILE` while preserving comments, order, and unknown keys.
+      x-herald-since: v1.17
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceSettingsSyncResult" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/settings/instance/{key}:
+    delete:
+      tags: [settings]
+      operationId: unsetInstanceSetting
+      summary: Remove an explicit instance setting override
+      description: >-
+        Requires `settings:admin`. Removes the database override and drops the
+        key from the managed ENV file so ENV or the schema default applies again.
+      x-herald-since: v1.17
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: key
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceSettingsUnsetResult" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/settings/security:
     get:
       tags: [settings]
@@ -10601,6 +10705,121 @@ components:
         siem_webhook_url:
           type: string
           description: Write-only HTTPS destination for batched durable audit records. Empty string clears the stored URL.
+
+    SettingsGroup:
+      type: object
+      required: [id, label]
+      properties:
+        id: { type: string }
+        label: { type: string }
+
+    SettingSchemaEntry:
+      type: object
+      required: [key, env_var, group, type, default, secret, bootstrap_only, hot_reloadable, description]
+      properties:
+        key: { type: string }
+        env_var: { type: string }
+        group: { type: string }
+        type: { type: string, enum: [string, int, bool, duration, enum, csv, url] }
+        enum: { type: array, items: { type: string } }
+        default: { type: string }
+        secret: { type: boolean }
+        bootstrap_only: { type: boolean }
+        hot_reloadable: { type: boolean }
+        description: { type: string }
+
+    InstanceSettingsSchema:
+      type: object
+      required: [groups, settings]
+      properties:
+        groups: { type: array, items: { $ref: "#/components/schemas/SettingsGroup" } }
+        settings: { type: array, items: { $ref: "#/components/schemas/SettingSchemaEntry" } }
+
+    ResolvedSetting:
+      type: object
+      required: [key, env_var, group, type, value, default, source, secret, secret_set, bootstrap_only, hot_reloadable, restart_required, drifted, description]
+      properties:
+        key: { type: string }
+        env_var: { type: string }
+        group: { type: string }
+        type: { type: string, enum: [string, int, bool, duration, enum, csv, url] }
+        enum: { type: array, items: { type: string } }
+        value: { type: string }
+        default: { type: string }
+        source: { type: string, enum: [override, env, default] }
+        secret: { type: boolean }
+        secret_set: { type: boolean }
+        bootstrap_only: { type: boolean }
+        hot_reloadable: { type: boolean }
+        restart_required: { type: boolean }
+        drifted: { type: boolean }
+        description: { type: string }
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: string }
+
+    EnvSyncStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [synced, unconfigured, pending, error] }
+        path: { type: string }
+        error: { type: string }
+        drifted_keys: { type: array, items: { type: string } }
+        last_synced_at: { type: string, format: date-time }
+
+    SettingChange:
+      type: object
+      required: [key, env_var, before, after, secret, restart_required]
+      properties:
+        key: { type: string }
+        env_var: { type: string }
+        before: { type: string }
+        after: { type: string }
+        secret: { type: boolean }
+        restart_required: { type: boolean }
+
+    InstanceSettingsSnapshot:
+      type: object
+      required: [settings, env_sync, restart_required]
+      properties:
+        settings: { type: array, items: { $ref: "#/components/schemas/ResolvedSetting" } }
+        env_sync: { $ref: "#/components/schemas/EnvSyncStatus" }
+        restart_required: { type: boolean }
+
+    InstanceSettingsUpdate:
+      type: object
+      required: [values]
+      properties:
+        values:
+          type: object
+          additionalProperties: { type: string }
+        dry_run: { type: boolean }
+
+    InstanceSettingsUpdateResult:
+      type: object
+      required: [settings, env_sync, restart_required, dry_run, changes]
+      properties:
+        settings: { type: array, items: { $ref: "#/components/schemas/ResolvedSetting" } }
+        env_sync: { $ref: "#/components/schemas/EnvSyncStatus" }
+        restart_required: { type: boolean }
+        dry_run: { type: boolean }
+        changes: { type: array, items: { $ref: "#/components/schemas/SettingChange" } }
+
+    InstanceSettingsUnsetResult:
+      type: object
+      required: [settings, env_sync, restart_required, removed]
+      properties:
+        settings: { type: array, items: { $ref: "#/components/schemas/ResolvedSetting" } }
+        env_sync: { $ref: "#/components/schemas/EnvSyncStatus" }
+        restart_required: { type: boolean }
+        removed: { type: boolean }
+
+    InstanceSettingsSyncResult:
+      type: object
+      required: [env_sync, restart_required]
+      properties:
+        env_sync: { $ref: "#/components/schemas/EnvSyncStatus" }
+        restart_required: { type: boolean }
 
     ChangelogSection:
       type: object

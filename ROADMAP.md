@@ -740,7 +740,7 @@ Contract: [settings contract](docs/settings-contract.md). Every runtime setup
 option must work from Settings, `herald` CLI, and MCP; persisted settings win
 over ENV and update the managed ENV file. Bootstrap-only values stay ENV-only.
 
-- [ ] **S11.1 Instance settings registry and schema.** Map every non-bootstrap
+- [x] **S11.1 Instance settings registry and schema.** Map every non-bootstrap
   `HERALD_*` setting in `cmd/herald/config.go` to one typed registry entry
   (type, default, ENV variable, secret flag, scope, validation, hot/restart,
   bootstrap-only) and expose it through `GET /v1/settings/schema`. Cover SMTP,
@@ -748,14 +748,14 @@ over ENV and update the managed ENV file. Bootstrap-only values stay ENV-only.
   tracking defaults, operator tokens, and observability. Done when registry
   parity tests fail on any missing or unknown `HERALD_*` setting and reject
   writes to bootstrap-only keys.
-- [ ] **S11.2 Database overrides and effective resolver.** Add the next
+- [x] **S11.2 Database overrides and effective resolver.** Add the next
   timestamped migration after `migrations/20261226000000_api_key_last_mcp.sql` for
   instance setting overrides (sealed secrets, revision, updated_by, audit) and
   resolve effective values as persisted override > ENV > default. Refactor
   `cmd/herald/config.go` and runtime consumers to read effective settings.
   Done when precedence, secret sealing, drift, unset, hot-reload, and
   restart-required tests pass.
-- [ ] **S11.3 Instance settings API, ENV writeback, and dashboard.** Add
+- [x] **S11.3 Instance settings API, ENV writeback, and dashboard.** Add
   instance settings GET/PATCH/reset/sync routes and atomic `HERALD_ENV_FILE`
   writeback (default `/etc/herald/herald.env`, mode 0600, comments/order
   preserved, lock, backup, drift repair, explicit `env_sync` status). Extend
@@ -763,7 +763,7 @@ over ENV and update the managed ENV file. Bootstrap-only values stay ENV-only.
   exposing source badges, reset, sync, restart markers, and write-only secrets.
   Done when browser E2E configures SMTP/S3/OIDC/provider setup without ENV
   edits and existing project settings tabs share the same source semantics.
-- [ ] **S11.4 CLI and MCP parity.** Extend the `herald settings` noun to
+- [x] **S11.4 CLI and MCP parity.** Extend the `herald settings` noun to
   `list|get|set|unset|sync|diff|schema` and add MCP read/write settings tools
   (preview first, explicit confirm, same scopes/RBAC/redaction/audit). Generate
   CLI/MCP docs and keep `instance` posture read-only where appropriate. Done
@@ -774,7 +774,7 @@ over ENV and update the managed ENV file. Bootstrap-only values stay ENV-only.
   and topology env in runbooks, and add an E2E for UI + CLI + MCP setup,
   restart persistence, ENV drift/sync, unset fallback, and secret redaction.
   Done when the settings contract acceptance gates pass in CI and the Helm,
-  Compose, Fly/Railway, and systemd docs name the managed ENV path.
+  Compose, Fly/Railway, and systemd docs name the managed ENV path. (Partial: systemd/settings-contract docs and API round-trip tests done; Compose/Helm/Fly/Railway manifests + browser E2E scheduled for Slices 8-9.)
 
 ### v1.17 - Post-Quantum Security & Enterprise Hardening *(active)*
 

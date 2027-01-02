@@ -150,3 +150,93 @@ export function useVerifyAuditChain() {
     mutationFn: () => unwrap(api.GET("/v1/audit-log/verify", { params: { header: scoped(p) } })),
   });
 }
+
+export function useAuditCheckpoint() {
+  const p = useProject();
+  return useMutation({
+    mutationFn: () => unwrap(api.GET("/v1/audit-log/checkpoint", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useSecuritySettings() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "security-settings"],
+    queryFn: () => unwrap(api.GET("/v1/settings/security", { params: { header: scoped(p) } })),
+    retry: false,
+  });
+}
+
+export function useUpdateSecuritySettings() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["SecuritySettingsUpdate"]) =>
+      unwrap(api.PATCH("/v1/settings/security", { params: { header: scoped(p) }, body })),
+    onSuccess: (data) => qc.setQueryData([p, "security-settings"], data),
+  });
+}
+
+export function useSettingsSchema() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "settings-schema"],
+    queryFn: () => unwrap(api.GET("/v1/settings/schema", { params: { header: scoped(p) } })),
+    retry: false,
+  });
+}
+
+export function useInstanceSettings() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "instance-settings"],
+    queryFn: () => unwrap(api.GET("/v1/settings/instance", { params: { header: scoped(p) } })),
+    retry: false,
+  });
+}
+
+export function useUpdateInstanceSettings() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["InstanceSettingsUpdate"]) =>
+      unwrap(api.PATCH("/v1/settings/instance", { params: { header: scoped(p) }, body })),
+    onSuccess: (data) => {
+      if (!data.dry_run) {
+        qc.setQueryData([p, "instance-settings"], {
+          settings: data.settings,
+          env_sync: data.env_sync,
+          restart_required: data.restart_required,
+        });
+        void qc.invalidateQueries({ queryKey: [p, "posture"] });
+      }
+    },
+  });
+}
+
+export function useUnsetInstanceSetting() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (key: string) =>
+      unwrap(api.DELETE("/v1/settings/instance/{key}", { params: { path: { key }, header: scoped(p) } })),
+    onSuccess: (data) => {
+      qc.setQueryData([p, "instance-settings"], {
+        settings: data.settings,
+        env_sync: data.env_sync,
+        restart_required: data.restart_required,
+      });
+      void qc.invalidateQueries({ queryKey: [p, "posture"] });
+    },
+  });
+}
+
+export function useSyncInstanceSettings() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      unwrap(api.POST("/v1/settings/instance/sync", { params: { header: scoped(p) } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "instance-settings"] }),
+  });
+}

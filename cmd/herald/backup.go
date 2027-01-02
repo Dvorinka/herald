@@ -66,6 +66,7 @@ var coreTables = []string{
 	"cost_entries",
 	"contact_consents", "tracking_links", "deliverability_reports",
 	"sender_identities",
+	"instance_settings",
 }
 
 // backupCheck is one named PASS/FAIL line of a verify report.

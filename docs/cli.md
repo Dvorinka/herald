@@ -245,6 +245,11 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald senders delete` | DELETE | `/v1/senders/{id}` | Delete a sending address |
 | `herald senders list` | GET | `/v1/senders` | List configured sending addresses for this project |
 | `herald senders update` | PATCH | `/v1/senders/{id}` | Update a sending address |
+| `herald settings list` | GET | `/v1/settings/instance` | Effective instance settings with source and drift metadata |
+| `herald settings schema` | GET | `/v1/settings/schema` | Instance settings schema registry |
+| `herald settings set` | PATCH | `/v1/settings/instance` | Update one or more instance settings overrides |
+| `herald settings sync` | POST | `/v1/settings/instance/sync` | Reconcile managed ENV file with persisted instance overrides |
+| `herald settings unset` | DELETE | `/v1/settings/instance/{key}` | Remove an explicit instance setting override |
 | `herald sms batch` | POST | `/v1/sms/batch` | Queue up to 100 SMS messages |
 | `herald sms cancel` | POST | `/v1/sms/messages/{id}/cancel` | Cancel a queued or scheduled SMS message |
 | `herald sms get` | GET | `/v1/sms/messages/{id}` | One SMS message |

@@ -5471,6 +5471,90 @@ export interface paths {
         patch: operations["updateProject"];
         trace?: never;
     };
+    "/v1/settings/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Instance settings schema registry
+         * @description Returns the single typed registry of instance settings grouped by subsystem, without any secret values. Requires `settings:admin`.
+         */
+        get: operations["getSettingsSchema"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/instance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Effective instance settings with source and drift metadata
+         * @description Requires `settings:admin`. Precedence is database override, then environment/managed ENV file, then schema default. Secret values are never returned; `secret_set` indicates presence.
+         */
+        get: operations["getInstanceSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update one or more instance settings overrides
+         * @description Requires `settings:admin`. Validates every key against the registry, rejects bootstrap-only keys, seals secrets at rest, audits each key, applies hot-reloadable changes, and atomically updates `HERALD_ENV_FILE`.
+         */
+        patch: operations["updateInstanceSettings"];
+        trace?: never;
+    };
+    "/v1/settings/instance/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reconcile managed ENV file with persisted instance overrides
+         * @description Requires `settings:admin`. Idempotently rewrites owned keys in `HERALD_ENV_FILE` while preserving comments, order, and unknown keys.
+         */
+        post: operations["syncInstanceSettings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/instance/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an explicit instance setting override
+         * @description Requires `settings:admin`. Removes the database override and drops the key from the managed ENV file so ENV or the schema default applies again.
+         */
+        delete: operations["unsetInstanceSetting"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/settings/security": {
         parameters: {
             query?: never;
@@ -6005,6 +6089,94 @@ export interface components {
             siem_enabled?: boolean;
             /** @description Write-only HTTPS destination for batched durable audit records. Empty string clears the stored URL. */
             siem_webhook_url?: string;
+        };
+        SettingsGroup: {
+            id: string;
+            label: string;
+        };
+        SettingSchemaEntry: {
+            key: string;
+            env_var: string;
+            group: string;
+            /** @enum {string} */
+            type: "string" | "int" | "bool" | "duration" | "enum" | "csv" | "url";
+            enum?: string[];
+            default: string;
+            secret: boolean;
+            bootstrap_only: boolean;
+            hot_reloadable: boolean;
+            description: string;
+        };
+        InstanceSettingsSchema: {
+            groups: components["schemas"]["SettingsGroup"][];
+            settings: components["schemas"]["SettingSchemaEntry"][];
+        };
+        ResolvedSetting: {
+            key: string;
+            env_var: string;
+            group: string;
+            /** @enum {string} */
+            type: "string" | "int" | "bool" | "duration" | "enum" | "csv" | "url";
+            enum?: string[];
+            value: string;
+            default: string;
+            /** @enum {string} */
+            source: "override" | "env" | "default";
+            secret: boolean;
+            secret_set: boolean;
+            bootstrap_only: boolean;
+            hot_reloadable: boolean;
+            restart_required: boolean;
+            drifted: boolean;
+            description: string;
+            /** Format: date-time */
+            updated_at?: string;
+            updated_by?: string;
+        };
+        EnvSyncStatus: {
+            /** @enum {string} */
+            status: "synced" | "unconfigured" | "pending" | "error";
+            path?: string;
+            error?: string;
+            drifted_keys?: string[];
+            /** Format: date-time */
+            last_synced_at?: string;
+        };
+        SettingChange: {
+            key: string;
+            env_var: string;
+            before: string;
+            after: string;
+            secret: boolean;
+            restart_required: boolean;
+        };
+        InstanceSettingsSnapshot: {
+            settings: components["schemas"]["ResolvedSetting"][];
+            env_sync: components["schemas"]["EnvSyncStatus"];
+            restart_required: boolean;
+        };
+        InstanceSettingsUpdate: {
+            values: {
+                [key: string]: string;
+            };
+            dry_run?: boolean;
+        };
+        InstanceSettingsUpdateResult: {
+            settings: components["schemas"]["ResolvedSetting"][];
+            env_sync: components["schemas"]["EnvSyncStatus"];
+            restart_required: boolean;
+            dry_run: boolean;
+            changes: components["schemas"]["SettingChange"][];
+        };
+        InstanceSettingsUnsetResult: {
+            settings: components["schemas"]["ResolvedSetting"][];
+            env_sync: components["schemas"]["EnvSyncStatus"];
+            restart_required: boolean;
+            removed: boolean;
+        };
+        InstanceSettingsSyncResult: {
+            env_sync: components["schemas"]["EnvSyncStatus"];
+            restart_required: boolean;
         };
         ChangelogSection: {
             heading: string;
@@ -20447,6 +20619,132 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRecord"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSettingsSchema: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceSettingsSchema"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getInstanceSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceSettingsSnapshot"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateInstanceSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstanceSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceSettingsUpdateResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    syncInstanceSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceSettingsSyncResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    unsetInstanceSetting: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceSettingsUnsetResult"];
                 };
             };
             default: components["responses"]["Error"];

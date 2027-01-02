@@ -184,12 +184,12 @@ List, get, create, update, delete, preview or list contacts matching a segment d
 - Annotations: `readOnlyHint=no`, `destructiveHint=yes`
 - Actions: `contacts` (GET /v1/segments/{id}/contacts), `create` (POST /v1/segments), `delete` (DELETE /v1/segments/{id}), `get` (GET /v1/segments/{id}), `list` (GET /v1/segments), `preview` (POST /v1/segments/preview), `update` (PATCH /v1/segments/{id})
 
-### `settings` - Project settings
+### `settings` - Project and instance settings
 
-Read or update alert thresholds, retention, tracking, campaign and usage limits, or verify a tracking domain.
+Read or update project alert thresholds, retention, tracking, campaign and usage limits, or instance runtime settings schema/overrides/sync.
 
-- Annotations: `readOnlyHint=no`, `destructiveHint=no`
-- Actions: `alerts_get` (GET /v1/settings/alert-thresholds), `alerts_update` (PATCH /v1/settings/alert-thresholds), `campaigns_get` (GET /v1/settings/campaigns), `campaigns_update` (PATCH /v1/settings/campaigns), `limits_get` (GET /v1/settings/usage-limits), `limits_update` (PATCH /v1/settings/usage-limits), `retention_get` (GET /v1/settings/retention), `retention_update` (PATCH /v1/settings/retention), `tracking_get` (GET /v1/settings/tracking), `tracking_update` (PATCH /v1/settings/tracking), `tracking_verify` (POST /v1/settings/tracking/verify)
+- Annotations: `readOnlyHint=no`, `destructiveHint=yes`
+- Actions: `alerts_get` (GET /v1/settings/alert-thresholds), `alerts_update` (PATCH /v1/settings/alert-thresholds), `campaigns_get` (GET /v1/settings/campaigns), `campaigns_update` (PATCH /v1/settings/campaigns), `instance_get` (GET /v1/settings/instance), `instance_set` (PATCH /v1/settings/instance), `instance_sync` (POST /v1/settings/instance/sync), `instance_unset` (DELETE /v1/settings/instance/{key}), `limits_get` (GET /v1/settings/usage-limits), `limits_update` (PATCH /v1/settings/usage-limits), `retention_get` (GET /v1/settings/retention), `retention_update` (PATCH /v1/settings/retention), `schema` (GET /v1/settings/schema), `tracking_get` (GET /v1/settings/tracking), `tracking_update` (PATCH /v1/settings/tracking), `tracking_verify` (POST /v1/settings/tracking/verify)
 
 ### `sms` - SMS messages
 
@@ -358,6 +358,7 @@ The 71 Phase 1 tool names are accepted by `tools/call` and resolve to the canoni
 Static resources (documents):
 
 - `herald://openapi` - OpenAPI contract (application/json)
+- `herald://settings/schema` - Instance settings schema (application/json)
 - `herald://docs/agent-guide` - Agent guide (text/markdown)
 
 Resource templates (large objects; read with `resources/read`):

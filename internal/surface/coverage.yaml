@@ -301,6 +301,9 @@ operations:
   getInstancePosture:
     cli: instance posture
     mcp: instance/posture
+  getInstanceSettings:
+    cli: settings list
+    mcp: settings/instance_get
   getMe:
     excluded: Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing.
   getMyPreferences:
@@ -344,6 +347,9 @@ operations:
   getSegment:
     cli: segments get
     mcp: segments/get
+  getSettingsSchema:
+    cli: settings schema
+    mcp: settings/schema
   getSMSBroadcast:
     cli: sms broadcasts get
     mcp: sms_broadcasts/get
@@ -964,6 +970,15 @@ operations:
   testWebhookEndpoint:
     cli: webhooks test
     mcp: webhooks/test
+  syncInstanceSettings:
+    cli: settings sync
+    mcp: settings/instance_sync
+  unsetInstanceSetting:
+    cli: settings unset
+    mcp: settings/instance_unset
+  updateInstanceSettings:
+    cli: settings set
+    mcp: settings/instance_set
   twilioSMSInboundWebhook:
     excluded: Provider/Android device webhook and polling protocol; not an agent API operation.
   twilioSMSStatusWebhook:

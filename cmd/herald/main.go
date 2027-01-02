@@ -63,6 +63,7 @@ import (
 	"github.com/Dvorinka/herald/internal/pushworker"
 	"github.com/Dvorinka/herald/internal/retention"
 	"github.com/Dvorinka/herald/internal/secret"
+	"github.com/Dvorinka/herald/internal/settings"
 	"github.com/Dvorinka/herald/internal/smsworker"
 	"github.com/Dvorinka/herald/internal/smtpd"
 	"github.com/Dvorinka/herald/internal/store"
@@ -211,6 +212,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		}
 	case "send":
 		return sendCLI(ctx, args[1:], getenv, stdout, nil)
+	case "settings":
+		if handled, err := settingsCLI(ctx, args[1:], getenv, stdout, nil); handled {
+			return err
+		}
 	}
 	// `events tail` streams SSE; all other coverage commands use the
 	// OpenAPI-driven generic CLI (which returns false for unmatched
@@ -273,16 +278,18 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		if err != nil {
 			return err
 		}
-		tp, shutdownTracing := setupTracing(ctx, cfg, log)
+		effectiveCfg := applyInstanceOverridesOnBoot(ctx, pool, cfg, getenv, log)
+		tp, shutdownTracing := setupTracing(ctx, effectiveCfg, log)
 		defer shutdownTracing()
-		return serve(ctx, cfg, log, pool, noWorker, tp)
+		return serve(ctx, effectiveCfg, log, pool, noWorker, tp, getenv)
 	case "worker":
 		if len(args) > 1 {
 			return fmt.Errorf("unknown worker argument %q\n%s", args[1], usage)
 		}
-		tp, shutdownTracing := setupTracing(ctx, cfg, log)
+		effectiveCfg := applyInstanceOverridesOnBoot(ctx, pool, cfg, getenv, log)
+		tp, shutdownTracing := setupTracing(ctx, effectiveCfg, log)
 		defer shutdownTracing()
-		return worker(ctx, cfg, log, pool, tp)
+		return worker(ctx, effectiveCfg, log, pool, tp)
 	case "migrate":
 		return migrate(ctx, args[1:], pool, stdout)
 	case "init":
@@ -761,7 +768,58 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 	return nil
 }
 
-func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, noWorker bool, tp trace.TracerProvider) error {
+// applyInstanceOverridesOnBoot loads persisted instance_settings rows (if the
+// table is migrated), layers them over process env (leaving bootstrap-only
+// keys untouched), re-runs loadConfig when overrides exist, and best-effort
+// repairs HERALD_ENV_FILE drift.
+func applyInstanceOverridesOnBoot(ctx context.Context, pool *pgxpool.Pool, cfg config, getenv func(string) string, log *slog.Logger) config {
+	kr, err := secret.ParseKeyring(cfg.secretKey, cfg.secretKeys)
+	if err != nil {
+		return cfg
+	}
+	rows, err := store.New(pool).ListInstanceSettings(ctx)
+	if err != nil || len(rows) == 0 {
+		return cfg
+	}
+	overrides := make(map[string]settings.StoredOverride, len(rows))
+	for _, r := range rows {
+		entry, ok := settings.Lookup(r.Key)
+		if !ok || entry.BootstrapOnly {
+			continue
+		}
+		val := ""
+		if entry.Secret {
+			if len(r.ValueEncrypted) > 0 {
+				plain, oerr := secret.OpenWith(kr, kr.PrimaryKey(), r.ValueEncrypted)
+				if oerr != nil {
+					log.WarnContext(ctx, "could not decrypt instance setting at boot", "key", r.Key, "error", oerr)
+					continue
+				}
+				val = string(plain)
+			}
+		} else if r.ValueText != nil {
+			val = *r.ValueText
+		}
+		overrides[entry.Key] = settings.StoredOverride{Key: entry.Key, Value: val, UpdatedAt: r.UpdatedAt, UpdatedBy: r.UpdatedBy}
+	}
+	if len(overrides) == 0 {
+		return cfg
+	}
+	effective, err := loadConfig(settings.LayeredGetenv(overrides, getenv))
+	if err != nil {
+		log.WarnContext(ctx, "instance settings overrides failed validation; keeping env config", "error", err)
+		return cfg
+	}
+	pqc.SetDefaultTLSMode(effective.tlsPQMode)
+	if envPath := strings.TrimSpace(getenv("HERALD_ENV_FILE")); envPath != "" {
+		if _, serr := settings.SyncEnvFile(envPath, settings.DesiredEnvMap(overrides), settings.OwnedEnvVars()); serr != nil {
+			log.WarnContext(ctx, "startup env file sync failed", "path", envPath, "error", serr)
+		}
+	}
+	return effective
+}
+
+func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, noWorker bool, tp trace.TracerProvider, getenv func(string) string) error {
 	// /readyz stays 503 while migrations are pending, in both modes.
 	warnPending(ctx, log, pool)
 	b, err := setupBackground(cfg, pool)
@@ -879,7 +937,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, SecretKeyring: b.keyring, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, PushHTTPClient: b.pushClient, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, AllowedDestinationPrefixes: cfg.allowedDestPrefixes, SMSDailyCap: cfg.smsDailyCap, VoiceDailyCap: cfg.voiceDailyCap, StrictCallbackAuth: cfg.strictCallbackAuth, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: workersTotal, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg, Posture: posture, WebhookPQKeys: cfg.webhookPQKeys, AuditPQKey: cfg.auditPQKey, EncryptBodiesAtRestDefault: cfg.encryptBodiesAtRest}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, SecretKeyring: b.keyring, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, PushHTTPClient: b.pushClient, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, AllowedDestinationPrefixes: cfg.allowedDestPrefixes, SMSDailyCap: cfg.smsDailyCap, VoiceDailyCap: cfg.voiceDailyCap, StrictCallbackAuth: cfg.strictCallbackAuth, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: workersTotal, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg, Posture: posture, WebhookPQKeys: cfg.webhookPQKeys, AuditPQKey: cfg.auditPQKey, EncryptBodiesAtRestDefault: cfg.encryptBodiesAtRest, EnvFilePath: strings.TrimSpace(getenv("HERALD_ENV_FILE")), InstanceEnvLookup: getenv}),
 		ReadHeaderTimeout: 10 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 		IdleTimeout:       2 * time.Minute,

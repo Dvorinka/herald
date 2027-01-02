@@ -44,6 +44,8 @@ var eventTypes = map[string]bool{
 	"settings.campaigns_changed":    true,
 	"settings.usage_limits_changed": true,
 	"settings.security_changed":     true,
+	"settings.instance_updated":     true,
+	"settings.instance_unset":       true,
 	"verification.created":          true, "verification.verified": true,
 	"verification.failed": true, "verification.expired": true, "verification.canceled": true,
 	"voice.queued": true, "voice.scheduled": true, "voice.dialing": true, "voice.ringing": true,

@@ -268,11 +268,22 @@ repo, and let Postgres be local or managed:
 ```sh
 sudo useradd --system --no-create-home herald
 sudo install -m 750 /dev/null /etc/herald.env   # then fill it in
-sudoedit /etc/herald.env   # HERALD_DATABASE_URL, HERALD_SECRET_KEY, provider vars
+sudoedit /etc/herald.env   # Bootstrap only: HERALD_DATABASE_URL, HERALD_SECRET_KEY (or HERALD_SECRET_KEYS), HERALD_ADDR, HERALD_ENV_FILE=/etc/herald.env
 sudo install -m 644 deploy/systemd/herald.service /etc/systemd/system/herald.service
 sudo systemctl daemon-reload && sudo systemctl enable --now herald
 sudo -u herald herald init acme
 ```
+
+Once Herald is running with `HERALD_ENV_FILE=/etc/herald.env` (or the equivalent
+writable path in Compose, Helm, Fly, or Railway), manage every non-bootstrap
+setting from **Settings -> Instance**, `herald settings list|get|set|unset|sync|diff|schema`,
+or MCP (`settings` tool and `herald://settings/schema`). Changes are stored in
+PostgreSQL, sealed when secret, and atomically mirrored to `HERALD_ENV_FILE`
+(mode `0600`, flock-protected, preserving comments and unmanaged keys, up to 5
+timestamped backups). Only bootstrap keys (`HERALD_DATABASE_URL`,
+`HERALD_SECRET_KEY`, `HERALD_SECRET_KEYS`, `HERALD_ADDR`, `HERALD_AIRGAP`,
+`HERALD_BOOTSTRAP_TOKEN`, `HERALD_CONFIG_PATH`, `HERALD_ENV_FILE`) remain
+ENV-only. See [settings-contract.md](settings-contract.md).
 
 Configure with `systemctl edit herald` overrides rather than editing the
 shipped unit, so upgrades stay clean. TLS termination follows the same

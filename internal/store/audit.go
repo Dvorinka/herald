@@ -52,7 +52,7 @@ var AuditTypes = []string{
 	"push_sender.created", "push_sender.updated", "push_sender.deleted",
 	"push.canceled",
 	"voice_sender.created", "voice_sender.updated", "voice_sender.deleted",
-	"settings.retention_changed", "settings.tracking_changed", "settings.rate_limits_changed", "settings.alert_thresholds_changed", "settings.campaigns_changed", "settings.usage_limits_changed", "settings.security_changed",
+	"settings.retention_changed", "settings.tracking_changed", "settings.rate_limits_changed", "settings.alert_thresholds_changed", "settings.campaigns_changed", "settings.usage_limits_changed", "settings.security_changed", "settings.instance_updated", "settings.instance_unset",
 	"agent.write",
 }
 

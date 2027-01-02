@@ -288,4 +288,128 @@ export const routes: Route[] = [
     s.rateLimits = { slug: s.project.slug, key_per_minute: override("key_per_minute"), project_per_minute: override("project_per_minute") };
     return [200, s.rateLimits];
   }],
+  ["GET", /^\/v1\/settings\/security$/, (_m, req) => {
+    const s = storeFor(req);
+    return [200, mockSecurity.get(s.project.id) ?? defaultMockSecurity];
+  }],
+  ["PATCH", /^\/v1\/settings\/security$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid JSON.");
+    const cur = { ...(mockSecurity.get(s.project.id) ?? defaultMockSecurity) };
+    const reqTotp = field(body, "require_totp");
+    const encBodies = field(body, "encrypt_bodies_at_rest");
+    const siemOn = field(body, "siem_enabled");
+    const siemUrl = field(body, "siem_webhook_url");
+    if (typeof reqTotp === "boolean") cur.require_totp = reqTotp;
+    if (typeof encBodies === "boolean") cur.encrypt_bodies_at_rest = encBodies;
+    if (typeof siemOn === "boolean") cur.siem_enabled = siemOn;
+    if (typeof siemUrl === "string") {
+      const trimmed = siemUrl.trim();
+      if (trimmed === "") {
+        cur.siem_webhook_set = false;
+      } else {
+        if (webhookURL(trimmed)) throw new HttpError(400, "invalid_url", "That SIEM webhook URL is not allowed.");
+        cur.siem_webhook_set = true;
+      }
+    }
+    mockSecurity.set(s.project.id, cur);
+    return [200, cur];
+  }],
+  ["GET", /^\/v1\/audit-log\/checkpoint$/, () => [200, {
+    seq: 42,
+    record_id: "aud_mock_042",
+    record_hash: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    count: 42,
+    signed_at: new Date().toISOString(),
+    signed: false,
+  }]],
+  ["GET", /^\/v1\/settings\/schema$/, () => [200, {
+    groups: MOCK_GROUPS,
+    settings: mockInstanceEntries().map(({ key, env_var, group, type, default: def, secret, bootstrap_only, hot_reloadable, description, enum: enums }) => ({
+      key, env_var, group, type, default: def, secret, bootstrap_only, hot_reloadable, description, ...(enums ? { enum: enums } : {}),
+    })),
+  }]],
+  ["GET", /^\/v1\/settings\/instance$/, () => [200, mockInstanceSnapshot()]],
+  ["PATCH", /^\/v1\/settings\/instance$/, async (_m, req) => {
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "Provide values map.");
+    const values = field(body, "values");
+    if (!isObj(values)) throw new HttpError(400, "invalid_json", "Provide values map.");
+    const dryRun = field(body, "dry_run") === true;
+    const entries = mockInstanceEntries();
+    const changes: S["SettingChange"][] = [];
+    for (const [k, raw] of Object.entries(values)) {
+      const item = entries.find((e) => e.key === k);
+      if (!item) throw new HttpError(400, "unknown_setting", `Unknown setting key: ${k}`);
+      if (item.bootstrap_only) throw new HttpError(400, "bootstrap_only", `${item.env_var} is bootstrap-only.`);
+      const val = String(raw ?? "");
+      changes.push({
+        key: item.key,
+        env_var: item.env_var,
+        before: item.secret ? (item.secret_set ? "(set)" : "(not set)") : item.value,
+        after: item.secret ? (val ? "(set)" : "(not set)") : val,
+        secret: item.secret,
+        restart_required: !item.hot_reloadable,
+      });
+      if (!dryRun) mockInstanceOverrides.set(k, val);
+    }
+    return [200, { ...mockInstanceSnapshot(), dry_run: dryRun, changes }];
+  }],
+  ["DELETE", /^\/v1\/settings\/instance\/([\w.-]+)$/, ([, key = ""]) => {
+    const removed = mockInstanceOverrides.delete(key);
+    return [200, { ...mockInstanceSnapshot(), removed }];
+  }],
+  ["POST", /^\/v1\/settings\/instance\/sync$/, () => [200, { env_sync: { status: "synced", path: "/etc/herald/herald.env", last_synced_at: new Date().toISOString() }, restart_required: mockInstanceSnapshot().restart_required }]],
 ];
+
+const defaultMockSecurity: S["SecuritySettings"] = {
+  require_totp: false,
+  encrypt_bodies_at_rest: false,
+  instance_encrypt_bodies_at_rest: false,
+  siem_enabled: false,
+  siem_webhook_set: false,
+  siem_last_seq: 0,
+};
+const mockSecurity = new Map<string, S["SecuritySettings"]>();
+
+const MOCK_GROUPS: S["SettingsGroup"][] = [
+  { id: "core", label: "Core & bootstrap" },
+  { id: "security", label: "Security & post-quantum" },
+  { id: "mail", label: "Outbound mail" },
+  { id: "observability", label: "Observability & logging" },
+];
+
+const mockInstanceOverrides = new Map<string, string>();
+
+function mockInstanceEntries(): S["ResolvedSetting"][] {
+  const defs: Omit<S["ResolvedSetting"], "source" | "secret_set" | "restart_required" | "drifted" | "value">[] = [
+    { key: "database_url", env_var: "HERALD_DATABASE_URL", group: "core", type: "string", default: "", secret: true, bootstrap_only: true, hot_reloadable: false, description: "PostgreSQL connection string (ENV-only)." },
+    { key: "tls_pq_mode", env_var: "HERALD_TLS_PQ_MODE", group: "security", type: "enum", enum: ["hybrid", "strict", "classic"], default: "hybrid", secret: false, bootstrap_only: false, hot_reloadable: true, description: "Post-quantum TLS key-exchange preference." },
+    { key: "encrypt_bodies_at_rest", env_var: "HERALD_ENCRYPT_BODIES_AT_REST", group: "security", type: "bool", default: "false", secret: false, bootstrap_only: false, hot_reloadable: true, description: "Encrypt all new email and inbound bodies with hbenc1:." },
+    { key: "smtp_host", env_var: "HERALD_SMTP_HOST", group: "mail", type: "string", default: "", secret: false, bootstrap_only: false, hot_reloadable: false, description: "Default SMTP relay hostname." },
+    { key: "smtp_password", env_var: "HERALD_SMTP_PASSWORD", group: "mail", type: "string", default: "", secret: true, bootstrap_only: false, hot_reloadable: false, description: "Default SMTP relay password." },
+    { key: "log_level", env_var: "HERALD_LOG_LEVEL", group: "observability", type: "enum", enum: ["debug", "info", "warn", "error"], default: "info", secret: false, bootstrap_only: false, hot_reloadable: true, description: "Structured JSON log level." },
+  ];
+  return defs.map((d) => {
+    const hasOv = mockInstanceOverrides.has(d.key);
+    const eff = hasOv ? (mockInstanceOverrides.get(d.key) ?? "") : d.default;
+    return {
+      ...d,
+      value: d.secret ? "" : eff,
+      source: hasOv ? "override" : "default",
+      secret_set: d.secret ? eff !== "" : false,
+      restart_required: hasOv && !d.hot_reloadable && !d.bootstrap_only,
+      drifted: false,
+    };
+  });
+}
+
+function mockInstanceSnapshot(): S["InstanceSettingsSnapshot"] {
+  const settings = mockInstanceEntries();
+  return {
+    settings,
+    env_sync: { status: "synced", path: "/etc/herald/herald.env" },
+    restart_required: settings.some((s) => s.restart_required),
+  };
+}

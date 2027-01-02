@@ -4,10 +4,10 @@
 
 Every operation in [api/openapi.yaml](../api/openapi.yaml) has a decision: a CLI command, an MCP task tool and action, or an explicit reason it is deliberately excluded from agent surfaces. [internal/surface/coverage.yaml](../internal/surface/coverage.yaml) is the source of truth; `TestAPICoverageComplete` and `go run ./scripts/surface_docs --check` fail CI when a new API operation lacks a decision.
 
-- API operations: **362**
-- Non-excluded operations: **294**
-- CLI decisions: **294** (mapping to **244** unique CLI commands)
-- MCP decisions: **270** (mapping to **222** unique tool/action pairs)
+- API operations: **367**
+- Non-excluded operations: **299**
+- CLI decisions: **299** (mapping to **249** unique CLI commands)
+- MCP decisions: **275** (mapping to **227** unique tool/action pairs)
 - MCP-excluded operations: **24**
 - Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **68**
 
@@ -115,6 +115,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `getInstanceChangelog` | GET | `/v1/instance/changelog` | `herald instance changelog` | excluded: Release history viewer for the dashboard and CLI; keeps MCP tool catalog within budget. |  |
 | `getInstanceHealth` | GET | `/v1/instance/health` | `herald instance health` | `instance` / `health` |  |
 | `getInstancePosture` | GET | `/v1/instance/posture` | `herald instance posture` | `instance` / `posture` |  |
+| `getInstanceSettings` | GET | `/v1/settings/instance` | `herald settings list` | `settings` / `instance_get` |  |
 | `getMe` | GET | `/v1/me` | excluded | excluded | Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing. |
 | `getMyPreferences` | GET | `/v1/me/preferences` | excluded | excluded | Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing. |
 | `getOIDCConfig` | GET | `/v1/auth/oidc/config` | excluded | excluded | Dashboard login page reads whether SSO is configured. |
@@ -137,6 +138,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `getSMSTemplate` | GET | `/v1/sms/templates/{id}` | `herald sms templates get` | `sms_templates` / `get` |  |
 | `getSecuritySettings` | GET | `/v1/settings/security` | `herald settings security get` | excluded: Project security policy and write-only SIEM URL belong to operator CLI/dashboard settings. |  |
 | `getSegment` | GET | `/v1/segments/{id}` | `herald segments get` | `segments` / `get` |  |
+| `getSettingsSchema` | GET | `/v1/settings/schema` | `herald settings schema` | `settings` / `schema` |  |
 | `getStats` | GET | `/v1/stats` | `herald analytics stats` | `analytics` / `stats` |  |
 | `getStatsRollups` | GET | `/v1/stats/rollups` | `herald analytics rollups` | `analytics` / `rollups` |  |
 | `getSuppression` | GET | `/v1/suppressions/{id}` | `herald suppressions get` | `suppressions` / `get` |  |
@@ -328,6 +330,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `startBroadcast` | POST | `/v1/broadcasts/{id}/start` | `herald broadcasts start` | `broadcasts` / `start` |  |
 | `startOIDCLogin` | GET | `/v1/auth/oidc/login` | excluded | excluded | Browser OIDC redirect plumbing. |
 | `streamEvents` | GET | `/v1/events/stream` | `herald events tail` | excluded: Long-lived Server-Sent Events stream; MCP uses bounded events/trace polling and the CLI tails the SSE stream. |  |
+| `syncInstanceSettings` | POST | `/v1/settings/instance/sync` | `herald settings sync` | `settings` / `instance_sync` |  |
 | `telnyxSMSInboundWebhook` | POST | `/v1/sms-gateway/telnyx/{sender_id}` | excluded | excluded | Provider/Android device webhook and polling protocol; not an agent API operation. |
 | `telnyxSMSStatusWebhook` | POST | `/v1/sms-gateway/telnyx/{sender_id}/status` | excluded | excluded | Provider/Android device webhook and polling protocol; not an agent API operation. |
 | `telnyxVoiceFeedback` | POST | `/feedback/voice/telnyx/{sender_id}` | excluded | excluded | Provider feedback webhook receiver authenticated by provider signature, not an agent operation. |
@@ -343,6 +346,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `twilioSMSStatusWebhook` | POST | `/v1/sms-gateway/twilio/{sender_id}/status` | excluded | excluded | Provider/Android device webhook and polling protocol; not an agent API operation. |
 | `twilioVoiceFeedback` | POST | `/feedback/voice/twilio/{sender_id}` | excluded | excluded | Provider feedback webhook receiver authenticated by provider signature, not an agent operation. |
 | `unassignOrganizationProject` | DELETE | `/v1/organizations/{orgId}/projects/{projectId}` | excluded | excluded | Organization management is session-only (API keys cannot call it); dashboard plumbing. |
+| `unsetInstanceSetting` | DELETE | `/v1/settings/instance/{key}` | `herald settings unset` | `settings` / `instance_unset` |  |
 | `updateAlertThresholds` | PATCH | `/v1/settings/alert-thresholds` | `herald settings alerts update` | `settings` / `alerts_update` |  |
 | `updateBroadcast` | PATCH | `/v1/broadcasts/{id}` | `herald broadcasts update` | `broadcasts` / `update` |  |
 | `updateCampaignSettings` | PATCH | `/v1/settings/campaigns` | `herald settings campaigns update` | `settings` / `campaigns_update` |  |
@@ -352,6 +356,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `updateDomain` | PATCH | `/v1/domains/{id}` | `herald domains update` | `domains` / `update` |  |
 | `updateInboundRoute` | PATCH | `/v1/inbound-routes/{id}` | `herald inbound-routes update` | `inbound_routes` / `update` |  |
 | `updateInboundSource` | PATCH | `/v1/inbound-sources/{id}` | `herald inbound-sources update` | `inbound_sources` / `update` |  |
+| `updateInstanceSettings` | PATCH | `/v1/settings/instance` | `herald settings set` | `settings` / `instance_set` |  |
 | `updateMemberRole` | PATCH | `/v1/members/{userId}` | excluded | excluded | Project membership management is session-only; dashboard plumbing. |
 | `updateMyPreferences` | PUT | `/v1/me/preferences` | excluded | excluded | Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing. |
 | `updateOrganizationQuota` | PATCH | `/v1/organizations/{orgId}` | excluded | excluded | Organization management is session-only (API keys cannot call it); dashboard plumbing. |

@@ -1,7 +1,9 @@
 # Configuration and settings contract
 
-Status: planned cross-cutting workstream (2026-12-27). This document defines the
-shared contract; the implementation slices are listed in [ROADMAP.md](../ROADMAP.md).
+Status: implemented in v1.17 (`internal/settings/`, `instance_settings`
+migration, `/v1/settings/schema`, `/v1/settings/instance*`, Settings
+**Instance** & **Security** tabs, `herald settings`, MCP `settings` actions
+and `herald://settings/schema`). See [ROADMAP.md](../ROADMAP.md).
 
 ## Goal
 
