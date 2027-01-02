@@ -38,6 +38,7 @@ post-quantum hardening, settings sovereignty, scale and conversations, OAuth
 ### Fixed
 - Fixed `.pick` CSS selectors for custom `Checkbox` (`[aria-checked="true"]` and stacking above stretched `label::before`), WCAG 24px minimum target heights on `Customize` and `Inspect posture`, scroll-free sidebar height at `1440x900`, `aria-label` on the Mailbox providers table, `data-testid="ops-latency"` on the horizontal Live Ops Pulse bar, and `?project=` handling on mock `GET /v1/events/stream`.
 - Fixed SDK `UpdateInstanceSetting` contract mismatch to call `PATCH /v1/settings/instance` with `{"values": {key: value}}`.
+- Fixed the release cross-build: `internal/settings` locked the managed ENV file with Unix-only `syscall.Flock`, which failed the Windows targets in `goreleaser`. The lock is now platform-split (`syscall.Flock` on unix, `golang.org/x/sys/windows` `LockFileEx` on Windows) and CI cross-builds the release platforms (`GOOS=windows|darwin`) so a platform break fails in CI rather than at release time.
 
 ### Changed
 - Paid AWS CloudWatch/SNS/SES monitoring calls removed in `v1.16.1` remain permanently absent.

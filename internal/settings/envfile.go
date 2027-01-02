@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -133,10 +132,10 @@ func SyncEnvFile(path string, desired map[string]string, owned map[string]bool) 
 		return SyncResult{Status: SyncError, Path: path, Error: err.Error()}, err
 	}
 	defer func() { _ = lockFile.Close() }()
-	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX); err != nil {
+	if err := lockExclusive(lockFile); err != nil {
 		return SyncResult{Status: SyncError, Path: path, Error: err.Error()}, err
 	}
-	defer func() { _ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN) }()
+	defer func() { _ = unlockExclusive(lockFile) }()
 
 	// Re-check symlink after acquiring the lock.
 	if err := rejectSymlink(path); err != nil {
