@@ -43,11 +43,30 @@ type StatsGroup struct {
 // StatsFilter narrows the aggregation. Domain is the exact sender domain
 // (already lowercased by the handler); TagKey/TagValue is one exact tag pair.
 // GroupBy is "" (no groups), "domain", "tag", "provider", "template" or "topic".
+// Mode is ""/"live" (default) or "test".
 type StatsFilter struct {
 	Domain   string
 	TagKey   string
 	TagValue string
 	GroupBy  string
+	Mode     string
+}
+
+// LatencyStats holds delivery timing percentiles in milliseconds.
+type LatencyStats struct {
+	P50MS      int `json:"p50_ms"`
+	P95MS      int `json:"p95_ms"`
+	P99MS      int `json:"p99_ms"`
+	SampleSize int `json:"sample_size"`
+}
+
+// MailboxProviderStat summarizes outcomes grouped by recipient provider family.
+type MailboxProviderStat struct {
+	Provider  string `json:"provider"`
+	Sent      int    `json:"sent"`
+	Delivered int    `json:"delivered"`
+	Bounced   int    `json:"bounced"`
+	Failed    int    `json:"failed"`
 }
 
 func statsWindow(name string, now time.Time) (start, end time.Time, bucketSeconds int64, bucketCount int, ok bool) {
@@ -64,6 +83,10 @@ func statsWindow(name string, now time.Time) (start, end time.Time, bucketSecond
 		midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 		end = midnight.AddDate(0, 0, 1)
 		bucketSeconds, bucketCount = 86400, 30
+	case "90d":
+		midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+		end = midnight.AddDate(0, 0, 1)
+		bucketSeconds, bucketCount = 86400, 90
 	default:
 		return time.Time{}, time.Time{}, 0, 0, false
 	}
@@ -98,6 +121,41 @@ func (s *Store) EmailStats(ctx context.Context, projectID, rangeName string, fil
 		out.Buckets = append(out.Buckets, StatsBucket{Start: startAt})
 	}
 
+	// Rollup fast path for daily windows without domain/tag/group/test filters:
+	// read materialized event_daily_rollups for completed days that have rows,
+	// and fall back to raw events only for today + unmaterialized days.
+	useRollups := (rangeName == "7d" || rangeName == "30d" || rangeName == "90d") &&
+		filter.Domain == "" && filter.TagKey == "" && filter.GroupBy == "" && filter.Mode != "test"
+	rollupDays := map[int64]bool{}
+	if useRollups {
+		today := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day(), 0, 0, 0, 0, time.UTC)
+		rRows, rerr := s.db.Query(ctx, `
+			SELECT day, type, subject_count
+			FROM event_daily_rollups
+			WHERE project_id = $1 AND day >= $2::date AND day < $3::date`,
+			projectID, start, today)
+		if rerr == nil {
+			for rRows.Next() {
+				var day time.Time
+				var typ string
+				var count int
+				if scanErr := rRows.Scan(&day, &typ, &count); scanErr != nil {
+					continue
+				}
+				epoch := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC).Unix()
+				rollupDays[epoch] = true
+				if typ == "inbound.received" {
+					out.Received += count
+					continue
+				}
+				if bIdx, present := index[epoch]; present {
+					addBucketEvent(&out.Buckets[bIdx], typ, count)
+				}
+			}
+			rRows.Close()
+		}
+	}
+
 	// The bucket query keeps its bucket-seconds argument at $1, so the shared
 	// WHERE starts numbering at $2 there; the group queries number from $1.
 	where, filterArgs := statsWhere(projectID, start, end, filter, 2)
@@ -117,6 +175,9 @@ func (s *Store) EmailStats(ctx context.Context, projectID, rangeName string, fil
 		if err := rows.Scan(&epoch, &typ, &count); err != nil {
 			return Stats{}, fmt.Errorf("scan stats aggregate: %w", err)
 		}
+		if rollupDays[epoch] {
+			continue
+		}
 		if typ == "inbound.received" {
 			out.Received += count
 			continue
@@ -125,24 +186,7 @@ func (s *Store) EmailStats(ctx context.Context, projectID, rangeName string, fil
 		if !present {
 			continue
 		}
-		switch typ {
-		case "email.sent":
-			out.Buckets[bucket].Sent += count
-		case "email.delivered":
-			out.Buckets[bucket].Delivered += count
-		case "email.bounced":
-			out.Buckets[bucket].Bounced += count
-		case "email.complained":
-			out.Buckets[bucket].Complained += count
-		case "email.failed":
-			out.Buckets[bucket].Failed += count
-		case "email.suppressed":
-			out.Buckets[bucket].Suppressed += count
-		case "email.opened":
-			out.Buckets[bucket].Opened += count
-		case "email.clicked":
-			out.Buckets[bucket].Clicked += count
-		}
+		addBucketEvent(&out.Buckets[bucket], typ, count)
 	}
 	if err := rows.Err(); err != nil {
 		return Stats{}, err
@@ -173,12 +217,44 @@ func (s *Store) EmailStats(ctx context.Context, projectID, rangeName string, fil
 // query, which holds bucket seconds at $1; 1 for the group queries).
 // Columns stay qualified with `events.` because the group queries join
 // emails and inbound_messages, where the bare names would be ambiguous.
+func addBucketEvent(b *StatsBucket, typ string, count int) {
+	switch typ {
+	case "email.sent", "email.test":
+		b.Sent += count
+	case "email.delivered":
+		b.Delivered += count
+	case "email.bounced":
+		b.Bounced += count
+	case "email.complained":
+		b.Complained += count
+	case "email.failed":
+		b.Failed += count
+	case "email.suppressed":
+		b.Suppressed += count
+	case "email.opened":
+		b.Opened += count
+	case "email.clicked":
+		b.Clicked += count
+	}
+}
+
 func statsWhere(projectID string, start, end time.Time, filter StatsFilter, base int) (string, []any) {
 	args := []any{projectID, start, end}
+	eventList := `'email.sent', 'email.delivered', 'email.bounced', 'email.complained', 'email.failed', 'email.suppressed', 'email.opened', 'email.clicked', 'inbound.received'`
+	modeClause := ""
+	if filter.Mode == "test" {
+		eventList = `'email.test', 'email.delivered', 'email.bounced', 'email.complained', 'email.failed', 'email.suppressed', 'email.opened', 'email.clicked'`
+		modeClause = fmt.Sprintf(`
+		  AND events.subject_type = 'email'
+		  AND EXISTS (SELECT 1 FROM emails em WHERE em.id = events.subject_id AND em.project_id = $%d AND em.mode = 'test')`, base)
+	} else if filter.Mode == "live" {
+		modeClause = fmt.Sprintf(`
+		  AND (events.subject_type <> 'email' OR EXISTS (SELECT 1 FROM emails em WHERE em.id = events.subject_id AND em.project_id = $%d AND em.mode = 'live'))`, base)
+	}
 	where := fmt.Sprintf(`
 		WHERE events.project_id = $%d
 		  AND events.created_at >= $%d AND events.created_at < $%d
-		  AND events.type IN ('email.sent', 'email.delivered', 'email.bounced', 'email.complained', 'email.failed', 'email.suppressed', 'email.opened', 'email.clicked', 'inbound.received')
+		  AND events.type IN (`+eventList+`)
 		  AND NOT (events.type IN ('email.opened', 'email.clicked') AND coalesce(events.data->>'bot', 'false') = 'true')
 		  AND NOT (
 			events.subject_type = 'email'
@@ -188,7 +264,7 @@ func statsWhere(projectID string, start, end time.Time, filter StatsFilter, base
 				WHERE r.email_id = events.subject_id
 				  AND lower(r.address) NOT LIKE '%%@simulator.amazonses.com'
 			)
-		  )`, base, base+1, base+2)
+		  )`+modeClause, base, base+1, base+2)
 	if filter.Domain != "" {
 		args = append(args, filter.Domain)
 		senderDomain := fmt.Sprintf(statsSenderDomain, "e.sender", "e.sender")
@@ -424,4 +500,80 @@ func (s *Store) MultiChannelStats(ctx context.Context, projectID, rangeName stri
 		quota, err = s.OrganizationUsage(ctx, projectID)
 	}
 	return sms, voice, quota, err
+}
+
+// DeliveryLatency returns accept-to-send latency percentiles (ms) for emails
+// sent inside the given window and mode.
+func (s *Store) DeliveryLatency(ctx context.Context, projectID, rangeName, mode string, now time.Time) (LatencyStats, error) {
+	start, end, _, _, ok := statsWindow(rangeName, now)
+	if !ok {
+		return LatencyStats{}, fmt.Errorf("unknown stats range %q", rangeName)
+	}
+	if mode != "test" {
+		mode = "live"
+	}
+	var out LatencyStats
+	err := s.db.QueryRow(ctx, `
+		SELECT
+			coalesce(percentile_cont(0.50) WITHIN GROUP (ORDER BY extract(epoch from (sent_at - created_at)) * 1000), 0)::int,
+			coalesce(percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch from (sent_at - created_at)) * 1000), 0)::int,
+			coalesce(percentile_cont(0.99) WITHIN GROUP (ORDER BY extract(epoch from (sent_at - created_at)) * 1000), 0)::int,
+			count(*)::int
+		FROM emails
+		WHERE project_id = $1 AND mode = $2 AND sent_at IS NOT NULL
+		  AND sent_at >= created_at
+		  AND created_at >= $3 AND created_at < $4`,
+		projectID, mode, start, end,
+	).Scan(&out.P50MS, &out.P95MS, &out.P99MS, &out.SampleSize)
+	if err != nil {
+		return LatencyStats{}, fmt.Errorf("delivery latency: %w", err)
+	}
+	return out, nil
+}
+
+// MailboxProviderBreakdown groups email outcomes by recipient provider family.
+func (s *Store) MailboxProviderBreakdown(ctx context.Context, projectID, rangeName, mode string, now time.Time) ([]MailboxProviderStat, error) {
+	start, end, _, _, ok := statsWindow(rangeName, now)
+	if !ok {
+		return nil, fmt.Errorf("unknown stats range %q", rangeName)
+	}
+	if mode != "test" {
+		mode = "live"
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT
+			CASE
+				WHEN d IN ('gmail.com', 'googlemail.com') THEN 'gmail'
+				WHEN d LIKE 'outlook.%' OR d LIKE 'hotmail.%' OR d LIKE 'live.%' OR d = 'msn.com' THEN 'microsoft'
+				WHEN d LIKE 'yahoo.%' OR d = 'ymail.com' OR d = 'aol.com' THEN 'yahoo'
+				WHEN d IN ('icloud.com', 'me.com', 'mac.com') THEN 'apple'
+				ELSE 'other'
+			END AS provider,
+			count(*) FILTER (WHERE status IN ('sent', 'delivered', 'bounced', 'complained', 'test'))::int,
+			count(*) FILTER (WHERE status = 'delivered')::int,
+			count(*) FILTER (WHERE status = 'bounced')::int,
+			count(*) FILTER (WHERE status = 'failed')::int
+		FROM (
+			SELECT e.status, lower(split_part(r.address, '@', 2)) AS d
+			FROM emails e
+			JOIN email_recipients r ON r.email_id = e.id AND r.kind = 'to'
+			WHERE e.project_id = $1 AND e.mode = $2 AND e.created_at >= $3 AND e.created_at < $4
+		) sub
+		GROUP BY 1
+		ORDER BY 2 DESC, 1 ASC`,
+		projectID, mode, start, end,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("mailbox provider breakdown: %w", err)
+	}
+	defer rows.Close()
+	out := []MailboxProviderStat{}
+	for rows.Next() {
+		var item MailboxProviderStat
+		if err := rows.Scan(&item.Provider, &item.Sent, &item.Delivered, &item.Bounced, &item.Failed); err != nil {
+			return nil, fmt.Errorf("scan mailbox provider stat: %w", err)
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }

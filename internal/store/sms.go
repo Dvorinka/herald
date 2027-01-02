@@ -644,8 +644,16 @@ func (s *Store) ListSMSMessages(ctx context.Context, projectID string, f SMSFilt
 	if f.Q != "" {
 		args = append(args, likeContains(f.Q))
 		n := len(args)
-		where += fmt.Sprintf(` AND (to_number ILIKE $%d OR body ILIKE $%d OR EXISTS (
-			SELECT 1 FROM sms_senders s WHERE s.id = sms_messages.sender_id AND s.project_id = $1 AND s.name ILIKE $%d))`, n, n, n)
+		digits := DigitsOnly(f.Q)
+		if len(digits) >= 3 {
+			args = append(args, "%"+digits+"%")
+			d := len(args)
+			where += fmt.Sprintf(` AND (to_number ILIKE $%d OR regexp_replace(to_number, '[^0-9]', '', 'g') LIKE $%d OR body ILIKE $%d OR EXISTS (
+				SELECT 1 FROM sms_senders s WHERE s.id = sms_messages.sender_id AND s.project_id = $1 AND s.name ILIKE $%d))`, n, d, n, n)
+		} else {
+			where += fmt.Sprintf(` AND (to_number ILIKE $%d OR body ILIKE $%d OR EXISTS (
+				SELECT 1 FROM sms_senders s WHERE s.id = sms_messages.sender_id AND s.project_id = $1 AND s.name ILIKE $%d))`, n, n, n)
+		}
 	}
 	if cursor != "" {
 		var exists bool

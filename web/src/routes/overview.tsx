@@ -32,7 +32,7 @@ import { statusOf } from "@/lib/status";
 import { useShell } from "@/shell/shell-context";
 
 type Range = Schemas["StatsRange"];
-const RANGE_WORDS: Record<Range, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days" };
+const RANGE_WORDS: Record<Range, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days", "90d": "90 days" };
 type GroupBy = "" | "domain" | "tag" | "provider";
 
 function Hero({ stats, range, includeSms }: { stats: Schemas["Stats"]; range: Range; includeSms: boolean }) {

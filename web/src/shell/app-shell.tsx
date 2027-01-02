@@ -4,6 +4,7 @@ import { Link, Navigate, Outlet, useLocation, useNavigate, useParams, useSearchP
 
 import { Kbd } from "@/components/brand/marks";
 import { useMe } from "@/api/queries/auth";
+import { useEventStreamSync } from "@/api/use-event-stream";
 import { Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -211,7 +212,8 @@ export function AppShell() {
     setMounted({ palette: mounted.palette || palette, sendTest: mounted.sendTest || sendTest });
   }
 
-  const actions = useMemo(() => ({ openPalette: () => setPalette(true), openSendTest: () => setSendTest(true) }), []);
+  const streamStatus = useEventStreamSync(project, Boolean(me.data) && import.meta.env.VITE_MOCK !== "true");
+  const actions = useMemo(() => ({ openPalette: () => setPalette(true), openSendTest: () => setSendTest(true), streamStatus }), [streamStatus]);
 
   // Signed out (or no users yet): the auth pages, back to this path afterwards.
   const gate = authGate(me.error);

@@ -3255,6 +3255,7 @@ export const cs = {
   "Save security policy": "Uložit bezpečnostní zásady",
   "SIEM URL cleared": "URL SIEM odstraněna",
   "Clear SIEM URL": "Vymazat URL SIEM",
+  "90 days": "90 dní",
   "Verify audit chain": "Ověřit řetězec auditu",
   "Verifying...": "Ověřuji...",
   "Audit chain intact: {count} records verified.": "Řetězec auditu je neporušený: ověřeno {count} záznamů.",

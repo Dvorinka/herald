@@ -121,7 +121,7 @@ export function loadCostPreferences(): CostPreferences {
 }
 
 export interface SpendSummaryInput {
-  range: "24h" | "7d" | "30d";
+  range: "24h" | "7d" | "30d" | "90d";
   emailGroups: { key: string; sent: number }[];
   smsGroups: { key: string; messages: number }[];
   manualMonthly: number;
@@ -131,7 +131,7 @@ export interface SpendSummaryInput {
 }
 
 export interface SpendSummary {
-  rangeDays: 1 | 7 | 30;
+  rangeDays: 1 | 7 | 30 | 90;
   emailMessages: number;
   smsMessages: number;
   totalMessages: number;
@@ -151,7 +151,7 @@ export interface SpendSummary {
 
 /** Compute period and 30-day normalized spend figures from usage groups and editable rates. */
 export function computeSpendSummary(input: SpendSummaryInput): SpendSummary {
-  const rangeDays = input.range === "24h" ? 1 : input.range === "7d" ? 7 : 30;
+  const rangeDays = input.range === "24h" ? 1 : input.range === "7d" ? 7 : input.range === "90d" ? 90 : 30;
   const emailRates = input.emailRates;
   const smsRates = input.smsRates;
   let emailMessages = 0;

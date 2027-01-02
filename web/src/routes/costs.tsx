@@ -39,7 +39,7 @@ import { useShell } from "@/shell/shell-context";
 
 type Range = Schemas["StatsRange"];
 type CostEntry = Schemas["CostEntry"];
-const RANGE_WORDS: Record<Range, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days" };
+const RANGE_WORDS: Record<Range, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days", "90d": "90 days" };
 
 const REFERENCE_PRESETS = [
   { id: "ses-sns-cz", label: "SES + SNS (CZ)", emailRate: INVICO_EMAIL_RATE_PER_THOUSAND, smsRate: INVICO_SMS_RATE_PER_MESSAGE, note: "Amazon SES ($0.10 / 1,000 emails) + Amazon SNS Czechia ($0.06609 / SMS)." },

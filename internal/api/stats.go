@@ -1,7 +1,11 @@
 package api
 
 import (
+	"bytes"
+	"encoding/csv"
+	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,11 +30,18 @@ func statsCountsJSON(counts store.StatsCounts) gin.H {
 
 func (h *handlers) getStats(c *gin.Context) {
 	rangeName := c.DefaultQuery("range", "24h")
-	if rangeName != "24h" && rangeName != "7d" && rangeName != "30d" {
-		fail(c, http.StatusBadRequest, "invalid_filter", "range must be 24h, 7d or 30d.")
+	if rangeName != "24h" && rangeName != "7d" && rangeName != "30d" && rangeName != "90d" {
+		fail(c, http.StatusBadRequest, "invalid_filter", "range must be 24h, 7d, 30d or 90d.")
 		return
 	}
 	var filter store.StatsFilter
+	if raw, present := c.GetQuery("mode"); present {
+		if raw != string(apikey.Live) && raw != string(apikey.Test) {
+			fail(c, http.StatusBadRequest, "invalid_filter", "mode must be live or test.")
+			return
+		}
+		filter.Mode = raw
+	}
 	if raw, present := c.GetQuery("domain"); present {
 		domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
 		if domain == "" || len(domain) > 253 || strings.ContainsAny(domain, " @/\\<>") {
@@ -99,6 +110,12 @@ func (h *handlers) getStats(c *gin.Context) {
 		"received":   stats.Received,
 		"thresholds": gin.H{"bounce_rate": thresholds.BounceRate, "complaint_rate": thresholds.ComplaintRate, "min_sample_size": thresholds.MinSampleSize},
 		"buckets":    buckets,
+	}
+	if lat, lerr := h.store.DeliveryLatency(c.Request.Context(), keyOf(c).ProjectID, rangeName, filter.Mode, now); lerr == nil {
+		body["latency"] = lat
+	}
+	if mb, merr := h.store.MailboxProviderBreakdown(c.Request.Context(), keyOf(c).ProjectID, rangeName, filter.Mode, now); merr == nil {
+		body["mailbox_providers"] = mb
 	}
 
 	if include.SMS {
@@ -201,7 +218,56 @@ func (h *handlers) getStatsRollups(c *gin.Context) {
 	})
 }
 
+func (h *handlers) exportStats(c *gin.Context) {
+	rangeName := c.DefaultQuery("range", "30d")
+	if rangeName != "24h" && rangeName != "7d" && rangeName != "30d" && rangeName != "90d" {
+		fail(c, http.StatusBadRequest, "invalid_filter", "range must be 24h, 7d, 30d or 90d.")
+		return
+	}
+	format := strings.ToLower(c.DefaultQuery("format", "csv"))
+	if format != "csv" && format != "json" {
+		fail(c, http.StatusBadRequest, "invalid_filter", "format must be csv or json.")
+		return
+	}
+	mode := c.DefaultQuery("mode", "live")
+	if mode != "live" && mode != "test" {
+		fail(c, http.StatusBadRequest, "invalid_filter", "mode must be live or test.")
+		return
+	}
+	now := time.Now()
+	stats, err := h.store.EmailStats(c.Request.Context(), keyOf(c).ProjectID, rangeName, store.StatsFilter{Mode: mode}, now)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not export stats.")
+		return
+	}
+	if format == "json" {
+		c.Header("Content-Disposition", `attachment; filename="herald-stats-`+rangeName+`.json"`)
+		b, _ := json.Marshal(stats)
+		c.Data(http.StatusOK, "application/json; charset=utf-8", b)
+		return
+	}
+	var buf bytes.Buffer
+	w := csv.NewWriter(&buf)
+	_ = w.Write([]string{"bucket_start", "sent", "delivered", "bounced", "complained", "failed", "suppressed", "opened", "clicked"})
+	for _, b := range stats.Buckets {
+		row := []string{
+			b.Start.UTC().Format(time.RFC3339),
+			strconv.Itoa(b.Sent), strconv.Itoa(b.Delivered), strconv.Itoa(b.Bounced),
+			strconv.Itoa(b.Complained), strconv.Itoa(b.Failed), strconv.Itoa(b.Suppressed),
+			strconv.Itoa(b.Opened), strconv.Itoa(b.Clicked),
+		}
+		for i := range row {
+			row[i] = csvSafeField(row[i])
+		}
+		_ = w.Write(row)
+	}
+	w.Flush()
+	c.Header("Content-Disposition", `attachment; filename="herald-stats-`+rangeName+`.csv"`)
+	c.Data(http.StatusOK, "text/csv; charset=utf-8", buf.Bytes())
+}
+
 func (h *handlers) registerStatsRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/stats", need(apikey.StatsRead), h.getStats)
 	v1.GET("/stats/rollups", need(apikey.StatsRead), h.getStatsRollups)
+	v1.GET("/stats/export", need(apikey.StatsRead), h.exportStats)
 }

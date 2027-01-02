@@ -2424,7 +2424,7 @@ export function dmarcSummary(store: ProjectStore, range?: S["StatsRange"], domai
     }
   }
   return {
-    range: w.range,
+    range: w.range === "90d" ? "30d" : w.range,
     from: iso(w.from),
     to: iso(w.to),
     domains: [...byDomain.values()]

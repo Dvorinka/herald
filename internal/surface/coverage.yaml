@@ -207,6 +207,9 @@ operations:
   exportAuditLog:
     cli: audit export
     mcp_excluded: NDJSON/CSV download stream; MCP returns a bounded page from audit list.
+  exportStats:
+    cli: stats export
+    mcp_excluded: CSV/JSON download stream; MCP reads bounded stats directly.
   exportContact:
     cli: contacts export
     mcp: contacts/export
@@ -260,6 +263,8 @@ operations:
   getDmarcSummary:
     cli: deliverability dmarc-summary
     mcp: deliverability/dmarc_summary
+  getDashboardBootstrap:
+    excluded: Consolidated dashboard UI boot aggregate; agents query focused stats/list endpoints.
   getDomainMtaStsPolicy:
     cli: domains mta-sts
     mcp: domains/mta_sts
@@ -590,6 +595,9 @@ operations:
   lookupSMSNumber:
     cli: sms lookup
     mcp: sms/lookup
+  markSMSConversationRead:
+    cli: sms conversations-read
+    mcp_excluded: Dashboard unread badge clearing action.
   mailgunInbound:
     excluded: Inbound provider webhook receiver authenticated by source token.
   patchTrackingSettings:

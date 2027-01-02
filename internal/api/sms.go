@@ -939,6 +939,7 @@ func (h *handlers) registerSMSRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/sms/inbound/:id", need(apikey.SMSRead), h.getSMSInbound)
 	v1.GET("/sms/conversations", need(apikey.SMSRead), h.listSMSConversations)
 	v1.GET("/sms/conversations/:number", need(apikey.SMSRead), h.getSMSConversation)
+	v1.POST("/sms/conversations/:number/read", need(apikey.SMSSend), h.markSMSConversationRead)
 	v1.POST("/sms/senders", need(apikey.SMSAdmin), h.createSMSSender)
 	v1.GET("/sms/senders", need(apikey.SMSRead), h.listSMSSenders)
 	v1.GET("/sms/senders/:id", need(apikey.SMSRead), h.getSMSSender)

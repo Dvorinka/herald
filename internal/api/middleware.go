@@ -615,7 +615,11 @@ func resolveSessionProject(c *gin.Context, st *store.Store, sess store.Session, 
 	}
 	c.Set(ctxMemberships, projects)
 	var m store.Membership
-	if slug := c.GetHeader("Herald-Project"); slug != "" {
+	slug := c.GetHeader("Herald-Project")
+	if slug == "" && c.Request.Method == http.MethodGet && c.Request.URL.Path == "/v1/events/stream" {
+		slug = c.Query("project")
+	}
+	if slug != "" {
 		for _, p := range projects {
 			if p.ProjectSlug == slug {
 				m = p

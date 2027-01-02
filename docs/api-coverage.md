@@ -4,12 +4,12 @@
 
 Every operation in [api/openapi.yaml](../api/openapi.yaml) has a decision: a CLI command, an MCP task tool and action, or an explicit reason it is deliberately excluded from agent surfaces. [internal/surface/coverage.yaml](../internal/surface/coverage.yaml) is the source of truth; `TestAPICoverageComplete` and `go run ./scripts/surface_docs --check` fail CI when a new API operation lacks a decision.
 
-- API operations: **367**
-- Non-excluded operations: **299**
-- CLI decisions: **299** (mapping to **249** unique CLI commands)
+- API operations: **370**
+- Non-excluded operations: **301**
+- CLI decisions: **301** (mapping to **251** unique CLI commands)
 - MCP decisions: **275** (mapping to **227** unique tool/action pairs)
-- MCP-excluded operations: **24**
-- Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **68**
+- MCP-excluded operations: **26**
+- Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **69**
 
 Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with the native or compatibility capability where one exists; they are not additional distinct reachable operations. Three Resend-only operations (`resendGetDomain`, `resendUpdateBroadcast`, `resendUpdateEmail`) route through `/resend/*` with API-key auth only, so dashboard sessions cannot call them; `resendGetReceivedEmailAttachment` is CLI-shared with native `getInboundAttachment` and MCP-excluded because agent surfaces use the native binary attachment action. All other CLI/MCP traffic speaks the native `/v1` contract.
 
@@ -90,6 +90,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `exportAuditLog` | GET | `/v1/audit-log/export` | `herald audit export` | excluded: NDJSON/CSV download stream; MCP returns a bounded page from audit list. |  |
 | `exportContact` | GET | `/v1/contacts/{id}/export` | `herald contacts export` | `contacts` / `export` |  |
 | `exportInstanceAuditLog` | GET | `/v1/instance/audit-log/export` | `herald instance audit-export` | excluded: NDJSON/CSV operator download stream; use the CLI or bounded audit list. |  |
+| `exportStats` | GET | `/v1/stats/export` | `herald stats export` | excluded: CSV/JSON download stream; MCP reads bounded stats directly. |  |
 | `finishOIDCLogin` | GET | `/v1/auth/oidc/callback` | excluded | excluded | Browser OIDC callback/session plumbing. |
 | `getAlertThresholds` | GET | `/v1/settings/alert-thresholds` | `herald settings alerts get` | `settings` / `alerts_get` |  |
 | `getAuditCheckpoint` | GET | `/v1/audit-log/checkpoint` | `herald audit checkpoint` | excluded: Cryptographic checkpoint JSON; use `herald audit checkpoint` and `herald audit verify-checkpoint`. |  |
@@ -99,6 +100,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `getContact` | GET | `/v1/contacts/{id}` | `herald contacts get` | `contacts` / `get` |  |
 | `getContactTimeline` | GET | `/v1/contacts/{id}/timeline` | `herald contacts timeline` | `contacts` / `timeline` |  |
 | `getCosts` | GET | `/v1/costs` | `herald analytics costs` | `analytics` / `costs` |  |
+| `getDashboardBootstrap` | GET | `/v1/dashboard/bootstrap` | excluded | excluded | Consolidated dashboard UI boot aggregate; agents query focused stats/list endpoints. |
 | `getDirectWarmupSchedule` | GET | `/v1/direct-warmup-schedules/{id}` | `herald warmup get` | `warmup` / `get` |  |
 | `getDmarcSummary` | GET | `/v1/dmarc/summary` | `herald deliverability dmarc-summary` | `deliverability` / `dmarc_summary` |  |
 | `getDomainMtaStsPolicy` | GET | `/v1/domains/{id}/mta-sts.txt` | `herald domains mta-sts` | `domains` / `mta_sts` |  |
@@ -220,6 +222,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `logout` | POST | `/v1/auth/logout` | excluded | excluded | Dashboard session login plumbing. |
 | `lookupSMSNumber` | POST | `/v1/sms/lookup` | `herald sms lookup` | `sms` / `lookup` |  |
 | `mailgunInbound` | POST | `/v1/inbound/mailgun/{token}` | excluded | excluded | Inbound provider webhook receiver authenticated by source token. |
+| `markSMSConversationRead` | POST | `/v1/sms/conversations/{number}/read` | `herald sms conversations-read` | excluded: Dashboard unread badge clearing action. |  |
 | `patchDomainTracking` | PATCH | `/v1/domains/{id}/tracking` | `herald domains tracking-update` | `domains` / `tracking_update` |  |
 | `patchTrackingSettings` | PATCH | `/v1/settings/tracking` | `herald settings tracking update` | `settings` / `tracking_update` |  |
 | `pauseBroadcast` | POST | `/v1/broadcasts/{id}/pause` | `herald broadcasts pause` | `broadcasts` / `pause` |  |

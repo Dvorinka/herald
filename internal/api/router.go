@@ -272,6 +272,7 @@ func New(d Deps) *gin.Engine {
 	h.registerAuditRoutes(v1)
 	h.registerOperatorAuditRoutes(r)
 	h.registerStatsRoutes(v1)
+	h.registerBootstrapRoutes(v1)
 	h.registerCostRoutes(v1)
 	h.registerDmarcRoutes(v1)
 	h.registerTlsrptRoutes(v1)

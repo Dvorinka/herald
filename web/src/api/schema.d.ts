@@ -636,6 +636,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/stats/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export bucketed sending stats as CSV or JSON */
+        get: operations["exportStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dashboard/bootstrap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Consolidated dashboard bootstrap summary
+         * @description Returns true server counts, worker health, setup flags, and 24h delivery latency in one request.
+         */
+        get: operations["getDashboardBootstrap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/stats/rollups": {
         parameters: {
             query?: never;
@@ -2880,6 +2917,23 @@ export interface paths {
         get: operations["getSMSConversation"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms/conversations/{number}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark an SMS conversation thread as read */
+        post: operations["markSMSConversationRead"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6210,7 +6264,7 @@ export interface components {
          * @default 24h
          * @enum {string}
          */
-        StatsRange: "24h" | "7d" | "30d";
+        StatsRange: "24h" | "7d" | "30d" | "90d";
         StatsCounts: {
             sent: number;
             delivered: number;
@@ -6243,11 +6297,13 @@ export interface components {
                 complaint_rate: number;
                 min_sample_size?: number;
             };
-            /** @description One bucket per hour (24h) or day (7d, 30d), oldest first. */
+            /** @description One bucket per hour (24h) or day (7d, 30d, 90d), oldest first. */
             buckets: (components["schemas"]["StatsCounts"] & {
                 /** Format: date-time */
                 start: string;
             })[];
+            latency?: components["schemas"]["LatencyStats"];
+            mailbox_providers?: components["schemas"]["MailboxProviderStat"][];
             /** @description Project-wide SMS volume (requires `sms:read`) in the selected range alongside today's UTC usage and active daily cap. */
             sms?: {
                 sent?: number;
@@ -8643,10 +8699,60 @@ export interface components {
             message_count: number;
             outbound_count: number;
             inbound_count: number;
+            unread_count?: number;
+            contact_id?: string | null;
+            contact_name?: string | null;
             suppressed: boolean;
         };
         SMSConversationList: {
             data: components["schemas"]["SMSConversationSummary"][];
+            next_cursor?: string | null;
+        };
+        LatencyStats: {
+            p50_ms: number;
+            p95_ms: number;
+            p99_ms: number;
+            sample_size: number;
+        };
+        MailboxProviderStat: {
+            provider: string;
+            sent: number;
+            delivered: number;
+            bounced: number;
+            failed: number;
+        };
+        DashboardBootstrap: {
+            /** @enum {string} */
+            mode: "live" | "test";
+            counts: {
+                emails_24h: number;
+                emails_failed_24h: number;
+                inbound_24h: number;
+                domains_total: number;
+                domains_verified: number;
+                providers_total: number;
+                webhooks_total: number;
+                contacts_total: number;
+                sms_senders_total: number;
+                sms_unread: number;
+                suppressions_total: number;
+                api_keys_total: number;
+            };
+            worker_health: {
+                workers_running: number;
+                workers_total: number;
+                queue_depth: number;
+                oldest_queued_seconds: number;
+            };
+            setup: {
+                has_domain: boolean;
+                has_verified_domain: boolean;
+                has_provider: boolean;
+                has_api_key: boolean;
+                has_webhook: boolean;
+                has_sent_email: boolean;
+            };
+            latency_24h: components["schemas"]["LatencyStats"];
         };
         SMSConversationItem: {
             id: string;
@@ -8673,6 +8779,7 @@ export interface components {
             peer_number: string;
             suppressed: boolean;
             messages: components["schemas"]["SMSConversationItem"][];
+            next_cursor?: string | null;
         };
         PushSubscription: {
             /** @example pushsub_01J */
@@ -11620,6 +11727,8 @@ export interface operations {
         parameters: {
             query?: {
                 range?: components["schemas"]["StatsRange"];
+                /** @description Filter email outcomes by traffic mode (`live` or `test`). */
+                mode?: "live" | "test";
                 /** @description Exact sender domain (the part after `@` in the sender mailbox), case-insensitive. The `received` count follows the inbound envelope sender domain instead. Combines with `tag` using AND. */
                 domain?: string;
                 /** @description Exact tag pair encoded as `key=value`; the first `=` separates the key from the value. Only email counts carry tags, so `received` is zero while a tag filter is set. */
@@ -11643,6 +11752,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Stats"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    exportStats: {
+        parameters: {
+            query?: {
+                range?: components["schemas"]["StatsRange"];
+                mode?: "live" | "test";
+                format?: "csv" | "json";
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Exported stats file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                    "application/json": Record<string, never>;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getDashboardBootstrap: {
+        parameters: {
+            query?: {
+                mode?: "live" | "test";
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardBootstrap"];
                 };
             };
             default: components["responses"]["Error"];
@@ -12268,6 +12432,7 @@ export interface operations {
                 limit?: components["parameters"]["Limit"];
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
+                mode?: "live" | "test";
                 subject_id?: string;
                 /** @description Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`). An exact type under a reserved system prefix (`email.`, `inbound.`, `domain.`, `webhook.`, `contact.`, `broadcast.`, `member.`, `apikey.`, `project.`, `inbound_source.`, `webhook_endpoint.`, `provider.`, `settings.`) that is not in the catalog is a 400 `invalid_filter`. */
                 type?: string;
@@ -16023,10 +16188,12 @@ export interface operations {
     listSMSConversations: {
         parameters: {
             query?: {
-                /** @description Substring filter on peer phone number or latest message body. */
+                /** @description Substring or normalized phone-digit filter on peer number or latest message body. */
                 q?: string;
                 /** @description Only conversations touching this SMS sender. */
                 sender_id?: string;
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
             };
             header?: {
@@ -16053,6 +16220,8 @@ export interface operations {
     getSMSConversation: {
         parameters: {
             query?: {
+                /** @description Cursor returning older messages before this instant. */
+                before?: string;
                 limit?: components["parameters"]["Limit"];
             };
             header?: {
@@ -16074,6 +16243,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SMSConversationDetail"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    markSMSConversationRead: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                number: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        peer_number: string;
+                        unread_count: number;
+                        updated: boolean;
+                    };
                 };
             };
             default: components["responses"]["Error"];
@@ -17171,6 +17370,7 @@ export interface operations {
     listVoiceCalls: {
         parameters: {
             query?: {
+                mode?: "live" | "test";
                 status?: components["schemas"]["VoiceCallStatus"];
                 sender_id?: string;
                 to?: string;

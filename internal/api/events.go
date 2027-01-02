@@ -106,7 +106,12 @@ func (h *handlers) listEvents(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_filter", "That event type is not in the catalog.")
 		return
 	}
-	events, next, err := h.store.ListEvents(c.Request.Context(), keyOf(c).ProjectID, c.Query("subject_id"), c.Query("type"), c.Query("cursor"), pageLimit(c))
+	mode := c.Query("mode")
+	if mode != "" && mode != string(apikey.Live) && mode != string(apikey.Test) {
+		fail(c, http.StatusBadRequest, "invalid_filter", "mode must be live or test.")
+		return
+	}
+	events, next, err := h.store.ListEventsMode(c.Request.Context(), keyOf(c).ProjectID, c.Query("subject_id"), c.Query("type"), mode, c.Query("cursor"), pageLimit(c))
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
 		return

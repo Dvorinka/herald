@@ -23,7 +23,7 @@ type Counts = Schemas["StatsCounts"];
 type GroupBy = "" | "domain" | "tag" | "provider" | "template" | "topic";
 type RateField = "delivered" | "bounced" | "complained";
 
-const RANGE_WORDS: Record<Range, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days" };
+const RANGE_WORDS: Record<Range, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days", "90d": "90 days" };
 
 /** A count as a share of sent; a bucket with nothing sent has no rates, not NaN. */
 export function rateOf(count: number, sent: number): number {

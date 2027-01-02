@@ -3,8 +3,23 @@ package store
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 )
+
+// DigitsOnly strips formatting punctuation so phone queries such as "777 000"
+// match normalized E.164 values like "+420777000123".
+func DigitsOnly(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] >= '0' && s[i] <= '9' {
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
 
 // SMSConversationSummary summarizes two-way SMS history with one peer number.
 type SMSConversationSummary struct {
@@ -18,7 +33,10 @@ type SMSConversationSummary struct {
 	MessageCount  int
 	OutboundCount int
 	InboundCount  int
+	UnreadCount   int
 	Suppressed    bool
+	ContactID     *string
+	ContactName   *string
 }
 
 // SMSConversationItem is one chronological entry in a peer SMS conversation.
@@ -47,101 +65,177 @@ type SMSConversation struct {
 	Messages   []SMSConversationItem
 }
 
-// ListSMSConversations groups outbound and inbound SMS rows by peer number,
-// newest activity first, with optional sender_id and substring q filters.
+// ListSMSConversations returns the first page of SMS conversations (kept for
+// existing callers); prefer ListSMSConversationsPaged for cursor pagination.
 func (s *Store) ListSMSConversations(ctx context.Context, projectID, senderID, q string, limit int) ([]SMSConversationSummary, error) {
+	items, _, err := s.ListSMSConversationsPaged(ctx, projectID, senderID, q, "", limit)
+	return items, err
+}
+
+func parseConvCursor(cursor string) (time.Time, string, error) {
+	tsStr, id, ok := strings.Cut(cursor, ":")
+	if !ok || id == "" {
+		return time.Time{}, "", ErrInvalidCursor
+	}
+	ns, err := strconv.ParseInt(tsStr, 10, 64)
+	if err != nil {
+		return time.Time{}, "", ErrInvalidCursor
+	}
+	return time.Unix(0, ns).UTC(), id, nil
+}
+
+// ListSMSConversationsPaged reads materialized `conversations` rows newest
+// first, keyset-paginated by "<last_at_unix_nano>:<id>", with normalized phone
+// digit matching and contact-name enrichment for the returned page.
+func (s *Store) ListSMSConversationsPaged(ctx context.Context, projectID, senderID, q, cursor string, limit int) ([]SMSConversationSummary, string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	args := []any{projectID}
-	outFilter := "m.project_id = $1"
-	inFilter := "i.project_id = $1"
+	where := "c.project_id = $1 AND c.channel = 'sms'"
 	if senderID != "" {
 		args = append(args, senderID)
-		p := fmt.Sprintf("$%d", len(args))
-		outFilter += " AND m.sender_id = " + p
-		inFilter += " AND i.sender_id = " + p
+		where += fmt.Sprintf(" AND c.sender_id = $%d", len(args))
 	}
-	outerWhere := ""
 	if q != "" {
-		args = append(args, "%"+q+"%")
+		args = append(args, likeContains(q))
 		p := fmt.Sprintf("$%d", len(args))
-		outerWhere = "WHERE l.peer_number ILIKE " + p + " OR l.body ILIKE " + p
+		digits := DigitsOnly(q)
+		if len(digits) >= 3 {
+			args = append(args, "%"+digits+"%")
+			pd := fmt.Sprintf("$%d", len(args))
+			where += fmt.Sprintf(" AND (c.peer_address ILIKE %s OR c.last_body ILIKE %s OR c.peer_digits LIKE %s)", p, p, pd)
+		} else {
+			where += fmt.Sprintf(" AND (c.peer_address ILIKE %s OR c.last_body ILIKE %s)", p, p)
+		}
 	}
-	args = append(args, limit)
+	if cursor != "" {
+		curTime, curID, err := parseConvCursor(cursor)
+		if err != nil {
+			return nil, "", err
+		}
+		args = append(args, curTime, curID)
+		where += fmt.Sprintf(" AND (c.last_at, c.id) < ($%d, $%d)", len(args)-1, len(args))
+	}
+	args = append(args, limit+1)
 	query := `
-		WITH all_msgs AS (
-			SELECT m.to_number AS peer_number,
-			       m.sender_id,
-			       'outbound'::text AS direction,
-			       m.body,
-			       m.status::text AS status,
-			       NULL::text AS action,
-			       m.created_at AS at,
-			       m.id
-			FROM sms_messages m
-			WHERE ` + outFilter + `
-			UNION ALL
-			SELECT i.from_number AS peer_number,
-			       i.sender_id,
-			       'inbound'::text AS direction,
-			       i.body,
-			       NULL::text AS status,
-			       i.action::text AS action,
-			       COALESCE(i.received_at, i.created_at) AS at,
-			       i.id
-			FROM sms_inbound_messages i
-			WHERE ` + inFilter + `
-		),
-		counts AS (
-			SELECT peer_number,
-			       count(*)::int AS message_count,
-			       count(*) FILTER (WHERE direction = 'outbound')::int AS outbound_count,
-			       count(*) FILTER (WHERE direction = 'inbound')::int AS inbound_count
-			FROM all_msgs
-			GROUP BY peer_number
-		),
-		latest AS (
-			SELECT DISTINCT ON (peer_number)
-			       peer_number, sender_id, direction, body, status, action, at, id
-			FROM all_msgs
-			ORDER BY peer_number, at DESC, id DESC
-		)
-		SELECT l.peer_number, l.sender_id, l.direction, l.body, l.status, l.action, l.at,
-		       c.message_count, c.outbound_count, c.inbound_count,
+		SELECT c.id, c.peer_address, c.peer_digits, c.sender_id, c.last_direction, c.last_body,
+		       c.last_status, c.last_action, c.last_at,
+		       c.message_count, c.outbound_count, c.inbound_count, c.unread_count,
 		       EXISTS (
 		           SELECT 1 FROM suppressions sup
 		           WHERE sup.project_id = $1 AND sup.type = 'sms'
-		             AND sup.address IS NOT NULL AND lower(sup.address) = lower(l.peer_number)
+		             AND sup.address IS NOT NULL AND lower(sup.address) = lower(c.peer_address)
 		       ) AS suppressed
-		FROM latest l
-		JOIN counts c ON c.peer_number = l.peer_number
-		` + outerWhere + `
-		ORDER BY l.at DESC, l.id DESC
+		FROM conversations c
+		WHERE ` + where + `
+		ORDER BY c.last_at DESC, c.id DESC
 		LIMIT $` + fmt.Sprintf("%d", len(args))
 	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list sms conversations: %w", err)
+		return nil, "", fmt.Errorf("list sms conversations: %w", err)
 	}
 	defer rows.Close()
-	out := []SMSConversationSummary{}
-	for rows.Next() {
-		var item SMSConversationSummary
-		if err := rows.Scan(
-			&item.PeerNumber, &item.SenderID, &item.LastDirection, &item.LastBody,
-			&item.LastStatus, &item.LastAction, &item.LastAt,
-			&item.MessageCount, &item.OutboundCount, &item.InboundCount, &item.Suppressed,
-		); err != nil {
-			return nil, fmt.Errorf("scan sms conversation summary: %w", err)
-		}
-		out = append(out, item)
+	type convRow struct {
+		id     string
+		digits string
+		item   SMSConversationSummary
 	}
-	return out, rows.Err()
+	raw := []convRow{}
+	digitsSet := []string{}
+	seenDigits := map[string]bool{}
+	for rows.Next() {
+		var r convRow
+		if err := rows.Scan(
+			&r.id, &r.item.PeerNumber, &r.digits, &r.item.SenderID, &r.item.LastDirection, &r.item.LastBody,
+			&r.item.LastStatus, &r.item.LastAction, &r.item.LastAt,
+			&r.item.MessageCount, &r.item.OutboundCount, &r.item.InboundCount, &r.item.UnreadCount,
+			&r.item.Suppressed,
+		); err != nil {
+			return nil, "", fmt.Errorf("scan sms conversation summary: %w", err)
+		}
+		raw = append(raw, r)
+		if r.digits != "" && !seenDigits[r.digits] {
+			seenDigits[r.digits] = true
+			digitsSet = append(digitsSet, r.digits)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(raw) > limit {
+		last := raw[limit-1]
+		next = fmt.Sprintf("%d:%s", last.item.LastAt.UTC().UnixNano(), last.id)
+		raw = raw[:limit]
+	}
+
+	// Best-effort contact name lookup for phone matches on this page.
+	type contactMatch struct {
+		id   string
+		name string
+	}
+	byDigits := map[string]contactMatch{}
+	if len(digitsSet) > 0 {
+		cRows, cerr := s.db.Query(ctx, `
+			SELECT id,
+			       coalesce(nullif(trim(coalesce(properties->>'first_name','') || ' ' || coalesce(properties->>'last_name','')), ''),
+			                nullif(properties->>'name', ''),
+			                email_address),
+			       regexp_replace(coalesce(properties->>'phone', ''), '[^0-9]', '', 'g') AS pd
+			FROM contacts
+			WHERE project_id = $1
+			  AND properties ? 'phone'
+			  AND regexp_replace(coalesce(properties->>'phone', ''), '[^0-9]', '', 'g') = ANY($2::text[])`,
+			projectID, digitsSet)
+		if cerr == nil {
+			defer cRows.Close()
+			for cRows.Next() {
+				var cid, cname, pd string
+				if err := cRows.Scan(&cid, &cname, &pd); err == nil && pd != "" {
+					if _, exists := byDigits[pd]; !exists {
+						byDigits[pd] = contactMatch{id: cid, name: cname}
+					}
+				}
+			}
+		}
+	}
+
+	out := make([]SMSConversationSummary, 0, len(raw))
+	for _, r := range raw {
+		if m, ok := byDigits[r.digits]; ok {
+			cid, cname := m.id, m.name
+			r.item.ContactID = &cid
+			r.item.ContactName = &cname
+		}
+		out = append(out, r.item)
+	}
+	return out, next, nil
+}
+
+// MarkSMSConversationRead clears unread_count for one SMS conversation thread.
+func (s *Store) MarkSMSConversationRead(ctx context.Context, projectID, peerNumber string) (bool, error) {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE conversations
+		SET unread_count = 0, last_read_at = now(), updated_at = now()
+		WHERE project_id = $1 AND channel = 'sms' AND lower(peer_address) = lower($2)`,
+		projectID, peerNumber)
+	if err != nil {
+		return false, fmt.Errorf("mark sms conversation read: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 // GetSMSConversation returns the most recent limit messages with peerNumber
 // ordered chronologically oldest-to-newest, plus current SMS suppression state.
 func (s *Store) GetSMSConversation(ctx context.Context, projectID, peerNumber string, limit int) (SMSConversation, error) {
+	conv, _, err := s.GetSMSConversationPaged(ctx, projectID, peerNumber, "", limit)
+	return conv, err
+}
+
+// GetSMSConversationPaged returns up to limit messages ordered oldest-to-newest
+// ending strictly before beforeCursor ("<created_at_unix_nano>:<id>") when set.
+func (s *Store) GetSMSConversationPaged(ctx context.Context, projectID, peerNumber, beforeCursor string, limit int) (SMSConversation, string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
@@ -152,8 +246,19 @@ func (s *Store) GetSMSConversation(ctx context.Context, projectID, peerNumber st
 			WHERE project_id = $1 AND type = 'sms'
 			  AND address IS NOT NULL AND lower(address) = lower($2)
 		)`, projectID, peerNumber).Scan(&suppressed); err != nil {
-		return SMSConversation{}, fmt.Errorf("check sms conversation suppression: %w", err)
+		return SMSConversation{}, "", fmt.Errorf("check sms conversation suppression: %w", err)
 	}
+	args := []any{projectID, peerNumber}
+	beforeClause := ""
+	if beforeCursor != "" {
+		bt, bid, err := parseConvCursor(beforeCursor)
+		if err != nil {
+			return SMSConversation{}, "", err
+		}
+		args = append(args, bt, bid)
+		beforeClause = fmt.Sprintf("WHERE (created_at, id) < ($%d, $%d)", len(args)-1, len(args))
+	}
+	args = append(args, limit+1)
 	rows, err := s.db.Query(ctx, `
 		SELECT id, direction, sender_id, from_number, to_number, body, media_urls,
 		       status, action, keyword, provider_message_id, last_error,
@@ -195,10 +300,11 @@ func (s *Store) GetSMSConversation(ctx context.Context, projectID, peerNumber st
 			FROM sms_inbound_messages i
 			WHERE i.project_id = $1 AND lower(i.from_number) = lower($2)
 		) recent
+		`+beforeClause+`
 		ORDER BY created_at DESC, id DESC
-		LIMIT $3`, projectID, peerNumber, limit)
+		LIMIT $`+fmt.Sprintf("%d", len(args)), args...)
 	if err != nil {
-		return SMSConversation{}, fmt.Errorf("get sms conversation: %w", err)
+		return SMSConversation{}, "", fmt.Errorf("get sms conversation: %w", err)
 	}
 	defer rows.Close()
 	items := []SMSConversationItem{}
@@ -209,7 +315,7 @@ func (s *Store) GetSMSConversation(ctx context.Context, projectID, peerNumber st
 			&it.Body, &it.MediaURLs, &it.Status, &it.Action, &it.Keyword,
 			&it.ProviderMessageID, &it.LastError, &it.CreatedAt, &it.SentAt, &it.DeliveredAt,
 		); err != nil {
-			return SMSConversation{}, fmt.Errorf("scan sms conversation item: %w", err)
+			return SMSConversation{}, "", fmt.Errorf("scan sms conversation item: %w", err)
 		}
 		if it.MediaURLs == nil {
 			it.MediaURLs = []string{}
@@ -217,7 +323,13 @@ func (s *Store) GetSMSConversation(ctx context.Context, projectID, peerNumber st
 		items = append(items, it)
 	}
 	if err := rows.Err(); err != nil {
-		return SMSConversation{}, err
+		return SMSConversation{}, "", err
+	}
+	next := ""
+	if len(items) > limit {
+		oldest := items[limit-1]
+		next = fmt.Sprintf("%d:%s", oldest.CreatedAt.UTC().UnixNano(), oldest.ID)
+		items = items[:limit]
 	}
 	for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
 		items[i], items[j] = items[j], items[i]
@@ -226,5 +338,5 @@ func (s *Store) GetSMSConversation(ctx context.Context, projectID, peerNumber st
 		PeerNumber: peerNumber,
 		Suppressed: suppressed,
 		Messages:   items,
-	}, nil
+	}, next, nil
 }

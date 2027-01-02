@@ -1180,6 +1180,10 @@ paths:
         - name: range
           in: query
           schema: { $ref: "#/components/schemas/StatsRange" }
+        - name: mode
+          in: query
+          description: Filter email outcomes by traffic mode (`live` or `test`).
+          schema: { type: string, enum: [live, test] }
         - name: domain
           in: query
           description: Exact sender domain (the part after `@` in the sender mailbox), case-insensitive. The `received` count follows the inbound envelope sender domain instead. Combines with `tag` using AND.
@@ -1215,6 +1219,51 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Stats" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/stats/export:
+    get:
+      tags: [stats]
+      operationId: exportStats
+      summary: Export bucketed sending stats as CSV or JSON
+      x-herald-since: v1.18
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: range
+          in: query
+          schema: { $ref: "#/components/schemas/StatsRange" }
+        - name: mode
+          in: query
+          schema: { type: string, enum: [live, test] }
+        - name: format
+          in: query
+          schema: { type: string, enum: [csv, json], default: csv }
+      responses:
+        "200":
+          description: Exported stats file
+          content:
+            text/csv: { schema: { type: string } }
+            application/json: { schema: { type: object } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/dashboard/bootstrap:
+    get:
+      tags: [stats]
+      operationId: getDashboardBootstrap
+      summary: Consolidated dashboard bootstrap summary
+      description: Returns true server counts, worker health, setup flags, and 24h delivery latency in one request.
+      x-herald-since: v1.18
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: mode
+          in: query
+          schema: { type: string, enum: [live, test], default: live }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DashboardBootstrap" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/stats/rollups:
@@ -1938,6 +1987,9 @@ paths:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
+        - name: mode
+          in: query
+          schema: { type: string, enum: [live, test] }
         - name: subject_id
           in: query
           schema: { type: string }
@@ -5217,8 +5269,9 @@ paths:
       x-herald-since: v1.6
       parameters:
         - $ref: "#/components/parameters/Project"
-        - { name: q, in: query, schema: { type: string }, description: "Substring filter on peer phone number or latest message body." }
+        - { name: q, in: query, schema: { type: string }, description: "Substring or normalized phone-digit filter on peer number or latest message body." }
         - { name: sender_id, in: query, schema: { type: string }, description: "Only conversations touching this SMS sender." }
+        - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
       responses:
         "200":
@@ -5241,6 +5294,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Project"
         - { name: number, in: path, required: true, schema: { type: string }, description: "Peer phone number (URL-encoded E.164 or raw originator)." }
+        - { name: before, in: query, schema: { type: string }, description: "Cursor returning older messages before this instant." }
         - $ref: "#/components/parameters/Limit"
       responses:
         "200":
@@ -5248,6 +5302,29 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SMSConversationDetail" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sms/conversations/{number}/read:
+    post:
+      tags: [sms]
+      operationId: markSMSConversationRead
+      summary: Mark an SMS conversation thread as read
+      x-herald-since: v1.18
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - { name: number, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [peer_number, unread_count, updated]
+                properties:
+                  peer_number: { type: string }
+                  unread_count: { type: integer }
+                  updated: { type: boolean }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/sms/inbound/{id}:
@@ -6294,6 +6371,7 @@ paths:
       x-herald-since: v1.7
       parameters:
         - $ref: "#/components/parameters/Project"
+        - { name: mode, in: query, schema: { type: string, enum: [live, test] } }
         - { name: status, in: query, schema: { $ref: "#/components/schemas/VoiceCallStatus" } }
         - { name: sender_id, in: query, schema: { type: string } }
         - { name: to, in: query, schema: { type: string } }
@@ -10862,7 +10940,7 @@ components:
 
     StatsRange:
       type: string
-      enum: [24h, 7d, 30d]
+      enum: [24h, 7d, 30d, 90d]
       default: 24h
 
     StatsCounts:
@@ -10909,7 +10987,7 @@ components:
             min_sample_size: { type: integer, minimum: 1 }
         buckets:
           type: array
-          description: One bucket per hour (24h) or day (7d, 30d), oldest first.
+          description: One bucket per hour (24h) or day (7d, 30d, 90d), oldest first.
           items:
             allOf:
               - $ref: "#/components/schemas/StatsCounts"
@@ -10917,6 +10995,11 @@ components:
                 required: [start]
                 properties:
                   start: { type: string, format: date-time }
+        latency:
+          $ref: "#/components/schemas/LatencyStats"
+        mailbox_providers:
+          type: array
+          items: { $ref: "#/components/schemas/MailboxProviderStat" }
         sms:
           type: object
           description: Project-wide SMS volume (requires `sms:read`) in the selected range alongside today's UTC usage and active daily cap.
@@ -14209,6 +14292,9 @@ components:
         message_count: { type: integer, minimum: 1 }
         outbound_count: { type: integer, minimum: 0 }
         inbound_count: { type: integer, minimum: 0 }
+        unread_count: { type: integer, minimum: 0 }
+        contact_id: { type: [string, "null"] }
+        contact_name: { type: [string, "null"] }
         suppressed: { type: boolean }
 
     SMSConversationList:
@@ -14216,6 +14302,68 @@ components:
       required: [data]
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/SMSConversationSummary" } }
+        next_cursor: { type: [string, "null"] }
+
+    LatencyStats:
+      type: object
+      required: [p50_ms, p95_ms, p99_ms, sample_size]
+      properties:
+        p50_ms: { type: integer, minimum: 0 }
+        p95_ms: { type: integer, minimum: 0 }
+        p99_ms: { type: integer, minimum: 0 }
+        sample_size: { type: integer, minimum: 0 }
+
+    MailboxProviderStat:
+      type: object
+      required: [provider, sent, delivered, bounced, failed]
+      properties:
+        provider: { type: string }
+        sent: { type: integer, minimum: 0 }
+        delivered: { type: integer, minimum: 0 }
+        bounced: { type: integer, minimum: 0 }
+        failed: { type: integer, minimum: 0 }
+
+    DashboardBootstrap:
+      type: object
+      required: [mode, counts, worker_health, setup, latency_24h]
+      properties:
+        mode: { type: string, enum: [live, test] }
+        counts:
+          type: object
+          required: [emails_24h, emails_failed_24h, inbound_24h, domains_total, domains_verified, providers_total, webhooks_total, contacts_total, sms_senders_total, sms_unread, suppressions_total, api_keys_total]
+          properties:
+            emails_24h: { type: integer }
+            emails_failed_24h: { type: integer }
+            inbound_24h: { type: integer }
+            domains_total: { type: integer }
+            domains_verified: { type: integer }
+            providers_total: { type: integer }
+            webhooks_total: { type: integer }
+            contacts_total: { type: integer }
+            sms_senders_total: { type: integer }
+            sms_unread: { type: integer }
+            suppressions_total: { type: integer }
+            api_keys_total: { type: integer }
+        worker_health:
+          type: object
+          required: [workers_running, workers_total, queue_depth, oldest_queued_seconds]
+          properties:
+            workers_running: { type: integer }
+            workers_total: { type: integer }
+            queue_depth: { type: integer }
+            oldest_queued_seconds: { type: integer }
+        setup:
+          type: object
+          required: [has_domain, has_verified_domain, has_provider, has_api_key, has_webhook, has_sent_email]
+          properties:
+            has_domain: { type: boolean }
+            has_verified_domain: { type: boolean }
+            has_provider: { type: boolean }
+            has_api_key: { type: boolean }
+            has_webhook: { type: boolean }
+            has_sent_email: { type: boolean }
+        latency_24h:
+          $ref: "#/components/schemas/LatencyStats"
 
     SMSConversationItem:
       type: object
@@ -14244,6 +14392,7 @@ components:
         peer_number: { type: string }
         suppressed: { type: boolean }
         messages: { type: array, items: { $ref: "#/components/schemas/SMSConversationItem" } }
+        next_cursor: { type: [string, "null"] }
 
     PushSubscription:
       type: object

@@ -78,13 +78,18 @@ func filterHTTPMediaURLs(raw []string) []string {
 // --- Conversations API ---
 
 func (h *handlers) listSMSConversations(c *gin.Context) {
-	items, err := h.store.ListSMSConversations(
+	items, next, err := h.store.ListSMSConversationsPaged(
 		c.Request.Context(),
 		keyOf(c).ProjectID,
 		strings.TrimSpace(c.Query("sender_id")),
 		strings.TrimSpace(c.Query("q")),
+		strings.TrimSpace(c.Query("cursor")),
 		pageLimit(c),
 	)
+	if errors.Is(err, store.ErrInvalidCursor) {
+		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or malformed.")
+		return
+	}
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "list sms conversations", "error", err, "request_id", c.GetString(ctxRequestID))
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list SMS conversations. Try again shortly.")
@@ -103,10 +108,32 @@ func (h *handlers) listSMSConversations(c *gin.Context) {
 			"message_count":  it.MessageCount,
 			"outbound_count": it.OutboundCount,
 			"inbound_count":  it.InboundCount,
+			"unread_count":   it.UnreadCount,
+			"contact_id":     nullablePtr(it.ContactID),
+			"contact_name":   nullablePtr(it.ContactName),
 			"suppressed":     it.Suppressed,
 		})
 	}
-	c.JSON(http.StatusOK, gin.H{"data": data})
+	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
+}
+
+func (h *handlers) markSMSConversationRead(c *gin.Context) {
+	rawNumber := c.Param("number")
+	if decoded, err := url.PathUnescape(rawNumber); err == nil {
+		rawNumber = decoded
+	}
+	peer := normalizeInboundNumber(rawNumber)
+	if !validInboundNumber(peer) {
+		fail(c, http.StatusBadRequest, "invalid_request", "A valid phone number or originator is required.")
+		return
+	}
+	updated, err := h.store.MarkSMSConversationRead(c.Request.Context(), keyOf(c).ProjectID, peer)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "mark sms conversation read", "error", err, "request_id", c.GetString(ctxRequestID))
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the SMS conversation.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"peer_number": peer, "unread_count": 0, "updated": updated})
 }
 
 func (h *handlers) getSMSConversation(c *gin.Context) {
@@ -128,7 +155,11 @@ func (h *handlers) getSMSConversation(c *gin.Context) {
 		}
 		limit = n
 	}
-	conv, err := h.store.GetSMSConversation(c.Request.Context(), keyOf(c).ProjectID, peer, limit)
+	conv, next, err := h.store.GetSMSConversationPaged(c.Request.Context(), keyOf(c).ProjectID, peer, strings.TrimSpace(c.Query("before")), limit)
+	if errors.Is(err, store.ErrInvalidCursor) {
+		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or malformed.")
+		return
+	}
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "get sms conversation", "error", err, "request_id", c.GetString(ctxRequestID))
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the SMS conversation. Try again shortly.")
@@ -158,6 +189,7 @@ func (h *handlers) getSMSConversation(c *gin.Context) {
 		"peer_number": conv.PeerNumber,
 		"suppressed":  conv.Suppressed,
 		"messages":    msgs,
+		"next_cursor": nullable(next),
 	})
 }
 

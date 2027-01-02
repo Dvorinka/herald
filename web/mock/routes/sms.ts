@@ -1,5 +1,5 @@
 import type { SmsBroadcast, SmsMessage, SmsSender, SmsTemplate } from "../../src/lib/sms.ts";
-import type { Route } from "../shared.ts";
+import type { Route, S } from "../shared.ts";
 import { asJsonObject } from "../../src/lib/contacts.ts";
 import { iso, newId, templateVariables } from "../data.ts";
 import { HttpError, digitsOnly, field, find, forbidTestMode, isObj, mockE164, page, readJson, readText, renderSmsMock, smsConfigMap, smsFromMockError, smsSenderView, storeFor, strValue } from "../shared.ts";
@@ -545,4 +545,97 @@ export const routes: Route[] = [
     const s = storeFor(req);
     return [200, find(s.smsMessages, id, "SMS message")];
   }],
+  ["GET", /^\/v1\/sms\/conversations$/, (_m, req, url) => {
+    const s = storeFor(req);
+    const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+    const qDigits = phoneDigits(q);
+    const senderId = (url.searchParams.get("sender_id") ?? "").trim();
+    const byPeer = new Map<string, S["SMSConversationSummary"]>();
+    const bump = (peer: string, sender: string | null, dir: "outbound" | "inbound", body: string, at: string, status: string | null, action: string | null) => {
+      if (senderId && sender !== senderId) return;
+      const cur = byPeer.get(peer);
+      const unreadKey = `${s.project.id}:${peer}`;
+      const clearedAt = mockConvReadAt.get(unreadKey);
+      const isUnread = dir === "inbound" && (!clearedAt || at > clearedAt);
+      if (!cur) {
+        byPeer.set(peer, {
+          peer_number: peer,
+          sender_id: sender,
+          last_direction: dir,
+          last_body: body,
+          last_status: status,
+          last_action: action,
+          last_at: at,
+          message_count: 1,
+          outbound_count: dir === "outbound" ? 1 : 0,
+          inbound_count: dir === "inbound" ? 1 : 0,
+          unread_count: isUnread ? 1 : 0,
+          suppressed: s.suppressions.some((sup) => sup.type === "sms" && (sup.address ?? "").toLowerCase() === peer.toLowerCase()),
+        });
+      } else {
+        cur.message_count += 1;
+        if (dir === "outbound") cur.outbound_count += 1;
+        else cur.inbound_count += 1;
+        if (isUnread) cur.unread_count = (cur.unread_count ?? 0) + 1;
+        if (at >= cur.last_at) {
+          cur.last_at = at;
+          cur.last_direction = dir;
+          cur.last_body = body;
+          cur.last_status = status;
+          cur.last_action = action;
+          cur.sender_id = sender;
+        }
+      }
+    };
+    for (const m of s.smsMessages) bump(m.to, m.sender_id ?? null, "outbound", m.body, m.created_at, m.status, null);
+    for (const i of s.smsInboundMessages) bump(i.from_number, i.sender_id ?? null, "inbound", i.body, i.received_at ?? i.created_at, null, i.action ?? null);
+    let data = [...byPeer.values()].toSorted((a, b) => (b.last_at > a.last_at ? 1 : -1));
+    if (q) {
+      data = data.filter((item) => {
+        if (item.peer_number.toLowerCase().includes(q) || item.last_body.toLowerCase().includes(q)) return true;
+        return qDigits.length >= 3 && phoneDigits(item.peer_number).includes(qDigits);
+      });
+    }
+    return [200, { data, next_cursor: null }];
+  }],
+  ["GET", /^\/v1\/sms\/conversations\/([^/]+)$/, ([, rawNum = ""], req) => {
+    const s = storeFor(req);
+    const peer = decodeURIComponent(rawNum);
+    const out: S["SMSConversationItem"][] = [
+      ...s.smsMessages
+        .filter((m) => m.to.toLowerCase() === peer.toLowerCase())
+        .map((m) => ({
+          id: m.id, direction: "outbound" as const, sender_id: m.sender_id ?? null,
+          from_number: null, to_number: m.to, body: m.body, media_urls: m.media_urls ?? [],
+          status: m.status, action: null, keyword: null, provider_message_id: m.provider_message_id ?? null,
+          last_error: m.last_error ?? null, created_at: m.created_at, sent_at: m.sent_at ?? null, delivered_at: m.delivered_at ?? null,
+        })),
+      ...s.smsInboundMessages
+        .filter((i) => i.from_number.toLowerCase() === peer.toLowerCase())
+        .map((i) => ({
+          id: i.id, direction: "inbound" as const, sender_id: i.sender_id ?? null,
+          from_number: i.from_number, to_number: i.to_number ?? null, body: i.body, media_urls: i.media_urls ?? [],
+          status: null, action: i.action ?? null, keyword: i.keyword ?? null, provider_message_id: i.provider_message_id ?? null,
+          last_error: null, created_at: i.received_at ?? i.created_at, sent_at: null, delivered_at: null,
+        })),
+    ].toSorted((a, b) => (a.created_at > b.created_at ? 1 : -1));
+    return [200, {
+      peer_number: peer,
+      suppressed: s.suppressions.some((sup) => sup.type === "sms" && (sup.address ?? "").toLowerCase() === peer.toLowerCase()),
+      messages: out,
+      next_cursor: null,
+    }];
+  }],
+  ["POST", /^\/v1\/sms\/conversations\/([^/]+)\/read$/, ([, rawNum = ""], req) => {
+    const s = storeFor(req);
+    const peer = decodeURIComponent(rawNum);
+    mockConvReadAt.set(`${s.project.id}:${peer}`, new Date().toISOString());
+    return [200, { peer_number: peer, unread_count: 0, updated: true }];
+  }],
 ];
+
+export function phoneDigits(s: string): string {
+  return s.replace(/[^0-9]/g, "");
+}
+
+const mockConvReadAt = new Map<string, string>();

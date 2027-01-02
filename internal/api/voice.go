@@ -587,8 +587,20 @@ func (h *handlers) createVoiceCall(c *gin.Context) {
 }
 
 func (h *handlers) listVoiceCalls(c *gin.Context) {
+	mode := keyOf(c).Mode
+	if raw, present := c.GetQuery("mode"); present {
+		if raw != string(apikey.Live) && raw != string(apikey.Test) {
+			fail(c, http.StatusBadRequest, "invalid_filter", "mode must be live or test.")
+			return
+		}
+		if keyOf(c).Mode == string(apikey.Test) && raw == string(apikey.Live) {
+			fail(c, http.StatusForbidden, "test_key_live_mode_forbidden", "Test keys cannot read live voice calls.")
+			return
+		}
+		mode = raw
+	}
 	f := store.VoiceCallFilter{
-		Mode:     keyOf(c).Mode,
+		Mode:     mode,
 		Status:   strings.TrimSpace(c.Query("status")),
 		SenderID: strings.TrimSpace(c.Query("sender_id")),
 		To:       strings.TrimSpace(c.Query("to")),

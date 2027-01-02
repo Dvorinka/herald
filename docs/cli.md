@@ -252,11 +252,13 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald settings unset` | DELETE | `/v1/settings/instance/{key}` | Remove an explicit instance setting override |
 | `herald sms batch` | POST | `/v1/sms/batch` | Queue up to 100 SMS messages |
 | `herald sms cancel` | POST | `/v1/sms/messages/{id}/cancel` | Cancel a queued or scheduled SMS message |
+| `herald sms conversations-read` | POST | `/v1/sms/conversations/{number}/read` | Mark an SMS conversation thread as read |
 | `herald sms get` | GET | `/v1/sms/messages/{id}` | One SMS message |
 | `herald sms list` | GET | `/v1/sms/messages` | SMS messages in this project, newest first |
 | `herald sms lookup` | POST | `/v1/sms/lookup` | Validate an E.164 number and optionally look up its carrier |
 | `herald sms resend` | POST | `/v1/sms/messages/{id}/resend` | Resend a finished SMS message as a new message |
 | `herald sms send` | POST | `/v1/sms/messages` | Queue an SMS message |
+| `herald stats export` | GET | `/v1/stats/export` | Export bucketed sending stats as CSV or JSON |
 | `herald suppressions add` | POST | `/v1/suppressions` | Add an address or domain suppression |
 | `herald suppressions get` | GET | `/v1/suppressions/{id}` | One suppression by id, for deep links to a row older than the loaded list page |
 | `herald suppressions import` | POST | `/v1/suppressions/import` | Bulk-import suppressions |
