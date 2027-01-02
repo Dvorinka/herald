@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { formatRelative } from "@/lib/format";
 import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { useListKeys } from "@/lib/keyboard";
+import { useMode } from "@/lib/mode";
 import { useProject } from "@/lib/project";
 import { statusOf } from "@/lib/status";
 import { routeForId } from "@/shell/nav";
@@ -98,6 +99,7 @@ export function eventTypeParam(v: string | null): string {
 export default function EventLog() {
   useLocale();
   const project = useProject();
+  const mode = useMode();
   const [params, setParams] = useSearchParams();
   const type = eventTypeParam(params.get("type"));
   const subject = params.get("subject") ?? "";
@@ -111,7 +113,7 @@ export default function EventLog() {
   const [selected, setSelected] = useState<EventRow | null>(null);
   const [rowSel, setRowSel] = useState(0);
   const search = useRef<HTMLInputElement>(null);
-  const { query: q, streamState } = useEventLog(type, subject, live);
+  const { query: q, streamState } = useEventLog(type, subject, live, mode);
   const events = q.data?.pages.flatMap((pg) => pg.data) ?? [];
 
   const filterKey = `${type}|${subject}`;

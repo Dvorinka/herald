@@ -12,6 +12,7 @@ import { Swatch, TickStrip } from "@/components/brand/devices";
 import { Kbd, Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -375,26 +376,26 @@ function EndpointForm({ initial, onDone }: { initial?: Endpoint; onDone: (secret
       <fieldset className="grid gap-2">
         <legend className="text-sm font-medium">{t("Events")}</legend>
         {EVENT_PRESETS.map((e) => (
-          <label key={e} className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={events.includes(e)} onChange={() => toggle(e)} data-testid={`endpoint-event-${e}`} />
-            <span className="mono">{e}</span>
-          </label>
+          <div key={e} className="flex items-center gap-2 text-sm">
+            <Checkbox id={`endpoint-event-${e}`} checked={events.includes(e)} onCheckedChange={() => toggle(e)} data-testid={`endpoint-event-${e}`} />
+            <label htmlFor={`endpoint-event-${e}`} className="mono cursor-pointer">{e}</label>
+          </div>
         ))}
         {initial && initial.events.filter((e) => !EVENT_PRESETS.includes(e)).map((e) => (
-          <label key={e} className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={events.includes(e)} onChange={() => toggle(e)} />
-            <span className="mono">{e}</span>
-          </label>
+          <div key={e} className="flex items-center gap-2 text-sm">
+            <Checkbox id={`endpoint-event-custom-${e}`} checked={events.includes(e)} onCheckedChange={() => toggle(e)} />
+            <label htmlFor={`endpoint-event-custom-${e}`} className="mono cursor-pointer">{e}</label>
+          </div>
         ))}
       </fieldset>
       {wantsInbound && (
         <fieldset className="grid gap-2" data-testid="endpoint-inbound-include">
           <legend className="text-sm font-medium">{t("Inbound payload sections")}</legend>
           {INBOUND_INCLUDE_OPTIONS.map((item) => (
-            <label key={item} className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={inboundInclude.includes(item)} onChange={() => toggleInclude(item)} data-testid={`endpoint-inbound-include-${item}`} />
-              <span className="mono">{item}</span>
-            </label>
+            <div key={item} className="flex items-center gap-2 text-sm">
+              <Checkbox id={`endpoint-inbound-include-${item}`} checked={inboundInclude.includes(item)} onCheckedChange={() => toggleInclude(item)} data-testid={`endpoint-inbound-include-${item}`} />
+              <label htmlFor={`endpoint-inbound-include-${item}`} className="mono cursor-pointer">{item}</label>
+            </div>
           ))}
           <p className="field-help">
             {t("Leave unchecked and fetch GET /v1/inbound/{id}/raw with an inbound:read API key for lossless raw MIME.")}

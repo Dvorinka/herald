@@ -9,6 +9,7 @@ import { Status } from "@/components/brand/marks";
 import { KeyArt } from "@/components/brand/key-art";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -109,10 +110,10 @@ export function CreateKeyDialog({ open, onOpenChange, defaultScopes = ["read"], 
                   <Button variant="secondary" size="icon" aria-label={t("Copy API key")} onClick={copySecret}><Copy /></Button>
                 </div>
               </div>
-              <label className="flex items-start gap-2 text-sm text-fg-muted">
-                <input type="checkbox" className="mt-1 size-4 accent-current" checked={stored} onChange={(e) => setStored(e.target.checked)} data-testid="stored-key" />
-                <span>{t("I have stored this key somewhere safe.")}</span>
-              </label>
+              <div className="flex items-start gap-2 text-sm text-fg-muted">
+                <Checkbox id="stored-key-check" className="mt-0.5" checked={stored} onCheckedChange={setStored} data-testid="stored-key" />
+                <label htmlFor="stored-key-check">{t("I have stored this key somewhere safe.")}</label>
+              </div>
             </div>
             <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
               <Button onClick={() => close(false)} disabled={!stored} data-testid="done-create-key">{t("Done")}</Button>
@@ -135,7 +136,7 @@ export function CreateKeyDialog({ open, onOpenChange, defaultScopes = ["read"], 
                 <div className="grid gap-2">
                   {SCOPES.map((scope) => (
                     <div key={scope.value} className="pick">
-                      <input id={`scope-${scope.value}`} type="checkbox" className="mt-1 size-4 accent-current" checked={scopes.includes(scope.value)} onChange={() => toggle(scope.value)} data-testid={`scope-${scope.value}`} />
+                      <Checkbox id={`scope-${scope.value}`} className="mt-0.5" checked={scopes.includes(scope.value)} onCheckedChange={() => toggle(scope.value)} data-testid={`scope-${scope.value}`} />
                       <Label htmlFor={`scope-${scope.value}`} className="grid gap-0.5 font-normal">
                         <span className="font-medium">{tText(scope.label)}</span>
                         <span className="text-fg-muted">{tText(scope.help)}</span>
@@ -150,7 +151,7 @@ export function CreateKeyDialog({ open, onOpenChange, defaultScopes = ["read"], 
                       <div className="picks">
                         {group.scopes.map((scope) => (
                           <div key={scope.value} className="pick">
-                            <input id={`scope-${scope.value}`} type="checkbox" className="mt-1 size-4 accent-current" checked={scopes.includes(/* SAFETY: scope.value only comes from lib/scopes.ts vocabulary, all members of the spec scope enum. */ scope.value as Scope)} onChange={() => toggle(/* SAFETY: same invariant as checked above; scope.value is only ever a lib/scopes.ts vocabulary value. */ scope.value as Scope)} data-testid={`scope-${scope.value}`} />
+                            <Checkbox id={`scope-${scope.value}`} className="mt-0.5" checked={scopes.includes(/* SAFETY: scope.value only comes from lib/scopes.ts vocabulary, all members of the spec scope enum. */ scope.value as Scope)} onCheckedChange={() => toggle(/* SAFETY: same invariant as checked above; scope.value is only ever a lib/scopes.ts vocabulary value. */ scope.value as Scope)} data-testid={`scope-${scope.value}`} />
                             <Label htmlFor={`scope-${scope.value}`} className="grid gap-0.5 font-normal">
                               <span className="font-medium">{tText(scope.label)} <span className="mono text-xs text-fg-muted">{scope.value}</span></span>
                               <span className="text-fg-muted">{tText(scope.help, { resource: tText(group.label).toLowerCase() })}</span>

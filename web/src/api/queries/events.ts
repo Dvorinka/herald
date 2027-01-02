@@ -112,7 +112,7 @@ export function useEventStream(type: string, subjectId: string, enabled: boolean
 }
 
 /** The Event log screen: the same event list, optionally one subject (oldest first). While `live` is on it tails the stream instead of polling: each frame invalidates the list so the server applies the same filters. */
-export function useEventLog(type: string, subjectId: string, live: boolean) {
+export function useEventLog(type: string, subjectId: string, live: boolean, mode?: "live" | "test") {
   const p = useProject();
   const qc = useQueryClient();
   const streamState = useEventStream(
@@ -127,11 +127,11 @@ export function useEventLog(type: string, subjectId: string, live: boolean) {
     ),
   );
   const query = useInfiniteQuery({
-    queryKey: [p, "event-log", type, subjectId],
+    queryKey: [p, "event-log", type, subjectId, mode ?? "live"],
     queryFn: ({ pageParam }) =>
       unwrap(
         api.GET("/v1/events", {
-          params: { header: scoped(p), query: { limit: 50, cursor: pageParam, type: type || undefined, subject_id: subjectId || undefined } },
+          params: { header: scoped(p), query: { limit: 50, cursor: pageParam, type: type || undefined, subject_id: subjectId || undefined, mode } },
         }),
       ),
     // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.

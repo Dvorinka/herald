@@ -12,6 +12,7 @@ import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/compone
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { NumberField } from "@/components/ui/number-field";
 import { Label } from "@/components/ui/label";
 import { formatRelative } from "@/lib/format";
 import { t, useLocale } from "@/lib/i18n";
@@ -165,15 +166,15 @@ function SendVerificationDialog({
           <div className="grid grid-cols-3 gap-3">
             <div className="field">
               <Label htmlFor="ver-len">{t("Digits")}</Label>
-              <Input id="ver-len" type="number" min={4} max={8} value={codeLength} onChange={(e) => setCodeLength(e.target.value)} />
+              <NumberField id="ver-len" min={4} max={8} value={codeLength} onChange={(e) => setCodeLength(e.target.value)} />
             </div>
             <div className="field">
               <Label htmlFor="ver-ttl">{t("TTL (sec)")}</Label>
-              <Input id="ver-ttl" type="number" min={60} max={3600} value={ttlSeconds} onChange={(e) => setTtlSeconds(e.target.value)} />
+              <NumberField id="ver-ttl" min={60} max={3600} value={ttlSeconds} onChange={(e) => setTtlSeconds(e.target.value)} />
             </div>
             <div className="field">
               <Label htmlFor="ver-max">{t("Max attempts")}</Label>
-              <Input id="ver-max" type="number" min={1} max={10} value={maxAttempts} onChange={(e) => setMaxAttempts(e.target.value)} />
+              <NumberField id="ver-max" min={1} max={10} value={maxAttempts} onChange={(e) => setMaxAttempts(e.target.value)} />
             </div>
           </div>
           {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}

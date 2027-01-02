@@ -12,6 +12,7 @@ import { Glyph, Mark } from "@/components/brand/marks";
 import { ErrorState, Loading, Seg } from "@/components/common";
 import { DnsActions, DnsRecords, ProviderInstructions } from "@/components/dns-records";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { LocaleSwitcher } from "@/components/locale-switcher";
@@ -131,10 +132,9 @@ function AddDomain({ onAdded }: { onAdded: (id: string) => void }) {
           </div>
         </div>
       )}
-      <details className="api">
-        <summary><Terminal size={16} />{t("Show the API call this step makes")}</summary>
+      <Disclosure className="api" summary={<span className="inline-flex items-center gap-2"><Terminal size={16} />{t("Show the API call this step makes")}</span>}>
         <pre className="code">{`POST /v1/domains   ${payload}`}</pre>
-      </details>
+      </Disclosure>
     </>
   );
 }
@@ -201,10 +201,9 @@ function Records({ id, onBack, onContinue }: { id: string; onBack: () => void; o
       </div>
       <ProviderInstructions instructions={instructions} />
       <DnsRecords records={recs} />
-      <details className="api">
-        <summary><Terminal size={16} />{t("Show the API calls this step makes")}</summary>
+      <Disclosure className="api" summary={<span className="inline-flex items-center gap-2"><Terminal size={16} />{t("Show the API calls this step makes")}</span>}>
         <pre className="code">{`GET  /v1/domains/${id}/records\nPOST /v1/domains/${id}/verify   `}<span className="c">{t("# every {seconds} s while this page is open", { seconds: POLL / 1000 })}</span></pre>
-      </details>
+      </Disclosure>
       <div className="ob-foot">
         <Button variant="ghost" onClick={onBack}><ArrowLeft />{t("Back")}</Button>
         {receivingOnly ? (

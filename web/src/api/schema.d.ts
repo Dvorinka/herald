@@ -5950,6 +5950,10 @@ export interface components {
              * @enum {string}
              */
             locale: "" | "en" | "cs";
+            /** @description Optional dashboard UI customization preferences (overview_sections, pinned_nav, hidden_nav, accent, default_range, saved_email_filters) */
+            ui_prefs?: {
+                [key: string]: unknown;
+            };
         };
         PreferencesUpdate: {
             /** @enum {string} */
@@ -5963,6 +5967,10 @@ export interface components {
              * @enum {string}
              */
             locale?: "" | "en" | "cs";
+            /** @description Partial merge update for dashboard UI customization preferences (max 32 KiB) */
+            ui_prefs?: {
+                [key: string]: unknown;
+            };
         };
         TotpEnrollResponse: {
             /** @description Base32 TOTP secret, shown once so the user can add it to an authenticator app by hand. */

@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatHour, formatNumber, formatPercent } from "@/lib/format";
 import { intlLocale, t, tn, tText, useLocale } from "@/lib/i18n";
+import { useMode } from "@/lib/mode";
 import { useProject } from "@/lib/project";
 
 import { Health } from "./overview";
@@ -369,12 +370,13 @@ function DeliverabilitySection({ domain }: { domain: string }) {
 export default function Analytics() {
   useLocale();
   const project = useProject();
+  const mode = useMode();
   const [range, setRange] = useState<Range>("24h");
   const [domain, setDomain] = useState("");
   const [tag, setTag] = useState("");
   const [tagDraft, setTagDraft] = useState("");
   const [groupBy, setGroupBy] = useState<GroupBy>("");
-  const stats = useStats(range, { domain: domain || undefined, tag: tag || undefined, groupBy: groupBy || undefined });
+  const stats = useStats(range, { mode, domain: domain || undefined, tag: tag || undefined, groupBy: groupBy || undefined });
   const domains = useDomains();
   const me = useMe();
   const projectName = me.data?.projects.find((p) => p.slug === project)?.name ?? project;

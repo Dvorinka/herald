@@ -4,12 +4,13 @@ import { Fragment, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import { Recent } from "@/components/brand/recent";
-import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { CurlButton, Empty, ErrorState, Loading, PageHead, TestModeEmpty } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatRelative } from "@/lib/format";
 import { t, tText, useLocale } from "@/lib/i18n";
 import { getSmsInbound, type SmsInboundMessage } from "@/lib/sms";
+import { useMode } from "@/lib/mode";
 import { useProject } from "@/lib/project";
 import { SMS_INBOUND_ACTIONS, SendSmsDialog, SmsInboundActionWord, canSendSms, senderName, useProjectRole, useSmsInbound, useSmsSenders } from "./sms-shared";
 
@@ -60,6 +61,7 @@ function InboundDetail({ message, canReply, onReply }: { message: SmsInboundMess
 export default function SmsInbound() {
   useLocale();
   const project = useProject();
+  const mode = useMode();
   const navigate = useNavigate();
   const role = useProjectRole();
   const canReply = canSendSms(role);
@@ -101,6 +103,15 @@ export default function SmsInbound() {
     setDetail(null);
     void getSmsInbound(project, id).then(setDetail).catch(() => undefined);
   };
+
+  if (mode === "test") {
+    return (
+      <div className="grid gap-5">
+        <PageHead title={t("Inbound SMS")} sub={t("Replies and keyword actions received from your SMS senders.")} />
+        <TestModeEmpty channel={t("inbound SMS")} onSwitchLive={() => void navigate(`/p/${project}/sms/inbound`)} />
+      </div>
+    );
+  }
 
   return (
     <div className="grid gap-5">

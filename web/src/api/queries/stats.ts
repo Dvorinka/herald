@@ -42,6 +42,7 @@ export function useStats(
     groupBy?: "domain" | "tag" | "provider" | "template" | "topic" | undefined;
     mode?: "live" | "test" | undefined;
   } = {},
+  refetchInterval: number | false = LIVE,
 ) {
   const p = useProject();
   return useQuery({
@@ -62,7 +63,7 @@ export function useStats(
         }),
       ),
     placeholderData: keepPreviousData,
-    refetchInterval: LIVE,
+    refetchInterval,
   });
 }
 

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -22,14 +23,30 @@ import (
 // preferencesRequest carries the partial update: a nil field keeps its
 // current value, so PUT merges instead of replacing the whole object.
 type preferencesRequest struct {
-	Theme    *string `json:"theme"`
-	Density  *string `json:"density"`
-	Timezone *string `json:"timezone"`
-	Locale   *string `json:"locale"`
+	Theme    *string        `json:"theme"`
+	Density  *string        `json:"density"`
+	Timezone *string        `json:"timezone"`
+	Locale   *string        `json:"locale"`
+	UIPrefs  map[string]any `json:"ui_prefs"`
+}
+
+const maxUIPrefsBytes = 32 << 10
+
+var allowedUIPrefKeys = map[string]bool{
+	"overview_sections":   true,
+	"pinned_nav":          true,
+	"hidden_nav":          true,
+	"accent":              true,
+	"default_range":       true,
+	"saved_email_filters": true,
 }
 
 func preferencesJSON(p store.UserPreferences) gin.H {
-	return gin.H{"theme": p.Theme, "density": p.Density, "timezone": p.Timezone, "locale": p.Locale}
+	ui := p.UIPrefs
+	if ui == nil {
+		ui = map[string]any{}
+	}
+	return gin.H{"theme": p.Theme, "density": p.Density, "timezone": p.Timezone, "locale": p.Locale, "ui_prefs": ui}
 }
 
 func (h *handlers) getPreferences(c *gin.Context) {
@@ -86,6 +103,23 @@ func (h *handlers) updatePreferences(c *gin.Context) {
 			current.Locale = *req.Locale
 		default:
 			fail(c, http.StatusBadRequest, "invalid_request", "locale must be en or cs, or empty.")
+			return
+		}
+	}
+	if req.UIPrefs != nil {
+		if current.UIPrefs == nil {
+			current.UIPrefs = map[string]any{}
+		}
+		for k, v := range req.UIPrefs {
+			if !allowedUIPrefKeys[k] {
+				fail(c, http.StatusBadRequest, "invalid_request", "unknown ui_prefs key: "+k)
+				return
+			}
+			current.UIPrefs[k] = v
+		}
+		encoded, err := json.Marshal(current.UIPrefs)
+		if err != nil || len(encoded) > maxUIPrefsBytes {
+			fail(c, http.StatusBadRequest, "invalid_request", "ui_prefs exceeds the 32 KiB limit.")
 			return
 		}
 	}

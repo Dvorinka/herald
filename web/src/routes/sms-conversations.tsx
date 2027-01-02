@@ -3,10 +3,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Plus, Search, Send } from "lucide-react";
 import { m } from "motion/react";
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 
-import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { CurlButton, Empty, ErrorState, Loading, PageHead, TestModeEmpty } from "@/components/common";
 import { Arms, Status } from "@/components/brand/marks";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime, formatRelative, isToday } from "@/lib/format";
 import { t, tn, useLocale } from "@/lib/i18n";
 import { springLayout } from "@/lib/motion";
+import { useMode } from "@/lib/mode";
 import { useProject } from "@/lib/project";
 import { createSmsMessage, getSmsConversation, listSmsConversations, measureSmsBody, type SmsConversationItem, type SmsConversationSummary } from "@/lib/sms";
 import { SendSmsDialog, SmsInboundActionWord, SmsStatusWord, canSendSms, errorText, senderName, useProjectRole, useSmsSenders } from "./sms-shared";
@@ -87,6 +88,8 @@ function Thread({ messages, project, senders }: { messages: SmsConversationItem[
 export default function SmsConversations() {
   useLocale();
   const project = useProject();
+  const mode = useMode();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const role = useProjectRole();
   const canSend = canSendSms(role);
@@ -151,6 +154,15 @@ export default function SmsConversations() {
       setSending(false);
     }
   };
+
+  if (mode === "test") {
+    return (
+      <div className="grid gap-5">
+        <PageHead title={t("SMS conversations")} sub={t("Two-way SMS threads grouped by phone number, with suppression status and inline reply.")} />
+        <TestModeEmpty channel={t("SMS conversations")} onSwitchLive={() => void navigate(`/p/${project}/sms/conversations`)} />
+      </div>
+    );
+  }
 
   return (
     <div className="grid gap-5">

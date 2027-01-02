@@ -4,6 +4,7 @@ import { Link } from "react-router";
 
 import type { Schemas } from "@/api/client";
 import { usePosture } from "@/api/queries/stats";
+import { Disclosure } from "@/components/ui/disclosure";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Meter, Seal } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
@@ -68,8 +69,11 @@ function Advisor({ id, status }: { id: string; status: PostureStatus }) {
   const advice = selfHostingAdvice(id);
   const disconnected = status === "disabled";
   return (
-    <details className="advisor" data-testid={`advisor-${id}`}>
-      <summary>{disconnected ? t("Enable with self-hosted steps") : t("Self-hosting steps")}</summary>
+    <Disclosure
+      className="advisor"
+      testId={`advisor-${id}`}
+      summary={disconnected ? t("Enable with self-hosted steps") : t("Self-hosting steps")}
+    >
       <ol>
         {advice.steps.map((step) => (
           <li key={step}>{tText(step)}</li>
@@ -81,7 +85,7 @@ function Advisor({ id, status }: { id: string; status: PostureStatus }) {
           <CopyButton value={advice.env} label={t("Copy environment hint")} />
         </div>
       )}
-    </details>
+    </Disclosure>
   );
 }
 

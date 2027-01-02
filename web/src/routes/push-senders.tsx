@@ -7,6 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { UnitCard } from "@/components/unit-card";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -289,10 +290,10 @@ function CreatePushSenderDialog({ open, onOpenChange }: { open: boolean; onOpenC
                 <Label htmlFor="push-apns-bundle">{t("Bundle ID")}</Label>
                 <Input id="push-apns-bundle" required value={bundleId} onChange={(e) => setBundleId(e.target.value)} placeholder="com.example.app" data-testid="push-apns-bundle" />
               </div>
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={production} onChange={(e) => setProduction(e.target.checked)} data-testid="push-apns-production" />
-                {t("Production (uncheck for the Apple sandbox)")}
-              </label>
+              <div className="flex items-center gap-2 text-sm">
+                <Checkbox id="push-apns-production" checked={production} onCheckedChange={setProduction} data-testid="push-apns-production" />
+                <label htmlFor="push-apns-production">{t("Production (uncheck for the Apple sandbox)")}</label>
+              </div>
             </>
           )}
           {(kind === "fcm" || kind === "apns") && (

@@ -13,6 +13,7 @@ import { Status } from "@/components/brand/marks";
 import { Empty, ErrorState, Loading, Seg } from "@/components/common";
 import { UnitCard } from "@/components/unit-card";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -405,7 +406,7 @@ function InboundSourceDialog({
                     </Field>
                   </div>
                   <label className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" className="size-4 accent-current" checked={form.deleteAfter} onChange={(e) => set({ deleteAfter: e.target.checked })} data-testid="inbound-source-delete-after" />
+                    <Checkbox id="inbound-source-delete-after" checked={form.deleteAfter} onCheckedChange={(v) => set({ deleteAfter: v })} data-testid="inbound-source-delete-after" />
                     {t("Delete messages after storing them")}
                   </label>
                 </>

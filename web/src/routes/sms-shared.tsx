@@ -9,8 +9,10 @@ import { CapCells } from "@/components/brand/devices";
 import { Status } from "@/components/brand/marks";
 import { Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { NumberField } from "@/components/ui/number-field";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError } from "@/api/client";
@@ -375,16 +377,15 @@ export function SmsTokenDialog({
           <pre className="overflow-x-auto whitespace-pre-wrap rounded-md bg-bg-sunken p-3 font-mono text-xs" data-testid="sms-enrollment-snippet">
             {snippet}
           </pre>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="size-4 accent-current"
+          <div className="flex items-center gap-2 text-sm">
+            <Checkbox
+              id="sms-token-stored"
               checked={stored}
-              onChange={(e) => setStored(e.target.checked)}
+              onCheckedChange={setStored}
               data-testid="sms-token-stored"
             />
-            {t("I have stored this token")}
-          </label>
+            <label htmlFor="sms-token-stored" className="cursor-pointer">{t("I have stored this token")}</label>
+          </div>
         </div>
         <DialogFooter>
           <Button disabled={!stored} onClick={() => close(false)} data-testid="sms-token-done">
@@ -654,7 +655,7 @@ export function CreateSenderDialog({
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="field">
               <Label htmlFor="sms-min-interval">{t("Throughput pacing (min seconds between sends)")}</Label>
-              <Input id="sms-min-interval" type="number" min={0} value={minIntervalSeconds} onChange={(e) => setMinIntervalSeconds(e.target.value)} placeholder={kind === "android" ? "6" : "0"} data-testid="sms-min-interval" />
+              <NumberField id="sms-min-interval" min={0} value={minIntervalSeconds} onChange={(e) => setMinIntervalSeconds(e.target.value)} placeholder={kind === "android" ? "6" : "0"} data-testid="sms-min-interval" />
             </div>
             <div className="field">
               <Label htmlFor="sms-quiet-tz">{t("Quiet hours timezone (IANA)")}</Label>

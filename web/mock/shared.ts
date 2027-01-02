@@ -1658,11 +1658,20 @@ export function prefsFor(req: IncomingMessage): S["Preferences"] {
   const key = cookieValue(req, "herald_mock_prefs") ?? "";
   let prefs = prefsBuckets.get(key);
   if (!prefs) {
-    prefs = { theme: "system", density: "comfortable", timezone: "", locale: "" };
+    prefs = { theme: "system", density: "comfortable", timezone: "", locale: "", ui_prefs: {} };
     prefsBuckets.set(key, prefs);
   }
   return prefs;
 }
+
+const ALLOWED_UI_PREF_KEYS = new Set([
+  "overview_sections",
+  "pinned_nav",
+  "hidden_nav",
+  "accent",
+  "default_range",
+  "saved_email_filters",
+]);
 
 export function preferencesUpdate(body: unknown, myPreferences: S["Preferences"]): S["Preferences"] {
   if (!isObj(body)) throw new HttpError(400, "invalid_request", "Preferences must be a JSON object.");
@@ -1694,6 +1703,20 @@ export function preferencesUpdate(body: unknown, myPreferences: S["Preferences"]
   if (theme === "system" || theme === "light" || theme === "dark") myPreferences.theme = theme;
   if (density === "comfortable" || density === "compact") myPreferences.density = density;
   if (locale === "" || locale === "en" || locale === "cs") myPreferences.locale = locale;
+  const uiPrefs = field(body, "ui_prefs");
+  if (uiPrefs !== undefined) {
+    if (!isObj(uiPrefs)) throw new HttpError(400, "invalid_request", "ui_prefs must be a JSON object.");
+    const merged = new Map<string, unknown>(Object.entries(myPreferences.ui_prefs ?? {}));
+    for (const [k, v] of Object.entries(uiPrefs)) {
+      if (!ALLOWED_UI_PREF_KEYS.has(k)) throw new HttpError(400, "invalid_request", `unknown ui_prefs key: ${k}`);
+      merged.set(k, v);
+    }
+    const nextPrefs = Object.fromEntries(merged);
+    if (new TextEncoder().encode(JSON.stringify(nextPrefs)).byteLength > 32768) {
+      throw new HttpError(400, "invalid_request", "ui_prefs exceeds the 32 KiB limit.");
+    }
+    myPreferences.ui_prefs = nextPrefs;
+  }
   return myPreferences;
 }
 

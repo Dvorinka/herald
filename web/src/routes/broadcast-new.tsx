@@ -11,6 +11,7 @@ import { useTemplates } from "@/api/queries/templates";
 import { ErrorState, Loading, PageHead, Seg, errorText } from "@/components/common";
 import { Picker, templateOptions, topicOptions } from "@/components/pickers";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatDateTime, formatNumber } from "@/lib/format";
@@ -166,7 +167,7 @@ function Composer({ current, templates, segments, topics }: { current?: Broadcas
                 {paced === "paced" && <p className="field-help">{paceOk ? hours > 0 ? tn(hours, "About {count} hour to reach everyone. A slow start is kinder to a new domain.") : t("A slow start is kinder to a new domain.") : t("Enter a whole number from 1 to 1,000,000.")}</p>}
               </div>
               <div className="field">
-                <Label className="items-start leading-normal"><input className="mt-1" type="checkbox" checked={tagged} onChange={(e) => setTagged(e.target.checked)} data-testid="broadcast-utm" />{t("Tag links for web analytics (UTM)")}</Label>
+                <div className="flex items-start gap-2 text-sm leading-normal"><Checkbox id="broadcast-utm-check" className="mt-0.5" checked={tagged} onCheckedChange={setTagged} data-testid="broadcast-utm" /><label htmlFor="broadcast-utm-check" className="cursor-pointer">{t("Tag links for web analytics (UTM)")}</label></div>
                 {tagged && (
                   <div className="trio">
                     {(["source", "medium", "campaign"] as const).map((k) => (

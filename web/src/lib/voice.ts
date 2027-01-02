@@ -93,6 +93,7 @@ export interface VoiceCallFilters {
   status?: string;
   sender_id?: string;
   to?: string;
+  mode?: "live" | "test";
   cursor?: string;
   limit?: number;
 }
@@ -372,6 +373,7 @@ export function listVoiceCalls(project: string, filters: VoiceCallFilters = {}) 
       status: filters.status,
       sender_id: filters.sender_id,
       to: filters.to,
+      mode: filters.mode,
       cursor: filters.cursor,
       limit: filters.limit ?? 50,
     })}`,

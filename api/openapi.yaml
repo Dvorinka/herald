@@ -10531,6 +10531,11 @@ components:
           enum: ['', en, cs]
           description: Dashboard language, or empty for the browser's language
           x-herald-since: v1.0
+        ui_prefs:
+          type: object
+          additionalProperties: true
+          description: Optional dashboard UI customization preferences (overview_sections, pinned_nav, hidden_nav, accent, default_range, saved_email_filters)
+          x-herald-since: v1.18
 
     PreferencesUpdate:
       type: object
@@ -10546,6 +10551,11 @@ components:
           enum: ['', en, cs]
           description: Dashboard language, or empty for the browser's language
           x-herald-since: v1.0
+        ui_prefs:
+          type: object
+          additionalProperties: true
+          description: Partial merge update for dashboard UI customization preferences (max 32 KiB)
+          x-herald-since: v1.18
 
     TotpEnrollResponse:
       type: object

@@ -1,4 +1,4 @@
-import { Menu, Moon, Rows3, Search, Sun } from "lucide-react";
+import { LayoutDashboard, Menu, MessagesSquare, Moon, Rows3, Search, Send, Sun, Users } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, Navigate, Outlet, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
@@ -249,7 +249,7 @@ export function AppShell() {
               </div>
             </header>
             {mode === "test" && <div className="test-band" data-testid="test-band" />}
-            <main className="main" id="main" tabIndex={-1}>
+            <main className="main max-[767px]:pb-20" id="main" tabIndex={-1}>
               <HubBar relPath={location.pathname.startsWith(`/p/${project}/`) ? location.pathname.slice(`/p/${project}/`.length) : ""} />
               <div className="main-inner">
                 <Suspense fallback={<Skeleton className="h-40 w-full rounded-[20px]" />}>
@@ -257,6 +257,31 @@ export function AppShell() {
                 </Suspense>
               </div>
             </main>
+            <nav
+              aria-label={t("Mobile navigation")}
+              data-testid="mobile-bottom-bar"
+              className="fixed inset-x-0 bottom-0 z-30 hidden grid-cols-5 border-t border-border bg-bg/95 px-1 pb-[env(safe-area-inset-bottom)] pt-1 backdrop-blur max-[767px]:grid"
+            >
+              {[
+                { to: `/p/${project}/overview${modeSuffix(mode)}`, label: t("Overview"), Icon: LayoutDashboard },
+                { to: `/p/${project}/emails${modeSuffix(mode)}`, label: t("Mail"), Icon: Send },
+                { to: `/p/${project}/sms/conversations${modeSuffix(mode)}`, label: t("Conversations"), Icon: MessagesSquare },
+                { to: `/p/${project}/contacts${modeSuffix(mode)}`, label: t("Contacts"), Icon: Users },
+              ].map(({ to, label, Icon }) => (
+                <Link key={to} to={to} className="flex min-h-12 flex-col items-center justify-center gap-0.5 text-[10px] text-fg-muted hover:text-fg">
+                  <Icon size={18} strokeWidth={1.6} aria-hidden="true" />
+                  <span className="truncate">{label}</span>
+                </Link>
+              ))}
+              <button
+                type="button"
+                onClick={() => setMenu(true)}
+                className="flex min-h-12 flex-col items-center justify-center gap-0.5 text-[10px] text-fg-muted hover:text-fg"
+              >
+                <Menu size={18} strokeWidth={1.6} aria-hidden="true" />
+                <span className="truncate">{t("More")}</span>
+              </button>
+            </nav>
           </div>
         </div>
         <Sheet open={menu} onOpenChange={setMenu}>
