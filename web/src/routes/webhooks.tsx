@@ -231,6 +231,9 @@ function Inspector({ d }: { d: Delivery }) {
 const EVENT_PRESETS = ["email.*", "email.delivered", "email.bounced", "email.complained", "inbound.*", "inbound.received", "domain.*", "sms.*", "voice.*", "push.*", "webhook.test"];
 const INBOUND_INCLUDE_OPTIONS = ["parsed", "attachments", "raw"] as const;
 type InboundIncludeOption = (typeof INBOUND_INCLUDE_OPTIONS)[number];
+const PAYLOAD_FORMATS = ["herald", "slack", "discord", "teams", "pagerduty"] as const;
+type PayloadFormat = (typeof PAYLOAD_FORMATS)[number];
+const isPayloadFormat = (v: string): v is PayloadFormat => PAYLOAD_FORMATS.some((f) => f === v);
 
 const BULK_REPLAY_STATUSES = ["failed", "retrying", "delivered", "pending"] as const;
 
@@ -339,30 +342,64 @@ function EndpointForm({ initial, onDone }: { initial?: Endpoint; onDone: (secret
   const [inboundInclude, setInboundInclude] = useState<InboundIncludeOption[]>(() =>
     (initial?.inbound_include ?? []).filter((x): x is InboundIncludeOption => INBOUND_INCLUDE_OPTIONS.includes(x)),
   );
+  const [payloadFormat, setPayloadFormat] = useState<PayloadFormat>(() =>
+    initial?.payload_format && isPayloadFormat(initial.payload_format) ? initial.payload_format : "herald",
+  );
+  const [headerRows, setHeaderRows] = useState<{ id: number; name: string; value: string }[]>([]);
+  const [nextRowId, setNextRowId] = useState(1);
+  const [clearHeaders, setClearHeaders] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const toggle = (e: string) => setEvents((cur) => (cur.includes(e) ? cur.filter((x) => x !== e) : [...cur, e]));
   const toggleInclude = (item: InboundIncludeOption) =>
     setInboundInclude((cur) => (cur.includes(item) ? cur.filter((x) => x !== item) : [...cur, item]));
   const wantsInbound = events.some((e) => e === "*" || e.startsWith("inbound."));
+  const addHeaderRow = () => {
+    if (headerRows.length >= 20) return;
+    setClearHeaders(false);
+    setHeaderRows((cur) => [...cur, { id: nextRowId, name: "", value: "" }]);
+    setNextRowId((n) => n + 1);
+  };
   const submit = (ev: React.FormEvent) => {
     ev.preventDefault();
     setError(null);
     if (!/^https?:\/\//.test(url.trim())) return setError(t("Enter a public http(s) URL."));
     if (events.length === 0) return setError(t("Pick at least one event."));
+    const entries = headerRows
+      .map((row) => [row.name.trim(), row.value] as const)
+      .filter(([name]) => name.length > 0);
+    const customHeadersObj = entries.length > 0 ? Object.fromEntries(entries) : undefined;
     const fail = (err: unknown) => setError(err instanceof ApiError ? err.message : t("The request failed."));
     if (initial) {
       update.mutate(
-        { id: initial.id, body: { url: url.trim(), description: description.trim(), events, inbound_include: inboundInclude } },
+        {
+          id: initial.id,
+          body: {
+            url: url.trim(),
+            description: description.trim(),
+            events,
+            inbound_include: inboundInclude,
+            payload_format: payloadFormat,
+            ...(clearHeaders ? { custom_headers: {} } : customHeadersObj ? { custom_headers: customHeadersObj } : {}),
+          },
+        },
         { onSuccess: () => { toast.success(t("Endpoint updated")); onDone(); }, onError: fail },
       );
     } else {
       create.mutate(
-        { url: url.trim(), description: description.trim(), events, inbound_include: wantsInbound ? inboundInclude : [] },
+        {
+          url: url.trim(),
+          description: description.trim(),
+          events,
+          inbound_include: wantsInbound ? inboundInclude : [],
+          payload_format: payloadFormat,
+          ...(customHeadersObj ? { custom_headers: customHeadersObj } : {}),
+        },
         { onSuccess: (r) => { toast.success(t("Endpoint created")); onDone(r.secret); }, onError: fail },
       );
     }
   };
   const busy = create.isPending || update.isPending;
+  const existingHeaderNames = initial?.custom_header_names ?? [];
   return (
     <form onSubmit={submit} className="card grid gap-4 p-5" data-testid="endpoint-form">
       <div className="field">
@@ -373,6 +410,78 @@ function EndpointForm({ initial, onDone }: { initial?: Endpoint; onDone: (secret
         <Label htmlFor="ep-desc">{t("Description")} <span className="subtle">{t("(optional)")}</span></Label>
         <Input id="ep-desc" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={1024} placeholder="Production events" data-testid="endpoint-description" />
       </div>
+      <div className="field">
+        <Label htmlFor="ep-format">{t("Payload format")}</Label>
+        <Select
+          id="ep-format"
+          className={selectCls}
+          value={payloadFormat}
+          onChange={(e) => {
+            if (isPayloadFormat(e.target.value)) setPayloadFormat(e.target.value);
+          }}
+          data-testid="endpoint-payload-format"
+        >
+          <option value="herald">{t("Herald JSON (default)")}</option>
+          <option value="slack">{t("Slack webhook")}</option>
+          <option value="discord">{t("Discord webhook")}</option>
+          <option value="teams">{t("Microsoft Teams")}</option>
+          <option value="pagerduty">{t("PagerDuty Events v2")}</option>
+        </Select>
+        <p className="field-help">{t("Signatures are computed over the formatted payload bytes actually posted.")}</p>
+      </div>
+      <fieldset className="grid gap-2">
+        <legend className="text-sm font-medium">{t("Custom headers")} <span className="subtle">{t("(write-only, max 20)")}</span></legend>
+        {existingHeaderNames.length > 0 && !clearHeaders && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="subtle">{t("Stored headers:")}</span>
+            {existingHeaderNames.map((n) => <span key={n} className="tag mono">{n}</span>)}
+          </div>
+        )}
+        {initial && existingHeaderNames.length > 0 && (
+          <div className="flex items-center gap-2 text-sm">
+            <Checkbox
+              id="ep-clear-headers"
+              checked={clearHeaders}
+              onCheckedChange={(v) => {
+                const checked = v === true;
+                setClearHeaders(checked);
+                if (checked) setHeaderRows([]);
+              }}
+              data-testid="endpoint-clear-headers"
+            />
+            <label htmlFor="ep-clear-headers" className="cursor-pointer">{t("Clear stored custom headers")}</label>
+          </div>
+        )}
+        {!clearHeaders && headerRows.map((row) => (
+          <div key={row.id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2">
+            <Input
+              aria-label={t("Header name")}
+              placeholder="X-Connector-Token"
+              value={row.name}
+              onChange={(e) => setHeaderRows((cur) => cur.map((r) => (r.id === row.id ? { ...r, name: e.target.value } : r)))}
+              data-testid="endpoint-header-name"
+            />
+            <Input
+              aria-label={t("Header value")}
+              type="password"
+              autoComplete="off"
+              placeholder={t("Value (sealed at rest)")}
+              value={row.value}
+              onChange={(e) => setHeaderRows((cur) => cur.map((r) => (r.id === row.id ? { ...r, value: e.target.value } : r)))}
+              data-testid="endpoint-header-value"
+            />
+            <Button type="button" variant="secondary" size="sm" onClick={() => setHeaderRows((cur) => cur.filter((r) => r.id !== row.id))}>
+              {t("Remove")}
+            </Button>
+          </div>
+        ))}
+        <div>
+          <Button type="button" variant="secondary" size="sm" onClick={addHeaderRow} disabled={headerRows.length >= 20} data-testid="endpoint-add-header">
+            <Plus />{t("Add header")}
+          </Button>
+        </div>
+        <p className="field-help">{t("Values are encrypted at rest and never returned. Entering new headers replaces the stored set; leave empty to keep existing headers.")}</p>
+      </fieldset>
       <fieldset className="grid gap-2">
         <legend className="text-sm font-medium">{t("Events")}</legend>
         {EVENT_PRESETS.map((e) => (
@@ -500,8 +609,10 @@ function EndpointView({ ep, switcher }: { ep: Endpoint; switcher: ReactNode }) {
           <div className="ep-sub">
             <span className="mono trunc">{ep.url}</span>
             <span className="tags">
+              {ep.payload_format && ep.payload_format !== "herald" && <span className="tag" data-testid="endpoint-format-badge">{ep.payload_format}</span>}
               {ep.events.map((e) => <span key={e} className="tag">{e}</span>)}
               {(ep.inbound_include ?? []).map((item) => <span key={`inc-${item}`} className="tag">{`inbound:${item}`}</span>)}
+              {(ep.custom_header_names ?? []).map((h) => <span key={`hdr-${h}`} className="tag mono">{h}</span>)}
             </span>
           </div>
         }

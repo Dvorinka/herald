@@ -1,0 +1,57 @@
+# Dokploy Docker Compose stack for Herald.
+# Only bootstrap and topology env vars live here; runtime settings persist in Postgres
+# and sync to HERALD_ENV_FILE (/etc/herald/herald.env) on the herald_env volume.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-herald}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-herald}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-herald} -d ${POSTGRES_DB:-herald}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    image: ${HERALD_IMAGE:-ghcr.io/dvorinka/herald:latest}
+    command: ["migrate", "up"]
+    restart: "no"
+    environment:
+      HERALD_DATABASE_URL: postgres://${POSTGRES_USER:-herald}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-herald}?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    image: ${HERALD_IMAGE:-ghcr.io/dvorinka/herald:latest}
+    command: ["serve"]
+    restart: unless-stopped
+    environment:
+      HERALD_DATABASE_URL: postgres://${POSTGRES_USER:-herald}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-herald}?sslmode=disable
+      HERALD_SECRET_KEY: ${HERALD_SECRET_KEY:?set HERALD_SECRET_KEY}
+      HERALD_ADDR: :8080
+      HERALD_ENV_FILE: /etc/herald/herald.env
+      HERALD_PUBLIC_URL: ${HERALD_PUBLIC_URL:?set HERALD_PUBLIC_URL}
+      HERALD_SECURE_COOKIES: "true"
+      HERALD_TLS_PQ_MODE: hybrid
+    volumes:
+      - herald_env:/etc/herald
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  postgres_data:
+  herald_env:

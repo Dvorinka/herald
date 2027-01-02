@@ -480,3 +480,23 @@ class HeraldClient:
 
     def get_voice_inbound(self, inbound_id: str) -> dict:
         return self._request("GET", f"/v1/voice/inbound/{urllib.parse.quote(inbound_id, safe='')}")
+
+    # --- Security & instance settings & SMS conversations ---
+
+    def get_security_settings(self) -> dict:
+        return self._request("GET", "/v1/settings/security")
+
+    def update_security_settings(self, req: dict) -> dict:
+        return self._request("PATCH", "/v1/settings/security", req)
+
+    def list_instance_settings(self) -> dict:
+        return self._request("GET", "/v1/settings/instance")
+
+    def update_instance_setting(self, key: str, value: str, dry_run: bool = False) -> dict:
+        body: dict = {"values": {key: value}}
+        if dry_run:
+            body["dry_run"] = True
+        return self._request("PATCH", "/v1/settings/instance", body)
+
+    def mark_sms_conversation_read(self, number: str) -> dict:
+        return self._request("POST", f"/v1/sms/conversations/{urllib.parse.quote(number, safe='')}/read", {})

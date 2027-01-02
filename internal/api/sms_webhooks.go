@@ -683,4 +683,5 @@ func (h *handlers) registerSMSProviderWebhookRoutes(r gin.IRouter) {
 	r.POST("/v1/sms-gateway/telnyx/:sender_id/status", h.telnyxSMSStatus)
 	r.POST("/v1/sms-gateway/http/:sender_id", h.httpSMSInbound)
 	r.POST("/v1/sms-gateway/http/:sender_id/status", h.httpSMSStatus)
+	r.POST("/v1/sms-gateway/sns/:sender_id", h.smsSNSInbound)
 }

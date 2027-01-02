@@ -13,6 +13,8 @@ export const routes: Route[] = [
       description: body.description ?? "",
       events: body.events ?? [],
       inbound_include: body.inbound_include ?? [],
+      payload_format: body.payload_format ?? "herald",
+      custom_header_names: body.custom_headers ? Object.keys(body.custom_headers).toSorted() : [],
       status: "enabled",
       failing_since: null,
       old_secret_expires_at: null,
@@ -26,7 +28,13 @@ export const routes: Route[] = [
   ["GET", /^\/v1\/webhook-endpoints\/([\w-]+)$/, ([, id = ""], req) => [200, endpointOut(find(storeFor(req).endpoints, id, "webhook endpoint"))]],
   ["PATCH", /^\/v1\/webhook-endpoints\/([\w-]+)$/, async ([, id = ""], req) => {
     const ep = find(storeFor(req).endpoints, id, "webhook endpoint");
-    Object.assign(ep, endpointFields(await readJson(req), true));
+    const body = endpointFields(await readJson(req), true);
+    if (body.url !== undefined) ep.url = body.url;
+    if (body.description !== undefined) ep.description = body.description;
+    if (body.events !== undefined) ep.events = body.events;
+    if (body.inbound_include !== undefined) ep.inbound_include = body.inbound_include;
+    if (body.payload_format !== undefined) ep.payload_format = body.payload_format;
+    if (body.custom_headers !== undefined) ep.custom_header_names = Object.keys(body.custom_headers).toSorted();
     return [200, endpointOut(ep)];
   }],
   ["DELETE", /^\/v1\/webhook-endpoints\/([\w-]+)$/, ([, id = ""], req) => {

@@ -425,6 +425,8 @@ operations:
     excluded: Provider/Android device webhook and polling protocol; not an agent API operation.
   httpSMSStatusWebhook:
     excluded: Provider/Android device webhook and polling protocol; not an agent API operation.
+  snsSMSInbound:
+    excluded: Provider callback webhook (AWS SNS signature auth); not an agent API operation.
   httpVoiceFeedback:
     excluded: Provider feedback webhook receiver authenticated by provider signature, not an agent operation.
   importContacts:

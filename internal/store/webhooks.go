@@ -32,6 +32,8 @@ type WebhookEndpoint struct {
 	Description             string
 	Events                  []string
 	InboundInclude          []string
+	PayloadFormat           string
+	CustomHeadersEncrypted  []byte
 	SecretEncrypted         []byte
 	PreviousSecrets         []RotatedWebhookSecret
 	PreviousSecretExpiresAt *time.Time
@@ -65,32 +67,68 @@ type WebhookDelivery struct {
 	UpdatedAt     time.Time
 }
 
+// WebhookEndpointOptions holds optional connector fields on endpoint creation.
+type WebhookEndpointOptions struct {
+	PayloadFormat          string
+	CustomHeadersEncrypted []byte
+}
+
+// UpdateWebhookEndpointOptions holds optional connector updates. When
+// SetCustomHeaders is true and CustomHeadersEncrypted is empty, stored headers
+// are cleared to NULL.
+type UpdateWebhookEndpointOptions struct {
+	PayloadFormat          *string
+	SetCustomHeaders       bool
+	CustomHeadersEncrypted []byte
+}
+
 func scanEndpoint(row pgx.Row) (WebhookEndpoint, error) {
 	var ep WebhookEndpoint
-	err := row.Scan(&ep.ID, &ep.ProjectID, &ep.URL, &ep.Description, &ep.Events, &ep.InboundInclude, &ep.SecretEncrypted,
+	err := row.Scan(&ep.ID, &ep.ProjectID, &ep.URL, &ep.Description, &ep.Events, &ep.InboundInclude, &ep.PayloadFormat, &ep.CustomHeadersEncrypted, &ep.SecretEncrypted,
 		&ep.PreviousSecretExpiresAt, &ep.Status, &ep.FailingSince, &ep.CreatedAt)
-	if err == nil && ep.InboundInclude == nil {
-		ep.InboundInclude = []string{}
+	if err == nil {
+		if ep.InboundInclude == nil {
+			ep.InboundInclude = []string{}
+		}
+		if ep.PayloadFormat == "" {
+			ep.PayloadFormat = "herald"
+		}
 	}
 	return ep, err
 }
 
-const endpointColumns = `id, project_id, url, description, events, inbound_include, secret_encrypted, previous_secret_expires_at, status, failing_since, created_at`
+const endpointColumns = `id, project_id, url, description, events, inbound_include, payload_format, custom_headers_encrypted, secret_encrypted, previous_secret_expires_at, status, failing_since, created_at`
 
 func (s *Store) CreateWebhookEndpoint(ctx context.Context, projectID, url, description string, events, inboundInclude []string, secretEncrypted []byte, actors ...EventActor) (WebhookEndpoint, error) {
+	return s.CreateWebhookEndpointWithOptions(ctx, projectID, url, description, events, inboundInclude, secretEncrypted, WebhookEndpointOptions{}, actors...)
+}
+
+func (s *Store) CreateWebhookEndpointWithOptions(ctx context.Context, projectID, url, description string, events, inboundInclude []string, secretEncrypted []byte, opts WebhookEndpointOptions, actors ...EventActor) (WebhookEndpoint, error) {
 	if inboundInclude == nil {
 		inboundInclude = []string{}
 	}
-	ep := WebhookEndpoint{ID: id.New("we"), ProjectID: projectID, URL: url, Description: description, Events: events, InboundInclude: inboundInclude, SecretEncrypted: secretEncrypted, Status: "enabled"}
+	payloadFormat := opts.PayloadFormat
+	if payloadFormat == "" {
+		payloadFormat = "herald"
+	}
+	var customHeaders []byte
+	if len(opts.CustomHeadersEncrypted) > 0 {
+		customHeaders = opts.CustomHeadersEncrypted
+	}
+	ep := WebhookEndpoint{
+		ID: id.New("we"), ProjectID: projectID, URL: url, Description: description, Events: events,
+		InboundInclude: inboundInclude, PayloadFormat: payloadFormat, CustomHeadersEncrypted: customHeaders,
+		SecretEncrypted: secretEncrypted, Status: "enabled",
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return WebhookEndpoint{}, fmt.Errorf("begin create webhook endpoint: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	err = tx.QueryRow(ctx, `
-		INSERT INTO webhook_endpoints (id, project_id, url, description, events, inbound_include, secret_encrypted)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING created_at`, ep.ID, projectID, url, description, events, inboundInclude, secretEncrypted,
+		INSERT INTO webhook_endpoints (id, project_id, url, description, events, inbound_include, payload_format, custom_headers_encrypted, secret_encrypted)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		RETURNING created_at`, ep.ID, projectID, url, description, events, inboundInclude, payloadFormat, customHeaders, secretEncrypted,
 	).Scan(&ep.CreatedAt)
 	if err != nil {
 		return WebhookEndpoint{}, fmt.Errorf("create webhook endpoint: %w", err)
@@ -110,12 +148,20 @@ func (s *Store) CreateWebhookEndpoint(ctx context.Context, projectID, url, descr
 // leave their column unchanged; a non-nil inboundInclude pointing at an
 // empty slice clears the selection.
 func (s *Store) UpdateWebhookEndpoint(ctx context.Context, projectID, endpointID string, url, description *string, events []string, inboundInclude *[]string, actor EventActor) (WebhookEndpoint, error) {
+	return s.UpdateWebhookEndpointWithOptions(ctx, projectID, endpointID, url, description, events, inboundInclude, UpdateWebhookEndpointOptions{}, actor)
+}
+
+func (s *Store) UpdateWebhookEndpointWithOptions(ctx context.Context, projectID, endpointID string, url, description *string, events []string, inboundInclude *[]string, opts UpdateWebhookEndpointOptions, actor EventActor) (WebhookEndpoint, error) {
 	if events != nil && len(events) == 0 {
 		return WebhookEndpoint{}, errors.New("webhook endpoint events must not be empty")
 	}
 	var includeArg []string
 	if inboundInclude != nil {
 		includeArg = *inboundInclude
+	}
+	var customHeaders []byte
+	if opts.SetCustomHeaders && len(opts.CustomHeadersEncrypted) > 0 {
+		customHeaders = opts.CustomHeadersEncrypted
 	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -127,9 +173,11 @@ func (s *Store) UpdateWebhookEndpoint(ctx context.Context, projectID, endpointID
 		SET url = COALESCE($3::text, url),
 		    description = COALESCE($4::text, description),
 		    events = COALESCE($5::text[], events),
-		    inbound_include = COALESCE($6::text[], inbound_include)
+		    inbound_include = COALESCE($6::text[], inbound_include),
+		    payload_format = COALESCE($7::text, payload_format),
+		    custom_headers_encrypted = CASE WHEN $8::boolean THEN $9::bytea ELSE custom_headers_encrypted END
 		WHERE project_id = $1 AND id = $2
-		RETURNING `+endpointColumns, projectID, endpointID, url, description, events, includeArg))
+		RETURNING `+endpointColumns, projectID, endpointID, url, description, events, includeArg, opts.PayloadFormat, opts.SetCustomHeaders, customHeaders))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return WebhookEndpoint{}, ErrNotFound
 	}

@@ -490,4 +490,33 @@ export class Herald {
       },
     };
   }
+
+  get securitySettings() {
+    return {
+      get: () => this.#req<components["schemas"]["SecuritySettings"]>("/v1/settings/security"),
+      update: (req: components["schemas"]["SecuritySettingsUpdate"]) =>
+        this.#req<components["schemas"]["SecuritySettings"]>("/v1/settings/security", {
+          method: "PATCH",
+          body: JSON.stringify(req),
+        }),
+    };
+  }
+
+  get instanceSettings() {
+    return {
+      list: () => this.#req<components["schemas"]["InstanceSettingsSnapshot"]>("/v1/settings/instance"),
+      update: (key: string, value: string, dryRun?: boolean) =>
+        this.#req<components["schemas"]["InstanceSettingsUpdateResult"]>("/v1/settings/instance", {
+          method: "PATCH",
+          body: JSON.stringify({ values: Object.fromEntries([[key, value]]), ...(dryRun ? { dry_run: true } : {}) }),
+        }),
+    };
+  }
+
+  markSMSConversationRead(number: string) {
+    return this.#req<{ peer_number: string; unread_count: number; updated: number }>(
+      `/v1/sms/conversations/${encodeURIComponent(number)}/read`,
+      { method: "POST", body: JSON.stringify({}) },
+    );
+  }
 }

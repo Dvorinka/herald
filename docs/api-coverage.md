@@ -4,12 +4,12 @@
 
 Every operation in [api/openapi.yaml](../api/openapi.yaml) has a decision: a CLI command, an MCP task tool and action, or an explicit reason it is deliberately excluded from agent surfaces. [internal/surface/coverage.yaml](../internal/surface/coverage.yaml) is the source of truth; `TestAPICoverageComplete` and `go run ./scripts/surface_docs --check` fail CI when a new API operation lacks a decision.
 
-- API operations: **377**
+- API operations: **378**
 - Non-excluded operations: **302**
 - CLI decisions: **302** (mapping to **252** unique CLI commands)
 - MCP decisions: **275** (mapping to **227** unique tool/action pairs)
 - MCP-excluded operations: **27**
-- Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **75**
+- Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **76**
 
 Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with the native or compatibility capability where one exists; they are not additional distinct reachable operations. Three Resend-only operations (`resendGetDomain`, `resendUpdateBroadcast`, `resendUpdateEmail`) route through `/resend/*` with API-key auth only, so dashboard sessions cannot call them; `resendGetReceivedEmailAttachment` is CLI-shared with native `getInboundAttachment` and MCP-excluded because agent surfaces use the native binary attachment action. All other CLI/MCP traffic speaks the native `/v1` contract.
 
@@ -335,6 +335,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `setProjectRateLimits` | PUT | `/v1/projects/{slug}/rate-limits` | `herald projects rate-limits set` | `projects` / `rate_limits_set` |  |
 | `simulateSandboxEmail` | POST | `/v1/sandbox/simulate` | `herald emails simulate-sandbox` | `emails` / `simulate_sandbox` |  |
 | `smsDeviceHeartbeat` | POST | `/v1/sms-gateway/heartbeat` | excluded | excluded | Provider/Android device webhook and polling protocol; not an agent API operation. |
+| `snsSMSInbound` | POST | `/v1/sms-gateway/sns/{sender_id}` | excluded | excluded | Provider callback webhook (AWS SNS signature auth); not an agent API operation. |
 | `startBroadcast` | POST | `/v1/broadcasts/{id}/start` | `herald broadcasts start` | `broadcasts` / `start` |  |
 | `startInboundSourceOAuth` | GET | `/v1/inbound-sources/oauth/start` | excluded | excluded | Browser OAuth redirect flow for mailbox consent. |
 | `startOIDCLogin` | GET | `/v1/auth/oidc/login` | excluded | excluded | Browser OIDC redirect plumbing. |

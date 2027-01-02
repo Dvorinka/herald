@@ -25,6 +25,7 @@ var sealedColumnsToRotate = []sealedColumn{
 	{"providers", "credentials_encrypted"},
 	{"inbound_sources", "credentials_encrypted"},
 	{"webhook_endpoints", "secret_encrypted"},
+	{"webhook_endpoints", "custom_headers_encrypted"},
 	{"webhook_endpoint_previous_secrets", "secret_encrypted"},
 	{"users", "totp_secret_enc"},
 	{"users", "totp_pending_enc"},

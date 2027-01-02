@@ -45,6 +45,15 @@ spec:
               protocol: TCP
           env:
             {{- include "herald.env" . | nindent 12 }}
+            {{- if .Values.envFile.enabled }}
+            - name: HERALD_ENV_FILE
+              value: {{ .Values.envFile.mountPath | quote }}
+            {{- end }}
+          {{- if .Values.envFile.enabled }}
+          volumeMounts:
+            - name: herald-env
+              mountPath: {{ dir .Values.envFile.mountPath }}
+          {{- end }}
           livenessProbe:
             httpGet:
               path: /healthz
@@ -61,6 +70,16 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
+      {{- if .Values.envFile.enabled }}
+      volumes:
+        - name: herald-env
+          {{- if .Values.envFile.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.envFile.existingClaim }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

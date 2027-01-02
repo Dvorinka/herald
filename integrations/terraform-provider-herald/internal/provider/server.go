@@ -40,6 +40,7 @@ func New() *Provider {
 		newInboundRouteResource(),
 		newTemplateResource(),
 		newSuppressionResource(),
+		newSecuritySettingsResource(),
 	}
 	byType := make(map[string]resource, len(res))
 	for _, r := range res {

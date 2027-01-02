@@ -255,8 +255,34 @@ HERALD_OUTBOUND_PROVIDER=smtp  # plus HERALD_SMTP_* / AWS_* as needed
 
 Set the herald service's start command to `herald migrate up && herald serve`
 (or run migrations from the Railway CLI once after the first deploy) and
-generate a public domain for port 8080. `herald init <slug>` runs via the
-service's shell in the dashboard.
+generate a public domain for port 8080. Attach a volume (for example `/data`)
+and set `HERALD_ENV_FILE=/data/herald.env` so Settings Sovereignty writeback
+persists across restarts. `herald init <slug>` runs via the service's shell in
+the dashboard.
+
+## One-click deployments and reverse proxies
+
+Every platform manifest below keeps only **bootstrap and topology** environment
+variables (`HERALD_DATABASE_URL`, `HERALD_SECRET_KEY`, `HERALD_ADDR`,
+`HERALD_ENV_FILE`, `HERALD_PUBLIC_URL`, `HERALD_SECURE_COOKIES`,
+`HERALD_TLS_PQ_MODE`). Configure outbound providers, S3 storage, OIDC, VAPID,
+rate limits, and retention inside **Settings -> Instance**, via
+`herald settings set`, or via MCP. Changes persist in PostgreSQL and sync
+atomically to `HERALD_ENV_FILE`.
+
+| Target | Manifest | Managed `HERALD_ENV_FILE` path | Notes |
+|---|---|---|---|
+| Docker Compose (prod + optional Caddy) | `docker-compose.prod.yml` | `/etc/herald/herald.env` (`herald_env` volume) | Enable TLS 1.3 auto-HTTPS with `--profile caddy` and `HERALD_DOMAIN` |
+| Installer script | `scripts/install-app.sh` | `/etc/herald/herald.env` | Supports `--image`, `--build`, `--caddy --domain HOST`, `--ha`, `--dry-run` |
+| Caddy 2 | `deploy/caddy/Caddyfile` | n/a (proxy) | TLS 1.3, `flush_interval -1` for SSE, 45 MB max body |
+| Nginx | `deploy/nginx/herald.conf` | n/a (proxy) | `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1`, SSE unbuffered |
+| Render Blueprint | `render.yaml` | `/etc/herald/herald.env` (1 GB disk) | Includes Postgres 16 and pre-deploy migrate |
+| Railway | `deploy/railway/railway.json` | `/data/herald.env` (volume) | Pre-deploy `/herald migrate up` and `/healthz` check |
+| Coolify | `deploy/coolify/docker-compose.yml` | `/etc/herald/herald.env` (`herald_env` volume) | Uses Coolify `SERVICE_PASSWORD_*` and `SERVICE_BASE64_32_*` helpers |
+| Dokploy | `deploy/dokploy/docker-compose.yml` | `/etc/herald/herald.env` (`herald_env` volume) | Set `POSTGRES_PASSWORD`, `HERALD_SECRET_KEY`, `HERALD_PUBLIC_URL` |
+| DigitalOcean App Platform | `deploy/digitalocean/app.yaml` | `/tmp/herald.env` (Postgres authoritative) | Pre-deploy migrate job and managed PG 16 |
+| Helm / Kubernetes | `deploy/helm/herald/` | `/etc/herald/herald.env` (`envFile.enabled: true`) | Defaults `HERALD_TLS_PQ_MODE: hybrid`; opt-in `networkPolicy.enabled: true` |
+| Bare VM / systemd | `deploy/systemd/herald.service` | `/etc/herald/herald.env` | Mode `0600` atomic writeback with flock and backups |
 
 ## Bare VM with systemd
 

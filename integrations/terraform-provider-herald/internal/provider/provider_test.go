@@ -207,7 +207,7 @@ func TestProviderSchemaAndResources(t *testing.T) {
 	}
 	for _, want := range []string{
 		"herald_domain", "herald_provider", "herald_api_key", "herald_webhook_endpoint",
-		"herald_inbound_route", "herald_template", "herald_suppression",
+		"herald_inbound_route", "herald_template", "herald_suppression", "herald_security_settings",
 	} {
 		if !names[want] {
 			t.Errorf("missing resource %s", want)
@@ -306,7 +306,7 @@ func TestImportAndUpgradeState(t *testing.T) {
 	p := New()
 	for _, typeName := range []string{
 		"herald_domain", "herald_provider", "herald_api_key", "herald_webhook_endpoint",
-		"herald_inbound_route", "herald_template", "herald_suppression",
+		"herald_inbound_route", "herald_template", "herald_suppression", "herald_security_settings",
 	} {
 		resp, err := p.ImportResourceState(context.Background(), &tfplugin6.ImportResourceStateRequest{TypeName: typeName, ID: "id_123"})
 		if err != nil {
@@ -496,6 +496,8 @@ func TestWebhookEndpointLifecycle(t *testing.T) {
 		"description":     cty.StringVal("production"),
 		"events":          stringListVal("email.*"),
 		"inbound_include": stringListVal("parsed"),
+		"payload_format":  cty.StringVal("slack"),
+		"custom_headers":  cty.MapVal(map[string]cty.Value{"X-Env": cty.StringVal("prod")}),
 	})
 	if len(replaces) != 0 {
 		t.Fatalf("webhook replace: %v", replaces)
@@ -504,9 +506,14 @@ func TestWebhookEndpointLifecycle(t *testing.T) {
 		"description":     planned["description"],
 		"events":          planned["events"],
 		"inbound_include": planned["inbound_include"],
+		"payload_format":  planned["payload_format"],
+		"custom_headers":  planned["custom_headers"],
 	})
-	if updated.str("description") != "production" || updated.str("secret") != "whsec_test_secret" {
+	if updated.str("description") != "production" || updated.str("secret") != "whsec_test_secret" || updated.str("payload_format") != "slack" {
 		t.Fatalf("update state: %v", updated)
+	}
+	if names := updated.listVal("custom_header_names"); strings.Join(names, ",") != "X-Env" {
+		t.Fatalf("custom_header_names = %v", names)
 	}
 	patch := m.bodies["PATCH /v1/webhook-endpoints/we_001"]
 	if patch["description"] != "production" || patch["url"] != "https://hooks.example.com/herald" {
@@ -713,5 +720,34 @@ func TestUseStateForUnknownKeepsPriorComputedValue(t *testing.T) {
 	planned, has := decodeObjectForTest(t, s, resp.PlannedState)
 	if !has || planned.str("id") != "dom_9" || !planned.boolVal("sending") {
 		t.Fatalf("UseStateForUnknown not applied: id=%v sending=%v", planned["id"], planned["sending"])
+	}
+}
+
+func TestSecuritySettingsLifecycle(t *testing.T) {
+	m := newMockHerald(t)
+	p := configureProviderForTest(t, m)
+	cfg := securitySettingsSchema.newObject()
+	cfg.setBool("require_totp", true)
+	cfg.setBool("encrypt_bodies_at_rest", true)
+	cfg.setBool("siem_enabled", true)
+	cfg.setStr("siem_webhook_url", "https://siem.example.com/ingest")
+
+	out := createViaProvider(t, p, "herald_security_settings", cfg)
+	if out.str("id") != "security" || !out.boolVal("require_totp") || !out.boolVal("siem_webhook_set") {
+		t.Fatalf("create security state: %v", out)
+	}
+	read, ok := readViaProvider(t, p, "herald_security_settings", out)
+	if !ok || !read.boolVal("encrypt_bodies_at_rest") || !read.boolVal("siem_enabled") {
+		t.Fatalf("read security state: %v", read)
+	}
+	updated := applyUpdateViaProvider(t, p, "herald_security_settings", read, map[string]cty.Value{
+		"require_totp": cty.BoolVal(false),
+	})
+	if updated.boolVal("require_totp") {
+		t.Fatalf("expected require_totp=false after update: %v", updated)
+	}
+	deleteViaProvider(t, p, "herald_security_settings", updated)
+	if _, ok := readViaProvider(t, p, "herald_security_settings", updated); !ok {
+		t.Fatal("security settings should remain readable after state delete")
 	}
 }

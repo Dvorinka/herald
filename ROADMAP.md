@@ -793,11 +793,11 @@ over ENV and update the managed ENV file. Bootstrap-only values stay ENV-only.
 - [x] MCP OAuth 2.1 + PKCE (S256) + RFC 7591 Dynamic Client Registration + RFC 9728 protected-resource metadata + consent screen + active grants revocation (`H9`).
 - [x] Dashboard 2 completion: real system-wide density tokens & Appearance tab (`H6`), persistent `ui_prefs` customization (`H15`), zero raw native controls with static guard (`H10`), exhaustive route & Czech i18n parity audits (`H1` + `H14`), mobile bottom bar & nav pin/hide (`H4`), smart one-field connections + QR pairing + OAuth mailbox consent (`H8`), page-by-page polish + inbound `status_counts` + keyboard route reordering + font preloads (`H11` + `H13` + `H16`).
 
-### v1.19 - Agent-Grade CLI, Connectors & One-Click Deployments *(active)*
+### v1.19 - Agent-Grade CLI, Connectors & One-Click Deployments *(complete)*
 
 - [x] Agent-grade CLI: `--output json|jsonl|table|yaml`, `--fields` dot-path projection, `--quiet`, `--all`/`--max-pages` auto-pagination, `herald schema [noun] [verb]`, `herald status`, `herald setup`, and `herald webhooks listen --forward`.
-- [ ] Connectors: AWS SNS two-way inbound SMS (`POST /v1/sms-gateway/sns/:sender_id`), native webhook payload formatters (`herald|slack|discord|teams|pagerduty`) with sealed write-only custom headers, expanded `integrations/n8n-nodes-herald` and zero-MPL `integrations/terraform-provider-herald` resources, and Go/TS/Python SDK parity.
-- [ ] One-click deployments: `docker-compose.prod.yml` with optional Caddy PQ TLS 1.3 profile, `deploy/caddy/Caddyfile`, `deploy/nginx/herald.conf`, `render.yaml`, `deploy/railway/railway.json`, `deploy/coolify/docker-compose.yml`, `deploy/dokploy/docker-compose.yml`, `deploy/digitalocean/app.yaml`, Helm `NetworkPolicy`/env-file/PQ defaults, and upgraded `scripts/install-app.sh` (`--image`, `--build`, `--caddy --domain`, `--ha`).
+- [x] Connectors: AWS SNS two-way inbound SMS (`POST /v1/sms-gateway/sns/:sender_id`), native webhook payload formatters (`herald|slack|discord|teams|pagerduty`) with sealed write-only custom headers, expanded `integrations/n8n-nodes-herald` and zero-MPL `integrations/terraform-provider-herald` resources, and Go/TS/Python SDK parity.
+- [x] One-click deployments: `docker-compose.prod.yml` with optional Caddy PQ TLS 1.3 profile, `deploy/caddy/Caddyfile`, `deploy/nginx/herald.conf`, `render.yaml`, `deploy/railway/railway.json`, `deploy/coolify/docker-compose.yml`, `deploy/dokploy/docker-compose.yml`, `deploy/digitalocean/app.yaml`, Helm `NetworkPolicy`/env-file/PQ defaults, and upgraded `scripts/install-app.sh` (`--image`, `--build`, `--caddy --domain`, `--ha`).
 
 ### Beyond 1.x (v2.0 - do not start until explicitly opened)
 

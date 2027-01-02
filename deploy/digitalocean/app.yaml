@@ -1,0 +1,58 @@
+# DigitalOcean App Platform spec for Herald.
+# Bootstrap and topology env vars only; runtime settings are managed in the dashboard
+# (Settings -> Instance), CLI, or MCP.
+name: herald
+region: fra
+databases:
+  - name: db
+    engine: PG
+    version: "16"
+    production: false
+jobs:
+  - name: migrate
+    kind: PRE_DEPLOY
+    dockerfile_path: Dockerfile
+    run_command: /herald migrate up
+    github:
+      repo: Dvorinka/herald
+      branch: main
+      deploy_on_push: false
+    envs:
+      - key: HERALD_DATABASE_URL
+        scope: RUN_TIME
+        value: ${db.DATABASE_URL}
+services:
+  - name: api
+    dockerfile_path: Dockerfile
+    run_command: /herald serve
+    http_port: 8080
+    instance_size_slug: apps-s-1vcpu-1gb
+    instance_count: 1
+    health_check:
+      http_path: /healthz
+    github:
+      repo: Dvorinka/herald
+      branch: main
+      deploy_on_push: false
+    envs:
+      - key: HERALD_DATABASE_URL
+        scope: RUN_TIME
+        value: ${db.DATABASE_URL}
+      - key: HERALD_SECRET_KEY
+        scope: RUN_TIME
+        type: SECRET
+      - key: HERALD_ADDR
+        scope: RUN_TIME
+        value: :8080
+      - key: HERALD_ENV_FILE
+        scope: RUN_TIME
+        value: /tmp/herald.env
+      - key: HERALD_SECURE_COOKIES
+        scope: RUN_TIME
+        value: "true"
+      - key: HERALD_TLS_PQ_MODE
+        scope: RUN_TIME
+        value: hybrid
+      - key: HERALD_PUBLIC_URL
+        scope: RUN_TIME
+        value: ${APP_URL}

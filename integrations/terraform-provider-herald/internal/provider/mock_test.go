@@ -17,6 +17,7 @@ import (
 type mockHerald struct {
 	mu       sync.Mutex
 	items    map[string]map[string]map[string]any
+	security map[string]any
 	seq      int
 	bodies   map[string]map[string]any // "METHOD path" -> decoded request body
 	server   *httptest.Server
@@ -29,6 +30,13 @@ func newMockHerald(t *testing.T) *mockHerald {
 	m := &mockHerald{
 		items:  map[string]map[string]map[string]any{},
 		bodies: map[string]map[string]any{},
+		security: map[string]any{
+			"require_totp":                    false,
+			"encrypt_bodies_at_rest":          false,
+			"instance_encrypt_bodies_at_rest": false,
+			"siem_enabled":                    false,
+			"siem_webhook_set":                false,
+		},
 	}
 	for _, c := range []string{"domains", "providers", "api-keys", "webhook-endpoints", "inbound-routes", "templates", "suppressions"} {
 		m.items[c] = map[string]map[string]any{}
@@ -55,6 +63,33 @@ func (m *mockHerald) handle(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(path, "/")
 	if len(parts) < 2 || parts[0] != "v1" {
 		writeJSON(w, http.StatusNotFound, errorEnvelope("not_found", "route not found"))
+		return
+	}
+	if path == "v1/settings/security" {
+		switch r.Method {
+		case http.MethodGet:
+			writeJSON(w, http.StatusOK, cloneMap(m.security))
+		case http.MethodPatch:
+			var body map[string]any
+			if r.Body != nil {
+				raw, _ := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+				if len(strings.TrimSpace(string(raw))) > 0 {
+					_ = json.Unmarshal(raw, &body)
+				}
+			}
+			m.bodies[r.Method+" "+r.URL.Path] = body
+			for _, k := range []string{"require_totp", "encrypt_bodies_at_rest", "siem_enabled"} {
+				if v, ok := body[k]; ok {
+					m.security[k] = v
+				}
+			}
+			if rawURL, ok := body["siem_webhook_url"].(string); ok {
+				m.security["siem_webhook_set"] = strings.TrimSpace(rawURL) != ""
+			}
+			writeJSON(w, http.StatusOK, cloneMap(m.security))
+		default:
+			writeJSON(w, http.StatusMethodNotAllowed, errorEnvelope("method_not_allowed", "method not allowed"))
+		}
 		return
 	}
 	coll := parts[1]
@@ -119,6 +154,20 @@ func (m *mockHerald) handle(w http.ResponseWriter, r *http.Request) {
 			// Credentials are write-only and never echoed back.
 			for k, v := range body {
 				if isProviderCredential(k) {
+					continue
+				}
+				obj[k] = v
+			}
+		} else if coll == "webhook-endpoints" {
+			for k, v := range body {
+				if k == "custom_headers" {
+					names := []any{}
+					if hdrs, ok := v.(map[string]any); ok {
+						for hk := range hdrs {
+							names = append(names, hk)
+						}
+					}
+					obj["custom_header_names"] = names
 					continue
 				}
 				obj[k] = v
@@ -212,6 +261,17 @@ func (m *mockHerald) createObject(coll, id string, body map[string]any) (stored,
 		if _, ok := obj["inbound_include"]; !ok {
 			obj["inbound_include"] = []any{}
 		}
+		if _, ok := obj["payload_format"]; !ok {
+			obj["payload_format"] = "herald"
+		}
+		names := []any{}
+		if hdrs, ok := obj["custom_headers"].(map[string]any); ok {
+			for k := range hdrs {
+				names = append(names, k)
+			}
+			delete(obj, "custom_headers")
+		}
+		obj["custom_header_names"] = names
 		obj["status"] = "enabled"
 		obj["waiting"] = 0
 		obj["failing_since"] = nil

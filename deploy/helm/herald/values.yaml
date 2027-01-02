@@ -75,21 +75,27 @@ databaseURL: ""
 secretKey: ""
 
 # Plain (non-secret) HERALD_* configuration, rendered as env vars.
-# Example:
-# config:
-#   HERALD_LOG_LEVEL: info
-#   HERALD_PUBLIC_URL: https://herald.example.com
-#   HERALD_SECURE_COOKIES: "true"
-#   HERALD_TRUSTED_PROXIES: 10.0.0.0/8
-#   HERALD_OUTBOUND_PROVIDER: smtp
-#   HERALD_SMTP_HOST: smtp.example.com
-#   HERALD_SMTP_PORT: "587"
-#   HERALD_SMTP_USERNAME: mailer
-#   HERALD_SMTP_SECURITY: starttls
-config: {}
+# Runtime providers, storage, OIDC, and limits are preferably managed from
+# Settings -> Instance, CLI (`herald settings set`), or MCP so they persist
+# in Postgres and sync to HERALD_ENV_FILE.
+config:
+  HERALD_TLS_PQ_MODE: hybrid
 
 # Extra env vars (value or valueFrom), appended after config.
 env: []
+
+# Writable managed ENV file mount for Settings Sovereignty writeback.
+envFile:
+  enabled: false
+  mountPath: /etc/herald/herald.env
+  # Optional existing PVC claim name; leaves emptyDir mounted when blank.
+  existingClaim: ""
+
+# Kubernetes NetworkPolicy restricting ingress/egress for API and worker pods.
+networkPolicy:
+  enabled: false
+  # Allow ingress only from namespaces matching these selectors (empty = any).
+  ingressFromNamespaces: []
 
 autoscaling:
   enabled: false

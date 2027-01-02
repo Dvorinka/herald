@@ -3,6 +3,7 @@ package api
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -17,25 +18,78 @@ import (
 	"github.com/Dvorinka/herald/internal/pqc"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
+	"github.com/Dvorinka/herald/internal/webhook"
 )
 
-const webhookDescriptionMaxChars = 1024
+const (
+	webhookDescriptionMaxChars = 1024
+	webhookMaxCustomHeaders    = 20
+	webhookMaxHeaderKeyLen     = 128
+	webhookMaxHeaderValLen     = 2048
+)
 
 type createWebhookEndpointRequest struct {
-	URL            string   `json:"url"`
-	Events         []string `json:"events"`
-	Description    string   `json:"description"`
-	InboundInclude []string `json:"inbound_include"`
+	URL            string            `json:"url"`
+	Events         []string          `json:"events"`
+	Description    string            `json:"description"`
+	InboundInclude []string          `json:"inbound_include"`
+	PayloadFormat  string            `json:"payload_format"`
+	CustomHeaders  map[string]string `json:"custom_headers"`
 }
 
 type updateWebhookEndpointRequest struct {
-	URL            *string   `json:"url"`
-	Events         *[]string `json:"events"`
-	Description    *string   `json:"description"`
-	InboundInclude *[]string `json:"inbound_include"`
+	URL            *string            `json:"url"`
+	Events         *[]string          `json:"events"`
+	Description    *string            `json:"description"`
+	InboundInclude *[]string          `json:"inbound_include"`
+	PayloadFormat  *string            `json:"payload_format"`
+	CustomHeaders  *map[string]string `json:"custom_headers"`
 }
 
-func endpointJSON(ep store.WebhookEndpoint) gin.H {
+func normalizePayloadFormat(raw string) (string, bool) {
+	f := strings.ToLower(strings.TrimSpace(raw))
+	if !webhook.ValidPayloadFormat(f) {
+		return "", false
+	}
+	if f == "" {
+		return "herald", true
+	}
+	return f, true
+}
+
+func (h *handlers) validateAndSealCustomHeaders(hdrs map[string]string) ([]byte, string, int) {
+	if len(hdrs) == 0 {
+		return nil, "", 0
+	}
+	if len(hdrs) > webhookMaxCustomHeaders {
+		return nil, "custom_headers may contain at most 20 entries.", http.StatusBadRequest
+	}
+	clean := make(map[string]string, len(hdrs))
+	for k, v := range hdrs {
+		name := strings.TrimSpace(k)
+		if name == "" || len(name) > webhookMaxHeaderKeyLen || strings.ContainsAny(name, "\r\n\t :") {
+			return nil, "custom_headers contains an invalid header name.", http.StatusBadRequest
+		}
+		if webhook.ReservedCustomHeader(name) {
+			return nil, name + " is a reserved header and cannot be set in custom_headers.", http.StatusBadRequest
+		}
+		if len(v) > webhookMaxHeaderValLen || strings.ContainsAny(v, "\r\n") {
+			return nil, "custom_headers value for " + name + " is invalid or exceeds 2048 bytes.", http.StatusBadRequest
+		}
+		clean[name] = v
+	}
+	raw, err := json.Marshal(clean)
+	if err != nil {
+		return nil, "custom_headers could not be encoded.", http.StatusBadRequest
+	}
+	sealed, err := secret.SealWith(h.secretKeyring, h.secretKey, raw)
+	if err != nil {
+		return nil, "Webhook custom headers cannot be encrypted with this configuration.", http.StatusServiceUnavailable
+	}
+	return sealed, "", 0
+}
+
+func (h *handlers) endpointJSON(ep store.WebhookEndpoint) gin.H {
 	var disableAt any
 	if ep.FailingSince != nil {
 		disableAt = ep.FailingSince.Add(store.WebhookDisableAfter)
@@ -48,7 +102,21 @@ func endpointJSON(ep store.WebhookEndpoint) gin.H {
 	if include == nil {
 		include = []string{}
 	}
+	payloadFormat := ep.PayloadFormat
+	if payloadFormat == "" {
+		payloadFormat = "herald"
+	}
+	customHeaderNames := []string{}
+	if len(ep.CustomHeadersEncrypted) > 0 {
+		if raw, err := secret.OpenWith(h.secretKeyring, h.secretKey, ep.CustomHeadersEncrypted); err == nil {
+			var hdrs map[string]string
+			if json.Unmarshal(raw, &hdrs) == nil {
+				customHeaderNames = webhook.HeaderNames(hdrs)
+			}
+		}
+	}
 	return gin.H{"id": ep.ID, "url": ep.URL, "description": ep.Description, "events": ep.Events, "inbound_include": include,
+		"payload_format": payloadFormat, "custom_header_names": customHeaderNames,
 		"status": ep.Status, "failing_since": ep.FailingSince, "old_secret_expires_at": rotationExpires,
 		"disable_at": disableAt, "waiting": ep.Waiting, "created_at": ep.CreatedAt}
 }
@@ -194,6 +262,11 @@ func (h *handlers) createWebhookEndpoint(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", bad+" is not a valid inbound_include value (raw, parsed, attachments).")
 		return
 	}
+	payloadFormat, ok := normalizePayloadFormat(req.PayloadFormat)
+	if !ok {
+		fail(c, http.StatusBadRequest, "invalid_request", "payload_format must be one of herald, slack, discord, teams, pagerduty.")
+		return
+	}
 	if err := h.webhookGuard.ValidateURL(c.Request.Context(), req.URL); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_webhook_url", "The webhook URL must resolve only to public IP addresses. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them.")
 		return
@@ -202,18 +275,30 @@ func (h *handlers) createWebhookEndpoint(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_event_filter", filter+" is not a valid event filter.")
 		return
 	}
+	sealedHeaders, hdrErr, hdrStatus := h.validateAndSealCustomHeaders(req.CustomHeaders)
+	if hdrStatus != 0 {
+		code := "invalid_request"
+		if hdrStatus == http.StatusServiceUnavailable {
+			code = "unavailable"
+		}
+		fail(c, hdrStatus, code, hdrErr)
+		return
+	}
 	sec := newWebhookSecret()
 	sealed, err := secret.SealWith(h.secretKeyring, h.secretKey, []byte(sec))
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Webhook secrets cannot be encrypted with this configuration.")
 		return
 	}
-	ep, err := h.store.CreateWebhookEndpoint(c.Request.Context(), keyOf(c).ProjectID, req.URL, req.Description, req.Events, normalizeInboundInclude(req.InboundInclude), sealed, actorOf(c))
+	ep, err := h.store.CreateWebhookEndpointWithOptions(c.Request.Context(), keyOf(c).ProjectID, req.URL, req.Description, req.Events, normalizeInboundInclude(req.InboundInclude), sealed, store.WebhookEndpointOptions{
+		PayloadFormat:          payloadFormat,
+		CustomHeadersEncrypted: sealedHeaders,
+	}, actorOf(c))
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the webhook endpoint. Try again shortly.")
 		return
 	}
-	out := endpointJSON(ep)
+	out := h.endpointJSON(ep)
 	out["secret"] = sec
 	c.JSON(http.StatusCreated, out)
 }
@@ -226,7 +311,7 @@ func (h *handlers) listWebhookEndpoints(c *gin.Context) {
 	}
 	data := []gin.H{}
 	for _, ep := range eps {
-		data = append(data, endpointJSON(ep))
+		data = append(data, h.endpointJSON(ep))
 	}
 	c.JSON(http.StatusOK, gin.H{"data": data})
 }
@@ -241,7 +326,7 @@ func (h *handlers) getWebhookEndpoint(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the webhook endpoint. Try again shortly.")
 		return
 	}
-	c.JSON(http.StatusOK, endpointJSON(ep))
+	c.JSON(http.StatusOK, h.endpointJSON(ep))
 }
 
 func (h *handlers) updateWebhookEndpoint(c *gin.Context) {
@@ -250,9 +335,33 @@ func (h *handlers) updateWebhookEndpoint(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid webhook endpoint JSON.")
 		return
 	}
-	if req.URL == nil && req.Events == nil && req.Description == nil && req.InboundInclude == nil {
-		fail(c, http.StatusBadRequest, "invalid_request", "At least one of url, events, description or inbound_include is required.")
+	if req.URL == nil && req.Events == nil && req.Description == nil && req.InboundInclude == nil && req.PayloadFormat == nil && req.CustomHeaders == nil {
+		fail(c, http.StatusBadRequest, "invalid_request", "At least one of url, events, description, inbound_include, payload_format or custom_headers is required.")
 		return
+	}
+	var opts store.UpdateWebhookEndpointOptions
+	if req.PayloadFormat != nil {
+		pf, ok := normalizePayloadFormat(*req.PayloadFormat)
+		if !ok {
+			fail(c, http.StatusBadRequest, "invalid_request", "payload_format must be one of herald, slack, discord, teams, pagerduty.")
+			return
+		}
+		opts.PayloadFormat = &pf
+	}
+	if req.CustomHeaders != nil {
+		opts.SetCustomHeaders = true
+		if len(*req.CustomHeaders) > 0 {
+			sealedHeaders, hdrErr, hdrStatus := h.validateAndSealCustomHeaders(*req.CustomHeaders)
+			if hdrStatus != 0 {
+				code := "invalid_request"
+				if hdrStatus == http.StatusServiceUnavailable {
+					code = "unavailable"
+				}
+				fail(c, hdrStatus, code, hdrErr)
+				return
+			}
+			opts.CustomHeadersEncrypted = sealedHeaders
+		}
 	}
 	var inboundInclude *[]string
 	if req.InboundInclude != nil {
@@ -289,7 +398,7 @@ func (h *handlers) updateWebhookEndpoint(c *gin.Context) {
 		}
 		events = *req.Events
 	}
-	ep, err := h.store.UpdateWebhookEndpoint(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), req.URL, req.Description, events, inboundInclude, actorOf(c))
+	ep, err := h.store.UpdateWebhookEndpointWithOptions(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), req.URL, req.Description, events, inboundInclude, opts, actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no webhook endpoint with that id in this project.")
 		return
@@ -298,7 +407,7 @@ func (h *handlers) updateWebhookEndpoint(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the webhook endpoint. Try again shortly.")
 		return
 	}
-	c.JSON(http.StatusOK, endpointJSON(ep))
+	c.JSON(http.StatusOK, h.endpointJSON(ep))
 }
 
 func (h *handlers) deleteWebhookEndpoint(c *gin.Context) {
@@ -331,7 +440,7 @@ func (h *handlers) rotateWebhookEndpointSecret(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not rotate the webhook secret. Try again shortly.")
 		return
 	}
-	out := endpointJSON(ep)
+	out := h.endpointJSON(ep)
 	out["secret"] = sec
 	c.JSON(http.StatusOK, out)
 }

@@ -77,6 +77,32 @@ class WebhookPQTests(unittest.TestCase):
                 verifier=fake_verifier,
             )
 
+    def test_slice8_client_helpers(self):
+        from herald_sdk import HeraldClient
+        calls = []
+
+        class _FakeClient(HeraldClient):
+            def _request(self, method, path, body=None, params=None, idempotency_key="", raw=False):
+                calls.append((method, path, body))
+                return {"ok": True}
+
+        c = _FakeClient("https://herald.example.com", "hk_test")
+        c.get_security_settings()
+        c.update_security_settings({"require_totp": True})
+        c.list_instance_settings()
+        c.update_instance_setting("tls_pq_mode", "hybrid")
+        c.mark_sms_conversation_read("+420777000111")
+        self.assertEqual(
+            calls,
+            [
+                ("GET", "/v1/settings/security", None),
+                ("PATCH", "/v1/settings/security", {"require_totp": True}),
+                ("GET", "/v1/settings/instance", None),
+                ("PATCH", "/v1/settings/instance", {"values": {"tls_pq_mode": "hybrid"}}),
+                ("POST", "/v1/sms/conversations/%2B420777000111/read", {}),
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

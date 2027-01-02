@@ -53,6 +53,8 @@ export class Herald {
           { name: 'Email', value: 'email' },
           { name: 'SMS', value: 'sms' },
           { name: 'Push', value: 'push' },
+          { name: 'Webhook Endpoint', value: 'webhook' },
+          { name: 'Security Settings', value: 'security' },
         ],
         default: 'email',
       },
@@ -64,6 +66,24 @@ export class Herald {
         options: [{ name: 'Send', value: 'send', description: 'Send a message' }],
         default: 'send',
         displayOptions: { show: { resource: ['email', 'sms', 'push'] } },
+      },
+      {
+        displayName: 'Operation',
+        name: 'webhookOperation',
+        type: 'options',
+        noDataExpression: true,
+        options: [{ name: 'Create', value: 'create', description: 'Create a signed webhook endpoint' }],
+        default: 'create',
+        displayOptions: { show: { resource: ['webhook'] } },
+      },
+      {
+        displayName: 'Operation',
+        name: 'securityOperation',
+        type: 'options',
+        noDataExpression: true,
+        options: [{ name: 'Get', value: 'get', description: 'Read project security settings' }],
+        default: 'get',
+        displayOptions: { show: { resource: ['security'] } },
       },
       // --- Email -----------------------------------------------------------
       {
@@ -261,6 +281,46 @@ export class Herald {
         default: '',
         displayOptions: { show: { resource: ['push'] } },
       },
+      // --- Webhook Endpoint ------------------------------------------------
+      {
+        displayName: 'Webhook URL',
+        name: 'webhookUrl',
+        type: 'string',
+        default: '',
+        required: true,
+        placeholder: 'https://hooks.example.com/herald',
+        displayOptions: { show: { resource: ['webhook'] } },
+      },
+      {
+        displayName: 'Events',
+        name: 'webhookEvents',
+        type: 'string',
+        default: 'email.*',
+        required: true,
+        description: 'Comma-separated event filters (for example email.*, inbound.received)',
+        displayOptions: { show: { resource: ['webhook'] } },
+      },
+      {
+        displayName: 'Payload Format',
+        name: 'webhookPayloadFormat',
+        type: 'options',
+        options: [
+          { name: 'Herald JSON', value: 'herald' },
+          { name: 'Slack', value: 'slack' },
+          { name: 'Discord', value: 'discord' },
+          { name: 'Microsoft Teams', value: 'teams' },
+          { name: 'PagerDuty', value: 'pagerduty' },
+        ],
+        default: 'herald',
+        displayOptions: { show: { resource: ['webhook'] } },
+      },
+      {
+        displayName: 'Description',
+        name: 'webhookDescription',
+        type: 'string',
+        default: '',
+        displayOptions: { show: { resource: ['webhook'] } },
+      },
     ],
   };
 
@@ -271,10 +331,29 @@ export class Herald {
     for (let i = 0; i < items.length; i += 1) {
       try {
         const resource = paramString(this, 'resource', i, 'email');
-        const operation = paramString(this, 'operation', i, 'send');
-        if (operation !== 'send') throw new Error(`Unsupported Herald operation: ${operation}`);
         let response: JsonObject;
-        if (resource === 'email') {
+        if (resource === 'webhook') {
+          const whOp = paramString(this, 'webhookOperation', i, 'create');
+          if (whOp !== 'create') throw new Error(`Unsupported Herald webhook operation: ${whOp}`);
+          const whUrl = paramString(this, 'webhookUrl', i).trim();
+          const whEvents = parseList(paramString(this, 'webhookEvents', i, 'email.*'));
+          if (!whUrl) throw new Error('Webhook URL is required');
+          if (whEvents.length === 0) throw new Error('At least one event is required');
+          const body: Record<string, unknown> = {
+            url: whUrl,
+            events: whEvents,
+            payload_format: paramString(this, 'webhookPayloadFormat', i, 'herald') || 'herald',
+          };
+          const desc = paramString(this, 'webhookDescription', i).trim();
+          if (desc) body.description = desc;
+          response = await heraldRequest(credentials, 'POST', '/v1/webhook-endpoints', body);
+        } else if (resource === 'security') {
+          const secOp = paramString(this, 'securityOperation', i, 'get');
+          if (secOp !== 'get') throw new Error(`Unsupported Herald security operation: ${secOp}`);
+          response = await heraldRequest(credentials, 'GET', '/v1/settings/security');
+        } else if (resource === 'email') {
+          const operation = paramString(this, 'operation', i, 'send');
+          if (operation !== 'send') throw new Error(`Unsupported Herald operation: ${operation}`);
           const variables = optionalObject(paramRaw(this, 'emailVariables', i), 'Template Variables');
           const body = buildEmailBody({
             from: paramString(this, 'emailFrom', i),
@@ -296,6 +375,8 @@ export class Herald {
             paramString(this, 'emailIdempotencyKey', i),
           );
         } else if (resource === 'sms') {
+          const operation = paramString(this, 'operation', i, 'send');
+          if (operation !== 'send') throw new Error(`Unsupported Herald operation: ${operation}`);
           const metadata = optionalObject(paramRaw(this, 'smsMetadata', i), 'Metadata');
           const body = buildSmsBody({
             to: paramString(this, 'smsTo', i),
@@ -311,6 +392,8 @@ export class Herald {
             paramString(this, 'smsIdempotencyKey', i),
           );
         } else if (resource === 'push') {
+          const operation = paramString(this, 'operation', i, 'send');
+          if (operation !== 'send') throw new Error(`Unsupported Herald operation: ${operation}`);
           const metadata = optionalObject(paramRaw(this, 'pushMetadata', i), 'Metadata');
           const body = buildPushBody({
             subscription_id: paramString(this, 'pushSubscriptionId', i),

@@ -64,3 +64,32 @@ test("verifies real Go ML-DSA-65 signature and dual signature", async () => {
     ),
   );
 });
+
+test("securitySettings, instanceSettings, and markSMSConversationRead call expected routes", async () => {
+  const { Herald } = await import("../dist/index.js");
+  const calls = [];
+  const client = new Herald({
+    baseURL: "https://herald.example.com",
+    apiKey: "hk_test",
+    fetch: async (url, init) => {
+      calls.push({ url, method: init?.method ?? "GET", body: init?.body });
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+    },
+  });
+  await client.securitySettings.get();
+  await client.securitySettings.update({ require_totp: true });
+  await client.instanceSettings.list();
+  await client.instanceSettings.update("tls_pq_mode", "hybrid");
+  await client.markSMSConversationRead("+420777000111");
+  assert.deepEqual(
+    calls.map((c) => `${c.method} ${c.url}`),
+    [
+      "GET https://herald.example.com/v1/settings/security",
+      "PATCH https://herald.example.com/v1/settings/security",
+      "GET https://herald.example.com/v1/settings/instance",
+      "PATCH https://herald.example.com/v1/settings/instance",
+      "POST https://herald.example.com/v1/sms/conversations/%2B420777000111/read",
+    ],
+  );
+  assert.deepEqual(JSON.parse(calls[3].body), { values: { tls_pq_mode: "hybrid" } });
+});

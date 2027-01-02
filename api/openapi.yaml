@@ -5888,6 +5888,39 @@ paths:
         "200": { description: Recorded (or documented no-op) }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/sms-gateway/sns/{sender_id}:
+    post:
+      tags: [sms-gateway]
+      operationId: snsSMSInbound
+      summary: AWS SNS two-way inbound SMS webhook
+      description: >-
+        Public webhook receiving AWS SNS SubscriptionConfirmation and
+        Notification envelopes for an enabled SNS SMS sender. Verifies the
+        SNS signing certificate signature, checks any configured `topic_arn`
+        pin, confirms subscriptions through netguard, and persists inbound
+        SMS messages (including keyword opt-out/opt-in processing) before
+        returning 200.
+      x-herald-since: v1.19
+      parameters:
+        - { name: sender_id, in: path, required: true, schema: { type: string }, description: The sns SMS sender id }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: Subscription confirmed, notification ignored, or inbound SMS stored
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string }
+                  id: { type: string }
+                  action: { type: string }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/push/subscriptions:
     get:
       tags: [push]
@@ -12927,6 +12960,15 @@ components:
           default: []
           items: { $ref: "#/components/schemas/InboundInclude" }
           description: Extra inbound sections to add to `inbound.*` deliveries. Empty (the default) delivers the legacy payload unchanged. Meaningful only for endpoints subscribed to `inbound.*` events; stored permissively otherwise.
+        payload_format:
+          type: string
+          enum: [herald, slack, discord, teams, pagerduty]
+          default: herald
+          description: Connector payload format applied before signing and posting each delivery.
+        custom_headers:
+          type: object
+          additionalProperties: { type: string }
+          description: Write-only custom HTTP headers (max 20) sealed at rest and attached to deliveries. Reserved framing and signature headers are rejected.
 
     UpdateWebhookEndpointRequest:
       type: object
@@ -12942,6 +12984,14 @@ components:
           type: array
           items: { $ref: "#/components/schemas/InboundInclude" }
           description: Replacement extra inbound sections; an empty array clears the selection back to the legacy payload. Omitted keeps the stored selection. Meaningful only for endpoints subscribed to `inbound.*` events; stored permissively otherwise.
+        payload_format:
+          type: string
+          enum: [herald, slack, discord, teams, pagerduty]
+          description: Replacement connector payload format.
+        custom_headers:
+          type: object
+          additionalProperties: { type: string }
+          description: Replacement write-only custom HTTP headers; pass `{}` to clear stored headers. Omitted leaves existing headers unchanged.
 
     WebhookEndpointSecretResponse:
       allOf:
@@ -15161,6 +15211,15 @@ components:
           type: array
           items: { $ref: "#/components/schemas/InboundInclude" }
           description: Extra inbound sections added to `inbound.*` deliveries under `data`; empty delivers the legacy payload unchanged.
+        payload_format:
+          type: string
+          enum: [herald, slack, discord, teams, pagerduty]
+          default: herald
+          description: Connector payload format used for outgoing deliveries.
+        custom_header_names:
+          type: array
+          items: { type: string }
+          description: Sorted names of configured custom headers. Values are write-only and never returned.
         status: { type: string, enum: [enabled, failing, disabled] }
         failing_since: { type: [string, "null"], format: date-time }
         old_secret_expires_at:

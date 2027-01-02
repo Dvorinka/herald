@@ -3302,6 +3302,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sms-gateway/sns/{sender_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * AWS SNS two-way inbound SMS webhook
+         * @description Public webhook receiving AWS SNS SubscriptionConfirmation and Notification envelopes for an enabled SNS SMS sender. Verifies the SNS signing certificate signature, checks any configured `topic_arn` pin, confirms subscriptions through netguard, and persists inbound SMS messages (including keyword opt-out/opt-in processing) before returning 200.
+         */
+        post: operations["snsSMSInbound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/push/subscriptions": {
         parameters: {
             query?: never;
@@ -7854,6 +7874,16 @@ export interface components {
              * @default []
              */
             inbound_include: components["schemas"]["InboundInclude"][];
+            /**
+             * @description Connector payload format applied before signing and posting each delivery.
+             * @default herald
+             * @enum {string}
+             */
+            payload_format: "herald" | "slack" | "discord" | "teams" | "pagerduty";
+            /** @description Write-only custom HTTP headers (max 20) sealed at rest and attached to deliveries. Reserved framing and signature headers are rejected. */
+            custom_headers?: {
+                [key: string]: string;
+            };
         };
         UpdateWebhookEndpointRequest: {
             /**
@@ -7865,6 +7895,15 @@ export interface components {
             description?: string;
             /** @description Replacement extra inbound sections; an empty array clears the selection back to the legacy payload. Omitted keeps the stored selection. Meaningful only for endpoints subscribed to `inbound.*` events; stored permissively otherwise. */
             inbound_include?: components["schemas"]["InboundInclude"][];
+            /**
+             * @description Replacement connector payload format.
+             * @enum {string}
+             */
+            payload_format?: "herald" | "slack" | "discord" | "teams" | "pagerduty";
+            /** @description Replacement write-only custom HTTP headers; pass `{}` to clear stored headers. Omitted leaves existing headers unchanged. */
+            custom_headers?: {
+                [key: string]: string;
+            };
         };
         WebhookEndpointSecretResponse: components["schemas"]["WebhookEndpoint"] & {
             /** @description Write it down now; herald never returns it again */
@@ -9451,6 +9490,14 @@ export interface components {
             events: string[];
             /** @description Extra inbound sections added to `inbound.*` deliveries under `data`; empty delivers the legacy payload unchanged. */
             inbound_include?: components["schemas"]["InboundInclude"][];
+            /**
+             * @description Connector payload format used for outgoing deliveries.
+             * @default herald
+             * @enum {string}
+             */
+            payload_format: "herald" | "slack" | "discord" | "teams" | "pagerduty";
+            /** @description Sorted names of configured custom headers. Values are write-only and never returned. */
+            custom_header_names?: string[];
             /** @enum {string} */
             status: "enabled" | "failing" | "disabled";
             /** Format: date-time */
@@ -17020,6 +17067,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    snsSMSInbound: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sns SMS sender id */
+                sender_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Subscription confirmed, notification ignored, or inbound SMS stored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        status?: string;
+                        id?: string;
+                        action?: string;
+                    };
+                };
             };
             default: components["responses"]["Error"];
         };
