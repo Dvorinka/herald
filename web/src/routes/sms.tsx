@@ -4,12 +4,13 @@ import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import { Notice } from "@/components/brand/devices";
-import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { CurlButton, Empty, ErrorState, Loading, PageHead, TestModeEmpty } from "@/components/common";
 import { Recent } from "@/components/brand/recent";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatRelative } from "@/lib/format";
 import { t, tText, useLocale } from "@/lib/i18n";
+import { useMode } from "@/lib/mode";
 import { useProject } from "@/lib/project";
 import { statusOf } from "@/lib/status";
 import {
@@ -29,6 +30,7 @@ import {
 export default function SmsMessages() {
   useLocale();
   const project = useProject();
+  const mode = useMode();
   const navigate = useNavigate();
   const role = useProjectRole();
   const canSend = canSendSms(role);
@@ -58,6 +60,15 @@ export default function SmsMessages() {
     if (k === "q") next.delete("to");
     setParams(next, { replace: true });
   };
+
+  if (mode === "test") {
+    return (
+      <div className="grid gap-5">
+        <PageHead title={t("SMS")} sub={t("Outbound SMS messages and carrier delivery status.")} />
+        <TestModeEmpty channel={t("SMS")} onSwitchLive={() => void navigate(`/p/${project}/sms`)} />
+      </div>
+    );
+  }
 
   return (
     <div className="grid gap-5">

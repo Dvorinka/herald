@@ -172,6 +172,12 @@ func resourceList() []any {
 			"mimeType":    "application/json",
 		},
 		map[string]any{
+			"uri":         "herald://settings/schema",
+			"name":        "Instance settings schema",
+			"description": "Typed registry of all instance runtime and bootstrap-only settings without secret values.",
+			"mimeType":    "application/json",
+		},
+		map[string]any{
 			"uri":         "herald://docs/agent-guide",
 			"name":        "Agent guide",
 			"description": "Task tools, safety rules and workflows for agents using herald over MCP or the CLI.",
@@ -204,6 +210,17 @@ func (s *Server) resourceRead(ctx context.Context, raw json.RawMessage) (any, *r
 	switch uri {
 	case "herald://openapi":
 		status, body, err := s.Client.Do(ctx, http.MethodGet, "/openapi.json", nil, nil, nil)
+		if err != nil {
+			return nil, &rpcError{Code: codeInternalError, Message: err.Error()}
+		}
+		if status < 200 || status >= 300 {
+			return nil, &rpcError{Code: codeResourceNotFound, Message: apiErrorText(status, body)}
+		}
+		return map[string]any{
+			"contents": []any{map[string]any{"uri": uri, "mimeType": "application/json", "text": string(body)}},
+		}, nil
+	case "herald://settings/schema":
+		status, body, err := s.Client.Do(ctx, http.MethodGet, "/v1/settings/schema", nil, nil, nil)
 		if err != nil {
 			return nil, &rpcError{Code: codeInternalError, Message: err.Error()}
 		}

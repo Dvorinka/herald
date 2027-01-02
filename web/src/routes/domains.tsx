@@ -13,6 +13,7 @@ import { CopyButton } from "@/components/brand/copy-button";
 import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { DnsActions, DnsRecords, ProviderInstructions } from "@/components/dns-records";
+import { CloudflareDnsSyncButton } from "@/components/smart-connect";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -142,8 +143,9 @@ function Verify({ d, records, allDomains }: { d: Domain; records: Rec[]; allDoma
         {d.sending && d.dkim_public_key && d.dkim_selector ? (
           <p className="subtle text-sm">DKIM: {d.dkim_selector}._domainkey.{d.name}</p>
         ) : null}
-        <div className="mt-6">
+        <div className="mt-6 flex flex-wrap items-center gap-3">
           <DnsActions id={d.id} records={records} checkedAt={d.checked_at} every={done ? null : 60_000} />
+          <CloudflareDnsSyncButton domainId={d.id} domainName={d.name} />
         </div>
       </div>
     </section>

@@ -235,12 +235,13 @@ func (h *handlers) getVoiceSender(c *gin.Context) {
 }
 
 type createVoiceSenderRequest struct {
-	Kind        string                     `json:"kind"`
-	Name        string                     `json:"name"`
-	Enabled     *bool                      `json:"enabled"`
-	FromNumber  string                     `json:"from_number"`
-	Credentials *voiceprovider.Credentials `json:"credentials"`
-	Config      *voiceprovider.Config      `json:"config"`
+	Kind                        string                     `json:"kind"`
+	Name                        string                     `json:"name"`
+	Enabled                     *bool                      `json:"enabled"`
+	FromNumber                  string                     `json:"from_number"`
+	Credentials                 *voiceprovider.Credentials `json:"credentials"`
+	CopyCredentialsFromSenderID string                     `json:"copy_credentials_from_sender_id"`
+	Config                      *voiceprovider.Config      `json:"config"`
 }
 
 func (h *handlers) createVoiceSender(c *gin.Context) {
@@ -272,7 +273,29 @@ func (h *handlers) createVoiceSender(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	if err := validateVoiceSenderCredentials(kind, req.Credentials); err != nil {
+	credsToSave := req.Credentials
+	if srcID := strings.TrimSpace(req.CopyCredentialsFromSenderID); srcID != "" {
+		src, err := h.store.GetVoiceSender(c.Request.Context(), keyOf(c).ProjectID, srcID)
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "copy_credentials_from_sender_id was not found in this project.")
+			return
+		}
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load source voice sender.")
+			return
+		}
+		if src.Kind != kind {
+			fail(c, http.StatusBadRequest, "invalid_request", "Source voice sender kind ("+src.Kind+") does not match "+kind+".")
+			return
+		}
+		copied, err := h.openVoiceCreds(src.CredentialsEncrypted)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not decrypt source voice sender credentials.")
+			return
+		}
+		credsToSave = &copied
+	}
+	if err := validateVoiceSenderCredentials(kind, credsToSave); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
@@ -282,7 +305,7 @@ func (h *handlers) createVoiceSender(c *gin.Context) {
 			cfgRaw = b
 		}
 	}
-	sealed, err := h.sealVoiceCreds(req.Credentials)
+	sealed, err := h.sealVoiceCreds(credsToSave)
 	if err != nil {
 		fail(c, http.StatusInternalServerError, "internal_error", "Could not seal voice sender credentials.")
 		return
@@ -587,8 +610,20 @@ func (h *handlers) createVoiceCall(c *gin.Context) {
 }
 
 func (h *handlers) listVoiceCalls(c *gin.Context) {
+	mode := keyOf(c).Mode
+	if raw, present := c.GetQuery("mode"); present {
+		if raw != string(apikey.Live) && raw != string(apikey.Test) {
+			fail(c, http.StatusBadRequest, "invalid_filter", "mode must be live or test.")
+			return
+		}
+		if keyOf(c).Mode == string(apikey.Test) && raw == string(apikey.Live) {
+			fail(c, http.StatusForbidden, "test_key_live_mode_forbidden", "Test keys cannot read live voice calls.")
+			return
+		}
+		mode = raw
+	}
 	f := store.VoiceCallFilter{
-		Mode:     keyOf(c).Mode,
+		Mode:     mode,
 		Status:   strings.TrimSpace(c.Query("status")),
 		SenderID: strings.TrimSpace(c.Query("sender_id")),
 		To:       strings.TrimSpace(c.Query("to")),

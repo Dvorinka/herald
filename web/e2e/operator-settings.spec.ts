@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseByValue } from "./custom-select";
 
 const project = "/p/acme-billing";
 
@@ -34,5 +35,38 @@ test("mobile audit deep link, sender controls and costs stay in view", async ({ 
     }
     if (path.startsWith("sms")) await expect(page.getByTestId("sms-sender-row").first().getByRole("button").last()).toBeInViewport();
     expect(await page.locator("main").evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  }
+});
+
+test("instance settings preview, override, sync, and reset round-trip", async ({ page }) => {
+  await page.goto(`${project}/settings?tab=instance`);
+  await expect(page.getByTestId("instance-settings-tab")).toBeVisible();
+  await page.getByTestId("instance-settings-filter").fill("HERALD_LOG_LEVEL");
+  const row = page.getByTestId("instance-setting-log_level");
+  await expect(row).toBeVisible();
+  const select = row.getByLabel("HERALD_LOG_LEVEL");
+  await chooseByValue(page, select, "debug");
+  await row.getByRole("button", { name: "Preview" }).click();
+  await expect(page.getByTestId("settings-preview")).toContainText("HERALD_LOG_LEVEL");
+  await row.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Instance setting saved")).toBeVisible();
+  await expect(row).toContainText("App override");
+  await page.reload();
+  await page.getByTestId("instance-settings-filter").fill("HERALD_LOG_LEVEL");
+  await expect(page.getByTestId("instance-setting-log_level")).toContainText("App override");
+  await page.getByTestId("sync-env-btn").click();
+  await expect(page.getByText("Managed ENV file synced")).toBeVisible();
+  await page.getByTestId("instance-setting-log_level").getByRole("button", { name: "Reset" }).click();
+  await expect(page.getByText("Override cleared")).toBeVisible();
+});
+
+test("security and appearance settings tabs stay within desktop and mobile viewports", async ({ page }) => {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const [tab, testId] of [["security", "security-settings-tab"], ["appearance", "appearance-settings-tab"]] as const) {
+      await page.goto(`${project}/settings?tab=${tab}`);
+      await expect(page.getByTestId(testId)).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    }
   }
 });

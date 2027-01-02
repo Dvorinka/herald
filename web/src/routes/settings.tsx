@@ -17,18 +17,23 @@ import { Mark } from "@/components/brand/marks";
 import { PosturePanel } from "@/components/posture-panel";
 import { actorLabel, eventWords } from "@/components/timeline";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NumberField } from "@/components/ui/number-field";
 import { formatNumber, formatRelative } from "@/lib/format";
 import { t, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 import { routeForId } from "@/shell/nav";
 
+import { AppearanceTab } from "./settings-appearance";
 import { CampaignsTab } from "./settings-campaigns";
+import { InstanceSettingsTab } from "./settings-instance";
 import { UsageLimitsTab } from "./settings-limits";
+import { SecuritySettingsTab } from "./settings-security";
 import { AlertGlance, LinkGlance, RateGlance, RetentionGlance } from "./settings-glance";
 
-type Tab = "project" | "sovereignty" | "members" | "retention" | "tracking" | "rate-limits" | "campaigns" | "limits" | "alerts" | "audit";
+type Tab = "project" | "appearance" | "instance" | "security" | "sovereignty" | "members" | "retention" | "tracking" | "rate-limits" | "campaigns" | "limits" | "alerts" | "audit";
 type Retention = Schemas["RetentionSettings"];
 type Member = Schemas["Member"];
 type Role = Member["role"];
@@ -265,15 +270,15 @@ function AlertForm({ cur }: { cur: Schemas["AlertThresholds"] }) {
       <fieldset disabled={save.isPending} className="twin-main justify-items-start [&>.field]:w-full">
         <div className="field">
           <Label htmlFor="alert-bounce">{t("Bounce rate (%)")}</Label>
-          <Input id="alert-bounce" type="number" step="any" min="0" max="100" required value={bounce} onChange={(e) => setBounce(e.target.value)} />
+          <NumberField id="alert-bounce" step="any" min="0" max="100" required value={bounce} onChange={(e) => setBounce(e.target.value)} />
         </div>
         <div className="field">
           <Label htmlFor="alert-complaint">{t("Complaint rate (%)")}</Label>
-          <Input id="alert-complaint" type="number" step="any" min="0" max="100" required value={complaint} onChange={(e) => setComplaint(e.target.value)} />
+          <NumberField id="alert-complaint" step="any" min="0" max="100" required value={complaint} onChange={(e) => setComplaint(e.target.value)} />
         </div>
         <div className="field">
           <Label htmlFor="alert-min-sample">{t("Minimum sample size")}</Label>
-          <Input id="alert-min-sample" type="number" step="1" min="1" max="100000" required value={minSample} onChange={(e) => setMinSample(e.target.value)} data-testid="alert-min-sample" />
+          <NumberField id="alert-min-sample" step="1" min="1" max="100000" required value={minSample} onChange={(e) => setMinSample(e.target.value)} data-testid="alert-min-sample" />
           <p className="field-help">{t("Rate alerts wait until at least this many live emails are sent in the window. SES simulator addresses (@simulator.amazonses.com) are excluded.")}</p>
         </div>
         {(Number(bounce) <= 0 || Number(complaint) <= 0) && <p role="alert">{t("Rates must be greater than zero.")}</p>}
@@ -287,7 +292,12 @@ function AlertForm({ cur }: { cur: Schemas["AlertThresholds"] }) {
           <Label htmlFor="alert-webhook">{t("Alert webhook URL")}</Label>
           <Input id="alert-webhook" autoComplete="new-password" type="password" maxLength={2048} value={webhook} disabled={clear}
             placeholder={cur.alert_webhook_url ? t("Leave blank to keep existing") : "https://…"} onChange={(e) => setWebhook(e.target.value)} />
-          {cur.alert_webhook_url && <label><input type="checkbox" checked={clear} onChange={(e) => setClear(e.target.checked)} /> {t("Remove configured webhook")}</label>}
+          {cur.alert_webhook_url && (
+            <div className="mt-1 flex items-center gap-2 text-sm">
+              <Checkbox id="alert-clear-webhook" checked={clear} onCheckedChange={setClear} />
+              <label htmlFor="alert-clear-webhook" className="cursor-pointer">{t("Remove configured webhook")}</label>
+            </div>
+          )}
         </div>
         <Button type="submit" disabled={!changed || recipients.length > 20 || Number(bounce) <= 0 || Number(complaint) <= 0 || minSampleInvalid}>
           {save.isPending ? t("Saving…") : t("Save alerts")}
@@ -333,14 +343,17 @@ function RetentionForm({ cur }: { cur: Retention }) {
       </p>
       <div className="field">
         <Label htmlFor="retention-inbound">{t("Raw inbound days")}</Label>
-        <Input id="retention-inbound" data-testid="retention-inbound" type="number" min={0} max={36500} step={1} inputMode="numeric" value={inbound} onChange={(e) => setInbound(e.target.value)} />
+        <NumberField id="retention-inbound" data-testid="retention-inbound" min={0} max={36500} step={1} value={inbound} onChange={(e) => setInbound(e.target.value)} />
       </div>
       <div className="field">
         <Label htmlFor="retention-outbound">{t("Outbound body days")}</Label>
-        <Input id="retention-outbound" data-testid="retention-outbound" type="number" min={0} max={36500} step={1} inputMode="numeric" value={outbound} onChange={(e) => setOutbound(e.target.value)} />
+        <NumberField id="retention-outbound" data-testid="retention-outbound" min={0} max={36500} step={1} value={outbound} onChange={(e) => setOutbound(e.target.value)} />
       </div>
       <div className="field">
-        <Label className="items-start leading-normal"><input className="mt-1" type="checkbox" checked={expire} onChange={(e) => setExpire(e.target.checked)} />{t("Expire outbound attachments with message bodies")}</Label>
+        <div className="flex items-start gap-2 text-sm leading-normal">
+          <Checkbox id="retention-expire-attachments" className="mt-0.5" checked={expire} onCheckedChange={setExpire} />
+          <label htmlFor="retention-expire-attachments" className="cursor-pointer">{t("Expire outbound attachments with message bodies")}</label>
+        </div>
         {expire && <p className="sub" role="status">{t("The next sweep permanently deletes existing files older than the outbound window. Attachment metadata stays available.")}</p>}
       </div>
       {invalid && (
@@ -406,11 +419,11 @@ function RateLimitsForm({ slug, cur }: { slug: string; cur: RateLimits }) {
       </p>
       <div className="field">
         <Label htmlFor="rate-limit-key">{t("Per API key")}</Label>
-        <Input id="rate-limit-key" data-testid="rate-limit-key" type="number" min={0} step={1} inputMode="numeric" placeholder={t("Instance default")} value={key} onChange={(e) => setKey(e.target.value)} />
+        <NumberField id="rate-limit-key" data-testid="rate-limit-key" min={0} step={1} placeholder={t("Instance default")} value={key} onChange={(e) => setKey(e.target.value)} />
       </div>
       <div className="field">
         <Label htmlFor="rate-limit-project">{t("Per project")}</Label>
-        <Input id="rate-limit-project" data-testid="rate-limit-project" type="number" min={0} step={1} inputMode="numeric" placeholder={t("Instance default")} value={project} onChange={(e) => setProject(e.target.value)} />
+        <NumberField id="rate-limit-project" data-testid="rate-limit-project" min={0} step={1} placeholder={t("Instance default")} value={project} onChange={(e) => setProject(e.target.value)} />
       </div>
       {invalid && (
         <p className="notice t-gules" role="alert">
@@ -525,38 +538,38 @@ function TrackingForm({ cur }: { cur: Tracking }) {
         {t("Every collection point is off by default for recipient privacy. Choose only what you need: nothing is recorded for a kind you have not enabled, and turning a kind off stops new hits from being stored.")}
       </p>
       <div className="field">
-        <label className="field-label" htmlFor="tracking-open">
-          <input id="tracking-open" type="checkbox" className="mr-2 size-4 accent-current align-[-2px]" checked={flags.open} onChange={(e) => setFlag("open", e.target.checked)} data-testid="tracking-open" />
-          {t("Track opens")}
-        </label>
+        <div className="flex items-center gap-2">
+          <Checkbox id="tracking-open" checked={flags.open} onCheckedChange={(v) => setFlag("open", v)} data-testid="tracking-open" />
+          <label className="field-label cursor-pointer" htmlFor="tracking-open">{t("Track opens")}</label>
+        </div>
         <span className="field-help">{t("Injects a 1 px pixel into HTML mail to record email.opened. Apple Mail Privacy Protection and Gmail image proxies also load it, so opens are a best-effort signal, not proof a person read the message.")}</span>
       </div>
       <div className="field">
-        <label className="field-label" htmlFor="tracking-click">
-          <input id="tracking-click" type="checkbox" className="mr-2 size-4 accent-current align-[-2px]" checked={flags.click} onChange={(e) => setFlag("click", e.target.checked)} data-testid="tracking-click" />
-          {t("Track clicks")}
-        </label>
+        <div className="flex items-center gap-2">
+          <Checkbox id="tracking-click" checked={flags.click} onCheckedChange={(v) => setFlag("click", v)} data-testid="tracking-click" />
+          <label className="field-label cursor-pointer" htmlFor="tracking-click">{t("Track clicks")}</label>
+        </div>
         <span className="field-help">{t("Rewrites every HTML link and button anchor through the click redirect to record email.clicked. Links marked data-herald-no-track are left alone; data-herald-label names a link on the event. Spam-folder placement cannot be observed.")}</span>
       </div>
       <div className="field">
-        <label className="field-label" htmlFor="tracking-plaintext">
-          <input id="tracking-plaintext" type="checkbox" className="mr-2 size-4 accent-current align-[-2px]" checked={flags.click && flags.plaintext} disabled={!flags.click} onChange={(e) => setFlag("plaintext", e.target.checked)} data-testid="tracking-plaintext" />
-          {t("Also rewrite plain-text links")}
-        </label>
+        <div className="flex items-center gap-2">
+          <Checkbox id="tracking-plaintext" checked={flags.click && flags.plaintext} disabled={!flags.click} onCheckedChange={(v) => setFlag("plaintext", v)} data-testid="tracking-plaintext" />
+          <label className="field-label cursor-pointer" htmlFor="tracking-plaintext">{t("Also rewrite plain-text links")}</label>
+        </div>
         <span className="field-help">{t("With click tracking on, rewrites http(s) URLs in the plain-text part too; trailing punctuation stays intact.")}</span>
       </div>
       <div className="field">
-        <label className="field-label" htmlFor="tracking-metadata">
-          <input id="tracking-metadata" type="checkbox" className="mr-2 size-4 accent-current align-[-2px]" checked={enabled && flags.metadata} disabled={!enabled} onChange={(e) => setFlag("metadata", e.target.checked)} data-testid="tracking-metadata" />
-          {t("Record client metadata")}
-        </label>
+        <div className="flex items-center gap-2">
+          <Checkbox id="tracking-metadata" checked={enabled && flags.metadata} disabled={!enabled} onCheckedChange={(v) => setFlag("metadata", v)} data-testid="tracking-metadata" />
+          <label className="field-label cursor-pointer" htmlFor="tracking-metadata">{t("Record client metadata")}</label>
+        </div>
         <span className="field-help">{t("Adds a machine classification (bot, machine_kind: apple, gmail, generic) derived from the User-Agent to open and click events. No raw User-Agent or IP is stored.")}</span>
       </div>
       <div className="field">
-        <label className="field-label" htmlFor="tracking-require-consent">
-          <input id="tracking-require-consent" type="checkbox" className="mr-2 size-4 accent-current align-[-2px]" checked={flags.requireConsent} onChange={(e) => setFlag("requireConsent", e.target.checked)} data-testid="tracking-require-consent" />
-          {t("Require recorded consent")}
-        </label>
+        <div className="flex items-center gap-2">
+          <Checkbox id="tracking-require-consent" checked={flags.requireConsent} onCheckedChange={(v) => setFlag("requireConsent", v)} data-testid="tracking-require-consent" />
+          <label className="field-label cursor-pointer" htmlFor="tracking-require-consent">{t("Require recorded consent")}</label>
+        </div>
         <span className="field-help">{t("Only inject open and click tracking when every recipient contact has a recorded granted consent for tracking.open and tracking.click. Refusal or withdrawal stops new hits, including for already-sent single-recipient links. Off by default.")}</span>
       </div>
       <p className="sub">{t("Per message: X-Herald-No-Track opts out; X-Herald-Track open=off,click=off narrows a single send. Per link: data-herald-no-track opts out and data-herald-label labels the click.")}</p>
@@ -981,12 +994,12 @@ export default function Settings() {
   useLocale();
   const [searchParams, setSearchParams] = useSearchParams();
   const raw = searchParams.get("tab");
-  const tab: Tab = raw === "sovereignty" || raw === "members" || raw === "retention" || raw === "tracking" || raw === "rate-limits" || raw === "campaigns" || raw === "limits" || raw === "alerts" || raw === "audit" ? raw : "project";
+  const tab: Tab = raw === "appearance" || raw === "instance" || raw === "security" || raw === "sovereignty" || raw === "members" || raw === "retention" || raw === "tracking" || raw === "rate-limits" || raw === "campaigns" || raw === "limits" || raw === "alerts" || raw === "audit" ? raw : "project";
   return (
     <div>
       <PageHead
         title={t("Settings")}
-        sub={tab === "campaigns" ? t("Sender identity, unsubscribe footer, and safety limits required for bulk mail.") : tab === "limits" ? t("Monthly email caps, daily SMS and voice caps, and usage alerts for this project.") : tab === "alerts" ? t("Set bounce and complaint thresholds and choose where deliverability alerts go.") : tab === "sovereignty"
+        sub={tab === "instance" ? t("Runtime instance configuration backed by the database and managed ENV file.") : tab === "security" ? t("Two-factor requirements, body encryption at rest, SIEM audit forwarding, and signed checkpoints.") : tab === "campaigns" ? t("Sender identity, unsubscribe footer, and safety limits required for bulk mail.") : tab === "limits" ? t("Monthly email caps, daily SMS and voice caps, and usage alerts for this project.") : tab === "alerts" ? t("Set bounce and complaint thresholds and choose where deliverability alerts go.") : tab === "sovereignty"
           ? t("Live audit of every subsystem and external dependency this instance relies on.")
           : tab === "retention"
           ? t("How long herald stores raw inbound mail and outbound message bodies.")
@@ -997,7 +1010,7 @@ export default function Settings() {
               : tab === "audit"
                 ? t("Every administrative change in this workspace, who made it, and from which IP.")
                 : t("Workspace identity, default transport, and tenancy links.")}
-        actions={tab === "sovereignty" ? <CurlButton path="/v1/instance/posture" /> : tab === "retention" ? <CurlButton path="/v1/settings/retention" /> : tab === "campaigns" ? <CurlButton path="/v1/settings/campaigns" /> : tab === "limits" ? <CurlButton path="/v1/settings/usage-limits" /> : undefined}
+        actions={tab === "instance" ? <CurlButton path="/v1/settings/instance" /> : tab === "security" ? <CurlButton path="/v1/settings/security" /> : tab === "sovereignty" ? <CurlButton path="/v1/instance/posture" /> : tab === "retention" ? <CurlButton path="/v1/settings/retention" /> : tab === "campaigns" ? <CurlButton path="/v1/settings/campaigns" /> : tab === "limits" ? <CurlButton path="/v1/settings/usage-limits" /> : undefined}
       />
       <div className="railed">
       <Tabs
@@ -1007,6 +1020,9 @@ export default function Settings() {
         onChange={(next) => setSearchParams(next === "project" ? {} : { tab: next })}
         tabs={[
           { value: "project", label: t("Project") },
+          { value: "appearance", label: t("Appearance") },
+          { value: "instance", label: t("Instance") },
+          { value: "security", label: t("Security") },
           { value: "sovereignty", label: t("Sovereignty") },
           { value: "members", label: t("Members") },
           { value: "retention", label: t("Retention") },
@@ -1020,6 +1036,9 @@ export default function Settings() {
       />
       <div role="tabpanel" id={`settings-sections-panel-${tab}`} aria-labelledby={`settings-sections-${tab}`}>
         {tab === "project" && <ProjectTab />}
+        {tab === "appearance" && <AppearanceTab />}
+        {tab === "instance" && <InstanceSettingsTab />}
+        {tab === "security" && <SecuritySettingsTab />}
         {tab === "sovereignty" && <PosturePanel />}
         {tab === "members" && <MembersTab />}
         {tab === "retention" && <RetentionTab />}

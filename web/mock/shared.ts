@@ -146,8 +146,14 @@ export function forbidTestMode(req: IncomingMessage): void {
 }
 
 export function storeFor(req: IncomingMessage): ProjectStore {
-  const slug = req.headers["herald-project"];
-  if (typeof slug === "string") {
+  let slug = typeof req.headers["herald-project"] === "string" ? req.headers["herald-project"] : "";
+  if (!slug && req.method === "GET" && req.url) {
+    const parsed = new URL(req.url, "http://localhost");
+    if (parsed.pathname === "/v1/events/stream") {
+      slug = parsed.searchParams.get("project") ?? "";
+    }
+  }
+  if (slug) {
     const s = stores.get(slug);
     if (!s || !canOpenProject(req, slug)) throw new HttpError(404, "project_not_found", `There is no project called ${slug} that you can open.`);
     return s;
@@ -713,10 +719,22 @@ export function endpointOut(ep: S["WebhookEndpoint"]) {
     ep.old_secret_expires_at = null;
   }
   ep.inbound_include ??= [];
+  ep.payload_format ??= "herald";
+  ep.custom_header_names ??= [];
   return ep;
 }
 
 export const inboundIncludeValues = ["raw", "parsed", "attachments"];
+export const payloadFormatValues = ["herald", "slack", "discord", "teams", "pagerduty"] as const;
+type PayloadFormat = (typeof payloadFormatValues)[number];
+const reservedCustomHeaders = new Set([
+  "host", "content-length", "content-type", "transfer-encoding", "connection",
+  "webhook-id", "webhook-timestamp", "keep-alive", "proxy-authorization", "te", "trailer", "upgrade",
+]);
+function isReservedCustomHeader(k: string): boolean {
+  const n = k.trim().toLowerCase();
+  return n === "" || n.startsWith("webhook-signature") || reservedCustomHeaders.has(n);
+}
 
 export function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointRequest"] {
   if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid webhook endpoint JSON.");
@@ -756,7 +774,29 @@ export function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEn
     // SAFETY: every element was just checked to be a string in inboundIncludeValues.
     out.inbound_include = [...new Set(inboundInclude.map(String))] as S["InboundInclude"][];
   }
-  if (!present && partial) throw new HttpError(400, "invalid_request", "At least one of url, events, description or inbound_include is required.");
+  const payloadFormat = field(v, "payload_format");
+  if (payloadFormat !== undefined) {
+    present = true;
+    const match = typeof payloadFormat === "string" ? payloadFormatValues.find((x): x is PayloadFormat => x === payloadFormat.trim().toLowerCase()) : undefined;
+    if (!match) throw new HttpError(400, "invalid_request", "payload_format must be one of herald, slack, discord, teams, pagerduty.");
+    out.payload_format = match;
+  }
+  const customHeaders = field(v, "custom_headers");
+  if (customHeaders !== undefined) {
+    present = true;
+    if (!isObj(customHeaders)) throw new HttpError(400, "invalid_json", "custom_headers must be an object of header names to string values.");
+    const entries = Object.entries(customHeaders);
+    if (entries.length > 20) throw new HttpError(400, "invalid_request", "custom_headers may contain at most 20 entries.");
+    const clean = new Map<string, string>();
+    for (const [k, val] of entries) {
+      if (isReservedCustomHeader(k) || typeof val !== "string") {
+        throw new HttpError(400, "invalid_request", `${k} is a reserved or invalid custom header.`);
+      }
+      clean.set(k.trim(), val);
+    }
+    out.custom_headers = Object.fromEntries(clean);
+  }
+  if (!present && partial) throw new HttpError(400, "invalid_request", "At least one of url, events, description, inbound_include, payload_format or custom_headers is required.");
   if (!partial && (out.url === undefined || out.events === undefined)) throw new HttpError(400, "invalid_request", "url must be http or https and events must not be empty.");
   return out;
 }
@@ -1658,11 +1698,20 @@ export function prefsFor(req: IncomingMessage): S["Preferences"] {
   const key = cookieValue(req, "herald_mock_prefs") ?? "";
   let prefs = prefsBuckets.get(key);
   if (!prefs) {
-    prefs = { theme: "system", density: "comfortable", timezone: "", locale: "" };
+    prefs = { theme: "system", density: "comfortable", timezone: "", locale: "", ui_prefs: {} };
     prefsBuckets.set(key, prefs);
   }
   return prefs;
 }
+
+const ALLOWED_UI_PREF_KEYS = new Set([
+  "overview_sections",
+  "pinned_nav",
+  "hidden_nav",
+  "accent",
+  "default_range",
+  "saved_email_filters",
+]);
 
 export function preferencesUpdate(body: unknown, myPreferences: S["Preferences"]): S["Preferences"] {
   if (!isObj(body)) throw new HttpError(400, "invalid_request", "Preferences must be a JSON object.");
@@ -1694,6 +1743,20 @@ export function preferencesUpdate(body: unknown, myPreferences: S["Preferences"]
   if (theme === "system" || theme === "light" || theme === "dark") myPreferences.theme = theme;
   if (density === "comfortable" || density === "compact") myPreferences.density = density;
   if (locale === "" || locale === "en" || locale === "cs") myPreferences.locale = locale;
+  const uiPrefs = field(body, "ui_prefs");
+  if (uiPrefs !== undefined) {
+    if (!isObj(uiPrefs)) throw new HttpError(400, "invalid_request", "ui_prefs must be a JSON object.");
+    const merged = new Map<string, unknown>(Object.entries(myPreferences.ui_prefs ?? {}));
+    for (const [k, v] of Object.entries(uiPrefs)) {
+      if (!ALLOWED_UI_PREF_KEYS.has(k)) throw new HttpError(400, "invalid_request", `unknown ui_prefs key: ${k}`);
+      merged.set(k, v);
+    }
+    const nextPrefs = Object.fromEntries(merged);
+    if (new TextEncoder().encode(JSON.stringify(nextPrefs)).byteLength > 32768) {
+      throw new HttpError(400, "invalid_request", "ui_prefs exceeds the 32 KiB limit.");
+    }
+    myPreferences.ui_prefs = nextPrefs;
+  }
   return myPreferences;
 }
 

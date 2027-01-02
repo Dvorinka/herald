@@ -851,10 +851,13 @@ func toolMetaDefs() map[string]toolMeta {
 		},
 	})
 	add("settings", toolMeta{
-		Title:       "Project settings",
-		Description: "Read or update alert thresholds, retention, tracking, campaign and usage limits, or verify a tracking domain.",
+		Title:       "Settings",
+		Description: "Project and instance settings, schema, and ENV sync.",
 		Example:     map[string]any{"action": "alerts_get"},
 		Props: map[string]any{
+			"key":                   sString("Setting key."),
+			"values":                map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Key/value overrides."},
+			"dry_run":               sBool("Preview only."),
 			"bounce_rate":           map[string]any{"type": "number", "description": "Bounce fraction, 0 < rate <= 1."},
 			"complaint_rate":        map[string]any{"type": "number", "description": "Complaint fraction, 0 < rate <= 1."},
 			"inbound_days":          sInt("Raw MIME retention in days.", 0, 36500),

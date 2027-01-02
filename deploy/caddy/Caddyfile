@@ -1,0 +1,25 @@
+# Herald production reverse proxy configuration for Caddy 2.
+# Set HERALD_DOMAIN in the environment (for example mail.example.com).
+# Caddy negotiates TLS 1.3 automatically (Go 1.24+ stdlib enables hybrid
+# X25519MLKEM768 key exchange by default when compiled with modern Go).
+{$HERALD_DOMAIN:localhost} {
+	encode zstd gzip
+
+	request_body {
+		max_size 45MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	reverse_proxy api:8080 {
+		# Disable buffering so SSE (/v1/events/stream) flushes immediately.
+		flush_interval -1
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Real-IP {remote_host}
+	}
+}

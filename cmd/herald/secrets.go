@@ -25,6 +25,7 @@ var sealedColumnsToRotate = []sealedColumn{
 	{"providers", "credentials_encrypted"},
 	{"inbound_sources", "credentials_encrypted"},
 	{"webhook_endpoints", "secret_encrypted"},
+	{"webhook_endpoints", "custom_headers_encrypted"},
 	{"webhook_endpoint_previous_secrets", "secret_encrypted"},
 	{"users", "totp_secret_enc"},
 	{"users", "totp_pending_enc"},
@@ -32,6 +33,8 @@ var sealedColumnsToRotate = []sealedColumn{
 	{"push_senders", "credentials_encrypted"},
 	{"push_subscriptions", "keys_encrypted"},
 	{"voice_senders", "credentials_encrypted"},
+	{"projects", "siem_webhook_url_encrypted"},
+	{"instance_settings", "value_encrypted"},
 }
 
 // RotateStats summarises one rotation pass.

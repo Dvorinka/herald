@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Dvorinka/herald/internal/blobstore"
+	"github.com/Dvorinka/herald/internal/secret"
 )
 
 var (
@@ -47,8 +48,10 @@ type queryer interface {
 }
 
 type Store struct {
-	db    *pgxpool.Pool
-	blobs blobstore.Store // nil: bodies stay in Postgres bytea columns
+	db                   *pgxpool.Pool
+	blobs                blobstore.Store // nil: bodies stay in Postgres bytea columns
+	bodyKeyring          *secret.Keyring // nil: body encryption disabled unless a row holds hbenc1:
+	encryptBodiesDefault bool
 
 	searchMu      sync.Mutex
 	searchSamples map[string]emailSearchSample

@@ -9,6 +9,7 @@ import { useDomains } from "@/api/queries/domains";
 import { useInboundList } from "@/api/queries/inbound";
 import { useOrganizationDetails, useOrganizations } from "@/api/queries/organizations";
 import { useHealth } from "@/api/queries/stats";
+import { useUIPrefs } from "@/lib/theme";
 import { useWebhookEndpoints } from "@/api/queries/webhooks";
 
 import { Blazon, Glyph, Kbd, Mark } from "@/components/brand/marks";
@@ -228,13 +229,28 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const role = me.data?.projects.find((p) => p.slug === project)?.role;
   const [securityOpen, setSecurityOpen] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
+  const [customizingNav, setCustomizingNav] = useState(false);
+  const [showHiddenNav, setShowHiddenNav] = useState(false);
+  const { prefs, update: updatePrefs } = useUIPrefs();
+  const pinnedKeys = prefs.pinned_nav ?? [];
+  const hiddenKeys = prefs.hidden_nav ?? [];
   const h = useHealth();
   const mode = useMode();
   const showInstance = (me.data?.projects.length ?? 0) > 1 || (orgs.data?.organizations.length ?? 0) > 0;
   const groups = navGroups(showInstance);
+  const allItems = groups.flatMap((g) => g.items);
+  const pinnedItems = pinnedKeys.map((k) => allItems.find((it) => it.key === k)).filter((it): it is NonNullable<typeof it> => Boolean(it));
   const prefix = `/p/${project}/`;
   const relPath = location.pathname.startsWith(prefix) ? location.pathname.slice(prefix.length).replace(/\/+$/, "") : "";
   const activeKey = activeNavKey(relPath, groups);
+  const togglePin = (key: string) => {
+    const next = pinnedKeys.includes(key) ? pinnedKeys.filter((k) => k !== key) : [...pinnedKeys, key];
+    updatePrefs({ pinned_nav: next });
+  };
+  const toggleHide = (key: string) => {
+    const next = hiddenKeys.includes(key) ? hiddenKeys.filter((k) => k !== key) : [...hiddenKeys, key];
+    updatePrefs({ hidden_nav: next });
+  };
   return (
     <LayoutGroup id={onNavigate ? "sheet" : "rail"}>
     <nav className="sidebar sable h-full" aria-label={t("Main")}>
@@ -245,10 +261,38 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <Kbd>Ctrl K</Kbd>
       </button>
       <div className="nav">
-        {groups.map((g, gi) => (
+        {pinnedItems.length > 0 && (
+          <div className="nav-group" data-testid="nav-pinned-group">
+            <div className="nav-label">{t("Pinned")}</div>
+            {pinnedItems.filter((it) => it.key !== "sandbox" || mode === "test").map((it) => {
+              const isNavActive = activeKey === it.key;
+              return (
+                <Link
+                  key={`pin-${it.key}`}
+                  to={`/p/${project}/${it.path}${modeSuffix(mode)}`}
+                  className={isNavActive ? "nav-item active" : "nav-item"}
+                  aria-current={isNavActive ? "page" : undefined}
+                  onClick={onNavigate}
+                  data-testid={`nav-pin-${it.key}`}
+                >
+                  <it.icon size={17} strokeWidth={1.5} />
+                  <span>{tText(it.label)}</span>
+                </Link>
+              );
+            })}
+          </div>
+        )}
+        {groups.map((g, gi) => {
+          const visibleItems = g.items.filter((it) => {
+            if (it.key === "sandbox" && mode !== "test") return false;
+            if (!showHiddenNav && hiddenKeys.includes(it.key) && activeKey !== it.key) return false;
+            return true;
+          });
+          if (visibleItems.length === 0) return null;
+          return (
           <div className={g.key === "utility" ? "nav-group utility" : "nav-group"} key={g.label ?? gi}>
             {g.label && <div className="nav-label">{tText(g.label)}</div>}
-            {g.items.filter((it) => it.key !== "sandbox" || mode === "test").map((it) => {
+            {visibleItems.map((it) => {
               const isNavActive = activeKey === it.key;
               return (
               <Link
@@ -272,7 +316,39 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               );
             })}
           </div>
-        ))}
+          );
+        })}
+        <div className="flex items-center gap-2 px-3 text-2xs text-fg-subtle">
+          <button type="button" className="inline-flex min-h-6 items-center px-1 hover:text-fg" onClick={() => setCustomizingNav((v) => !v)} data-testid="sidebar-customize">
+            {customizingNav ? t("Done") : t("Customize")}
+          </button>
+          {hiddenKeys.length > 0 && !customizingNav && (
+            <button type="button" className="inline-flex min-h-6 items-center px-1 hover:text-fg" onClick={() => setShowHiddenNav((v) => !v)}>
+              {showHiddenNav ? t("Hide hidden") : t("Show hidden ({count})", { count: formatNumber(hiddenKeys.length) })}
+            </button>
+          )}
+        </div>
+        {customizingNav && (
+          <div className="mx-3 mb-2 grid gap-1 rounded-lg border border-border bg-bg-sunken p-2 text-xs" data-testid="sidebar-customize-panel">
+            {allItems.filter((it) => it.key !== "overview" && it.key !== "settings").map((it) => {
+              const pinned = pinnedKeys.includes(it.key);
+              const hidden = hiddenKeys.includes(it.key);
+              return (
+                <div key={it.key} className="flex items-center justify-between gap-1">
+                  <span className="truncate">{tText(it.label)}</span>
+                  <div className="flex shrink-0 gap-1">
+                    <button type="button" className={pinned ? "underline" : "text-fg-subtle"} onClick={() => togglePin(it.key)}>
+                      {pinned ? t("Unpin") : t("Pin")}
+                    </button>
+                    <button type="button" className={hidden ? "underline" : "text-fg-subtle"} onClick={() => toggleHide(it.key)}>
+                      {hidden ? t("Show") : t("Hide")}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
       <div className="side-foot">
         <Health onNavigate={onNavigate} onOpenChangelog={() => setChangelogOpen(true)} />
@@ -281,7 +357,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             <span className="avatar">{user.name.split(" ").map((s) => s[0]).join("").slice(0, 2)}</span>
             <span className="min-w-0 flex-1">
               <span className="me-name block truncate" title={user.name}>{user.name}</span>
-              {role && <span className="role block truncate capitalize">{role}</span>}
+              {role && <span className="role block truncate capitalize">{tText(role)}</span>}
             </span>
             <Button
               variant="ghost"

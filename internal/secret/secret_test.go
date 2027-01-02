@@ -273,3 +273,48 @@ func TestKeyringLegacyNonceWithVersionPrefix(t *testing.T) {
 		})
 	}
 }
+
+func TestKeyringScopedHKDFSeparationAndFallback(t *testing.T) {
+	k1, k2 := testKey(t), otherKey(t, 7)
+	kr, err := ParseKeyring("", "k2="+b64(k2)+",k1="+b64(k1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if DeriveScopedKey(k1, "prj_a", "body") == DeriveScopedKey(k1, "prj_b", "body") {
+		t.Fatal("different projects derived identical HKDF key")
+	}
+	if DeriveScopedKey(k1, "prj_a", "body") == DeriveScopedKey(k1, "prj_a", "webhook") {
+		t.Fatal("different purposes derived identical HKDF key")
+	}
+	sealed, err := kr.SealScoped("prj_a", "body", []byte("sensitive mail"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(sealed[:3]) != "v2:" {
+		t.Fatalf("expected v2: prefix, got %q", sealed[:3])
+	}
+	plain, err := kr.OpenScoped("prj_a", "body", sealed)
+	if err != nil || string(plain) != "sensitive mail" {
+		t.Fatalf("OpenScoped valid: %q %v", plain, err)
+	}
+	if _, err := kr.OpenScoped("prj_b", "body", sealed); err == nil {
+		t.Fatal("cross-project ciphertext swap succeeded")
+	}
+	if _, err := kr.OpenScoped("prj_a", "webhook", sealed); err == nil {
+		t.Fatal("cross-purpose ciphertext swap succeeded")
+	}
+	// Legacy v1 fallback through OpenScoped.
+	v1, err := kr.SealWith("k1", []byte("old row"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := kr.OpenScoped("prj_a", "body", v1)
+	if err != nil || string(got) != "old row" {
+		t.Fatalf("OpenScoped v1 fallback failed: %q %v", got, err)
+	}
+	// Tampered header rejected.
+	tampered := []byte("v2:k1:" + string(sealed[len("v2:k2:"):]))
+	if _, err := kr.OpenScoped("prj_a", "body", tampered); err == nil {
+		t.Fatal("tampered v2 header opened")
+	}
+}

@@ -25,6 +25,7 @@ import (
 	"github.com/Dvorinka/herald/internal/egress"
 	"github.com/Dvorinka/herald/internal/inbound"
 	"github.com/Dvorinka/herald/internal/netguard"
+	"github.com/Dvorinka/herald/internal/pqc"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -39,6 +40,7 @@ type Dispatcher struct {
 	log           *slog.Logger
 	secretKey     secret.Key
 	secretKeyring *secret.Keyring
+	pqKey         *pqc.MLDSAKeypair
 	client        *http.Client
 	guard         *netguard.Guard
 	interval      time.Duration
@@ -80,6 +82,12 @@ func WithConcurrency(n int) DispatcherOption {
 // WithKeyring enables versioned keyring decryption for rotated webhook secrets.
 func WithKeyring(kr *secret.Keyring) DispatcherOption {
 	return func(d *Dispatcher) { d.secretKeyring = kr }
+}
+
+// WithPQSigningKey enables dual-signing outgoing webhooks with FIPS 204
+// ML-DSA-65 alongside the Standard Webhooks HMAC-SHA256 signature.
+func WithPQSigningKey(kp *pqc.MLDSAKeypair) DispatcherOption {
+	return func(d *Dispatcher) { d.pqKey = kp }
 }
 
 func WithTracerProvider(tp trace.TracerProvider) DispatcherOption {
@@ -285,6 +293,9 @@ func (d *Dispatcher) deliverOne(ctx context.Context, delivery store.WebhookDeliv
 		if deliverErr == nil && len(endpoint.InboundInclude) > 0 {
 			bodyStr = d.enrichInboundBody(ctx, delivery, endpoint)
 		}
+		if deliverErr == nil {
+			bodyStr = FormatPayload(endpoint.PayloadFormat, delivery.ID, delivery.EventType, bodyStr)
+		}
 		var req *http.Request
 		var err error
 		if deliverErr == nil {
@@ -309,6 +320,38 @@ func (d *Dispatcher) deliverOne(ctx context.Context, delivery store.WebhookDeliv
 				req.Header.Set("webhook-id", delivery.ID)
 				req.Header.Set("webhook-timestamp", fmt.Sprint(ts))
 				req.Header.Set("webhook-signature", strings.Join(sigs, " "))
+				if len(endpoint.CustomHeadersEncrypted) > 0 {
+					rawHdrs, openErr := secret.OpenWith(d.secretKeyring, d.secretKey, endpoint.CustomHeadersEncrypted)
+					if openErr != nil {
+						d.log.WarnContext(ctx, "skipping undecryptable webhook custom headers", "endpoint_id", endpoint.ID, "delivery_id", delivery.ID, "error", openErr)
+					} else {
+						var hdrs map[string]string
+						if jsonErr := json.Unmarshal(rawHdrs, &hdrs); jsonErr != nil {
+							d.log.WarnContext(ctx, "skipping invalid webhook custom headers JSON", "endpoint_id", endpoint.ID, "delivery_id", delivery.ID, "error", jsonErr)
+						} else {
+							for k, v := range hdrs {
+								if ReservedCustomHeader(k) || strings.ContainsAny(k, "\r\n") || strings.ContainsAny(v, "\r\n") {
+									continue
+								}
+								req.Header.Set(k, v)
+							}
+						}
+					}
+				}
+				if d.pqKey != nil {
+					signed := make([]byte, 0, len(delivery.ID)+32+len(body))
+					signed = append(signed, fmt.Sprintf("%s.%d.", delivery.ID, ts)...)
+					signed = append(signed, body...)
+					pqSig, pqErr := pqc.Sign(d.pqKey.Private, pqc.WebhookSignatureCtx, signed)
+					if pqErr != nil {
+						deliverErr = pqErr
+					} else {
+						req.Header.Set("webhook-signature-pq", "mldsa65,"+base64.StdEncoding.EncodeToString(pqSig))
+						req.Header.Set("webhook-signature-pq-key-id", d.pqKey.KeyID)
+					}
+				}
+			}
+			if deliverErr == nil {
 				resp, err := d.client.Do(req)
 				if err != nil {
 					deliverErr = err

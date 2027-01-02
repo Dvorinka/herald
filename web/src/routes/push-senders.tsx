@@ -5,8 +5,10 @@ import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { CredentialFileDrop, parseAppleP8File, parseFirebaseServiceAccount } from "@/components/smart-connect";
 import { UnitCard } from "@/components/unit-card";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -231,6 +233,22 @@ function CreatePushSenderDialog({ open, onOpenChange }: { open: boolean; onOpenC
           </div>
           {kind === "fcm" ? (
             <>
+              <CredentialFileDrop
+                accept=".json,application/json"
+                label={t("Drop or pick Firebase service-account JSON")}
+                testId="push-fcm-json-drop"
+                onFile={(_name, content) => {
+                  const parsed = parseFirebaseServiceAccount(content);
+                  if (!parsed) {
+                    toast.error(t("Could not parse Firebase service-account JSON."));
+                    return;
+                  }
+                  setProjectId(parsed.projectId);
+                  setServiceEmail(parsed.clientEmail);
+                  setPrivateKey(parsed.privateKey);
+                  toast.success(t("Loaded Firebase service account"));
+                }}
+              />
               <div className="field">
                 <Label htmlFor="push-fcm-project">{t("Firebase project ID")}</Label>
                 <Input id="push-fcm-project" required value={projectId} onChange={(e) => setProjectId(e.target.value)} placeholder="my-app" data-testid="push-fcm-project" />
@@ -277,6 +295,21 @@ function CreatePushSenderDialog({ open, onOpenChange }: { open: boolean; onOpenC
             </>
           ) : (
             <>
+              <CredentialFileDrop
+                accept=".p8,text/plain"
+                label={t("Drop or pick Apple AuthKey .p8 file")}
+                testId="push-apns-p8-drop"
+                onFile={(filename, content) => {
+                  const parsed = parseAppleP8File(filename, content);
+                  if (!parsed) {
+                    toast.error(t("Could not parse Apple .p8 private key."));
+                    return;
+                  }
+                  if (parsed.keyId) setKeyId(parsed.keyId);
+                  setPrivateKey(parsed.privateKey);
+                  toast.success(t("Loaded Apple .p8 signing key"));
+                }}
+              />
               <div className="field">
                 <Label htmlFor="push-apns-team">{t("Team ID")}</Label>
                 <Input id="push-apns-team" required value={teamId} onChange={(e) => setTeamId(e.target.value)} data-testid="push-apns-team" />
@@ -289,10 +322,10 @@ function CreatePushSenderDialog({ open, onOpenChange }: { open: boolean; onOpenC
                 <Label htmlFor="push-apns-bundle">{t("Bundle ID")}</Label>
                 <Input id="push-apns-bundle" required value={bundleId} onChange={(e) => setBundleId(e.target.value)} placeholder="com.example.app" data-testid="push-apns-bundle" />
               </div>
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={production} onChange={(e) => setProduction(e.target.checked)} data-testid="push-apns-production" />
-                {t("Production (uncheck for the Apple sandbox)")}
-              </label>
+              <div className="flex items-center gap-2 text-sm">
+                <Checkbox id="push-apns-production" checked={production} onCheckedChange={setProduction} data-testid="push-apns-production" />
+                <label htmlFor="push-apns-production">{t("Production (uncheck for the Apple sandbox)")}</label>
+              </div>
             </>
           )}
           {(kind === "fcm" || kind === "apns") && (

@@ -2,6 +2,7 @@
 // of the mock's match table; the concatenation order is the route precedence.
 // New channel modules (voice) slot in before the catch-all fallback.
 import { routes as authRoutes } from "./auth.ts";
+import { routes as oauthRoutes } from "./oauth.ts";
 import { routes as systemRoutes } from "./system.ts";
 import { routes as costsRoutes } from "./costs.ts";
 import { routes as emailsRoutes } from "./emails.ts";
@@ -29,6 +30,7 @@ import type { Route } from "../shared.ts";
 
 export const routes: Route[] = [
   ...authRoutes,
+  ...oauthRoutes,
   ...systemRoutes,
   ...costsRoutes,
   ...emailsRoutes,

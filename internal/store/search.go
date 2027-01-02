@@ -18,7 +18,7 @@ func (s *Store) EmailsByIDPrefix(ctx context.Context, projectID, prefix string, 
 	defer rows.Close()
 	var out []Email
 	for rows.Next() {
-		e, err := scanEmail(rows)
+		e, err := s.scanEmail(rows)
 		if err != nil {
 			return nil, err
 		}

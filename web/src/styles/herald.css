@@ -846,10 +846,10 @@ button.health { flex: 1 1 auto; min-width: 0; border: 0; background: none; font:
 .playground-code { overflow-wrap: anywhere; }
 
 /* ---------- Calm sidebar: one entry per hub, compact rhythm ---------- */
-.nav { padding: var(--space-1) var(--space-3) var(--space-2); }
-.nav-group + .nav-group { margin-top: 10px; }
+.nav { padding: var(--space-1) var(--space-3) var(--space-1); }
+.nav-group + .nav-group { margin-top: 8px; }
 .nav-label { padding: 0 10px; margin-bottom: 2px; font-size: 10.5px; line-height: 16px; letter-spacing: 0.07em; text-transform: uppercase; }
-.nav-item { height: 30px; gap: 9px; padding: 0 10px; border-radius: 8px; font-size: 13.5px; }
+.nav-item { height: 28px; gap: 9px; padding: 0 10px; border-radius: 8px; font-size: 13.5px; }
 .nav-item svg { width: 16px; height: 16px; }
 .nav-group.utility { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
 

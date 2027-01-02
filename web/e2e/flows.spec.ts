@@ -363,11 +363,11 @@ test("create an API key, store it once, then revoke it", async ({ page }) => {
   // New tokens default read-only; writes are opt-in.
   await expect(page.getByTestId("scope-read")).toBeChecked();
   await expect(page.getByTestId("scope-send")).not.toBeChecked();
-  await page.getByTestId("scope-send").check();
+  await page.getByTestId("scope-send").click();
   await page.getByTestId("create-key-submit").click();
   await expect(page.getByTestId("created-key-value")).toContainText("hk_live_");
   await expect(page.getByTestId("done-create-key")).toBeDisabled();
-  await page.getByTestId("stored-key").check();
+  await page.getByTestId("stored-key").click();
   await page.getByTestId("done-create-key").click();
   const row = page.getByTestId("api-key-row").filter({ hasText: name });
   await expect(row).toContainText("send");
@@ -391,7 +391,7 @@ test("Connect page creates a read-only agent token, shows client configs and las
   await page.getByTestId("create-key-submit").click();
   const secret = await page.getByTestId("created-key-value").innerText();
   expect(secret).toContain("hk_live_");
-  await page.getByTestId("stored-key").check();
+  await page.getByTestId("stored-key").click();
   await page.getByTestId("done-create-key").click();
   await expect(page.getByTestId("connect-created-token")).toBeVisible();
   await expect(page.getByTestId("client-snippet")).toContainText(secret);
@@ -663,7 +663,7 @@ test("create, edit, rotate and delete a webhook endpoint", async ({ page }) => {
   await page.getByTestId("new-endpoint").click();
   await page.getByTestId("endpoint-url").fill("https://hooks.example.com/herald");
   await page.getByTestId("endpoint-description").fill("E2E created");
-  await page.getByTestId("endpoint-event-inbound.*").check();
+  await page.getByTestId("endpoint-event-inbound.*").click();
   await page.getByTestId("endpoint-save").click();
   await expect(page.getByTestId("secret-notice")).toBeVisible();
   await expect(page.getByText("Endpoint created")).toBeVisible();
@@ -1192,7 +1192,7 @@ test.describe("connect on a phone", () => {
     await page.getByTestId("create-key-submit").click();
     const secret = await page.getByTestId("created-key-value").innerText();
     expect(secret).toContain("hk_live_");
-    await page.getByTestId("stored-key").check();
+    await page.getByTestId("stored-key").click();
     await page.getByTestId("done-create-key").click();
     await expect(page.getByTestId("client-snippet")).toContainText(secret);
     for (const tab of ["codex", "cursor", "claude", "vscode", "opencode"]) {
@@ -2091,7 +2091,7 @@ test("create an android SMS sender, see its token once, and send an SMS through 
   await expect(tokenDialog).toBeVisible();
   await expect(page.getByTestId("sms-token-value")).toContainText("smst_");
   await expect(page.getByTestId("sms-enrollment-snippet")).toContainText(device === "" ? "x" : "Server URL");
-  await page.getByTestId("sms-token-stored").check();
+  await page.getByTestId("sms-token-stored").click();
   await page.getByTestId("sms-token-done").click();
   await expect(page.getByTestId("sms-sender-row").filter({ hasText: device })).toContainText("Android device");
 
@@ -2241,7 +2241,7 @@ test("campaigns: insights show links, mailbox providers and who was skipped", as
 test("campaigns: compliance settings save and survive a reload", async ({ page }) => {
   await page.goto(`${P}/settings?tab=campaigns`);
   await page.getByTestId("campaign-legal-name").fill("Acme Holding");
-  await page.getByTestId("campaign-require_checks").check();
+  await page.getByTestId("campaign-require_checks").click();
   await page.getByTestId("campaign-save").click();
   await expect(page.getByText("Campaign settings saved")).toBeVisible();
   await page.reload();

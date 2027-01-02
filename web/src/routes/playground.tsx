@@ -13,7 +13,9 @@ import { Kbd, Mark } from "@/components/brand/marks";
 import { CurlButton, LiveIndicator, PageHead, Seg, Tabs } from "@/components/common";
 import { eventWords } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { NumberField } from "@/components/ui/number-field";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { formatRelative } from "@/lib/format";
@@ -391,10 +393,10 @@ export default function Playground() {
                   <Label htmlFor="pg-voice-script">{t("Script")}</Label>
                   <Textarea id="pg-voice-script" required rows={3} maxLength={4000} value={voiceScript} onChange={(e) => setVoiceScript(e.target.value)} data-testid="playground-voice-script" />
                 </div>
-                <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={voiceRecord} onChange={(e) => setVoiceRecord(e.target.checked)} data-testid="playground-voice-record" />
-                  {t("Record the call")}
-                </label>
+                <div className="flex items-center gap-2 text-sm">
+                  <Checkbox id="playground-voice-record" checked={voiceRecord} onCheckedChange={setVoiceRecord} data-testid="playground-voice-record" />
+                  <label htmlFor="playground-voice-record" className="cursor-pointer">{t("Record the call")}</label>
+                </div>
                 {sandbox && <p className="field-help">{t("With a test-mode key the call is recorded with status test and is never dialed, even with no voice sender configured.")}</p>}
                 {error && <p className="text-sm text-gules-text" role="alert" data-testid="playground-error">{error}</p>}
                 <div>
@@ -444,15 +446,15 @@ export default function Playground() {
                     <div className="grid grid-cols-3 gap-2">
                       <div className="field">
                         <Label htmlFor="pg-otp-len">{t("Digits")}</Label>
-                        <Input id="pg-otp-len" type="number" min={4} max={8} value={otpLength} onChange={(e) => setOtpLength(e.target.value)} data-testid="playground-otp-length" />
+                        <NumberField id="pg-otp-len" min={4} max={8} value={otpLength} onChange={(e) => setOtpLength(e.target.value)} data-testid="playground-otp-length" />
                       </div>
                       <div className="field">
                         <Label htmlFor="pg-otp-ttl">{t("TTL (sec)")}</Label>
-                        <Input id="pg-otp-ttl" type="number" min={60} max={3600} value={otpTtl} onChange={(e) => setOtpTtl(e.target.value)} data-testid="playground-otp-ttl" />
+                        <NumberField id="pg-otp-ttl" min={60} max={3600} value={otpTtl} onChange={(e) => setOtpTtl(e.target.value)} data-testid="playground-otp-ttl" />
                       </div>
                       <div className="field">
                         <Label htmlFor="pg-otp-max">{t("Max attempts")}</Label>
-                        <Input id="pg-otp-max" type="number" min={1} max={10} value={otpMax} onChange={(e) => setOtpMax(e.target.value)} data-testid="playground-otp-max" />
+                        <NumberField id="pg-otp-max" min={1} max={10} value={otpMax} onChange={(e) => setOtpMax(e.target.value)} data-testid="playground-otp-max" />
                       </div>
                     </div>
                   </div>

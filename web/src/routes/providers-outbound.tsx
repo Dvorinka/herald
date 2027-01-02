@@ -1,3 +1,4 @@
+import { SmartProviderPaste, type DetectedProvider } from "@/components/smart-connect";
 import { Select } from "@/components/ui/select";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
@@ -349,6 +350,17 @@ export function ProviderDialog({ provider, open, onClose }: { provider: Provider
           </DialogDescription>
         </DialogHeader>
         <form id="provider-form" className="grid gap-4" onSubmit={(e) => void submit(e)}>
+          {!editing && (
+            <SmartProviderPaste
+              onDetected={(d: DetectedProvider) => {
+                if (d.kind === "smtp") {
+                  set({ type: "smtp", host: d.host, port: d.port, username: d.username, password: d.password, security: d.security });
+                } else {
+                  set({ type: d.kind, apiKey: d.apiKey });
+                }
+              }}
+            />
+          )}
           <Field id="provider-name" label={t("Name")}>
             <Input id="provider-name" required maxLength={120} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Amazon SES (eu-west-1)" data-testid="provider-name" />
           </Field>

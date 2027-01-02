@@ -141,7 +141,7 @@ type CreateEmailInput struct {
 	RawMIME []byte
 }
 
-func scanEmail(row pgx.Row) (Email, error) {
+func (s *Store) scanEmail(row pgx.Row) (Email, error) {
 	var e Email
 	var headersRaw, tagsRaw, varsRaw []byte
 	err := row.Scan(
@@ -152,6 +152,20 @@ func scanEmail(row pgx.Row) (Email, error) {
 	)
 	if err != nil {
 		return Email{}, err
+	}
+	if e.HTML != nil {
+		v, err := s.openBodyText(e.ProjectID, "email_html", *e.HTML)
+		if err != nil {
+			return Email{}, err
+		}
+		e.HTML = &v
+	}
+	if e.Text != nil {
+		v, err := s.openBodyText(e.ProjectID, "email_text", *e.Text)
+		if err != nil {
+			return Email{}, err
+		}
+		e.Text = &v
 	}
 	e.Headers = map[string]string{}
 	e.Tags = map[string]string{}
@@ -256,7 +270,7 @@ func recipientGroups(to, cc, bcc []string) (kinds, addresses []string) {
 }
 
 func (s *Store) emailByIDTx(ctx context.Context, tx pgx.Tx, projectID, emailID string) (Email, error) {
-	e, err := scanEmail(tx.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE project_id = $1 AND id = $2`, projectID, emailID))
+	e, err := s.scanEmail(tx.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE project_id = $1 AND id = $2`, projectID, emailID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Email{}, ErrNotFound
 	}
@@ -339,7 +353,7 @@ func (s *Store) FindIdempotentEmailScoped(ctx context.Context, projectID, transp
 	if string(priorHash) != string(bodyHash) {
 		return Email{}, false, ErrIdempotencyConflict
 	}
-	e, err := scanEmail(s.db.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE project_id = $1 AND id = $2`, projectID, priorID))
+	e, err := s.scanEmail(s.db.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE project_id = $1 AND id = $2`, projectID, priorID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Email{}, false, ErrNotFound
 	}
@@ -439,11 +453,15 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 	// time, so every event row in this transaction carries exactly this
 	// value as created_at. Setting it here saves the follow-up UPDATE the
 	// old code needed to stamp the first event's time after the fact.
-	err := tx.QueryRow(ctx, `
+	storedHTML, storedText, storedRawMIME, err := s.sealEmailBodies(ctx, e.ProjectID, e.HTML, e.Text, e.RawMIME)
+	if err != nil {
+		return Email{}, false, err
+	}
+	err = tx.QueryRow(ctx, `
 		INSERT INTO emails (id, message_id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, template_id, template_version, variables, api_key_id, mode, topic_id, raw_mime, last_event_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, now())
 		RETURNING created_at, updated_at, next_attempt_at`,
-		e.ID, e.MessageID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, headersRaw, tagsRaw, e.ScheduledAt, e.TemplateID, e.TemplateVersion, varsRaw, e.APIKeyID, e.Mode, e.TopicID, e.RawMIME,
+		e.ID, e.MessageID, e.ProjectID, e.Status, e.Sender, e.Subject, storedHTML, storedText, e.ReplyTo, headersRaw, tagsRaw, e.ScheduledAt, e.TemplateID, e.TemplateVersion, varsRaw, e.APIKeyID, e.Mode, e.TopicID, storedRawMIME,
 	).Scan(&e.CreatedAt, &e.UpdatedAt, &e.NextAttemptAt)
 	if err != nil {
 		if isUniqueConstraint(err, "emails_project_message_id") {
@@ -869,7 +887,7 @@ func (s *Store) GetEmailAttachment(ctx context.Context, projectID, emailID strin
 }
 
 func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email, error) {
-	e, err := scanEmail(s.db.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE project_id = $1 AND id = $2`, projectID, emailID))
+	e, err := s.scanEmail(s.db.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE project_id = $1 AND id = $2`, projectID, emailID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Email{}, ErrNotFound
 	}
@@ -1339,7 +1357,7 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 		return nil, fmt.Errorf("read claimed emails: %w", err)
 	}
 	for emailRows.Next() {
-		e, err := scanEmail(emailRows)
+		e, err := s.scanEmail(emailRows)
 		if err != nil {
 			emailRows.Close()
 			return nil, fmt.Errorf("read claimed emails: %w", err)
@@ -1436,7 +1454,12 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 	}
 	if allHaveRaw {
 		for _, p := range picks {
-			out[indexByID[p.id]].RawMIME = p.rawMIME
+			idx := indexByID[p.id]
+			raw, err := s.openBodyBytes(out[idx].ProjectID, "email_raw_mime", p.rawMIME)
+			if err != nil {
+				return nil, fmt.Errorf("read claimed raw mime: %w", err)
+			}
+			out[idx].RawMIME = raw
 		}
 	} else {
 		rawRows, err := s.db.Query(ctx, `SELECT id, raw_mime FROM emails WHERE id = ANY($1)`, ids)
@@ -1450,7 +1473,13 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 				rawRows.Close()
 				return nil, fmt.Errorf("read claimed raw mime: %w", err)
 			}
-			out[indexByID[emailID]].RawMIME = raw
+			idx := indexByID[emailID]
+			plain, err := s.openBodyBytes(out[idx].ProjectID, "email_raw_mime", raw)
+			if err != nil {
+				rawRows.Close()
+				return nil, fmt.Errorf("read claimed raw mime: %w", err)
+			}
+			out[idx].RawMIME = plain
 		}
 		if err := rawRows.Err(); err != nil {
 			rawRows.Close()

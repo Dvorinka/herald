@@ -8,7 +8,7 @@ import { useLiveArrivals } from "@/api/queries/events";
 import { useBulkReprocessInbound, useInboundList } from "@/api/queries/inbound";
 import { Kbd, Mark } from "@/components/brand/marks";
 import { Recent } from "@/components/brand/recent";
-import { CurlButton, Empty, ErrorState, LiveIndicator, Loading, PageHead } from "@/components/common";
+import { CurlButton, Empty, ErrorState, LiveIndicator, Loading, PageHead, TestModeEmpty } from "@/components/common";
 import { QueryInput } from "@/components/query-input";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -18,6 +18,7 @@ import { formatBytes, formatDateTime, formatFacetCount, formatHour, formatRelati
 import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { inboundAuthChecks } from "@/lib/message-overview";
 import { INBOUND_QUERY_KEYS, paramsToTokens } from "@/lib/query-syntax";
+import { useMode } from "@/lib/mode";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
 import { statusOf } from "@/lib/status";
@@ -41,6 +42,7 @@ const nameOf = (from: string) => /^\s*"?([^"<]+?)"?\s*</.exec(from)?.[1] ?? from
 export default function Inbound() {
   useLocale();
   const project = useProject();
+  const mode = useMode();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const statusParam = params.get("status");
@@ -159,6 +161,15 @@ export default function Inbound() {
     searchRef,
     copyId: shown[sel]?.id,
   });
+
+  if (mode === "test") {
+    return (
+      <>
+        <PageHead title={t("Inbound")} sub={t("Every message pushed to herald. Each is stored byte for byte before the sender gets its 202.")} />
+        <TestModeEmpty channel={t("inbound mail")} onSwitchLive={() => void navigate(`/p/${project}/inbound`)} />
+      </>
+    );
+  }
 
   return (
     <>

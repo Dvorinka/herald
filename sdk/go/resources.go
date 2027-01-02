@@ -377,6 +377,8 @@ type WebhookEndpoint struct {
 	Description        string     `json:"description,omitempty"`
 	Events             []string   `json:"events"`
 	InboundInclude     []string   `json:"inbound_include,omitempty"`
+	PayloadFormat      string     `json:"payload_format,omitempty"`
+	CustomHeaderNames  []string   `json:"custom_header_names,omitempty"`
 	Status             string     `json:"status"`
 	OldSecretExpiresAt *time.Time `json:"old_secret_expires_at,omitempty"`
 }
@@ -386,17 +388,21 @@ type WebhookEndpointList struct {
 }
 
 type CreateWebhookEndpointRequest struct {
-	URL            string   `json:"url"`
-	Events         []string `json:"events"`
-	Description    string   `json:"description,omitempty"`
-	InboundInclude []string `json:"inbound_include,omitempty"`
+	URL            string            `json:"url"`
+	Events         []string          `json:"events"`
+	Description    string            `json:"description,omitempty"`
+	InboundInclude []string          `json:"inbound_include,omitempty"`
+	PayloadFormat  string            `json:"payload_format,omitempty"`
+	CustomHeaders  map[string]string `json:"custom_headers,omitempty"`
 }
 
 type UpdateWebhookEndpointRequest struct {
-	URL            *string   `json:"url,omitempty"`
-	Events         *[]string `json:"events,omitempty"`
-	Description    *string   `json:"description,omitempty"`
-	InboundInclude *[]string `json:"inbound_include,omitempty"`
+	URL            *string            `json:"url,omitempty"`
+	Events         *[]string          `json:"events,omitempty"`
+	Description    *string            `json:"description,omitempty"`
+	InboundInclude *[]string          `json:"inbound_include,omitempty"`
+	PayloadFormat  *string            `json:"payload_format,omitempty"`
+	CustomHeaders  *map[string]string `json:"custom_headers,omitempty"`
 }
 
 type RotateWebhookSecretResponse struct {
@@ -1446,6 +1452,59 @@ func (c *Client) ListVoiceInbound(ctx context.Context, params url.Values) (Voice
 func (c *Client) GetVoiceInbound(ctx context.Context, id string) (VoiceInboundCall, error) {
 	var out VoiceInboundCall
 	err := c.do(ctx, http.MethodGet, "/v1/voice/inbound/"+url.PathEscape(id), nil, nil, &out)
+	return out, err
+}
+
+// --- Security & Instance Settings & Conversations ---
+
+type SecuritySettings struct {
+	RequireTOTP                 bool `json:"require_totp"`
+	EncryptBodiesAtRest         bool `json:"encrypt_bodies_at_rest"`
+	InstanceEncryptBodiesAtRest bool `json:"instance_encrypt_bodies_at_rest"`
+	SIEMEnabled                 bool `json:"siem_enabled"`
+	SIEMWebhookSet              bool `json:"siem_webhook_set"`
+}
+
+type UpdateSecuritySettingsRequest struct {
+	RequireTOTP         *bool   `json:"require_totp,omitempty"`
+	EncryptBodiesAtRest *bool   `json:"encrypt_bodies_at_rest,omitempty"`
+	SIEMEnabled         *bool   `json:"siem_enabled,omitempty"`
+	SIEMWebhookURL      *string `json:"siem_webhook_url,omitempty"`
+}
+
+func (c *Client) GetSecuritySettings(ctx context.Context) (SecuritySettings, error) {
+	var out SecuritySettings
+	err := c.do(ctx, http.MethodGet, "/v1/settings/security", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) UpdateSecuritySettings(ctx context.Context, req UpdateSecuritySettingsRequest) (SecuritySettings, error) {
+	var out SecuritySettings
+	err := c.do(ctx, http.MethodPatch, "/v1/settings/security", req, nil, &out)
+	return out, err
+}
+
+func (c *Client) ListInstanceSettings(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.do(ctx, http.MethodGet, "/v1/settings/instance", nil, nil, &out)
+	return out, err
+}
+
+func (c *Client) UpdateInstanceSetting(ctx context.Context, key, value string) (map[string]any, error) {
+	var out map[string]any
+	err := c.do(ctx, http.MethodPatch, "/v1/settings/instance", map[string]any{"values": map[string]string{key: value}}, nil, &out)
+	return out, err
+}
+
+type MarkSMSConversationReadResponse struct {
+	PeerNumber  string `json:"peer_number"`
+	UnreadCount int    `json:"unread_count"`
+	Updated     int64  `json:"updated"`
+}
+
+func (c *Client) MarkSMSConversationRead(ctx context.Context, number string) (MarkSMSConversationReadResponse, error) {
+	var out MarkSMSConversationReadResponse
+	err := c.do(ctx, http.MethodPost, "/v1/sms/conversations/"+url.PathEscape(number)+"/read", map[string]any{}, nil, &out)
 	return out, err
 }
 

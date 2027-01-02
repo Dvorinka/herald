@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatHour, formatNumber, formatPercent } from "@/lib/format";
 import { intlLocale, t, tn, tText, useLocale } from "@/lib/i18n";
+import { useMode } from "@/lib/mode";
 import { useProject } from "@/lib/project";
 
 import { Health } from "./overview";
@@ -23,7 +24,7 @@ type Counts = Schemas["StatsCounts"];
 type GroupBy = "" | "domain" | "tag" | "provider" | "template" | "topic";
 type RateField = "delivered" | "bounced" | "complained";
 
-const RANGE_WORDS: Record<Range, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days" };
+const RANGE_WORDS: Record<Range, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days", "90d": "90 days" };
 
 /** A count as a share of sent; a bucket with nothing sent has no rates, not NaN. */
 export function rateOf(count: number, sent: number): number {
@@ -369,12 +370,13 @@ function DeliverabilitySection({ domain }: { domain: string }) {
 export default function Analytics() {
   useLocale();
   const project = useProject();
+  const mode = useMode();
   const [range, setRange] = useState<Range>("24h");
   const [domain, setDomain] = useState("");
   const [tag, setTag] = useState("");
   const [tagDraft, setTagDraft] = useState("");
   const [groupBy, setGroupBy] = useState<GroupBy>("");
-  const stats = useStats(range, { domain: domain || undefined, tag: tag || undefined, groupBy: groupBy || undefined });
+  const stats = useStats(range, { mode, domain: domain || undefined, tag: tag || undefined, groupBy: groupBy || undefined });
   const domains = useDomains();
   const me = useMe();
   const projectName = me.data?.projects.find((p) => p.slug === project)?.name ?? project;
@@ -392,16 +394,35 @@ export default function Analytics() {
         title={t("Analytics")}
         sub={`${t("{project}, last {range}", { project: projectName, range: tText(RANGE_WORDS[range]) })}${domain ? t(", {domain}", { domain }) : ""}${tag ? t(", tag {tag}", { tag }) : ""}`}
         actions={
-          <Seg
-            label={t("Range")}
-            value={range}
-            onChange={setRange}
-            options={[
-              { value: "24h", label: "24 h" },
-              { value: "7d", label: "7 d" },
-              { value: "30d", label: "30 d" },
-            ]}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Seg
+              label={t("Range")}
+              value={range}
+              onChange={setRange}
+              options={[
+                { value: "24h", label: "24 h" },
+                { value: "7d", label: "7 d" },
+                { value: "30d", label: "30 d" },
+                { value: "90d", label: "90 d" },
+              ]}
+            />
+            <a
+              className="btn secondary sm inline-flex items-center rounded-full border border-border-strong px-3 py-1.5 text-xs font-medium hover:bg-bg-hover"
+              href={`/v1/stats/export?range=${range}&mode=${mode}&format=csv`}
+              download={`herald-stats-${range}.csv`}
+              data-testid="analytics-export-csv"
+            >
+              {t("Export CSV")}
+            </a>
+            <a
+              className="btn secondary sm inline-flex items-center rounded-full border border-border-strong px-3 py-1.5 text-xs font-medium hover:bg-bg-hover"
+              href={`/v1/stats/export?range=${range}&mode=${mode}&format=json`}
+              download={`herald-stats-${range}.json`}
+              data-testid="analytics-export-json"
+            >
+              {t("Export JSON")}
+            </a>
+          </div>
         }
       />
       <div className="filterbar">
@@ -470,6 +491,44 @@ export default function Analytics() {
               <Health stats={stats.data} />
               <RateChart stats={stats.data} hourly={range === "24h"} />
             </>
+          )}
+          {stats.data.latency && stats.data.latency.sample_size > 0 && (
+            <section className="card grid gap-3" style={{ padding: "var(--card-pad)" }} data-testid="analytics-latency-card">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-lg font-medium">{t("Delivery latency")}</h2>
+                <span className="meta">{tn(stats.data.latency.sample_size, "{count} sample")}</span>
+              </div>
+              <div className="grid grid-cols-3 gap-4 text-sm">
+                <div><div className="text-xs text-fg-subtle">p50</div><div className="mono text-xl font-medium">{formatNumber(Math.round(stats.data.latency.p50_ms))} ms</div></div>
+                <div><div className="text-xs text-fg-subtle">p95</div><div className="mono text-xl font-medium">{formatNumber(Math.round(stats.data.latency.p95_ms))} ms</div></div>
+                <div><div className="text-xs text-fg-subtle">p99</div><div className="mono text-xl font-medium">{formatNumber(Math.round(stats.data.latency.p99_ms))} ms</div></div>
+              </div>
+            </section>
+          )}
+          {stats.data.mailbox_providers && stats.data.mailbox_providers.length > 0 && (
+            <section className="card grid gap-3" style={{ padding: "var(--card-pad)" }} data-testid="analytics-mailbox-providers">
+              <h2 className="text-lg font-medium">{t("Mailbox providers")}</h2>
+              <table className="table table-compact" aria-label={t("Mailbox providers")}>
+                <thead>
+                  <tr>
+                    <th scope="col">{t("Provider")}</th>
+                    <th scope="col" className="num">{t("Sent")}</th>
+                    <th scope="col" className="num">{t("Delivered")}</th>
+                    <th scope="col" className="num">{t("Bounced")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {stats.data.mailbox_providers.map((mp) => (
+                    <tr key={mp.provider}>
+                      <td className="font-medium capitalize">{mp.provider}</td>
+                      <td className="num mono">{formatNumber(mp.sent)}</td>
+                      <td className="num mono">{formatNumber(mp.delivered)}</td>
+                      <td className="num mono">{formatNumber(mp.bounced)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
           )}
           {groupBy !== "" && (
             <GroupsTable

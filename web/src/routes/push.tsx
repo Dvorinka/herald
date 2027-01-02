@@ -4,11 +4,12 @@ import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import { Recent } from "@/components/brand/recent";
-import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { CurlButton, Empty, ErrorState, Loading, PageHead, TestModeEmpty } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { formatRelative } from "@/lib/format";
 import { t, tText, useLocale } from "@/lib/i18n";
 import { endpointHost } from "@/lib/push";
+import { useMode } from "@/lib/mode";
 import { useProject } from "@/lib/project";
 import { statusOf } from "@/lib/status";
 import { PUSH_STATUSES, PushStatusWord, SendPushDialog, canSendPush, subscriptionLabel, useProjectRole, usePushMessages, usePushSubscriptions } from "./push-shared";
@@ -16,6 +17,7 @@ import { PUSH_STATUSES, PushStatusWord, SendPushDialog, canSendPush, subscriptio
 export default function PushMessages() {
   useLocale();
   const project = useProject();
+  const mode = useMode();
   const navigate = useNavigate();
   const role = useProjectRole();
   const canSend = canSendPush(role);
@@ -34,6 +36,15 @@ export default function PushMessages() {
     else next.delete(k);
     setParams(next, { replace: true });
   };
+
+  if (mode === "test") {
+    return (
+      <div className="grid gap-5">
+        <PageHead title={t("Push notifications")} sub={t("Web, FCM, and APNs notifications queued or sent to registered devices.")} />
+        <TestModeEmpty channel={t("push")} onSwitchLive={() => void navigate(`/p/${project}/push`)} />
+      </div>
+    );
+  }
 
   return (
     <div className="grid gap-5">

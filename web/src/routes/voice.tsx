@@ -9,6 +9,7 @@ import { useCreateVoiceCall, useVoiceCalls, useVoiceSenders } from "@/api/querie
 import { Recent } from "@/components/brand/recent";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -182,10 +183,10 @@ function PlaceCallDialog({
               <Label htmlFor="voice-schedule">{t("Schedule (optional)")}</Label>
               <DateTimeField id="voice-schedule" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} data-testid="voice-call-schedule" />
             </div>
-            <label className="flex items-center gap-2 self-end pb-2 text-sm">
-              <input type="checkbox" checked={record} onChange={(e) => setRecord(e.target.checked)} data-testid="voice-call-record" />
-              {t("Record the call")}
-            </label>
+            <div className="flex items-center gap-2 self-end pb-2 text-sm">
+              <Checkbox id="voice-call-record" checked={record} onCheckedChange={setRecord} data-testid="voice-call-record" />
+              <label htmlFor="voice-call-record" className="cursor-pointer">{t("Record the call")}</label>
+            </div>
           </div>
           {error && <p className="text-sm text-gules-text" role="alert" data-testid="voice-call-error">{error}</p>}
         </form>
@@ -215,7 +216,7 @@ export default function VoiceCalls() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogKey, setDialogKey] = useState(0);
   const senders = useVoiceSenders();
-  const calls = useVoiceCalls({ status: status || undefined, sender_id: senderId || undefined, to: to || undefined });
+  const calls = useVoiceCalls({ status: status || undefined, sender_id: senderId || undefined, to: to || undefined, mode });
   const rows = calls.data?.pages.flatMap((p) => p.data) ?? [];
   const senderRows = senders.data?.data ?? [];
 

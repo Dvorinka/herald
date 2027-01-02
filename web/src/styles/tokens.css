@@ -38,9 +38,14 @@
   --radius-pill: 999px;/* buttons, segmented controls, chips */
 
   /* Density */
-  --row-compact: 44px;
+  --row-compact: 40px;
   --row: 56px;          /* two-line list rows; the comfortable density */
   --row-comfortable: 64px;
+  --card-pad: 20px;
+  --section-gap: 24px;
+  --list-pad: 12px;
+  --nav-item-h: 36px;
+  --table-head-h: 42px;
   --control-sm: 30px;
   --control: 36px;
   --control-lg: 44px;
@@ -101,15 +106,27 @@
   --tint-strength: 7%;
 }
 
-/* Density preference (ui.md P11): compact swaps the row token. Phones always
-   use the comfortable row (system.md section 7). */
+/* Density preference (ui.md P11): compact tightens rows, cards, section rhythm,
+   list padding, table headers, and nav items. Phones stay comfortable for touch. */
 :root[data-density="compact"] {
   --row: var(--row-compact);
+  --card-pad: 14px;
+  --section-gap: 16px;
+  --list-pad: 8px;
+  --nav-item-h: 30px;
+  --table-head-h: 34px;
+  --control: 32px;
 }
 @media (max-width: 760px) {
   :root { --gutter: 16px; }
   :root[data-density="compact"] {
     --row: 56px;
+    --card-pad: 16px;
+    --section-gap: 20px;
+    --list-pad: 12px;
+    --nav-item-h: 40px;
+    --table-head-h: 40px;
+    --control: 36px;
   }
 }
 

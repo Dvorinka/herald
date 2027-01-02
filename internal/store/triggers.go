@@ -265,7 +265,7 @@ func (s *Store) ListTriggerFirings(ctx context.Context, projectID, triggerID, cu
 	defer rows.Close()
 	var out []Email
 	for rows.Next() {
-		e, err := scanEmail(rows)
+		e, err := s.scanEmail(rows)
 		if err != nil {
 			return nil, "", fmt.Errorf("scan email: %w", err)
 		}

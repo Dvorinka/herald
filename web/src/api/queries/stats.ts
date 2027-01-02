@@ -34,14 +34,47 @@ export function usePosture() {
   });
 }
 
-export function useStats(range: Schemas["StatsRange"], filter: { domain?: string | undefined; tag?: string | undefined; groupBy?: "domain" | "tag" | "provider" | "template" | "topic" | undefined } = {}) {
+export function useStats(
+  range: Schemas["StatsRange"],
+  filter: {
+    domain?: string | undefined;
+    tag?: string | undefined;
+    groupBy?: "domain" | "tag" | "provider" | "template" | "topic" | undefined;
+    mode?: "live" | "test" | undefined;
+  } = {},
+  refetchInterval: number | false = LIVE,
+) {
   const p = useProject();
   return useQuery({
     queryKey: [p, "stats", range, filter],
     queryFn: () =>
-      unwrap(api.GET("/v1/stats", { params: { header: scoped(p), query: { range, domain: filter.domain || undefined, tag: filter.tag || undefined, group_by: filter.groupBy || undefined } } })),
+      unwrap(
+        api.GET("/v1/stats", {
+          params: {
+            header: scoped(p),
+            query: {
+              range,
+              mode: filter.mode || undefined,
+              domain: filter.domain || undefined,
+              tag: filter.tag || undefined,
+              group_by: filter.groupBy || undefined,
+            },
+          },
+        }),
+      ),
     placeholderData: keepPreviousData,
-    refetchInterval: LIVE,
+    refetchInterval,
+  });
+}
+
+export function useDashboardBootstrap(mode: "live" | "test") {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "dashboard-bootstrap", mode],
+    queryFn: () =>
+      unwrap(api.GET("/v1/dashboard/bootstrap", { params: { header: scoped(p), query: { mode } } })),
+    staleTime: 10_000,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -60,7 +93,7 @@ export function useDmarcSummary(range: Schemas["StatsRange"], domain?: string) {
   return useQuery({
     queryKey: [p, "dmarc-summary", range, domain ?? ""],
     queryFn: () =>
-      unwrap(api.GET("/v1/dmarc/summary", { params: { header: scoped(p), query: { range, domain: domain || undefined } } })),
+      unwrap(api.GET("/v1/dmarc/summary", { params: { header: scoped(p), query: { range: range === "90d" ? "30d" : range, domain: domain || undefined } } })),
     placeholderData: keepPreviousData,
     refetchInterval: LIVE,
   });

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type DragEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NumberField } from "@/components/ui/number-field";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { t, useLocale } from "@/lib/i18n";
@@ -220,7 +221,7 @@ export function BlockEditor({
         return (
           <div className="field">
             <Label htmlFor={fid("height")}>{t("Height (px)")}</Label>
-            <Input id={fid("height")} type="number" min={8} max={80} step={4} value={block.height ?? 24} onChange={(e) => patch({ height: Number(e.target.value) })} data-testid={`block-${block.id}-height`} />
+            <NumberField id={fid("height")} min={8} max={80} step={4} value={block.height ?? 24} onChange={(e) => patch({ height: Number(e.target.value) })} data-testid={`block-${block.id}-height`} />
           </div>
         );
       case "divider":

@@ -230,8 +230,8 @@ details[open].advisor > summary::after, details[open].api > summary::after { mar
 .picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
 .pick { position: relative; display: flex; align-items: flex-start; gap: 11px; padding: 11px 14px 12px; border: 1px solid transparent; border-radius: 13px; background: var(--field); font-size: var(--text-sm); transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out); }
 .pick:hover { background: var(--field-hover); }
-.pick:has(:checked) { border-color: var(--fg); background: var(--bg); }
-.pick input { position: relative; z-index: 1; }
+.pick:has(:checked), .pick:has([aria-checked="true"]) { border-color: var(--fg); background: var(--bg); }
+.pick input, .pick [role="checkbox"] { position: relative; z-index: 1; }
 .pick label { flex: 1; cursor: pointer; }
 .pick label::before { content: ""; position: absolute; inset: 0; }
 .datepop { padding: 16px; border: 1px solid var(--border); border-radius: 20px; background: var(--bg-raised, var(--bg)); color: var(--fg); box-shadow: 0 24px 60px -24px rgb(0 0 0 / 0.45); }

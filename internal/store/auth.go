@@ -18,6 +18,7 @@ type User struct {
 	Email        string
 	PasswordHash string
 	CreatedAt    time.Time
+	TOTPEnabled  bool
 }
 
 type Session struct {
@@ -52,6 +53,7 @@ type Membership struct {
 	// extra query (mirrors APIKey).
 	RateLimitKeyPerMinute     *int
 	RateLimitProjectPerMinute *int
+	RequireTOTP               bool
 }
 
 func scanUser(row pgx.Row) (User, error) {
@@ -332,11 +334,11 @@ func (s *Store) SessionByTokenHash(ctx context.Context, tokenHash []byte) (Sessi
 	var dbNow time.Time
 	err := s.db.QueryRow(ctx, `
 		SELECT s.id, s.user_id, s.token_hash, s.csrf_hash, s.created_at, s.expires_at, s.last_seen_at, s.revoked_at,
-		       u.id, u.name, u.email, u.password_hash, u.created_at, now()
+		       u.id, u.name, u.email, u.password_hash, u.created_at, (u.totp_enabled_at IS NOT NULL), now()
 		FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()`, tokenHash,
 	).Scan(&sess.ID, &sess.UserID, &sess.TokenHash, &sess.CSRFHash, &sess.CreatedAt, &sess.ExpiresAt, &sess.LastSeenAt, &sess.RevokedAt,
-		&u.ID, &u.Name, &u.Email, &u.PasswordHash, &u.CreatedAt, &dbNow)
+		&u.ID, &u.Name, &u.Email, &u.PasswordHash, &u.CreatedAt, &u.TOTPEnabled, &dbNow)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, User{}, ErrNotFound
 	}
@@ -606,7 +608,7 @@ func projectsForUser(ctx context.Context, q queryer, userID string) ([]Membershi
 	rows, err := q.Query(ctx, `
 		SELECT p.id, p.slug, p.name, m.role,
 		       (SELECT count(*) FROM domains d WHERE d.project_id = p.id), p.brand_color, p.brand_name, p.created_at, m.created_at,
-		       p.rate_limit_key_per_minute, p.rate_limit_project_per_minute
+		       p.rate_limit_key_per_minute, p.rate_limit_project_per_minute, p.require_totp
 		FROM project_memberships m
 		JOIN projects p ON p.id = m.project_id
 		WHERE m.user_id = $1
@@ -618,7 +620,7 @@ func projectsForUser(ctx context.Context, q queryer, userID string) ([]Membershi
 	var out []Membership
 	for rows.Next() {
 		var m Membership
-		if err := rows.Scan(&m.ProjectID, &m.ProjectSlug, &m.ProjectName, &m.Role, &m.Domains, &m.BrandColor, &m.BrandName, &m.ProjectCreatedAt, &m.JoinedAt, &m.RateLimitKeyPerMinute, &m.RateLimitProjectPerMinute); err != nil {
+		if err := rows.Scan(&m.ProjectID, &m.ProjectSlug, &m.ProjectName, &m.Role, &m.Domains, &m.BrandColor, &m.BrandName, &m.ProjectCreatedAt, &m.JoinedAt, &m.RateLimitKeyPerMinute, &m.RateLimitProjectPerMinute, &m.RequireTOTP); err != nil {
 			return nil, fmt.Errorf("scan membership: %w", err)
 		}
 		out = append(out, m)

@@ -575,11 +575,23 @@ func (s *Store) LatestEventID(ctx context.Context, projectID string) (string, er
 // typ of "prefix.*" matches every type under the prefix (the webhook filter
 // shape); any other typ matches exactly.
 func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, typ, cursor string, limit int) ([]Event, string, error) {
+	return s.ListEventsMode(ctx, projectID, subjectID, typ, "", cursor, limit)
+}
+
+// ListEventsMode is ListEvents with an optional mode filter ("live" | "test").
+// In test mode only test-mode email events, email.test, voice.test, and
+// sms.test are returned so live traffic never leaks under Test mode.
+func (s *Store) ListEventsMode(ctx context.Context, projectID, subjectID, typ, mode, cursor string, limit int) ([]Event, string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	args := []any{projectID}
 	where := "e.project_id = $1"
+	if mode == "test" {
+		where += ` AND (e.type IN ('email.test', 'voice.test', 'sms.test') OR (e.subject_type = 'email' AND EXISTS (SELECT 1 FROM emails em WHERE em.id = e.subject_id AND em.project_id = $1 AND em.mode = 'test')))`
+	} else if mode == "live" {
+		where += ` AND e.type NOT IN ('email.test', 'voice.test', 'sms.test') AND (e.subject_type <> 'email' OR EXISTS (SELECT 1 FROM emails em WHERE em.id = e.subject_id AND em.project_id = $1 AND em.mode = 'live'))`
+	}
 	if subjectID != "" {
 		args = append(args, subjectID)
 		where += fmt.Sprintf(" AND e.subject_id = $%d", len(args))

@@ -4,7 +4,15 @@
 import type { components } from "./schema.js";
 
 export type { components };
-export { verifyWebhookSignature } from "./webhooks.js";
+export {
+  verifyWebhookSignature,
+  verifyWebhookPQSignature,
+  verifyWebhookDualSignature,
+  parseWebhookPQPublicKey,
+  WEBHOOK_PQ_PUBLIC_KEY_PREFIX,
+  WEBHOOK_PQ_CONTEXT,
+  type WebhookPQVerifier,
+} from "./webhooks.js";
 export type SendEmailRequest = components["schemas"]["SendEmailRequest"];
 export type SendEmailResponse = components["schemas"]["SendEmailResponse"];
 export type Email = components["schemas"]["Email"];
@@ -481,5 +489,34 @@ export class Herald {
           this.#req<components["schemas"]["VoiceInboundCall"]>(`/v1/voice/inbound/${encodeURIComponent(id)}`),
       },
     };
+  }
+
+  get securitySettings() {
+    return {
+      get: () => this.#req<components["schemas"]["SecuritySettings"]>("/v1/settings/security"),
+      update: (req: components["schemas"]["SecuritySettingsUpdate"]) =>
+        this.#req<components["schemas"]["SecuritySettings"]>("/v1/settings/security", {
+          method: "PATCH",
+          body: JSON.stringify(req),
+        }),
+    };
+  }
+
+  get instanceSettings() {
+    return {
+      list: () => this.#req<components["schemas"]["InstanceSettingsSnapshot"]>("/v1/settings/instance"),
+      update: (key: string, value: string, dryRun?: boolean) =>
+        this.#req<components["schemas"]["InstanceSettingsUpdateResult"]>("/v1/settings/instance", {
+          method: "PATCH",
+          body: JSON.stringify({ values: Object.fromEntries([[key, value]]), ...(dryRun ? { dry_run: true } : {}) }),
+        }),
+    };
+  }
+
+  markSMSConversationRead(number: string) {
+    return this.#req<{ peer_number: string; unread_count: number; updated: number }>(
+      `/v1/sms/conversations/${encodeURIComponent(number)}/read`,
+      { method: "POST", body: JSON.stringify({}) },
+    );
   }
 }

@@ -1,7 +1,9 @@
 # Configuration and settings contract
 
-Status: planned cross-cutting workstream (2026-12-27). This document defines the
-shared contract; the implementation slices are listed in [ROADMAP.md](../ROADMAP.md).
+Status: implemented in v1.17 (`internal/settings/`, `instance_settings`
+migration, `/v1/settings/schema`, `/v1/settings/instance*`, Settings
+**Instance** & **Security** tabs, `herald settings`, MCP `settings` actions
+and `herald://settings/schema`). See [ROADMAP.md](../ROADMAP.md).
 
 ## Goal
 
@@ -42,8 +44,19 @@ Rules:
 
 ## Managed ENV file
 
-- Path: ``HERALD_ENV_FILE`` (default: ``/etc/herald/herald.env` for the systemd unit; Compose passes the path explicitly`), configurable for
-  Compose, systemd, Helm, and development layouts.
+- Path: `HERALD_ENV_FILE` (default: `/etc/herald/herald.env` for systemd, Docker
+  Compose prod, Coolify, Dokploy, Render, and Helm when `envFile.enabled=true`;
+  `/tmp/herald.env` on ephemeral PaaS defaults such as DigitalOcean App
+  Platform unless a persistent volume is mounted). Configurable per deployment
+  layout.
+- Platform manifests:
+  - systemd: `deploy/systemd/herald.service` (`/etc/herald/herald.env`)
+  - Docker Compose prod + Caddy: `docker-compose.prod.yml` (`herald_env:/etc/herald/herald.env`)
+  - Helm: `deploy/helm/herald/values.yaml` (`envFile.enabled: true`, `envFile.mountPath: /etc/herald/herald.env`)
+  - Render: `render.yaml` (persistent disk mounted at `/etc/herald`)
+  - Coolify / Dokploy: `deploy/coolify/docker-compose.yml`, `deploy/dokploy/docker-compose.yml` (`herald_env:/etc/herald`)
+  - Railway / Fly: set `HERALD_ENV_FILE=/data/herald.env` on an attached volume
+  - DigitalOcean App Platform: `deploy/digitalocean/app.yaml` (`/tmp/herald.env`; Postgres remains authoritative across restarts)
 - Writeback is atomic: hold a per-file lock, write a temporary file mode `0600`,
   fsync, rename over the target, and keep a bounded timestamped backup. Refuse
   symlinks and preserve comments, ordering, and unmanaged keys.

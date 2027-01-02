@@ -8,8 +8,23 @@ export type ThemePref = "light" | "dark" | "system";
 export type Theme = "light" | "dark";
 export type Density = "comfortable" | "compact";
 
+export type SavedEmailFilter = {
+  name: string;
+  query: string;
+};
+
+export type UIPrefs = {
+  overview_sections?: string[];
+  pinned_nav?: string[];
+  hidden_nav?: string[];
+  accent?: string;
+  default_range?: "24h" | "7d" | "30d" | "90d";
+  saved_email_filters?: SavedEmailFilter[];
+};
+
 const KEY = "herald.theme";
 const DENSITY_KEY = "herald.density";
+const UI_PREFS_KEY = "herald.ui_prefs";
 const media = () => window.matchMedia("(prefers-color-scheme: dark)");
 
 // The server preference (GET /v1/me/preferences) wins over localStorage once
@@ -105,7 +120,53 @@ function storeDensityLocal(density: Density) {
 // Persist one preference field server-side, best-effort. The client
 // middleware also echoes the CSRF cookie; the generated type wants the
 // header here. A signed-out tab simply has nowhere to save.
-function savePreference(body: { theme: ThemePref } | { density: Density }) {
+let serverUIPrefs: UIPrefs | null = null;
+const uiPrefsListeners = new Set<() => void>();
+
+function readUIPrefs(): UIPrefs {
+  if (serverUIPrefs !== null) return serverUIPrefs;
+  try {
+    const raw = localStorage.getItem(UI_PREFS_KEY);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        // SAFETY: ui_prefs keys are validated by the server and callers read optional fields defensively.
+        return parsed as UIPrefs;
+      }
+    }
+  } catch {
+    // storage blocked or malformed cache: use empty object
+  }
+  return {};
+}
+
+let uiPrefsCache: UIPrefs = readUIPrefs();
+
+function storeUIPrefsLocal(next: UIPrefs) {
+  uiPrefsCache = next;
+  try {
+    localStorage.setItem(UI_PREFS_KEY, JSON.stringify(next));
+  } catch {
+    // storage blocked
+  }
+}
+
+function emitUIPrefs() {
+  uiPrefsListeners.forEach((l) => l());
+}
+
+function subscribeUIPrefs(l: () => void) {
+  uiPrefsListeners.add(l);
+  return () => {
+    uiPrefsListeners.delete(l);
+  };
+}
+
+const EMPTY_UI_PREFS: UIPrefs = {};
+
+function savePreference(
+  body: { theme: ThemePref } | { density: Density } | { timezone: string } | { ui_prefs: UIPrefs },
+) {
   const csrf = /(?:^|;\s*)herald_csrf=([^;]*)/.exec(document.cookie)?.[1] ?? "";
   void api
     .PUT("/v1/me/preferences", {
@@ -113,6 +174,23 @@ function savePreference(body: { theme: ThemePref } | { density: Density }) {
       body,
     })
     .catch(() => undefined);
+}
+
+export function saveTimezone(timezone: string) {
+  savePreference({ timezone });
+}
+
+export function updateUIPrefs(patch: Partial<UIPrefs>) {
+  const next: UIPrefs = { ...readUIPrefs(), ...patch };
+  serverUIPrefs = next;
+  storeUIPrefsLocal(next);
+  emitUIPrefs();
+  savePreference({ ui_prefs: patch });
+}
+
+export function useUIPrefs() {
+  const prefs = useSyncExternalStore(subscribeUIPrefs, () => uiPrefsCache, () => EMPTY_UI_PREFS);
+  return { prefs, update: updateUIPrefs };
 }
 
 /**
@@ -139,6 +217,13 @@ export async function hydratePreferences(): Promise<string> {
       serverDensity = data.density;
       storeDensityLocal(data.density);
       emitDensity();
+    }
+    if (data.ui_prefs && typeof data.ui_prefs === "object" && !Array.isArray(data.ui_prefs)) {
+      // SAFETY: server validated ui_prefs allowlist and JSON object shape.
+      const next = data.ui_prefs as UIPrefs;
+      serverUIPrefs = next;
+      storeUIPrefsLocal(next);
+      emitUIPrefs();
     }
     // Locale follows the same server-wins rule (localStorage is only the
     // pre-paint cache; ?lang= forces and skips hydration here via apply).

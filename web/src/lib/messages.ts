@@ -213,4 +213,7 @@ export const en: Partial<Record<MessageKey, string>> = {
   "{name} is waiting on {count} DNS record.#few": "{name} is waiting on {count} DNS records.",
   "{name} is waiting on {count} DNS record.#one": "{name} is waiting on {count} DNS record.",
   "{name} is waiting on {count} DNS record.#other": "{name} is waiting on {count} DNS records.",
+  "{count} sample#one": "{count} sample",
+  "{count} sample#few": "{count} samples",
+  "{count} sample#other": "{count} samples",
 };

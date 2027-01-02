@@ -162,7 +162,13 @@ func writeMCPBodyTooLarge(c *gin.Context) {
 func (h *handlers) registerMCPRoutes(r *gin.Engine, authMW gin.HandlerFunc) {
 	post := func(c *gin.Context) {
 		if key := keyOf(c); key.ID != "" && !c.GetBool(ctxMCPTouched) && !strings.HasPrefix(key.ID, "session:") {
-			if err := h.store.TouchAPIKeyMCP(c.Request.Context(), key.ID); err != nil {
+			if tokID, oauth := strings.CutPrefix(key.ID, "oauth:"); oauth {
+				if err := h.store.TouchOAuthToken(c.Request.Context(), tokID); err != nil {
+					h.log.WarnContext(c.Request.Context(), "touch oauth token", "error", err, "request_id", c.GetString(ctxRequestID))
+				} else {
+					c.Set(ctxMCPTouched, true)
+				}
+			} else if err := h.store.TouchAPIKeyMCP(c.Request.Context(), key.ID); err != nil {
 				h.log.WarnContext(c.Request.Context(), "touch mcp key", "error", err, "request_id", c.GetString(ctxRequestID))
 			} else {
 				c.Set(ctxMCPTouched, true)

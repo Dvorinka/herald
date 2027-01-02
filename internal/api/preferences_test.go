@@ -137,6 +137,27 @@ func TestUserPreferences(t *testing.T) {
 		t.Fatalf("timezone not cleared: %q", tz)
 	}
 
+	// ui_prefs partial merge, persistence, unknown-key and size rejection.
+	rec, got, _ = doPreferencesJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", `{"ui_prefs":{"default_range":"30d","pinned_nav":["emails"]}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("put ui_prefs: %d %s", rec.Code, rec.Body)
+	}
+	rec, got, _ = doPreferencesJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", `{"ui_prefs":{"hidden_nav":["costs"]}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("merge ui_prefs: %d %s", rec.Code, rec.Body)
+	}
+	ui, _ := got["ui_prefs"].(map[string]any)
+	if ui["default_range"] != "30d" || len(ui["pinned_nav"].([]any)) != 1 || len(ui["hidden_nav"].([]any)) != 1 {
+		t.Fatalf("unexpected merged ui_prefs: %#v", ui)
+	}
+	if rec, _, eb := doPreferencesJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", `{"ui_prefs":{"unknown_key":true}}`); rec.Code != http.StatusBadRequest || eb.Error.Code != "invalid_request" {
+		t.Fatalf("unknown ui_prefs key: %d %s", rec.Code, rec.Body)
+	}
+	big := `{"ui_prefs":{"accent":"` + strings.Repeat("a", 33000) + `"}}`
+	if rec, _, eb := doPreferencesJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", big); rec.Code != http.StatusBadRequest || eb.Error.Code != "invalid_request" {
+		t.Fatalf("oversized ui_prefs: %d %s", rec.Code, rec.Body)
+	}
+
 	// Closed key set: bad values are 400 invalid_request and change nothing.
 	for _, body := range []string{`{"theme":"purple"}`, `{"density":"cozy"}`, `{"timezone":"Mars/Olympus_Mons"}`, `{"locale":"de"}`} {
 		if rec, _, eb := doPreferencesJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", body); rec.Code != http.StatusBadRequest || eb.Error.Code != "invalid_request" {

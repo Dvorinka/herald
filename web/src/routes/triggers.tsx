@@ -12,6 +12,7 @@ import { Picker, templateName, templateOptions, topicName, topicOptions } from "
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { NumberField } from "@/components/ui/number-field";
 import { Label } from "@/components/ui/label";
 import { SwitchButton } from "@/components/ui/switch";
 import { filterObjectToRows, filterRowsToObject, formatDelay, type FilterRow } from "@/lib/audience";
@@ -164,7 +165,7 @@ export function TriggerDialog({ trigger, templates, topics, onClose }: { trigger
           </div>
           <div className="field">
             <Label htmlFor="trigger-delay">{t("Delay (seconds)")}</Label>
-            <Input id="trigger-delay" type="number" min={0} max={2592000} value={delay} onChange={(e) => setDelay(e.target.value)} data-testid="trigger-delay" />
+            <NumberField id="trigger-delay" min={0} max={2592000} value={delay} onChange={(e) => setDelay(e.target.value)} data-testid="trigger-delay" />
             <p className="field-help">{t("0 sends immediately. Up to 30 days (2592000).")}</p>
           </div>
           <div className="flex items-center gap-3">

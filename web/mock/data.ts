@@ -1151,6 +1151,7 @@ function seedWebhooks(store: ProjectStore) {
     url: "https://billing.acme.test/hooks/herald",
     description: "Billing app",
     events: ["email.*"],
+    payload_format: "herald",
     status: "failing",
     failing_since: iso(failingSince),
     disable_at: iso(failingSince + 5 * DAY),
@@ -1162,6 +1163,7 @@ function seedWebhooks(store: ProjectStore) {
     url: "https://analytics.acme.test/ingest/herald",
     description: "Analytics sink",
     events: ["email.delivered", "email.bounced", "email.complained"],
+    payload_format: "herald",
     status: "enabled",
     failing_since: null,
     disable_at: null,
@@ -2424,7 +2426,7 @@ export function dmarcSummary(store: ProjectStore, range?: S["StatsRange"], domai
     }
   }
   return {
-    range: w.range,
+    range: w.range === "90d" ? "30d" : w.range,
     from: iso(w.from),
     to: iso(w.to),
     domains: [...byDomain.values()]

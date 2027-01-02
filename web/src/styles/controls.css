@@ -58,7 +58,7 @@ input[type="checkbox"]:disabled { opacity: 0.5; cursor: not-allowed; }
 .table { border: 1px solid var(--border); border-radius: 18px; background: var(--bg); }
 :where(.card, [role="dialog"], .sheet) .table { border: 0; border-radius: 0; }
 .table:not(.table-compact) thead th, .table thead th {
-  height: 42px; background: var(--bg-sunken); color: var(--fg-muted); font-size: 12.5px; font-weight: 500; border-bottom: 1px solid var(--border); border-radius: 0;
+  height: var(--table-head-h); background: var(--bg-sunken); color: var(--fg-muted); font-size: 12.5px; font-weight: 500; border-bottom: 1px solid var(--border); border-radius: 0;
 }
 .table:not(.table-compact) thead th:first-child { border-radius: 17px 0 0 0; }
 .table:not(.table-compact) thead th:last-child { border-radius: 0 17px 0 0; }

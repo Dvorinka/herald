@@ -10,8 +10,10 @@ import { Status } from "@/components/brand/marks";
 import { Empty, ErrorState, Loading, Seg } from "@/components/common";
 import { UnitCard } from "@/components/unit-card";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { NumberField } from "@/components/ui/number-field";
 import { formatNumber } from "@/lib/format";
 import { t, tn, useLocale } from "@/lib/i18n";
 
@@ -114,19 +116,19 @@ function WarmupDialog({ schedule, open, onClose }: { schedule: WarmupSchedule | 
           </Field>
           <div className="grid grid-cols-3 gap-3">
             <Field id="warmup-initial-cap" label={t("Initial cap")}>
-              <Input id="warmup-initial-cap" type="number" min={0} step={1} required value={form.initialCap} onChange={(e) => set({ initialCap: e.target.value })} data-testid="warmup-initial-cap" />
+              <NumberField id="warmup-initial-cap" min={0} step={1} required value={form.initialCap} onChange={(e) => set({ initialCap: e.target.value })} data-testid="warmup-initial-cap" />
             </Field>
             <Field id="warmup-daily-increment" label={t("Daily increment")}>
-              <Input id="warmup-daily-increment" type="number" min={0} step={1} required value={form.dailyIncrement} onChange={(e) => set({ dailyIncrement: e.target.value })} data-testid="warmup-daily-increment" />
+              <NumberField id="warmup-daily-increment" min={0} step={1} required value={form.dailyIncrement} onChange={(e) => set({ dailyIncrement: e.target.value })} data-testid="warmup-daily-increment" />
             </Field>
             <Field id="warmup-max-cap" label={t("Max cap")}>
-              <Input id="warmup-max-cap" type="number" min={1} step={1} required value={form.maxCap} onChange={(e) => set({ maxCap: e.target.value })} data-testid="warmup-max-cap" />
+              <NumberField id="warmup-max-cap" min={1} step={1} required value={form.maxCap} onChange={(e) => set({ maxCap: e.target.value })} data-testid="warmup-max-cap" />
             </Field>
           </div>
-          <label className="flex items-center gap-2 text-md">
-            <input type="checkbox" checked={form.enabled} onChange={(e) => set({ enabled: e.target.checked })} data-testid="warmup-enabled" />
-            {t("Enabled")}
-          </label>
+          <div className="flex items-center gap-2 text-md">
+            <Checkbox id="warmup-enabled" checked={form.enabled} onCheckedChange={(v) => set({ enabled: v })} data-testid="warmup-enabled" />
+            <label htmlFor="warmup-enabled" className="cursor-pointer">{t("Enabled")}</label>
+          </div>
           {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
         </form>
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">

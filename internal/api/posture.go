@@ -12,6 +12,7 @@ import (
 
 	"github.com/Dvorinka/herald/internal/domainhealth"
 	"github.com/Dvorinka/herald/internal/egress"
+	"github.com/Dvorinka/herald/internal/pqc"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -20,14 +21,20 @@ import (
 // accurately without ever inspecting or returning credentials.
 // SecurityControls reports non-secret booleans for active instance controls.
 type SecurityControls struct {
-	StrictCallbackAuth           bool `json:"strict_callback_auth"`
-	SecureCookies                bool `json:"secure_cookies"`
-	TrustedProxiesConfigured     bool `json:"trusted_proxies_configured"`
-	RateLimitsEnabled            bool `json:"rate_limits_enabled"`
-	CallbackRateLimitEnabled     bool `json:"callback_rate_limit_enabled"`
-	OIDCEnabled                  bool `json:"oidc_enabled"`
-	KeyRotationConfigured        bool `json:"key_rotation_configured"`
-	OperatorAuditTokenConfigured bool `json:"operator_audit_token_configured"`
+	StrictCallbackAuth           bool   `json:"strict_callback_auth"`
+	SecureCookies                bool   `json:"secure_cookies"`
+	TrustedProxiesConfigured     bool   `json:"trusted_proxies_configured"`
+	RateLimitsEnabled            bool   `json:"rate_limits_enabled"`
+	CallbackRateLimitEnabled     bool   `json:"callback_rate_limit_enabled"`
+	OIDCEnabled                  bool   `json:"oidc_enabled"`
+	KeyRotationConfigured        bool   `json:"key_rotation_configured"`
+	OperatorAuditTokenConfigured bool   `json:"operator_audit_token_configured"`
+	PQTLSMode                    string `json:"pq_tls_mode,omitempty"`
+	PQHandshakesTotal            int64  `json:"pq_handshakes_total"`
+	ClassicalHandshakesTotal     int64  `json:"classical_handshakes_total"`
+	WebhookPQSigningConfigured   bool   `json:"webhook_pq_signing_configured"`
+	AuditPQSigningConfigured     bool   `json:"audit_pq_signing_configured"`
+	EncryptBodiesAtRestDefault   bool   `json:"encrypt_bodies_at_rest_default"`
 }
 
 type PostureConfig struct {
@@ -638,7 +645,23 @@ func (h *handlers) getInstancePosture(c *gin.Context) {
 		"security_warnings": warnings,
 	}
 	if pc.SecurityControls != nil {
-		body["security_controls"] = pc.SecurityControls
+		sc := *pc.SecurityControls
+		if sc.PQTLSMode == "" {
+			sc.PQTLSMode = string(pqc.DefaultTLSMode())
+		}
+		pqHS, classicHS := pqc.HandshakeTotals()
+		sc.PQHandshakesTotal = pqHS
+		sc.ClassicalHandshakesTotal = classicHS
+		if len(h.webhookPQKeys) > 0 {
+			sc.WebhookPQSigningConfigured = true
+		}
+		if h.auditPQKey != nil {
+			sc.AuditPQSigningConfigured = true
+		}
+		if h.encryptBodiesDefault {
+			sc.EncryptBodiesAtRestDefault = true
+		}
+		body["security_controls"] = &sc
 	}
 	c.JSON(http.StatusOK, body)
 }

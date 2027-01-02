@@ -12,6 +12,7 @@ import (
 
 	"github.com/Dvorinka/herald/internal/bounce"
 	"github.com/Dvorinka/herald/internal/oidc"
+	"github.com/Dvorinka/herald/internal/pqc"
 	"github.com/Dvorinka/herald/internal/pushprovider"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/telemetry"
@@ -105,8 +106,12 @@ type config struct {
 	vapidPrivateKey string // HERALD_VAPID_PRIVATE_KEY: WebPush VAPID private key (PEM or raw base64url), never logged; must be set together with the public key (keys must be stable - never generated)
 	vapidSubject    string // HERALD_VAPID_SUBJECT: mailto:/https `sub` claim; default HERALD_PUBLIC_URL, else mailto:herald@localhost
 
-	airgap             bool // HERALD_AIRGAP=true: disables DNSBL lookups and public-IP discovery
-	strictCallbackAuth bool // HERALD_STRICT_CALLBACK_AUTH=true: reject unsigned/unauthenticated provider callbacks
+	airgap              bool                // HERALD_AIRGAP=true: disables DNSBL lookups and public-IP discovery
+	strictCallbackAuth  bool                // HERALD_STRICT_CALLBACK_AUTH=true: reject unsigned/unauthenticated provider callbacks
+	tlsPQMode           pqc.TLSMode         // HERALD_TLS_PQ_MODE: hybrid (default) | strict | classic
+	webhookPQKeys       []*pqc.MLDSAKeypair // HERALD_WEBHOOK_PQ_SIGNING_KEY / HERALD_WEBHOOK_PQ_SIGNING_KEYS (first signs, all published)
+	auditPQKey          *pqc.MLDSAKeypair   // HERALD_AUDIT_PQ_SIGNING_KEY: optional ML-DSA-65 audit checkpoint signer
+	encryptBodiesAtRest bool                // HERALD_ENCRYPT_BODIES_AT_REST: encrypt all new email/inbound bodies with hbenc1:
 
 	allowedDestPrefixes []string // HERALD_ALLOWED_DESTINATION_PREFIXES: E.164 prefixes allowed for live SMS/voice/OTP; empty allows all
 	smsDailyCap         int      // HERALD_SMS_DAILY_CAP: per-project live SMS rows per UTC day, default 5000, 0 disables
@@ -501,6 +506,48 @@ func loadConfig(getenv func(string) string) (config, error) {
 		if err := c.logLevel.UnmarshalText([]byte(strings.ToLower(lvl))); err != nil {
 			return c, fmt.Errorf("HERALD_LOG_LEVEL %q: use debug, info, warn or error", lvl)
 		}
+	}
+	pqMode, err := pqc.ParseTLSMode(getenv("HERALD_TLS_PQ_MODE"))
+	if err != nil {
+		return config{}, err
+	}
+	c.tlsPQMode = pqMode
+	if raw := strings.TrimSpace(getenv("HERALD_ENCRYPT_BODIES_AT_REST")); raw != "" {
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return config{}, fmt.Errorf("HERALD_ENCRYPT_BODIES_AT_REST %q: use true or false", raw)
+		}
+		c.encryptBodiesAtRest = b
+	}
+	if primary := strings.TrimSpace(getenv("HERALD_WEBHOOK_PQ_SIGNING_KEY")); primary != "" {
+		kp, err := pqc.ParseMLDSA65PrivateKey(primary)
+		if err != nil {
+			return config{}, fmt.Errorf("HERALD_WEBHOOK_PQ_SIGNING_KEY: %w", err)
+		}
+		c.webhookPQKeys = append(c.webhookPQKeys, kp)
+	}
+	for _, rawKey := range splitCSV(getenv("HERALD_WEBHOOK_PQ_SIGNING_KEYS")) {
+		kp, err := pqc.ParseMLDSA65PrivateKey(rawKey)
+		if err != nil {
+			return config{}, fmt.Errorf("HERALD_WEBHOOK_PQ_SIGNING_KEYS: %w", err)
+		}
+		dup := false
+		for _, have := range c.webhookPQKeys {
+			if have.KeyID == kp.KeyID {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			c.webhookPQKeys = append(c.webhookPQKeys, kp)
+		}
+	}
+	if raw := strings.TrimSpace(getenv("HERALD_AUDIT_PQ_SIGNING_KEY")); raw != "" {
+		kp, err := pqc.ParseMLDSA65PrivateKey(raw)
+		if err != nil {
+			return config{}, fmt.Errorf("HERALD_AUDIT_PQ_SIGNING_KEY: %w", err)
+		}
+		c.auditPQKey = kp
 	}
 	otelCfg, err := telemetry.ConfigFromEnv(getenv)
 	if err != nil {

@@ -77,6 +77,8 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald settings limits update` | PATCH | `/v1/settings/usage-limits` | Change this project's usage and spending limits |
 | `herald settings retention get` | GET | `/v1/settings/retention` | This project's retention windows |
 | `herald settings retention update` | PATCH | `/v1/settings/retention` | Change this project's retention windows |
+| `herald settings security get` | GET | `/v1/settings/security` | This project's security policy |
+| `herald settings security update` | PATCH | `/v1/settings/security` | Update this project's security policy |
 | `herald settings tracking get` | GET | `/v1/settings/tracking` | Tracking settings for this project |
 | `herald settings tracking update` | PATCH | `/v1/settings/tracking` | Update tracking for this project |
 | `herald settings tracking verify` | POST | `/v1/settings/tracking/verify` | Re-check the custom tracking domain's CNAME |
@@ -120,6 +122,7 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald analytics costs` | GET | `/v1/costs` | Automatic email and SMS usage plus manual monthly cost entries |
 | `herald analytics rollups` | GET | `/v1/stats/rollups` | Materialized daily event rollups |
 | `herald analytics stats` | GET | `/v1/stats` | Sending outcomes over a range, aggregated from events |
+| `herald audit checkpoint` | GET | `/v1/audit-log/checkpoint` | Get an ML-DSA-65 signed checkpoint of the durable audit trail head |
 | `herald audit export` | GET | `/v1/audit-log/export` | Export the durable hash-chained audit trail, oldest first |
 | `herald audit list` | GET | `/v1/audit-log` | Audit log — every admin action in this project, newest first |
 | `herald audit verify` | GET | `/v1/audit-log/verify` | Verify integrity of the durable hash-chained audit trail |
@@ -156,6 +159,7 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald deliverability tracking-links` | GET | `/v1/tracking/links` | Per-link click stats |
 | `herald domains create` | POST | `/v1/domains` | Add a sending domain |
 | `herald domains delete` | DELETE | `/v1/domains/{id}` | Delete a domain |
+| `herald domains dns-sync-cloudflare` | POST | `/v1/domains/{id}/dns-sync/cloudflare` | Upsert required DNS records in Cloudflare using a one-shot API token |
 | `herald domains get` | GET | `/resend/domains/{domain_id}` | Retrieve one domain with its DNS records (Resend shape) |
 | `herald domains health-history` | GET | `/v1/domains/{id}/health-history` | Daily DNS and blocklist check history for one domain |
 | `herald domains list` | GET | `/v1/domains` | Domains with their verification state |
@@ -242,13 +246,20 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald senders delete` | DELETE | `/v1/senders/{id}` | Delete a sending address |
 | `herald senders list` | GET | `/v1/senders` | List configured sending addresses for this project |
 | `herald senders update` | PATCH | `/v1/senders/{id}` | Update a sending address |
+| `herald settings list` | GET | `/v1/settings/instance` | Effective instance settings with source and drift metadata |
+| `herald settings schema` | GET | `/v1/settings/schema` | Instance settings schema registry |
+| `herald settings set` | PATCH | `/v1/settings/instance` | Update one or more instance settings overrides |
+| `herald settings sync` | POST | `/v1/settings/instance/sync` | Reconcile managed ENV file with persisted instance overrides |
+| `herald settings unset` | DELETE | `/v1/settings/instance/{key}` | Remove an explicit instance setting override |
 | `herald sms batch` | POST | `/v1/sms/batch` | Queue up to 100 SMS messages |
 | `herald sms cancel` | POST | `/v1/sms/messages/{id}/cancel` | Cancel a queued or scheduled SMS message |
+| `herald sms conversations-read` | POST | `/v1/sms/conversations/{number}/read` | Mark an SMS conversation thread as read |
 | `herald sms get` | GET | `/v1/sms/messages/{id}` | One SMS message |
 | `herald sms list` | GET | `/v1/sms/messages` | SMS messages in this project, newest first |
 | `herald sms lookup` | POST | `/v1/sms/lookup` | Validate an E.164 number and optionally look up its carrier |
 | `herald sms resend` | POST | `/v1/sms/messages/{id}/resend` | Resend a finished SMS message as a new message |
 | `herald sms send` | POST | `/v1/sms/messages` | Queue an SMS message |
+| `herald stats export` | GET | `/v1/stats/export` | Export bucketed sending stats as CSV or JSON |
 | `herald suppressions add` | POST | `/v1/suppressions` | Add an address or domain suppression |
 | `herald suppressions get` | GET | `/v1/suppressions/{id}` | One suppression by id, for deep links to a row older than the loaded list page |
 | `herald suppressions import` | POST | `/v1/suppressions/import` | Bulk-import suppressions |
@@ -289,6 +300,7 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald webhooks delivery` | GET | `/v1/webhook-deliveries/{id}` | One webhook delivery by id |
 | `herald webhooks get` | GET | `/v1/webhook-endpoints/{id}` | One endpoint with its health |
 | `herald webhooks list` | GET | `/v1/webhook-endpoints` | Webhook endpoints |
+| `herald webhooks public-keys` | GET | `/v1/webhook-endpoints/public-keys` | Public ML-DSA-65 webhook signing keys |
 | `herald webhooks replay` | POST | `/v1/webhook-endpoints/{id}/replay` | Replay matching deliveries to one endpoint, in bulk |
 | `herald webhooks replay-delivery` | POST | `/v1/webhook-deliveries/{id}/replay` | Deliver the same event again, now |
 | `herald webhooks rotate-secret` | POST | `/v1/webhook-endpoints/{id}/rotate-secret` | Rotate the endpoint signing secret |

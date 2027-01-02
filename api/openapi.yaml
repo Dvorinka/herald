@@ -495,6 +495,89 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/oauth/clients/{clientId}:
+    get:
+      tags: [session]
+      operationId: oauthGetClient
+      summary: Read public display metadata for an OAuth MCP client
+      x-herald-since: v1.18
+      security:
+        - session: []
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OAuthClient" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/oauth/approve:
+    post:
+      tags: [session]
+      operationId: oauthApprove
+      summary: Approve an OAuth 2.1 PKCE MCP authorization request
+      x-herald-since: v1.18
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OAuthApproveRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OAuthApproveResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/oauth/grants:
+    get:
+      tags: [session]
+      operationId: oauthListGrants
+      summary: List active MCP OAuth grants for the signed-in user
+      x-herald-since: v1.18
+      security:
+        - session: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OAuthGrantListResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/oauth/grants/{id}:
+    delete:
+      tags: [session]
+      operationId: oauthRevokeGrant
+      summary: Revoke an active MCP OAuth grant
+      x-herald-since: v1.18
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Revoked }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /v1/me/sessions:
     get:
       tags: [session]
@@ -1180,6 +1263,10 @@ paths:
         - name: range
           in: query
           schema: { $ref: "#/components/schemas/StatsRange" }
+        - name: mode
+          in: query
+          description: Filter email outcomes by traffic mode (`live` or `test`).
+          schema: { type: string, enum: [live, test] }
         - name: domain
           in: query
           description: Exact sender domain (the part after `@` in the sender mailbox), case-insensitive. The `received` count follows the inbound envelope sender domain instead. Combines with `tag` using AND.
@@ -1215,6 +1302,51 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Stats" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/stats/export:
+    get:
+      tags: [stats]
+      operationId: exportStats
+      summary: Export bucketed sending stats as CSV or JSON
+      x-herald-since: v1.18
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: range
+          in: query
+          schema: { $ref: "#/components/schemas/StatsRange" }
+        - name: mode
+          in: query
+          schema: { type: string, enum: [live, test] }
+        - name: format
+          in: query
+          schema: { type: string, enum: [csv, json], default: csv }
+      responses:
+        "200":
+          description: Exported stats file
+          content:
+            text/csv: { schema: { type: string } }
+            application/json: { schema: { type: object } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/dashboard/bootstrap:
+    get:
+      tags: [stats]
+      operationId: getDashboardBootstrap
+      summary: Consolidated dashboard bootstrap summary
+      description: Returns true server counts, worker health, setup flags, and 24h delivery latency in one request.
+      x-herald-since: v1.18
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: mode
+          in: query
+          schema: { type: string, enum: [live, test], default: live }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DashboardBootstrap" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/stats/rollups:
@@ -1938,6 +2070,9 @@ paths:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
+        - name: mode
+          in: query
+          schema: { type: string, enum: [live, test] }
         - name: subject_id
           in: query
           schema: { type: string }
@@ -2088,6 +2223,29 @@ paths:
               schema: { $ref: "#/components/schemas/AuditRecord" }
             text/csv:
               schema: { type: string, format: binary }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/audit-log/checkpoint:
+    get:
+      tags: [events]
+      operationId: getAuditCheckpoint
+      summary: Get an ML-DSA-65 signed checkpoint of the durable audit trail head
+      description: >-
+        Returns the latest sequence number, record id, record hash, and total
+        record count of the durable `audit_records` chain. When
+        `HERALD_AUDIT_PQ_SIGNING_KEY` is configured, the canonical checkpoint
+        payload is signed with FIPS 204 ML-DSA-65 (context
+        `herald-audit-checkpoint-v1`) so operators can verify the checkpoint
+        offline with `herald audit verify-checkpoint`.
+      x-herald-since: v1.17
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: Audit chain head checkpoint
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditCheckpoint" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/audit-log/verify:
@@ -2355,6 +2513,51 @@ paths:
         - $ref: "#/components/parameters/Id"
       responses:
         "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-sources/oauth/start:
+    get:
+      tags: [inbound sources]
+      operationId: startInboundSourceOAuth
+      summary: Start browser OAuth PKCE consent for a Gmail or Microsoft Graph inbound source
+      x-herald-since: v1.18
+      security:
+        - session: []
+      parameters:
+        - name: provider
+          in: query
+          required: true
+          schema: { type: string, enum: [gmail, graph] }
+        - name: source_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: project
+          in: query
+          schema: { type: string }
+      responses:
+        "302": { description: Redirect to OAuth provider consent page }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-sources/oauth/callback:
+    get:
+      tags: [inbound sources]
+      operationId: callbackInboundSourceOAuth
+      summary: Complete browser OAuth PKCE consent and seal tokens on the inbound source
+      x-herald-since: v1.18
+      security:
+        - session: []
+      parameters:
+        - name: code
+          in: query
+          required: true
+          schema: { type: string }
+        - name: state
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "302": { description: Redirect back to Providers page }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/inbound-sources/{id}/test:
@@ -5194,8 +5397,9 @@ paths:
       x-herald-since: v1.6
       parameters:
         - $ref: "#/components/parameters/Project"
-        - { name: q, in: query, schema: { type: string }, description: "Substring filter on peer phone number or latest message body." }
+        - { name: q, in: query, schema: { type: string }, description: "Substring or normalized phone-digit filter on peer number or latest message body." }
         - { name: sender_id, in: query, schema: { type: string }, description: "Only conversations touching this SMS sender." }
+        - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
       responses:
         "200":
@@ -5218,6 +5422,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Project"
         - { name: number, in: path, required: true, schema: { type: string }, description: "Peer phone number (URL-encoded E.164 or raw originator)." }
+        - { name: before, in: query, schema: { type: string }, description: "Cursor returning older messages before this instant." }
         - $ref: "#/components/parameters/Limit"
       responses:
         "200":
@@ -5225,6 +5430,29 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SMSConversationDetail" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sms/conversations/{number}/read:
+    post:
+      tags: [sms]
+      operationId: markSMSConversationRead
+      summary: Mark an SMS conversation thread as read
+      x-herald-since: v1.18
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - { name: number, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [peer_number, unread_count, updated]
+                properties:
+                  peer_number: { type: string }
+                  unread_count: { type: integer }
+                  updated: { type: boolean }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/sms/inbound/{id}:
@@ -5658,6 +5886,39 @@ paths:
             schema: { $ref: "#/components/schemas/SMSStatusWebhookRequest" }
       responses:
         "200": { description: Recorded (or documented no-op) }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sms-gateway/sns/{sender_id}:
+    post:
+      tags: [sms-gateway]
+      operationId: snsSMSInbound
+      summary: AWS SNS two-way inbound SMS webhook
+      description: >-
+        Public webhook receiving AWS SNS SubscriptionConfirmation and
+        Notification envelopes for an enabled SNS SMS sender. Verifies the
+        SNS signing certificate signature, checks any configured `topic_arn`
+        pin, confirms subscriptions through netguard, and persists inbound
+        SMS messages (including keyword opt-out/opt-in processing) before
+        returning 200.
+      x-herald-since: v1.19
+      parameters:
+        - { name: sender_id, in: path, required: true, schema: { type: string }, description: The sns SMS sender id }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: Subscription confirmed, notification ignored, or inbound SMS stored
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string }
+                  id: { type: string }
+                  action: { type: string }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/push/subscriptions:
@@ -6271,6 +6532,7 @@ paths:
       x-herald-since: v1.7
       parameters:
         - $ref: "#/components/parameters/Project"
+        - { name: mode, in: query, schema: { type: string, enum: [live, test] } }
         - { name: status, in: query, schema: { $ref: "#/components/schemas/VoiceCallStatus" } }
         - { name: sender_id, in: query, schema: { type: string } }
         - { name: to, in: query, schema: { type: string } }
@@ -7443,6 +7705,28 @@ paths:
               schema: { $ref: "#/components/schemas/DomainRecords" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/domains/{id}/dns-sync/cloudflare:
+    post:
+      tags: [domains]
+      operationId: syncDomainCloudflareDNS
+      summary: Upsert required DNS records in Cloudflare using a one-shot API token
+      x-herald-since: v1.18
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CloudflareDNSSyncRequest" }
+      responses:
+        "200":
+          description: DNS sync completed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CloudflareDNSSyncResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/domains/{id}/mta-sts.txt:
     get:
       tags: [domains]
@@ -7499,6 +7783,44 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DomainHealthCheckList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /.well-known/herald-webhook-keys.json:
+    get:
+      tags: [webhooks]
+      operationId: getWellKnownWebhookKeys
+      summary: Public ML-DSA-65 webhook signing keys (unauthenticated discovery)
+      description: >-
+        Unauthenticated discovery document exposing active and previous
+        FIPS 204 ML-DSA-65 public keys used for dual-signed webhook deliveries
+        (`webhook-signature-pq` and `webhook-signature-pq-key-id`).
+      x-herald-since: v1.17
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookPublicKeySet" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/webhook-endpoints/public-keys:
+    get:
+      tags: [webhooks]
+      operationId: listWebhookPublicKeys
+      summary: Public ML-DSA-65 webhook signing keys
+      description: >-
+        Returns active and previous FIPS 204 ML-DSA-65 public keys used to
+        dual-sign outgoing webhooks. Requires `webhooks:read`.
+      x-herald-since: v1.17
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookPublicKeySet" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/webhook-endpoints:
@@ -9661,6 +9983,154 @@ paths:
         "204": { description: Deleted }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/settings/schema:
+    get:
+      tags: [settings]
+      operationId: getSettingsSchema
+      summary: Instance settings schema registry
+      description: >-
+        Returns the single typed registry of instance settings grouped by
+        subsystem, without any secret values. Requires `settings:admin`.
+      x-herald-since: v1.17
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceSettingsSchema" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/settings/instance:
+    get:
+      tags: [settings]
+      operationId: getInstanceSettings
+      summary: Effective instance settings with source and drift metadata
+      description: >-
+        Requires `settings:admin`. Precedence is database override, then
+        environment/managed ENV file, then schema default. Secret values are
+        never returned; `secret_set` indicates presence.
+      x-herald-since: v1.17
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceSettingsSnapshot" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [settings]
+      operationId: updateInstanceSettings
+      summary: Update one or more instance settings overrides
+      description: >-
+        Requires `settings:admin`. Validates every key against the registry,
+        rejects bootstrap-only keys, seals secrets at rest, audits each key,
+        applies hot-reloadable changes, and atomically updates `HERALD_ENV_FILE`.
+      x-herald-since: v1.17
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InstanceSettingsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceSettingsUpdateResult" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/settings/instance/sync:
+    post:
+      tags: [settings]
+      operationId: syncInstanceSettings
+      summary: Reconcile managed ENV file with persisted instance overrides
+      description: >-
+        Requires `settings:admin`. Idempotently rewrites owned keys in
+        `HERALD_ENV_FILE` while preserving comments, order, and unknown keys.
+      x-herald-since: v1.17
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceSettingsSyncResult" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/settings/instance/{key}:
+    delete:
+      tags: [settings]
+      operationId: unsetInstanceSetting
+      summary: Remove an explicit instance setting override
+      description: >-
+        Requires `settings:admin`. Removes the database override and drops the
+        key from the managed ENV file so ENV or the schema default applies again.
+      x-herald-since: v1.17
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: key
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceSettingsUnsetResult" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/settings/security:
+    get:
+      tags: [settings]
+      operationId: getSecuritySettings
+      summary: This project's security policy
+      description: >-
+        Requires `settings:admin`. Reports whether dashboard sessions must
+        have TOTP enabled, whether outbound/inbound message bodies are
+        encrypted at rest with `hbenc1:` scoped keys, and whether the SIEM
+        audit forwarder is configured. The SIEM webhook URL is write-only.
+      x-herald-since: v1.17
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecuritySettings" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [settings]
+      operationId: updateSecuritySettings
+      summary: Update this project's security policy
+      description: >-
+        Requires `settings:admin`. Changes at least one security policy field.
+        `siem_webhook_url` is validated against the egress guard, sealed at
+        rest, and never returned; send an empty string to clear it.
+      x-herald-since: v1.17
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SecuritySettingsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecuritySettings" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/settings/retention:
     get:
       tags: [settings]
@@ -10058,6 +10528,66 @@ components:
             Current six-digit authenticator code, or one unused recovery code,
             required when the account has TOTP enabled.
 
+    OAuthClient:
+      type: object
+      required: [client_id, client_name, redirect_uris, grant_types, token_endpoint_auth_method, created_at]
+      properties:
+        client_id: { type: string }
+        client_name: { type: string }
+        redirect_uris:
+          type: array
+          items: { type: string }
+        grant_types:
+          type: array
+          items: { type: string }
+        token_endpoint_auth_method: { type: string }
+        created_at: { type: string, format: date-time }
+
+    OAuthApproveRequest:
+      type: object
+      required: [client_id, redirect_uri, project_slug, scopes, code_challenge, code_challenge_method]
+      properties:
+        client_id: { type: string }
+        redirect_uri: { type: string }
+        project_slug: { type: string }
+        scopes:
+          type: array
+          items: { type: string }
+        code_challenge: { type: string }
+        code_challenge_method: { type: string, enum: [S256] }
+        state: { type: string }
+
+    OAuthApproveResponse:
+      type: object
+      required: [redirect_to]
+      properties:
+        redirect_to: { type: string }
+
+    OAuthGrant:
+      type: object
+      required: [id, client_id, client_name, project_id, project_slug, project_name, scopes, expires_at, created_at]
+      properties:
+        id: { type: string }
+        client_id: { type: string }
+        client_name: { type: string }
+        project_id: { type: string }
+        project_slug: { type: string }
+        project_name: { type: string }
+        scopes:
+          type: array
+          items: { type: string }
+        expires_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    OAuthGrantListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/OAuthGrant" }
+
     OIDCConfig:
       type: object
       required: [enabled]
@@ -10101,6 +10631,11 @@ components:
           enum: ['', en, cs]
           description: Dashboard language, or empty for the browser's language
           x-herald-since: v1.0
+        ui_prefs:
+          type: object
+          additionalProperties: true
+          description: Optional dashboard UI customization preferences (overview_sections, pinned_nav, hidden_nav, accent, default_range, saved_email_filters)
+          x-herald-since: v1.18
 
     PreferencesUpdate:
       type: object
@@ -10116,6 +10651,11 @@ components:
           enum: ['', en, cs]
           description: Dashboard language, or empty for the browser's language
           x-herald-since: v1.0
+        ui_prefs:
+          type: object
+          additionalProperties: true
+          description: Partial merge update for dashboard UI customization preferences (max 32 KiB)
+          x-herald-since: v1.18
 
     TotpEnrollResponse:
       type: object
@@ -10420,6 +10960,12 @@ components:
         oidc_enabled: { type: boolean }
         key_rotation_configured: { type: boolean }
         operator_audit_token_configured: { type: boolean }
+        pq_tls_mode: { type: string, enum: [hybrid, strict, classic] }
+        pq_handshakes_total: { type: integer, minimum: 0 }
+        classical_handshakes_total: { type: integer, minimum: 0 }
+        webhook_pq_signing_configured: { type: boolean }
+        audit_pq_signing_configured: { type: boolean }
+        encrypt_bodies_at_rest_default: { type: boolean }
 
     AuditVerifyResult:
       type: object
@@ -10428,6 +10974,183 @@ components:
         ok: { type: boolean }
         checked_records: { type: integer, minimum: 0 }
         error: { type: string }
+        head_seq: { type: integer, minimum: 0 }
+        head_hash: { type: string }
+        pq_signed: { type: boolean }
+        pq_verified: { type: boolean }
+        pq_key_id: { type: string }
+
+    AuditCheckpoint:
+      type: object
+      required: [seq, record_id, record_hash, count, signed_at, signed]
+      properties:
+        seq: { type: integer, minimum: 0 }
+        record_id: { type: string }
+        record_hash: { type: string }
+        count: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+        signed_at: { type: string, format: date-time }
+        signed: { type: boolean }
+        algorithm: { type: string }
+        context: { type: string }
+        key_id: { type: string }
+        public_key: { type: string }
+        signature: { type: string }
+
+    WebhookPublicKey:
+      type: object
+      required: [key_id, algorithm, public_key, status]
+      properties:
+        key_id: { type: string }
+        algorithm: { type: string }
+        public_key: { type: string }
+        status: { type: string, enum: [active, previous] }
+
+    WebhookPublicKeySet:
+      type: object
+      required: [algorithm, context, keys]
+      properties:
+        algorithm: { type: string }
+        context: { type: string }
+        keys:
+          type: array
+          items: { $ref: "#/components/schemas/WebhookPublicKey" }
+
+    SecuritySettings:
+      type: object
+      required: [require_totp, encrypt_bodies_at_rest, instance_encrypt_bodies_at_rest, siem_enabled, siem_webhook_set, siem_last_seq]
+      properties:
+        require_totp: { type: boolean }
+        encrypt_bodies_at_rest: { type: boolean }
+        instance_encrypt_bodies_at_rest: { type: boolean }
+        siem_enabled: { type: boolean }
+        siem_webhook_set: { type: boolean }
+        siem_last_seq: { type: integer, minimum: 0 }
+
+    SecuritySettingsUpdate:
+      type: object
+      properties:
+        require_totp: { type: boolean }
+        encrypt_bodies_at_rest: { type: boolean }
+        siem_enabled: { type: boolean }
+        siem_webhook_url:
+          type: string
+          description: Write-only HTTPS destination for batched durable audit records. Empty string clears the stored URL.
+
+    SettingsGroup:
+      type: object
+      required: [id, label]
+      properties:
+        id: { type: string }
+        label: { type: string }
+
+    SettingSchemaEntry:
+      type: object
+      required: [key, env_var, group, type, default, secret, bootstrap_only, hot_reloadable, description]
+      properties:
+        key: { type: string }
+        env_var: { type: string }
+        group: { type: string }
+        type: { type: string, enum: [string, int, bool, duration, enum, csv, url] }
+        enum: { type: array, items: { type: string } }
+        default: { type: string }
+        secret: { type: boolean }
+        bootstrap_only: { type: boolean }
+        hot_reloadable: { type: boolean }
+        description: { type: string }
+
+    InstanceSettingsSchema:
+      type: object
+      required: [groups, settings]
+      properties:
+        groups: { type: array, items: { $ref: "#/components/schemas/SettingsGroup" } }
+        settings: { type: array, items: { $ref: "#/components/schemas/SettingSchemaEntry" } }
+
+    ResolvedSetting:
+      type: object
+      required: [key, env_var, group, type, value, default, source, secret, secret_set, bootstrap_only, hot_reloadable, restart_required, drifted, description]
+      properties:
+        key: { type: string }
+        env_var: { type: string }
+        group: { type: string }
+        type: { type: string, enum: [string, int, bool, duration, enum, csv, url] }
+        enum: { type: array, items: { type: string } }
+        value: { type: string }
+        default: { type: string }
+        source: { type: string, enum: [override, env, default] }
+        secret: { type: boolean }
+        secret_set: { type: boolean }
+        bootstrap_only: { type: boolean }
+        hot_reloadable: { type: boolean }
+        restart_required: { type: boolean }
+        drifted: { type: boolean }
+        description: { type: string }
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: string }
+
+    EnvSyncStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [synced, unconfigured, pending, error] }
+        path: { type: string }
+        error: { type: string }
+        drifted_keys: { type: array, items: { type: string } }
+        last_synced_at: { type: string, format: date-time }
+
+    SettingChange:
+      type: object
+      required: [key, env_var, before, after, secret, restart_required]
+      properties:
+        key: { type: string }
+        env_var: { type: string }
+        before: { type: string }
+        after: { type: string }
+        secret: { type: boolean }
+        restart_required: { type: boolean }
+
+    InstanceSettingsSnapshot:
+      type: object
+      required: [settings, env_sync, restart_required]
+      properties:
+        settings: { type: array, items: { $ref: "#/components/schemas/ResolvedSetting" } }
+        env_sync: { $ref: "#/components/schemas/EnvSyncStatus" }
+        restart_required: { type: boolean }
+
+    InstanceSettingsUpdate:
+      type: object
+      required: [values]
+      properties:
+        values:
+          type: object
+          additionalProperties: { type: string }
+        dry_run: { type: boolean }
+
+    InstanceSettingsUpdateResult:
+      type: object
+      required: [settings, env_sync, restart_required, dry_run, changes]
+      properties:
+        settings: { type: array, items: { $ref: "#/components/schemas/ResolvedSetting" } }
+        env_sync: { $ref: "#/components/schemas/EnvSyncStatus" }
+        restart_required: { type: boolean }
+        dry_run: { type: boolean }
+        changes: { type: array, items: { $ref: "#/components/schemas/SettingChange" } }
+
+    InstanceSettingsUnsetResult:
+      type: object
+      required: [settings, env_sync, restart_required, removed]
+      properties:
+        settings: { type: array, items: { $ref: "#/components/schemas/ResolvedSetting" } }
+        env_sync: { $ref: "#/components/schemas/EnvSyncStatus" }
+        restart_required: { type: boolean }
+        removed: { type: boolean }
+
+    InstanceSettingsSyncResult:
+      type: object
+      required: [env_sync, restart_required]
+      properties:
+        env_sync: { $ref: "#/components/schemas/EnvSyncStatus" }
+        restart_required: { type: boolean }
 
     ChangelogSection:
       type: object
@@ -10470,7 +11193,7 @@ components:
 
     StatsRange:
       type: string
-      enum: [24h, 7d, 30d]
+      enum: [24h, 7d, 30d, 90d]
       default: 24h
 
     StatsCounts:
@@ -10517,7 +11240,7 @@ components:
             min_sample_size: { type: integer, minimum: 1 }
         buckets:
           type: array
-          description: One bucket per hour (24h) or day (7d, 30d), oldest first.
+          description: One bucket per hour (24h) or day (7d, 30d, 90d), oldest first.
           items:
             allOf:
               - $ref: "#/components/schemas/StatsCounts"
@@ -10525,6 +11248,11 @@ components:
                 required: [start]
                 properties:
                   start: { type: string, format: date-time }
+        latency:
+          $ref: "#/components/schemas/LatencyStats"
+        mailbox_providers:
+          type: array
+          items: { $ref: "#/components/schemas/MailboxProviderStat" }
         sms:
           type: object
           description: Project-wide SMS volume (requires `sms:read`) in the selected range alongside today's UTC usage and active daily cap.
@@ -12232,6 +12960,15 @@ components:
           default: []
           items: { $ref: "#/components/schemas/InboundInclude" }
           description: Extra inbound sections to add to `inbound.*` deliveries. Empty (the default) delivers the legacy payload unchanged. Meaningful only for endpoints subscribed to `inbound.*` events; stored permissively otherwise.
+        payload_format:
+          type: string
+          enum: [herald, slack, discord, teams, pagerduty]
+          default: herald
+          description: Connector payload format applied before signing and posting each delivery.
+        custom_headers:
+          type: object
+          additionalProperties: { type: string }
+          description: Write-only custom HTTP headers (max 20) sealed at rest and attached to deliveries. Reserved framing and signature headers are rejected.
 
     UpdateWebhookEndpointRequest:
       type: object
@@ -12247,6 +12984,14 @@ components:
           type: array
           items: { $ref: "#/components/schemas/InboundInclude" }
           description: Replacement extra inbound sections; an empty array clears the selection back to the legacy payload. Omitted keeps the stored selection. Meaningful only for endpoints subscribed to `inbound.*` events; stored permissively otherwise.
+        payload_format:
+          type: string
+          enum: [herald, slack, discord, teams, pagerduty]
+          description: Replacement connector payload format.
+        custom_headers:
+          type: object
+          additionalProperties: { type: string }
+          description: Replacement write-only custom HTTP headers; pass `{}` to clear stored headers. Omitted leaves existing headers unchanged.
 
     WebhookEndpointSecretResponse:
       allOf:
@@ -13395,6 +14140,31 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/SMSSender" } }
 
+    CloudflareDNSSyncRequest:
+      type: object
+      required: [api_token]
+      properties:
+        api_token: { type: string, description: One-shot Cloudflare DNS Edit API token (never stored or logged) }
+        zone_id: { type: string, description: Optional Cloudflare zone ID override }
+
+    CloudflareDNSSyncResponse:
+      type: object
+      required: [zone_id, created, updated, records]
+      properties:
+        zone_id: { type: string }
+        created: { type: integer }
+        updated: { type: integer }
+        records:
+          type: array
+          items:
+            type: object
+            required: [purpose, type, host, action]
+            properties:
+              purpose: { type: string }
+              type: { type: string }
+              host: { type: string }
+              action: { type: string, enum: [created, updated] }
+
     CreateSMSSenderRequest:
       type: object
       required: [name, kind]
@@ -13409,6 +14179,10 @@ components:
             alphanumeric Sender ID per kind (twilio/sns/vonage 1–11
             characters; http up to 32). For android, E.164 only when set.
         credentials: { $ref: "#/components/schemas/SMSSenderCredentials" }
+        copy_credentials_from_sender_id:
+          type: string
+          description: Reuse sealed credentials from an existing same-kind SMS sender in this project.
+          x-herald-since: v1.18
         config: { $ref: "#/components/schemas/SMSConfig" }
 
     UpdateSMSSenderRequest:
@@ -13817,6 +14591,9 @@ components:
         message_count: { type: integer, minimum: 1 }
         outbound_count: { type: integer, minimum: 0 }
         inbound_count: { type: integer, minimum: 0 }
+        unread_count: { type: integer, minimum: 0 }
+        contact_id: { type: [string, "null"] }
+        contact_name: { type: [string, "null"] }
         suppressed: { type: boolean }
 
     SMSConversationList:
@@ -13824,6 +14601,68 @@ components:
       required: [data]
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/SMSConversationSummary" } }
+        next_cursor: { type: [string, "null"] }
+
+    LatencyStats:
+      type: object
+      required: [p50_ms, p95_ms, p99_ms, sample_size]
+      properties:
+        p50_ms: { type: integer, minimum: 0 }
+        p95_ms: { type: integer, minimum: 0 }
+        p99_ms: { type: integer, minimum: 0 }
+        sample_size: { type: integer, minimum: 0 }
+
+    MailboxProviderStat:
+      type: object
+      required: [provider, sent, delivered, bounced, failed]
+      properties:
+        provider: { type: string }
+        sent: { type: integer, minimum: 0 }
+        delivered: { type: integer, minimum: 0 }
+        bounced: { type: integer, minimum: 0 }
+        failed: { type: integer, minimum: 0 }
+
+    DashboardBootstrap:
+      type: object
+      required: [mode, counts, worker_health, setup, latency_24h]
+      properties:
+        mode: { type: string, enum: [live, test] }
+        counts:
+          type: object
+          required: [emails_24h, emails_failed_24h, inbound_24h, domains_total, domains_verified, providers_total, webhooks_total, contacts_total, sms_senders_total, sms_unread, suppressions_total, api_keys_total]
+          properties:
+            emails_24h: { type: integer }
+            emails_failed_24h: { type: integer }
+            inbound_24h: { type: integer }
+            domains_total: { type: integer }
+            domains_verified: { type: integer }
+            providers_total: { type: integer }
+            webhooks_total: { type: integer }
+            contacts_total: { type: integer }
+            sms_senders_total: { type: integer }
+            sms_unread: { type: integer }
+            suppressions_total: { type: integer }
+            api_keys_total: { type: integer }
+        worker_health:
+          type: object
+          required: [workers_running, workers_total, queue_depth, oldest_queued_seconds]
+          properties:
+            workers_running: { type: integer }
+            workers_total: { type: integer }
+            queue_depth: { type: integer }
+            oldest_queued_seconds: { type: integer }
+        setup:
+          type: object
+          required: [has_domain, has_verified_domain, has_provider, has_api_key, has_webhook, has_sent_email]
+          properties:
+            has_domain: { type: boolean }
+            has_verified_domain: { type: boolean }
+            has_provider: { type: boolean }
+            has_api_key: { type: boolean }
+            has_webhook: { type: boolean }
+            has_sent_email: { type: boolean }
+        latency_24h:
+          $ref: "#/components/schemas/LatencyStats"
 
     SMSConversationItem:
       type: object
@@ -13852,6 +14691,7 @@ components:
         peer_number: { type: string }
         suppressed: { type: boolean }
         messages: { type: array, items: { $ref: "#/components/schemas/SMSConversationItem" } }
+        next_cursor: { type: [string, "null"] }
 
     PushSubscription:
       type: object
@@ -14371,6 +15211,15 @@ components:
           type: array
           items: { $ref: "#/components/schemas/InboundInclude" }
           description: Extra inbound sections added to `inbound.*` deliveries under `data`; empty delivers the legacy payload unchanged.
+        payload_format:
+          type: string
+          enum: [herald, slack, discord, teams, pagerduty]
+          default: herald
+          description: Connector payload format used for outgoing deliveries.
+        custom_header_names:
+          type: array
+          items: { type: string }
+          description: Sorted names of configured custom headers. Values are write-only and never returned.
         status: { type: string, enum: [enabled, failing, disabled] }
         failing_since: { type: [string, "null"], format: date-time }
         old_secret_expires_at:
@@ -15689,6 +16538,10 @@ components:
         enabled: { type: boolean }
         from_number: { type: string }
         credentials: { $ref: "#/components/schemas/VoiceSenderCredentials" }
+        copy_credentials_from_sender_id:
+          type: string
+          description: Reuse sealed credentials from an existing same-kind voice sender in this project.
+          x-herald-since: v1.18
         config: { $ref: "#/components/schemas/VoiceSenderConfig" }
 
     UpdateVoiceSenderRequest:

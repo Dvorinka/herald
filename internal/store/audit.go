@@ -52,7 +52,7 @@ var AuditTypes = []string{
 	"push_sender.created", "push_sender.updated", "push_sender.deleted",
 	"push.canceled",
 	"voice_sender.created", "voice_sender.updated", "voice_sender.deleted",
-	"settings.retention_changed", "settings.tracking_changed", "settings.rate_limits_changed", "settings.alert_thresholds_changed", "settings.campaigns_changed", "settings.usage_limits_changed",
+	"settings.retention_changed", "settings.tracking_changed", "settings.rate_limits_changed", "settings.alert_thresholds_changed", "settings.campaigns_changed", "settings.usage_limits_changed", "settings.security_changed", "settings.instance_updated", "settings.instance_unset",
 	"agent.write",
 }
 
@@ -496,6 +496,24 @@ func (s *Store) listAuditRecords(ctx context.Context, f AuditRecordFilter, insta
 		out = out[:limit]
 	}
 	return out, next, nil
+}
+
+// AuditChainHead returns the latest durable audit record and total chain
+// count. When the chain is empty it returns Seq 0, RecordHash = genesis (32
+// zero bytes), and count 0.
+func (s *Store) AuditChainHead(ctx context.Context) (AuditRecord, int64, error) {
+	var count int64
+	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM audit_records`).Scan(&count); err != nil {
+		return AuditRecord{}, 0, fmt.Errorf("count audit records: %w", err)
+	}
+	if count == 0 {
+		return AuditRecord{RecordHash: genesisHash()}, 0, nil
+	}
+	rec, err := scanAuditRecord(s.db.QueryRow(ctx, `SELECT `+auditRecordColumns+` FROM audit_records ORDER BY seq DESC LIMIT 1`))
+	if err != nil {
+		return AuditRecord{}, count, fmt.Errorf("read audit chain head: %w", err)
+	}
+	return rec, count, nil
 }
 
 // HashHex renders a chain hash for API/export output.

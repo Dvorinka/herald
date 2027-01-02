@@ -5,7 +5,9 @@ import type { Schemas } from "@/api/client";
 import { useCampaignSettings, useUpdateCampaignSettings } from "@/api/queries/campaigns";
 import { ErrorState, Loading, Seg, errorText } from "@/components/common";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { NumberField } from "@/components/ui/number-field";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { t, useLocale } from "@/lib/i18n";
@@ -73,19 +75,19 @@ function CampaignForm({ cur }: { cur: Settings }) {
           <legend>{t("Protection")}</legend>
           <div className="guards">
             {guards.map((g) => (
-              <label key={g.key} className="guard" aria-label={g.title} data-on={f[g.key] || undefined}>
-                <input type="checkbox" checked={f[g.key]} onChange={(e) => set(g.key, e.target.checked)} data-testid={`campaign-${g.key}`} />
-                <span><b>{g.title}</b><span>{g.text}</span></span>
-              </label>
+              <div key={g.key} className="guard" aria-label={g.title} data-on={f[g.key] || undefined}>
+                <Checkbox id={`campaign-${g.key}`} checked={f[g.key]} onCheckedChange={(v) => set(g.key, v)} aria-label={g.title} data-testid={`campaign-${g.key}`} />
+                <label htmlFor={`campaign-${g.key}`} className="cursor-pointer"><b>{g.title}</b><span>{g.text}</span></label>
+              </div>
             ))}
           </div>
           <div className="field mt-6">
             <span className="field-label">{t("Frequency cap")}</span>
             <div className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
               {t("At most")}
-              <Input aria-label={t("Broadcasts per contact")} type="number" min={0} max={1000} className="w-20" value={f.frequency_cap} onChange={(e) => set("frequency_cap", Number(e.target.value))} />
+              <NumberField aria-label={t("Broadcasts per contact")} min={0} max={1000} className="w-24" value={f.frequency_cap} onChange={(e) => set("frequency_cap", Number(e.target.value))} />
               {t("broadcasts per contact every")}
-              <Input aria-label={t("Days")} type="number" min={1} max={365} className="w-20" value={f.frequency_days} onChange={(e) => set("frequency_days", Number(e.target.value))} />
+              <NumberField aria-label={t("Days")} min={1} max={365} className="w-24" value={f.frequency_days} onChange={(e) => set("frequency_days", Number(e.target.value))} />
               {t("days")}
             </div>
             <p className="field-help">{t("0 turns the cap off.")}</p>

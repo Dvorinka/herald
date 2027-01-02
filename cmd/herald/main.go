@@ -43,6 +43,7 @@ import (
 	"github.com/Dvorinka/herald/internal/alerts"
 	"github.com/Dvorinka/herald/internal/api"
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/auditforwarder"
 	"github.com/Dvorinka/herald/internal/blobstore"
 	"github.com/Dvorinka/herald/internal/broadcast"
 	"github.com/Dvorinka/herald/internal/dnscheck"
@@ -56,11 +57,13 @@ import (
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/outbox"
 	"github.com/Dvorinka/herald/internal/postmaster"
+	"github.com/Dvorinka/herald/internal/pqc"
 	mailprovider "github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/pushprovider"
 	"github.com/Dvorinka/herald/internal/pushworker"
 	"github.com/Dvorinka/herald/internal/retention"
 	"github.com/Dvorinka/herald/internal/secret"
+	"github.com/Dvorinka/herald/internal/settings"
 	"github.com/Dvorinka/herald/internal/smsworker"
 	"github.com/Dvorinka/herald/internal/smtpd"
 	"github.com/Dvorinka/herald/internal/store"
@@ -105,10 +108,18 @@ const usage = `usage:
   herald voice senders list|get <id>|create --kind twilio|telnyx|plivo|http --name N --from-number +E164 [--config JSON] [--credentials JSON]|update <id>|delete <id>   manage voice senders
   herald voice inbound list|get <id>   inspect inbound voice calls
   herald backup verify [--json] [--sample N]   read-only backup/restore checks (docs/backup.md)
+  herald backup seal --public-key K [--in F] [--out F]     encrypt a backup with hybrid PQ HPKE (MLKEM768-X25519)
+  herald backup open --private-key @F [--in F] [--out F]   decrypt an hpqs1: PQ backup archive
   herald secrets rotate [--dry-run]           re-encrypt sealed values under the active HERALD_SECRET_KEYS key
+  herald secrets pq-keygen [--type hpke|mldsa65] [--json]  generate post-quantum backup or signing keys
   herald doctor [--json]          check server reachability and API-key auth
+  herald doctor pq [--json] [--target host:port]           verify runtime PQ crypto, TLS mode, and optional peer handshake
   herald doctor direct [--json] [--offline] [--domain D] [--helo H] [--ip IP]   preflight checks for direct delivery (docs/transports.md)
   herald doctor mx [--json] [--domain D] [--mx-host H] [--addr host:port]       preflight checks for inbound SMTP MX (docs/transports.md)
+  herald schema [noun] [verb] [--output json|yaml|table]  dump machine-readable CLI schema (offline)
+  herald status [--project SLUG] [--output json|yaml|table]  combined health, queue, bootstrap, and PQ posture snapshot
+  herald setup --url URL [--profile NAME] [--project SLUG] [--key-stdin] [--non-interactive]  guided CLI setup
+  herald webhooks listen --forward <local-url> [--secret S] [--type T] [--once]  forward live SSE events locally
   herald login [--url URL] [--profile NAME]   save a server profile (token from HERALD_API_KEY or stdin)
   herald profiles list|use NAME|remove NAME [--yes]   manage saved server profiles
   herald emails|domains|inbound|events|webhooks|templates|contacts|segments|topics|broadcasts|triggers|sms|push|verifications|voice|providers|warmup|suppressions|audit|instance|settings|analytics|deliverability|projects|keys|search <verb> ...   API commands (see herald <noun> <verb> --help)
@@ -188,8 +199,33 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return mcpCLI(ctx, args[1:], getenv, stdout)
 	case "doctor":
 		return doctorCLI(ctx, args[1:], getenv, stdout)
+	case "schema":
+		return schemaCLI(args[1:], stdout)
+	case "status":
+		return statusCLI(ctx, args[1:], getenv, stdout, nil)
+	case "setup":
+		return setupCLI(ctx, args[1:], getenv, stdout, nil)
+	case "secrets":
+		if len(args) >= 2 && args[1] == "pq-keygen" {
+			return pqKeygenCLI(args[2:], stdout)
+		}
+	case "backup":
+		if len(args) >= 2 && args[1] == "seal" {
+			return backupSealCLI(args[2:], stdout)
+		}
+		if len(args) >= 2 && args[1] == "open" {
+			return backupOpenCLI(args[2:], stdout)
+		}
+	case "audit":
+		if len(args) >= 2 && args[1] == "verify-checkpoint" {
+			return auditVerifyCheckpointCLI(args[2:], stdout)
+		}
 	case "send":
 		return sendCLI(ctx, args[1:], getenv, stdout, nil)
+	case "settings":
+		if handled, err := settingsCLI(ctx, args[1:], getenv, stdout, nil); handled {
+			return err
+		}
 	}
 	// `events tail` streams SSE; all other coverage commands use the
 	// OpenAPI-driven generic CLI (which returns false for unmatched
@@ -237,6 +273,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	if err != nil {
 		return err
 	}
+	pqc.SetDefaultTLSMode(cfg.tlsPQMode)
 	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.logLevel}))
 
 	pool, err := newPool(ctx, cfg)
@@ -251,16 +288,18 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		if err != nil {
 			return err
 		}
-		tp, shutdownTracing := setupTracing(ctx, cfg, log)
+		effectiveCfg := applyInstanceOverridesOnBoot(ctx, pool, cfg, getenv, log)
+		tp, shutdownTracing := setupTracing(ctx, effectiveCfg, log)
 		defer shutdownTracing()
-		return serve(ctx, cfg, log, pool, noWorker, tp)
+		return serve(ctx, effectiveCfg, log, pool, noWorker, tp, getenv)
 	case "worker":
 		if len(args) > 1 {
 			return fmt.Errorf("unknown worker argument %q\n%s", args[1], usage)
 		}
-		tp, shutdownTracing := setupTracing(ctx, cfg, log)
+		effectiveCfg := applyInstanceOverridesOnBoot(ctx, pool, cfg, getenv, log)
+		tp, shutdownTracing := setupTracing(ctx, effectiveCfg, log)
 		defer shutdownTracing()
-		return worker(ctx, cfg, log, pool, tp)
+		return worker(ctx, effectiveCfg, log, pool, tp)
 	case "migrate":
 		return migrate(ctx, args[1:], pool, stdout)
 	case "init":
@@ -582,6 +621,9 @@ type background struct {
 	// mailgunInboxWorker is nil unless Mailgun Inbox Placement credentials
 	// are configured; it runs periodic seed-placement tests.
 	mailgunInboxWorker *mailguninbox.Worker
+	// webhookPQKey optionally dual-signs outgoing webhooks and SIEM batches
+	// with FIPS 204 ML-DSA-65.
+	webhookPQKey *pqc.MLDSAKeypair
 }
 
 func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
@@ -608,7 +650,7 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 	if cfg.mxAddr != "" {
 		mxHost = dnscheck.NormalizeMXHost(cfg.mxDomain)
 	}
-	st := store.New(pool, store.WithBlobStore(blobs))
+	st := store.New(pool, store.WithBlobStore(blobs), store.WithBodyCrypto(kr, cfg.encryptBodiesAtRest))
 	var postmasterWorker *postmaster.Worker
 	if cfg.postmasterClientID != "" {
 		pc := postmaster.NewClient(cfg.postmasterClientID, cfg.postmasterClientSecret, cfg.postmasterRefreshToken,
@@ -624,16 +666,20 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 			mailguninbox.WithFrom(cfg.mailgunInboxFrom), mailguninbox.WithSubject(cfg.mailgunInboxSubject),
 			mailguninbox.WithSeedList(cfg.mailgunInboxSeedList), mailguninbox.WithInterval(cfg.mailgunInboxInterval))
 	}
-	return background{store: st, secret: key, keyring: kr, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, mxHost: mxHost, dnsblDomainZones: cfg.dnsblDomainZones, dnsblIPZones: cfg.dnsblIPZones, inboundMaxBytes: cfg.inboundMaxBytes, smsDailyCap: cfg.smsDailyCap, voiceDailyCap: cfg.voiceDailyCap, vapid: vapidConfigFrom(cfg), pushClient: pushClient, voiceClient: voiceClient, postmasterWorker: postmasterWorker, mailgunInboxWorker: mailgunInboxWorker}, nil
+	var webhookPQKey *pqc.MLDSAKeypair
+	if len(cfg.webhookPQKeys) > 0 {
+		webhookPQKey = cfg.webhookPQKeys[0]
+	}
+	return background{store: st, secret: key, keyring: kr, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, directProxy: cfg.directProxy, directBind: cfg.directBind, directBinds: cfg.directBinds, mxHost: mxHost, dnsblDomainZones: cfg.dnsblDomainZones, dnsblIPZones: cfg.dnsblIPZones, inboundMaxBytes: cfg.inboundMaxBytes, smsDailyCap: cfg.smsDailyCap, voiceDailyCap: cfg.voiceDailyCap, vapid: vapidConfigFrom(cfg), pushClient: pushClient, voiceClient: voiceClient, postmasterWorker: postmasterWorker, mailgunInboxWorker: mailgunInboxWorker, webhookPQKey: webhookPQKey}, nil
 }
 
 // backgroundLoops is how many background goroutines start runs:
 // outbox drain, webhook dispatcher, retention sweeper, broadcast
 // fan-out, the threshold alert evaluator, the daily domain health
 // checker, the IMAP mailbox poller, the JMAP, Graph and Gmail pull
-// pollers, the SMS worker, the push worker and the voice worker. The instance health
-// endpoint reports it.
-const backgroundLoops = 13
+// pollers, the SMS worker, the push worker, the voice worker, and the
+// SIEM audit forwarder. The instance health endpoint reports it.
+const backgroundLoops = 14
 
 // loopCount includes the optional Postmaster poller and Mailgun inbox
 // placement runner when configured.
@@ -650,7 +696,8 @@ func (b background) loopCount() int {
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
 	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithKeyring(b.keyring), outbox.WithHTTPClient(b.guard.HTTPClient(30*time.Second)), outbox.WithGuard(b.guard), outbox.WithDirectHELO(b.directHELO), outbox.WithDirectProxy(b.directProxy), outbox.WithDirectBind(b.directBind), outbox.WithDirectLocalAddrs(b.directBinds), outbox.WithTracerProvider(b.tracerProvider), outbox.WithMetricsObserver(b.providerObserver)).Run(ctx)
-	go webhook.NewDispatcher(b.store, log, b.secret, b.guard, webhook.WithKeyring(b.keyring), webhook.WithTracerProvider(b.tracerProvider)).Run(ctx)
+	go webhook.NewDispatcher(b.store, log, b.secret, b.guard, webhook.WithKeyring(b.keyring), webhook.WithPQSigningKey(b.webhookPQKey), webhook.WithTracerProvider(b.tracerProvider)).Run(ctx)
+	go auditforwarder.New(b.store, log, b.secret, b.guard, auditforwarder.WithKeyring(b.keyring), auditforwarder.WithPQSigningKey(b.webhookPQKey)).Run(ctx)
 	go retention.New(b.store, log).Run(ctx)
 	go broadcast.New(b.store, log, store.FanOutOptions{PublicURL: b.publicURL, TokenKey: func() []byte {
 		var k secret.Key
@@ -731,7 +778,58 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 	return nil
 }
 
-func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, noWorker bool, tp trace.TracerProvider) error {
+// applyInstanceOverridesOnBoot loads persisted instance_settings rows (if the
+// table is migrated), layers them over process env (leaving bootstrap-only
+// keys untouched), re-runs loadConfig when overrides exist, and best-effort
+// repairs HERALD_ENV_FILE drift.
+func applyInstanceOverridesOnBoot(ctx context.Context, pool *pgxpool.Pool, cfg config, getenv func(string) string, log *slog.Logger) config {
+	kr, err := secret.ParseKeyring(cfg.secretKey, cfg.secretKeys)
+	if err != nil {
+		return cfg
+	}
+	rows, err := store.New(pool).ListInstanceSettings(ctx)
+	if err != nil || len(rows) == 0 {
+		return cfg
+	}
+	overrides := make(map[string]settings.StoredOverride, len(rows))
+	for _, r := range rows {
+		entry, ok := settings.Lookup(r.Key)
+		if !ok || entry.BootstrapOnly {
+			continue
+		}
+		val := ""
+		if entry.Secret {
+			if len(r.ValueEncrypted) > 0 {
+				plain, oerr := secret.OpenWith(kr, kr.PrimaryKey(), r.ValueEncrypted)
+				if oerr != nil {
+					log.WarnContext(ctx, "could not decrypt instance setting at boot", "key", r.Key, "error", oerr)
+					continue
+				}
+				val = string(plain)
+			}
+		} else if r.ValueText != nil {
+			val = *r.ValueText
+		}
+		overrides[entry.Key] = settings.StoredOverride{Key: entry.Key, Value: val, UpdatedAt: r.UpdatedAt, UpdatedBy: r.UpdatedBy}
+	}
+	if len(overrides) == 0 {
+		return cfg
+	}
+	effective, err := loadConfig(settings.LayeredGetenv(overrides, getenv))
+	if err != nil {
+		log.WarnContext(ctx, "instance settings overrides failed validation; keeping env config", "error", err)
+		return cfg
+	}
+	pqc.SetDefaultTLSMode(effective.tlsPQMode)
+	if envPath := strings.TrimSpace(getenv("HERALD_ENV_FILE")); envPath != "" {
+		if _, serr := settings.SyncEnvFile(envPath, settings.DesiredEnvMap(overrides), settings.OwnedEnvVars()); serr != nil {
+			log.WarnContext(ctx, "startup env file sync failed", "path", envPath, "error", serr)
+		}
+	}
+	return effective
+}
+
+func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, noWorker bool, tp trace.TracerProvider, getenv func(string) string) error {
 	// /readyz stays 503 while migrations are pending, in both modes.
 	warnPending(ctx, log, pool)
 	b, err := setupBackground(cfg, pool)
@@ -772,7 +870,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 			if err != nil {
 				return fmt.Errorf("smtp mx acme: %w", err)
 			}
-			mxTLS = mgr.TLSConfig()
+			mxTLS = pqc.ServerTLSConfig(cfg.tlsPQMode, mgr.TLSConfig())
 			mxTLSMode = "acme"
 		}
 		mxFeedback := feedback.NewService(b.store, log, cfg.softBounceThreshold, b.secret, cfg.bounceDomain).WithKeyring(b.keyring)
@@ -813,6 +911,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	for _, w := range secWarnings {
 		log.Warn("security posture warning", "detail", w)
 	}
+	pqHS, classicHS := pqc.HandshakeTotals()
 	posture := api.PostureConfig{
 		StorageBackend:   cfg.storage,
 		S3EndpointHost:   hostOnly(cfg.s3Endpoint),
@@ -838,11 +937,17 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 			OIDCEnabled:                  oidcConfigFrom(cfg).Enabled(),
 			KeyRotationConfigured:        strings.TrimSpace(cfg.secretKeys) != "",
 			OperatorAuditTokenConfigured: strings.TrimSpace(os.Getenv("HERALD_OPERATOR_TOKEN")) != "",
+			PQTLSMode:                    string(cfg.tlsPQMode),
+			PQHandshakesTotal:            pqHS,
+			ClassicalHandshakesTotal:     classicHS,
+			WebhookPQSigningConfigured:   len(cfg.webhookPQKeys) > 0,
+			AuditPQSigningConfigured:     cfg.auditPQKey != nil,
+			EncryptBodiesAtRestDefault:   cfg.encryptBodiesAtRest,
 		},
 	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, SecretKeyring: b.keyring, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, PushHTTPClient: b.pushClient, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, AllowedDestinationPrefixes: cfg.allowedDestPrefixes, SMSDailyCap: cfg.smsDailyCap, VoiceDailyCap: cfg.voiceDailyCap, StrictCallbackAuth: cfg.strictCallbackAuth, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: workersTotal, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg, Posture: posture}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, SecretKeyring: b.keyring, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, PushHTTPClient: b.pushClient, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, CallbackRateLimitPerMinute: cfg.callbackRateLimitPerMinute, AllowedDestinationPrefixes: cfg.allowedDestPrefixes, SMSDailyCap: cfg.smsDailyCap, VoiceDailyCap: cfg.voiceDailyCap, StrictCallbackAuth: cfg.strictCallbackAuth, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: workersTotal, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg), Metrics: metricsReg, Posture: posture, WebhookPQKeys: cfg.webhookPQKeys, AuditPQKey: cfg.auditPQKey, EncryptBodiesAtRestDefault: cfg.encryptBodiesAtRest, EnvFilePath: strings.TrimSpace(getenv("HERALD_ENV_FILE")), InstanceEnvLookup: getenv}),
 		ReadHeaderTimeout: 10 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 		IdleTimeout:       2 * time.Minute,
@@ -984,7 +1089,7 @@ func serveSubmission(ctx context.Context, cfg config, log *slog.Logger, st *stor
 	if err != nil {
 		return fmt.Errorf("submission tls: %w", err)
 	}
-	tlsCfg := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	tlsCfg := pqc.ServerTLSConfig(cfg.tlsPQMode, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
 	domain := cfg.submissionDomain
 	if domain == "" {
 		domain = "localhost"

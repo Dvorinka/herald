@@ -221,30 +221,72 @@ func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, fa
 	return authenticateWithMetrics(log, st, lim, failFn, allowSession, nil)
 }
 
-func authenticateWithMetrics(log *slog.Logger, st *store.Store, lim store.RateLimit, failFn failFunc, allowSession bool, m *Metrics) gin.HandlerFunc {
+func mcpResourceMetadataHeader(c *gin.Context, publicURL string, secureCookies bool, errCode string) string {
+	base := strings.TrimRight(strings.TrimSpace(publicURL), "/")
+	if base == "" {
+		scheme := "http"
+		if c.Request.TLS != nil || secureCookies {
+			scheme = "https"
+		}
+		host := c.Request.Host
+		if host == "" {
+			host = "localhost:8080"
+		}
+		base = scheme + "://" + host
+	}
+	h := `Bearer realm="herald"`
+	if errCode != "" {
+		h += `, error="` + errCode + `"`
+	}
+	if c.Request.URL.Path == "/mcp" {
+		h += `, resource_metadata="` + base + `/.well-known/oauth-protected-resource"`
+	}
+	return h
+}
+
+func authenticateWithMetrics(log *slog.Logger, st *store.Store, lim store.RateLimit, failFn failFunc, allowSession bool, m *Metrics, opts ...string) gin.HandlerFunc {
+	publicURL := ""
+	if len(opts) > 0 {
+		publicURL = opts[0]
+	}
+	secureCookies := len(opts) > 1 && opts[1] == "secure"
 	return func(c *gin.Context) {
 		if auth := c.GetHeader("Authorization"); auth != "" {
 			token, ok := strings.CutPrefix(auth, "Bearer ")
-			if !ok || !apikey.Plausible(token) {
+			isOAuth := ok && strings.HasPrefix(token, "hmoa_") && len(token) <= 128
+			if !ok || (!apikey.Plausible(token) && !isOAuth) {
 				m.RecordAuthFailure("invalid_key")
-				c.Header("WWW-Authenticate", `Bearer realm="herald"`)
+				c.Header("WWW-Authenticate", mcpResourceMetadataHeader(c, publicURL, secureCookies, ""))
 				msg := "Send an API key as `Authorization: Bearer hk_...`."
 				if allowSession {
-					msg = "Send an API key as `Authorization: Bearer hk_...`, or sign in to the dashboard."
+					msg = "Send an API key as `Authorization: Bearer hk_...`, an OAuth token as `Bearer hmoa_...`, or sign in to the dashboard."
 				}
 				failFn(c, http.StatusUnauthorized, "unauthorized", msg)
 				return
 			}
-			key, err := st.Authenticate(c.Request.Context(), apikey.Hash(token))
+			var (
+				key store.APIKey
+				err error
+			)
+			if isOAuth {
+				sum := sha256.Sum256([]byte(token))
+				key, err = st.AuthenticateOAuthAccessToken(c.Request.Context(), sum[:])
+			} else {
+				key, err = st.Authenticate(c.Request.Context(), apikey.Hash(token))
+			}
 			if errors.Is(err, store.ErrNotFound) {
 				m.RecordAuthFailure("invalid_key")
-				c.Header("WWW-Authenticate", `Bearer realm="herald", error="invalid_token"`)
-				failFn(c, http.StatusUnauthorized, "unauthorized", "That API key is not valid, or it was revoked.")
+				c.Header("WWW-Authenticate", mcpResourceMetadataHeader(c, publicURL, secureCookies, "invalid_token"))
+				if isOAuth {
+					failFn(c, http.StatusUnauthorized, "unauthorized", "That OAuth access token is not valid, expired, or revoked.")
+				} else {
+					failFn(c, http.StatusUnauthorized, "unauthorized", "That API key is not valid, or it was revoked.")
+				}
 				return
 			}
 			if err != nil {
 				log.ErrorContext(c.Request.Context(), "authenticate", "error", err, "request_id", c.GetString(ctxRequestID))
-				failFn(c, http.StatusServiceUnavailable, "unavailable", "Could not check the API key. Try again shortly.")
+				failFn(c, http.StatusServiceUnavailable, "unavailable", "Could not check the credentials. Try again shortly.")
 				return
 			}
 			if len(key.AllowedCIDRs) > 0 {
@@ -256,14 +298,20 @@ func authenticateWithMetrics(log *slog.Logger, st *store.Store, lim store.RateLi
 				}
 			}
 			if p := c.GetHeader("Herald-Project"); p != "" && p != key.ProjectSlug {
-				failFn(c, http.StatusForbidden, "project_mismatch", "This API key belongs to project "+key.ProjectSlug+", not the one in Herald-Project.")
+				failFn(c, http.StatusForbidden, "project_mismatch", "This credential belongs to project "+key.ProjectSlug+", not the one in Herald-Project.")
 				return
 			}
 			c.Set(ctxKey, key)
 			c.Request = c.Request.WithContext(egress.WithScope(c.Request.Context(), key.ProjectID))
 			internal := isInternalMCP(c.Request.Context())
 			if !internal {
-				if client := strings.TrimSpace(c.GetHeader("X-Herald-Client")); strings.HasPrefix(client, "herald-mcp/") || strings.HasPrefix(client, "herald-cli/") {
+				if tokID, oauth := strings.CutPrefix(key.ID, "oauth:"); oauth {
+					if err := st.TouchOAuthToken(c.Request.Context(), tokID); err != nil {
+						log.WarnContext(c.Request.Context(), "touch oauth token", "error", err, "request_id", c.GetString(ctxRequestID))
+					} else {
+						c.Set(ctxMCPTouched, true)
+					}
+				} else if client := strings.TrimSpace(c.GetHeader("X-Herald-Client")); strings.HasPrefix(client, "herald-mcp/") || strings.HasPrefix(client, "herald-cli/") {
 					if err := st.TouchAPIKeyMCP(c.Request.Context(), key.ID); err != nil {
 						log.WarnContext(c.Request.Context(), "touch agent key", "error", err, "request_id", c.GetString(ctxRequestID))
 					} else {
@@ -311,13 +359,16 @@ func authenticateWithMetrics(log *slog.Logger, st *store.Store, lim store.RateLi
 		}
 		if _, err := c.Cookie(sessionCookieName); err != nil {
 			m.RecordAuthFailure("missing_credentials")
-			c.Header("WWW-Authenticate", `Bearer realm="herald"`)
-			fail(c, http.StatusUnauthorized, "unauthorized", "Send an API key as `Authorization: Bearer hk_...`, or sign in to the dashboard.")
+			c.Header("WWW-Authenticate", mcpResourceMetadataHeader(c, publicURL, secureCookies, ""))
+			fail(c, http.StatusUnauthorized, "unauthorized", "Send an API key as `Authorization: Bearer hk_...`, an OAuth token as `Bearer hmoa_...`, or sign in to the dashboard.")
 			return
 		}
 		sess, u, err := sessionFromCookie(c, st)
 		if errors.Is(err, store.ErrNotFound) {
 			m.RecordAuthFailure("invalid_session")
+			if c.Request.URL.Path == "/mcp" {
+				c.Header("WWW-Authenticate", mcpResourceMetadataHeader(c, publicURL, secureCookies, "invalid_token"))
+			}
 			fail(c, http.StatusUnauthorized, "unauthorized", "That session is not valid or has expired.")
 			return
 		}
@@ -354,15 +405,6 @@ func authenticateWithMetrics(log *slog.Logger, st *store.Store, lim store.RateLi
 		c.Next()
 	}
 }
-
-// sessionRateLimit is the limiter applied to session-only routes
-// (/v1/me, /v1/auth/logout, ...). It is a var so tests can set it; the
-// handlers struct built in router.go carries no limiter field, so
-// authenticateWith (the v1 group) is the production-wired surface and this
-// package-level value is the seam for the session-only surface.
-// shortcut: wiring Deps.RateLimit* into handlers needs a router.go field,
-// out of scope here; flip this to the Deps value once router.go is touched.
-var sessionRateLimit = store.RateLimit{}
 
 // enforceSessionRateLimit spends one token from the user's bucket (and the
 // project's, when projectID names one and that bucket is enabled). It
@@ -570,21 +612,10 @@ func checkCSRFWithMetrics(c *gin.Context, sess store.Session, m *Metrics) bool {
 	return true
 }
 
-// authenticateSession guards routes that need a signed-in user but no
+// authenticateSessionWithMetrics guards routes that need a signed-in user but no
 // project: /v1/me and /v1/auth/logout. bootstrapHint is set only for
 // /v1/me: on an instance with no users it answers bootstrap_required so
 // first-run setup offers account creation instead of the login form.
-func authenticateSession(log *slog.Logger, st *store.Store, bootstrapHint bool) gin.HandlerFunc {
-	return authenticateSessionWithMetrics(log, st, bootstrapHint, sessionRateLimit, nil)
-}
-
-// authenticateSessionWithLimit is authenticateSession with an explicit
-// limiter. Only the per-user bucket applies here: these routes have no
-// resolved project, so the project bucket is not spent.
-func authenticateSessionWithLimit(log *slog.Logger, st *store.Store, bootstrapHint bool, lim store.RateLimit) gin.HandlerFunc {
-	return authenticateSessionWithMetrics(log, st, bootstrapHint, lim, nil)
-}
-
 func authenticateSessionWithMetrics(log *slog.Logger, st *store.Store, bootstrapHint bool, lim store.RateLimit, m *Metrics) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		sess, u, err := sessionFromCookie(c, st)
@@ -635,7 +666,11 @@ func resolveSessionProject(c *gin.Context, st *store.Store, sess store.Session, 
 	}
 	c.Set(ctxMemberships, projects)
 	var m store.Membership
-	if slug := c.GetHeader("Herald-Project"); slug != "" {
+	slug := c.GetHeader("Herald-Project")
+	if slug == "" && c.Request.Method == http.MethodGet && c.Request.URL.Path == "/v1/events/stream" {
+		slug = c.Query("project")
+	}
+	if slug != "" {
 		for _, p := range projects {
 			if p.ProjectSlug == slug {
 				m = p
@@ -658,6 +693,10 @@ func resolveSessionProject(c *gin.Context, st *store.Store, sess store.Session, 
 			return false
 		}
 		m = projects[0]
+	}
+	if m.RequireTOTP && !u.TOTPEnabled {
+		fail(c, http.StatusForbidden, "totp_required", "This workspace requires authenticator two-factor authentication. Enable TOTP in Account settings to continue.")
+		return false
 	}
 	c.Set(ctxKey, store.APIKey{
 		ID: "session:" + sess.ID, ProjectID: m.ProjectID, ProjectSlug: m.ProjectSlug,

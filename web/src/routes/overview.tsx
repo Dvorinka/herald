@@ -1,4 +1,4 @@
-import { ArrowRight, Coins, Inbox, MessageSquareText, PhoneCall, Send } from "lucide-react";
+import { ArrowRight, Coins, Inbox, MessageSquareText, PhoneCall, Send, SlidersHorizontal } from "lucide-react";
 import { m } from "motion/react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
@@ -26,13 +26,15 @@ import { formatCountdown, formatHour, formatNumber, formatPercent } from "@/lib/
 import { intlLocale, t, tn, tText, useLocale } from "@/lib/i18n";
 import { setupSteps } from "@/lib/setup-checklist";
 import { useFirstTime } from "@/lib/motion";
+import { LIVE } from "@/api/queries/shared";
 import { modeSuffix, useMode } from "@/lib/mode";
+import { useUIPrefs } from "@/lib/theme";
 import { useProject } from "@/lib/project";
 import { statusOf } from "@/lib/status";
 import { useShell } from "@/shell/shell-context";
 
 type Range = Schemas["StatsRange"];
-const RANGE_WORDS: Record<Range, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days" };
+const RANGE_WORDS: Record<Range, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days", "90d": "90 days" };
 type GroupBy = "" | "domain" | "tag" | "provider";
 
 function Hero({ stats, range, includeSms }: { stats: Schemas["Stats"]; range: Range; includeSms: boolean }) {
@@ -465,19 +467,162 @@ export function Health({ stats }: { stats: Schemas["Stats"] }) {
   );
 }
 
+const DEFAULT_OVERVIEW_SECTIONS = ["hero", "filters", "attention", "channels", "spend", "health", "ops"] as const;
+type OverviewSection = (typeof DEFAULT_OVERVIEW_SECTIONS)[number];
+const SECTION_LABELS: Record<OverviewSection, string> = {
+  hero: "Volume hero",
+  filters: "Filters & grouping",
+  attention: "Attention",
+  channels: "Channels snapshot",
+  spend: "Spend snapshot",
+  health: "Bounce & complaint gauges",
+  ops: "Ops status bar",
+};
+
+const OVERVIEW_SECTION_SET = new Set<string>(DEFAULT_OVERVIEW_SECTIONS);
+function parseOverviewSections(raw: string[] | undefined): OverviewSection[] {
+  if (!raw || raw.length === 0) return [...DEFAULT_OVERVIEW_SECTIONS];
+  const valid = raw.filter((s): s is OverviewSection => OVERVIEW_SECTION_SET.has(s));
+  return valid.length > 0 ? valid : [...DEFAULT_OVERVIEW_SECTIONS];
+}
+
 export default function Overview() {
   useLocale();
   const project = useProject();
-  const { openSendTest } = useShell();
-  const [range, setRange] = useState<Range>("24h");
+  const mode = useMode();
+  const { openSendTest, streamStatus } = useShell();
+  const { prefs, update: updatePrefs } = useUIPrefs();
+  const [range, setRange] = useState<Range>(() => prefs.default_range ?? "24h");
   const [domain, setDomain] = useState("");
   const [domainDraft, setDomainDraft] = useState("");
   const [tag, setTag] = useState("");
   const [tagDraft, setTagDraft] = useState("");
   const [groupBy, setGroupBy] = useState<GroupBy>("");
-  const stats = useStats(range, { domain: domain || undefined, tag: tag || undefined, groupBy: groupBy || undefined });
+  const [customizing, setCustomizing] = useState(false);
+  const sections = parseOverviewSections(prefs.overview_sections);
+  const stats = useStats(
+    range,
+    { mode, domain: domain || undefined, tag: tag || undefined, groupBy: groupBy || undefined },
+    streamStatus === "live" ? false : LIVE,
+  );
   const me = useMe();
   const projectName = me.data?.projects.find((p) => p.slug === project)?.name ?? project;
+
+  const toggleSection = (sec: OverviewSection) => {
+    const next = sections.includes(sec) ? sections.filter((s) => s !== sec) : [...sections, sec];
+    if (next.length === 0) return;
+    updatePrefs({ overview_sections: next });
+  };
+  const moveSection = (sec: OverviewSection, dir: -1 | 1) => {
+    const idx = sections.indexOf(sec);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= sections.length) return;
+    const next = [...sections];
+    const tmp = next[idx];
+    const swap = next[target];
+    if (!tmp || !swap) return;
+    next[idx] = swap;
+    next[target] = tmp;
+    updatePrefs({ overview_sections: next });
+  };
+
+  const renderSection = (sec: OverviewSection) => {
+    switch (sec) {
+      case "hero":
+        return stats.isError ? (
+          <ErrorState key={sec} error={stats.error} retry={() => void stats.refetch()} />
+        ) : !stats.data ? (
+          <Skeleton key={sec} className="h-[300px] w-full rounded-[20px] bg-bg-hover" />
+        ) : (
+          <Hero key={sec} stats={stats.data} range={range} includeSms={!domain && !tag} />
+        );
+      case "filters":
+        return (
+          <div key={sec}>
+            <div className="filterbar overview-filters">
+              <form
+                className="input search"
+                role="search"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setDomain(domainDraft.trim());
+                }}
+              >
+                <input
+                  value={domainDraft}
+                  onChange={(e) => setDomainDraft(e.target.value)}
+                  onBlur={() => domainDraft.trim() !== domain && setDomain(domainDraft.trim())}
+                  placeholder={t("Sender domain mail.acme.test")}
+                  aria-label={t("Sender domain")}
+                  className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+                  data-testid="stats-domain"
+                />
+              </form>
+              <form
+                className="input search"
+                role="search"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setTag(tagDraft.trim());
+                }}
+              >
+                <input
+                  value={tagDraft}
+                  onChange={(e) => setTagDraft(e.target.value)}
+                  onBlur={() => tagDraft.trim() !== tag && setTag(tagDraft.trim())}
+                  placeholder={t("Tag kind=receipt")}
+                  aria-label={t("Tag")}
+                  className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+                  data-testid="stats-tag"
+                />
+              </form>
+              <Seg
+                label={t("Group by")}
+                wrap
+                value={groupBy}
+                onChange={setGroupBy}
+                options={[
+                  { value: "", label: t("No grouping") },
+                  { value: "domain", label: t("Domain") },
+                  { value: "tag", label: t("Tag") },
+                  { value: "provider", label: t("Provider") },
+                ]}
+              />
+            </div>
+            {stats.data && groupBy !== "" && (
+              <GroupsTable
+                stats={stats.data}
+                kind={groupBy}
+                title={groupBy === "domain" ? t("By sender domain") : groupBy === "tag" ? t("By tag") : t("By provider")}
+                column={groupBy === "domain" ? t("Domain") : groupBy === "tag" ? t("Tag") : t("Provider")}
+                testId="stats-groups"
+                rowTestId="stats-group-row"
+                onPick={(key) => {
+                  if (groupBy === "domain") {
+                    setDomain(key);
+                    setDomainDraft(key);
+                  } else if (groupBy === "tag") {
+                    setTag(key);
+                    setTagDraft(key);
+                  }
+                }}
+              />
+            )}
+          </div>
+        );
+      case "attention":
+        return <Attention key={sec} />;
+      case "channels":
+        return stats.data ? <ChannelSnapshot key={sec} stats={stats.data} range={range} /> : null;
+      case "spend":
+        return <SpendSnapshot key={sec} range={range} />;
+      case "health":
+        return stats.data && stats.data.totals.sent > 0 ? <Health key={sec} stats={stats.data} /> : null;
+      case "ops":
+        return <div key={sec} className="mt-6"><LiveOpsPulse /></div>;
+    }
+  };
+
   return (
     <>
       <PageHead
@@ -493,8 +638,13 @@ export default function Overview() {
                 { value: "24h", label: "24 h" },
                 { value: "7d", label: "7 d" },
                 { value: "30d", label: "30 d" },
+                { value: "90d", label: "90 d" },
               ]}
             />
+            <Button variant="secondary" onClick={() => setCustomizing((v) => !v)} data-testid="overview-customize">
+              <SlidersHorizontal size={15} />
+              {t("Customize")}
+            </Button>
             <Button onClick={openSendTest} data-testid="send-test-open">
               <Send />
               {t("Send test email")}
@@ -502,91 +652,40 @@ export default function Overview() {
           </>
         }
       />
-      {stats.isError ? (
-        <ErrorState error={stats.error} retry={() => void stats.refetch()} />
-      ) : !stats.data ? (
-        <Skeleton className="h-[300px] w-full rounded-[20px] bg-bg-hover" />
-      ) : (
-        <Hero stats={stats.data} range={range} includeSms={!domain && !tag} />
+      {customizing && (
+        <section className="card mb-4 grid gap-2 p-4 text-sm" data-testid="overview-customize-panel">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-medium">{t("Customize overview sections")}</span>
+            <button type="button" className="text-xs text-fg-subtle underline" onClick={() => updatePrefs({ overview_sections: [...DEFAULT_OVERVIEW_SECTIONS] })}>
+              {t("Reset")}
+            </button>
+          </div>
+          <div className="grid gap-1.5 sm:grid-cols-2">
+            {DEFAULT_OVERVIEW_SECTIONS.map((sec) => {
+              const idx = sections.indexOf(sec);
+              const visible = idx >= 0;
+              return (
+                <div key={sec} className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-1.5">
+                  <button type="button" className="text-left font-medium" onClick={() => toggleSection(sec)}>
+                    {visible ? t("Hide") : t("Show")} · {tText(SECTION_LABELS[sec])}
+                  </button>
+                  {visible && (
+                    <div className="flex shrink-0 gap-1 text-xs">
+                      <button type="button" disabled={idx === 0} className="px-1 disabled:opacity-40" onClick={() => moveSection(sec, -1)} aria-label={t("Move up")}>
+                        ↑
+                      </button>
+                      <button type="button" disabled={idx === sections.length - 1} className="px-1 disabled:opacity-40" onClick={() => moveSection(sec, 1)} aria-label={t("Move down")}>
+                        ↓
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
-      <div className="filterbar overview-filters">
-        <form
-          className="input search"
-          role="search"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setDomain(domainDraft.trim());
-          }}
-        >
-          <input
-            value={domainDraft}
-            onChange={(e) => setDomainDraft(e.target.value)}
-            onBlur={() => domainDraft.trim() !== domain && setDomain(domainDraft.trim())}
-            placeholder={t("Sender domain mail.acme.test")}
-            aria-label={t("Sender domain")}
-            className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
-            data-testid="stats-domain"
-          />
-        </form>
-        <form
-          className="input search"
-          role="search"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setTag(tagDraft.trim());
-          }}
-        >
-          <input
-            value={tagDraft}
-            onChange={(e) => setTagDraft(e.target.value)}
-            onBlur={() => tagDraft.trim() !== tag && setTag(tagDraft.trim())}
-            placeholder={t("Tag kind=receipt")}
-            aria-label={t("Tag")}
-            className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
-            data-testid="stats-tag"
-          />
-        </form>
-        <Seg
-          label={t("Group by")}
-          wrap
-          value={groupBy}
-          onChange={setGroupBy}
-          options={[
-            { value: "", label: t("No grouping") },
-            { value: "domain", label: t("Domain") },
-            { value: "tag", label: t("Tag") },
-            { value: "provider", label: t("Provider") },
-          ]}
-        />
-      </div>
-      {stats.data && groupBy !== "" && (
-        <GroupsTable
-          stats={stats.data}
-          kind={groupBy}
-          title={groupBy === "domain" ? t("By sender domain") : groupBy === "tag" ? t("By tag") : t("By provider")}
-          column={groupBy === "domain" ? t("Domain") : groupBy === "tag" ? t("Tag") : t("Provider")}
-          testId="stats-groups"
-          rowTestId="stats-group-row"
-          onPick={(key) => {
-            if (groupBy === "domain") {
-              setDomain(key);
-              setDomainDraft(key);
-            } else if (groupBy === "tag") {
-              setTag(key);
-              setTagDraft(key);
-            }
-          }}
-        />
-      )}
-      <Attention />
-      {stats.data && <ChannelSnapshot stats={stats.data} range={range} />}
-      <SpendSnapshot range={range} />
-      {stats.data && stats.data.totals.sent > 0 && (
-        <Health stats={stats.data} />
-      )}
-      <div className="mt-8">
-        <LiveOpsPulse />
-      </div>
+      {sections.map(renderSection)}
     </>
   );
 }

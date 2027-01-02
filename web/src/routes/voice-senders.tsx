@@ -8,6 +8,8 @@ import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/compone
 import { Status } from "@/components/brand/marks";
 import { UnitCard } from "@/components/unit-card";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -253,9 +255,12 @@ function SenderDialog({
               </div>
             </>
           )}
-          <details className="rounded-md border border-border p-3">
-            <summary className="cursor-pointer text-sm text-fg-muted">{t("Advanced endpoints (optional)")}</summary>
-            <div className="mt-3 grid gap-3">
+          <Disclosure
+            className="rounded-md border border-border p-3"
+            summaryClassName="text-fg-muted"
+            summary={t("Advanced endpoints (optional)")}
+          >
+            <div className="mt-1 grid gap-3">
               <div className="field">
                 <Label htmlFor="voice-base-url">{t("Base URL (optional)")}</Label>
                 <Input id="voice-base-url" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder={kind === "http" ? t("Not used for HTTP bridges") : "https://api.example.com"} data-testid="voice-base-url" />
@@ -267,11 +272,11 @@ function SenderDialog({
                 </div>
               )}
             </div>
-          </details>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} data-testid="voice-sender-enabled" />
-            {t("Enabled")}
-          </label>
+          </Disclosure>
+          <div className="flex items-center gap-2 text-sm">
+            <Checkbox id="voice-sender-enabled" checked={enabled} onCheckedChange={setEnabled} data-testid="voice-sender-enabled" />
+            <label htmlFor="voice-sender-enabled" className="cursor-pointer">{t("Enabled")}</label>
+          </div>
           {error && <p className="text-sm text-gules-text" role="alert" data-testid="voice-sender-error">{error}</p>}
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>

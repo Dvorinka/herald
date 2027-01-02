@@ -43,6 +43,9 @@ var eventTypes = map[string]bool{
 	"settings.rate_limits_changed": true, "settings.alert_thresholds_changed": true,
 	"settings.campaigns_changed":    true,
 	"settings.usage_limits_changed": true,
+	"settings.security_changed":     true,
+	"settings.instance_updated":     true,
+	"settings.instance_unset":       true,
 	"verification.created":          true, "verification.verified": true,
 	"verification.failed": true, "verification.expired": true, "verification.canceled": true,
 	"voice.queued": true, "voice.scheduled": true, "voice.dialing": true, "voice.ringing": true,
@@ -103,7 +106,12 @@ func (h *handlers) listEvents(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_filter", "That event type is not in the catalog.")
 		return
 	}
-	events, next, err := h.store.ListEvents(c.Request.Context(), keyOf(c).ProjectID, c.Query("subject_id"), c.Query("type"), c.Query("cursor"), pageLimit(c))
+	mode := c.Query("mode")
+	if mode != "" && mode != string(apikey.Live) && mode != string(apikey.Test) {
+		fail(c, http.StatusBadRequest, "invalid_filter", "mode must be live or test.")
+		return
+	}
+	events, next, err := h.store.ListEventsMode(c.Request.Context(), keyOf(c).ProjectID, c.Query("subject_id"), c.Query("type"), mode, c.Query("cursor"), pageLimit(c))
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
 		return

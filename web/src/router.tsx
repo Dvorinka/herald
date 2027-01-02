@@ -113,6 +113,7 @@ const Playground = lazy(routeLoaders.playground);
 const Setup = lazy(() => import("@/routes/setup"));
 const Login = lazy(() => import("@/routes/login"));
 const Bootstrap = lazy(() => import("@/routes/bootstrap"));
+const OAuthConsent = lazy(() => import("@/routes/oauth-consent"));
 const InviteAccept = lazy(() => import("@/routes/invite-accept"));
 
 /** Resolves "/" and Resend-style root URLs (/emails, /domains, ...) into the
@@ -225,6 +226,7 @@ export const router = createBrowserRouter([
   ].map((path) => ({ path, element: <WorkspaceRedirect /> })),
   { path: "/login", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Login /></Suspense>, errorElement: <Crashed /> },
   { path: "/bootstrap", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Bootstrap /></Suspense>, errorElement: <Crashed /> },
+  { path: "/oauth/consent", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><OAuthConsent /></Suspense>, errorElement: <Crashed /> },
   { path: "/invite", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><InviteAccept /></Suspense>, errorElement: <Crashed /> },
   { path: "/p/:project/setup", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Setup /></Suspense>, errorElement: <Crashed /> },
   {

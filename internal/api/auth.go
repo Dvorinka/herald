@@ -526,12 +526,8 @@ func (h *handlers) me(c *gin.Context) {
 }
 
 func (h *handlers) registerAuthRoutes(r *gin.Engine) {
-	lim := h.sessionLimit
-	if sessionRateLimit.Enabled() && !lim.Enabled() {
-		lim = sessionRateLimit
-	}
-	session := authenticateSessionWithMetrics(h.log, h.store, false, lim, h.metrics)
-	sessionMe := authenticateSessionWithMetrics(h.log, h.store, true, lim, h.metrics)
+	session := authenticateSessionWithMetrics(h.log, h.store, false, h.sessionLimit, h.metrics)
+	sessionMe := authenticateSessionWithMetrics(h.log, h.store, true, h.sessionLimit, h.metrics)
 	r.POST("/v1/auth/bootstrap", noStore(), bodySizeLimit(2<<20, 2<<20), h.bootstrap)
 	r.POST("/v1/auth/login", noStore(), bodySizeLimit(2<<20, 2<<20), h.login)
 	r.POST("/v1/auth/logout", noStore(), session, h.logout)

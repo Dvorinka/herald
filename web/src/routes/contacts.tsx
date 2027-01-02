@@ -1,13 +1,13 @@
 import { Download, Pencil, Plus, Search, Trash2, Upload, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
 import { useContacts, useContactTimeline, useCreateContact, useDeleteContact, useExportContacts, useImportContactsCsv, useUpdateContact } from "@/api/queries/contacts";
 import { Arms, Mark, Status } from "@/components/brand/marks";
 import { Mix } from "@/components/brand/mix";
-import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { CurlButton, Empty, ErrorState, Loading, PageHead, TestModeEmpty } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { asProperties, parsePropertiesJson, patchProperties, propertiesOf, columnTitle, contactName, propertyColumns, propertyMix, propertyValueText } from "@/lib/contacts";
 import { formatDateTime, formatNumber, formatRelative } from "@/lib/format";
 import { t, tn, tText, useLocale } from "@/lib/i18n";
+import { useMode } from "@/lib/mode";
 import { useProject } from "@/lib/project";
 import { statusOf } from "@/lib/status";
 
@@ -492,6 +493,9 @@ function ImportContactsDialog({ open, onOpenChange }: { open: boolean; onOpenCha
 
 export default function Contacts() {
   useLocale();
+  const project = useProject();
+  const mode = useMode();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   const [draft, setDraft] = useState(q);
@@ -555,6 +559,15 @@ export default function Contacts() {
       toast.error(t("Export failed"), { description: errorText(err) });
     }
   };
+
+  if (mode === "test") {
+    return (
+      <>
+        <PageHead title={t("Contacts")} sub={t("Your audience: one person per project, with the properties you know about them.")} />
+        <TestModeEmpty channel={t("contacts")} onSwitchLive={() => void navigate(`/p/${project}/contacts`)} />
+      </>
+    );
+  }
 
   if (contacts.isError) return <ErrorState error={contacts.error} retry={() => void contacts.refetch()} />;
 

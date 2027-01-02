@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/herald/internal/netguard"
+	"github.com/Dvorinka/herald/internal/pqc"
 )
 
 const (
@@ -200,17 +201,16 @@ func Dial(ctx context.Context, cfg Config) (*Client, error) {
 		defer cancel()
 		conn, err = guard.DialTLSContext(dialCtx, "tcp", addr, tlsCfg)
 	} else {
-		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: cfg.Host}
-		if cfg.TLSConfig != nil {
-			tlsCfg = cfg.TLSConfig.Clone()
-			if tlsCfg.ServerName == "" {
-				tlsCfg.ServerName = cfg.Host
-			}
-			if tlsCfg.MinVersion == 0 {
-				tlsCfg.MinVersion = tls.VersionTLS12
-			}
+		tlsCfg := pqc.ClientTLSConfig("", cfg.TLSConfig)
+		if tlsCfg.ServerName == "" {
+			tlsCfg.ServerName = cfg.Host
 		}
 		conn, err = (&tls.Dialer{NetDialer: &d, Config: tlsCfg}).DialContext(ctx, "tcp", addr)
+		if err == nil {
+			if tc, ok := conn.(*tls.Conn); ok {
+				pqc.RecordHandshake(tc.ConnectionState())
+			}
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("imap dial %s: %w", cfg.Host, err)

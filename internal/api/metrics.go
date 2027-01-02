@@ -15,6 +15,7 @@ import (
 
 	"github.com/Dvorinka/herald/internal/egress"
 	"github.com/Dvorinka/herald/internal/netguard"
+	"github.com/Dvorinka/herald/internal/pqc"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -414,6 +415,14 @@ func (m *Metrics) render(ctx context.Context) string {
 	}
 	b.WriteString("# HELP herald_ssrf_blocked_total Outbound destinations or redirects rejected by netguard.\n# TYPE herald_ssrf_blocked_total counter\n")
 	fmt.Fprintf(&b, "herald_ssrf_blocked_total %d\n", netguard.BlockedCount())
+	b.WriteString("# HELP herald_tls_handshakes_total TLS handshakes by post-quantum flag and negotiated key-exchange group.\n# TYPE herald_tls_handshakes_total counter\n")
+	for _, hc := range pqc.HandshakeStats() {
+		pqLabel := "false"
+		if hc.PQ {
+			pqLabel = "true"
+		}
+		fmt.Fprintf(&b, "herald_tls_handshakes_total{pq=%q,group=%q} %d\n", pqLabel, hc.Group, hc.Count)
+	}
 
 	fmt.Fprintf(&b, "# HELP go_goroutines Current goroutines.\n# TYPE go_goroutines gauge\ngo_goroutines %d\n", goroutines)
 	fmt.Fprintf(&b, "# HELP go_memstats_alloc_bytes Allocated heap bytes.\n# TYPE go_memstats_alloc_bytes gauge\ngo_memstats_alloc_bytes %d\n", mem.Alloc)

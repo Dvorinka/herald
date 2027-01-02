@@ -82,12 +82,9 @@ func TestSessionRateLimitReturns429WithRetryAfter(t *testing.T) {
 }
 
 func TestSessionOnlyRateLimitReturns429(t *testing.T) {
-	orig := sessionRateLimit
-	sessionRateLimit = store.RateLimit{KeyPerMinute: 2}
-	t.Cleanup(func() { sessionRateLimit = orig })
-
 	pool := testdb.New(t)
-	d := deps(pool) // limiter zero on the v1 group; session-only limiter via var
+	d := deps(pool)
+	d.RateLimitKeyPerMinute = 2
 	h := New(d)
 	cookie, csrf := bootstrapSessionProject(t, d, h, "acme")
 

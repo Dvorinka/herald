@@ -208,6 +208,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/oauth/clients/{clientId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read public display metadata for an OAuth MCP client */
+        get: operations["oauthGetClient"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/oauth/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve an OAuth 2.1 PKCE MCP authorization request */
+        post: operations["oauthApprove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/oauth/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List active MCP OAuth grants for the signed-in user */
+        get: operations["oauthListGrants"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/oauth/grants/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke an active MCP OAuth grant */
+        delete: operations["oauthRevokeGrant"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/sessions": {
         parameters: {
             query?: never;
@@ -636,6 +704,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/stats/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export bucketed sending stats as CSV or JSON */
+        get: operations["exportStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dashboard/bootstrap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Consolidated dashboard bootstrap summary
+         * @description Returns true server counts, worker health, setup flags, and 24h delivery latency in one request.
+         */
+        get: operations["getDashboardBootstrap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/stats/rollups": {
         parameters: {
             query?: never;
@@ -1022,6 +1127,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/audit-log/checkpoint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an ML-DSA-65 signed checkpoint of the durable audit trail head
+         * @description Returns the latest sequence number, record id, record hash, and total record count of the durable `audit_records` chain. When `HERALD_AUDIT_PQ_SIGNING_KEY` is configured, the canonical checkpoint payload is signed with FIPS 204 ML-DSA-65 (context `herald-audit-checkpoint-v1`) so operators can verify the checkpoint offline with `herald audit verify-checkpoint`.
+         */
+        get: operations["getAuditCheckpoint"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/audit-log/verify": {
         parameters: {
             query?: never;
@@ -1172,6 +1297,40 @@ export interface paths {
          * @description Requires the `inbound:admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets, except that an `imap` source's `password` and OAuth2 fields, a `ses` source's fields and a `mailgun`/`postmark` source's fields merge onto the stored blob (omitted fields keep their values); sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
          */
         patch: operations["updateInboundSource"];
+        trace?: never;
+    };
+    "/v1/inbound-sources/oauth/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Start browser OAuth PKCE consent for a Gmail or Microsoft Graph inbound source */
+        get: operations["startInboundSourceOAuth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound-sources/oauth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Complete browser OAuth PKCE consent and seal tokens on the inbound source */
+        get: operations["callbackInboundSourceOAuth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/inbound-sources/{id}/test": {
@@ -2866,6 +3025,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sms/conversations/{number}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark an SMS conversation thread as read */
+        post: operations["markSMSConversationRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sms/inbound/{id}": {
         parameters: {
             query?: never;
@@ -3120,6 +3296,26 @@ export interface paths {
          * @description Public webhook for generic HTTP SMS gateways reporting message delivery status in JSON. Uses the same optional callback_secret Bearer/query authentication as the inbound route.
          */
         post: operations["httpSMSStatusWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms-gateway/sns/{sender_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * AWS SNS two-way inbound SMS webhook
+         * @description Public webhook receiving AWS SNS SubscriptionConfirmation and Notification envelopes for an enabled SNS SMS sender. Verifies the SNS signing certificate signature, checks any configured `topic_arn` pin, confirms subscriptions through netguard, and persists inbound SMS messages (including keyword opt-out/opt-in processing) before returning 200.
+         */
+        post: operations["snsSMSInbound"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4309,6 +4505,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/domains/{id}/dns-sync/cloudflare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upsert required DNS records in Cloudflare using a one-shot API token */
+        post: operations["syncDomainCloudflareDNS"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/domains/{id}/mta-sts.txt": {
         parameters: {
             query?: never;
@@ -4341,6 +4554,46 @@ export interface paths {
          * @description Requires the `read` scope. Returns one snapshot per daily health-check run for this domain, newest first, cursor-paginated (`limit`/`cursor`, `next_cursor`): when the run happened, whether the required DNS records had drifted from their verified values, how many required records the DNS lookup found (`records_found` is null when that lookup failed and the previous drift state carried forward), and the DNS blocklist zones the domain was listed on. Snapshots are appended only when at least one check succeeded, and are pruned after 180 days by the retention sweeper. A domain outside this project is `404`.
          */
         get: operations["listDomainHealthHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/.well-known/herald-webhook-keys.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Public ML-DSA-65 webhook signing keys (unauthenticated discovery)
+         * @description Unauthenticated discovery document exposing active and previous FIPS 204 ML-DSA-65 public keys used for dual-signed webhook deliveries (`webhook-signature-pq` and `webhook-signature-pq-key-id`).
+         */
+        get: operations["getWellKnownWebhookKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/public-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Public ML-DSA-65 webhook signing keys
+         * @description Returns active and previous FIPS 204 ML-DSA-65 public keys used to dual-sign outgoing webhooks. Requires `webhooks:read`.
+         */
+        get: operations["listWebhookPublicKeys"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5411,6 +5664,114 @@ export interface paths {
         patch: operations["updateProject"];
         trace?: never;
     };
+    "/v1/settings/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Instance settings schema registry
+         * @description Returns the single typed registry of instance settings grouped by subsystem, without any secret values. Requires `settings:admin`.
+         */
+        get: operations["getSettingsSchema"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/instance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Effective instance settings with source and drift metadata
+         * @description Requires `settings:admin`. Precedence is database override, then environment/managed ENV file, then schema default. Secret values are never returned; `secret_set` indicates presence.
+         */
+        get: operations["getInstanceSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update one or more instance settings overrides
+         * @description Requires `settings:admin`. Validates every key against the registry, rejects bootstrap-only keys, seals secrets at rest, audits each key, applies hot-reloadable changes, and atomically updates `HERALD_ENV_FILE`.
+         */
+        patch: operations["updateInstanceSettings"];
+        trace?: never;
+    };
+    "/v1/settings/instance/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reconcile managed ENV file with persisted instance overrides
+         * @description Requires `settings:admin`. Idempotently rewrites owned keys in `HERALD_ENV_FILE` while preserving comments, order, and unknown keys.
+         */
+        post: operations["syncInstanceSettings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/instance/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an explicit instance setting override
+         * @description Requires `settings:admin`. Removes the database override and drops the key from the managed ENV file so ENV or the schema default applies again.
+         */
+        delete: operations["unsetInstanceSetting"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/security": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * This project's security policy
+         * @description Requires `settings:admin`. Reports whether dashboard sessions must have TOTP enabled, whether outbound/inbound message bodies are encrypted at rest with `hbenc1:` scoped keys, and whether the SIEM audit forwarder is configured. The SIEM webhook URL is write-only.
+         */
+        get: operations["getSecuritySettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update this project's security policy
+         * @description Requires `settings:admin`. Changes at least one security policy field. `siem_webhook_url` is validated against the egress guard, sealed at rest, and never returned; send an empty string to clear it.
+         */
+        patch: operations["updateSecuritySettings"];
+        trace?: never;
+    };
     "/v1/settings/retention": {
         parameters: {
             query?: never;
@@ -5587,6 +5948,46 @@ export interface components {
             /** @description Current six-digit authenticator code, or one unused recovery code, required when the account has TOTP enabled. */
             totp_code?: string;
         };
+        OAuthClient: {
+            client_id: string;
+            client_name: string;
+            redirect_uris: string[];
+            grant_types: string[];
+            token_endpoint_auth_method: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        OAuthApproveRequest: {
+            client_id: string;
+            redirect_uri: string;
+            project_slug: string;
+            scopes: string[];
+            code_challenge: string;
+            /** @enum {string} */
+            code_challenge_method: "S256";
+            state?: string;
+        };
+        OAuthApproveResponse: {
+            redirect_to: string;
+        };
+        OAuthGrant: {
+            id: string;
+            client_id: string;
+            client_name: string;
+            project_id: string;
+            project_slug: string;
+            project_name: string;
+            scopes: string[];
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        OAuthGrantListResponse: {
+            data: components["schemas"]["OAuthGrant"][];
+        };
         /** @description Public SSO availability for the login page. Carries no issuer URL, client id, or secret: those stay operator-only environment values. */
         OIDCConfig: {
             /** @description True when the operator configured instance OIDC sign-in (`HERALD_OIDC_ISSUER`, `HERALD_OIDC_CLIENT_ID`, `HERALD_OIDC_CLIENT_SECRET`). */
@@ -5620,6 +6021,10 @@ export interface components {
              * @enum {string}
              */
             locale: "" | "en" | "cs";
+            /** @description Optional dashboard UI customization preferences (overview_sections, pinned_nav, hidden_nav, accent, default_range, saved_email_filters) */
+            ui_prefs?: {
+                [key: string]: unknown;
+            };
         };
         PreferencesUpdate: {
             /** @enum {string} */
@@ -5633,6 +6038,10 @@ export interface components {
              * @enum {string}
              */
             locale?: "" | "en" | "cs";
+            /** @description Partial merge update for dashboard UI customization preferences (max 32 KiB) */
+            ui_prefs?: {
+                [key: string]: unknown;
+            };
         };
         TotpEnrollResponse: {
             /** @description Base32 TOTP secret, shown once so the user can add it to an authenticator app by hand. */
@@ -5861,11 +6270,154 @@ export interface components {
             oidc_enabled?: boolean;
             key_rotation_configured?: boolean;
             operator_audit_token_configured?: boolean;
+            /** @enum {string} */
+            pq_tls_mode?: "hybrid" | "strict" | "classic";
+            pq_handshakes_total?: number;
+            classical_handshakes_total?: number;
+            webhook_pq_signing_configured?: boolean;
+            audit_pq_signing_configured?: boolean;
+            encrypt_bodies_at_rest_default?: boolean;
         };
         AuditVerifyResult: {
             ok: boolean;
             checked_records: number;
             error?: string;
+            head_seq?: number;
+            head_hash?: string;
+            pq_signed?: boolean;
+            pq_verified?: boolean;
+            pq_key_id?: string;
+        };
+        AuditCheckpoint: {
+            seq: number;
+            record_id: string;
+            record_hash: string;
+            count: number;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            signed_at: string;
+            signed: boolean;
+            algorithm?: string;
+            context?: string;
+            key_id?: string;
+            public_key?: string;
+            signature?: string;
+        };
+        WebhookPublicKey: {
+            key_id: string;
+            algorithm: string;
+            public_key: string;
+            /** @enum {string} */
+            status: "active" | "previous";
+        };
+        WebhookPublicKeySet: {
+            algorithm: string;
+            context: string;
+            keys: components["schemas"]["WebhookPublicKey"][];
+        };
+        SecuritySettings: {
+            require_totp: boolean;
+            encrypt_bodies_at_rest: boolean;
+            instance_encrypt_bodies_at_rest: boolean;
+            siem_enabled: boolean;
+            siem_webhook_set: boolean;
+            siem_last_seq: number;
+        };
+        SecuritySettingsUpdate: {
+            require_totp?: boolean;
+            encrypt_bodies_at_rest?: boolean;
+            siem_enabled?: boolean;
+            /** @description Write-only HTTPS destination for batched durable audit records. Empty string clears the stored URL. */
+            siem_webhook_url?: string;
+        };
+        SettingsGroup: {
+            id: string;
+            label: string;
+        };
+        SettingSchemaEntry: {
+            key: string;
+            env_var: string;
+            group: string;
+            /** @enum {string} */
+            type: "string" | "int" | "bool" | "duration" | "enum" | "csv" | "url";
+            enum?: string[];
+            default: string;
+            secret: boolean;
+            bootstrap_only: boolean;
+            hot_reloadable: boolean;
+            description: string;
+        };
+        InstanceSettingsSchema: {
+            groups: components["schemas"]["SettingsGroup"][];
+            settings: components["schemas"]["SettingSchemaEntry"][];
+        };
+        ResolvedSetting: {
+            key: string;
+            env_var: string;
+            group: string;
+            /** @enum {string} */
+            type: "string" | "int" | "bool" | "duration" | "enum" | "csv" | "url";
+            enum?: string[];
+            value: string;
+            default: string;
+            /** @enum {string} */
+            source: "override" | "env" | "default";
+            secret: boolean;
+            secret_set: boolean;
+            bootstrap_only: boolean;
+            hot_reloadable: boolean;
+            restart_required: boolean;
+            drifted: boolean;
+            description: string;
+            /** Format: date-time */
+            updated_at?: string;
+            updated_by?: string;
+        };
+        EnvSyncStatus: {
+            /** @enum {string} */
+            status: "synced" | "unconfigured" | "pending" | "error";
+            path?: string;
+            error?: string;
+            drifted_keys?: string[];
+            /** Format: date-time */
+            last_synced_at?: string;
+        };
+        SettingChange: {
+            key: string;
+            env_var: string;
+            before: string;
+            after: string;
+            secret: boolean;
+            restart_required: boolean;
+        };
+        InstanceSettingsSnapshot: {
+            settings: components["schemas"]["ResolvedSetting"][];
+            env_sync: components["schemas"]["EnvSyncStatus"];
+            restart_required: boolean;
+        };
+        InstanceSettingsUpdate: {
+            values: {
+                [key: string]: string;
+            };
+            dry_run?: boolean;
+        };
+        InstanceSettingsUpdateResult: {
+            settings: components["schemas"]["ResolvedSetting"][];
+            env_sync: components["schemas"]["EnvSyncStatus"];
+            restart_required: boolean;
+            dry_run: boolean;
+            changes: components["schemas"]["SettingChange"][];
+        };
+        InstanceSettingsUnsetResult: {
+            settings: components["schemas"]["ResolvedSetting"][];
+            env_sync: components["schemas"]["EnvSyncStatus"];
+            restart_required: boolean;
+            removed: boolean;
+        };
+        InstanceSettingsSyncResult: {
+            env_sync: components["schemas"]["EnvSyncStatus"];
+            restart_required: boolean;
         };
         ChangelogSection: {
             heading: string;
@@ -5899,7 +6451,7 @@ export interface components {
          * @default 24h
          * @enum {string}
          */
-        StatsRange: "24h" | "7d" | "30d";
+        StatsRange: "24h" | "7d" | "30d" | "90d";
         StatsCounts: {
             sent: number;
             delivered: number;
@@ -5932,11 +6484,13 @@ export interface components {
                 complaint_rate: number;
                 min_sample_size?: number;
             };
-            /** @description One bucket per hour (24h) or day (7d, 30d), oldest first. */
+            /** @description One bucket per hour (24h) or day (7d, 30d, 90d), oldest first. */
             buckets: (components["schemas"]["StatsCounts"] & {
                 /** Format: date-time */
                 start: string;
             })[];
+            latency?: components["schemas"]["LatencyStats"];
+            mailbox_providers?: components["schemas"]["MailboxProviderStat"][];
             /** @description Project-wide SMS volume (requires `sms:read`) in the selected range alongside today's UTC usage and active daily cap. */
             sms?: {
                 sent?: number;
@@ -7320,6 +7874,16 @@ export interface components {
              * @default []
              */
             inbound_include: components["schemas"]["InboundInclude"][];
+            /**
+             * @description Connector payload format applied before signing and posting each delivery.
+             * @default herald
+             * @enum {string}
+             */
+            payload_format: "herald" | "slack" | "discord" | "teams" | "pagerduty";
+            /** @description Write-only custom HTTP headers (max 20) sealed at rest and attached to deliveries. Reserved framing and signature headers are rejected. */
+            custom_headers?: {
+                [key: string]: string;
+            };
         };
         UpdateWebhookEndpointRequest: {
             /**
@@ -7331,6 +7895,15 @@ export interface components {
             description?: string;
             /** @description Replacement extra inbound sections; an empty array clears the selection back to the legacy payload. Omitted keeps the stored selection. Meaningful only for endpoints subscribed to `inbound.*` events; stored permissively otherwise. */
             inbound_include?: components["schemas"]["InboundInclude"][];
+            /**
+             * @description Replacement connector payload format.
+             * @enum {string}
+             */
+            payload_format?: "herald" | "slack" | "discord" | "teams" | "pagerduty";
+            /** @description Replacement write-only custom HTTP headers; pass `{}` to clear stored headers. Omitted leaves existing headers unchanged. */
+            custom_headers?: {
+                [key: string]: string;
+            };
         };
         WebhookEndpointSecretResponse: components["schemas"]["WebhookEndpoint"] & {
             /** @description Write it down now; herald never returns it again */
@@ -7961,6 +8534,24 @@ export interface components {
         SMSSenderList: {
             data: components["schemas"]["SMSSender"][];
         };
+        CloudflareDNSSyncRequest: {
+            /** @description One-shot Cloudflare DNS Edit API token (never stored or logged) */
+            api_token: string;
+            /** @description Optional Cloudflare zone ID override */
+            zone_id?: string;
+        };
+        CloudflareDNSSyncResponse: {
+            zone_id: string;
+            created: number;
+            updated: number;
+            records: {
+                purpose: string;
+                type: string;
+                host: string;
+                /** @enum {string} */
+                action: "created" | "updated";
+            }[];
+        };
         CreateSMSSenderRequest: {
             name: string;
             kind: components["schemas"]["SMSSenderKind"];
@@ -7969,6 +8560,8 @@ export interface components {
             /** @description Required for twilio, http, sns and vonage. E.164, or an alphanumeric Sender ID per kind (twilio/sns/vonage 1–11 characters; http up to 32). For android, E.164 only when set. */
             from_number?: string;
             credentials?: components["schemas"]["SMSSenderCredentials"];
+            /** @description Reuse sealed credentials from an existing same-kind SMS sender in this project. */
+            copy_credentials_from_sender_id?: string;
             config?: components["schemas"]["SMSConfig"];
         };
         UpdateSMSSenderRequest: {
@@ -8332,10 +8925,60 @@ export interface components {
             message_count: number;
             outbound_count: number;
             inbound_count: number;
+            unread_count?: number;
+            contact_id?: string | null;
+            contact_name?: string | null;
             suppressed: boolean;
         };
         SMSConversationList: {
             data: components["schemas"]["SMSConversationSummary"][];
+            next_cursor?: string | null;
+        };
+        LatencyStats: {
+            p50_ms: number;
+            p95_ms: number;
+            p99_ms: number;
+            sample_size: number;
+        };
+        MailboxProviderStat: {
+            provider: string;
+            sent: number;
+            delivered: number;
+            bounced: number;
+            failed: number;
+        };
+        DashboardBootstrap: {
+            /** @enum {string} */
+            mode: "live" | "test";
+            counts: {
+                emails_24h: number;
+                emails_failed_24h: number;
+                inbound_24h: number;
+                domains_total: number;
+                domains_verified: number;
+                providers_total: number;
+                webhooks_total: number;
+                contacts_total: number;
+                sms_senders_total: number;
+                sms_unread: number;
+                suppressions_total: number;
+                api_keys_total: number;
+            };
+            worker_health: {
+                workers_running: number;
+                workers_total: number;
+                queue_depth: number;
+                oldest_queued_seconds: number;
+            };
+            setup: {
+                has_domain: boolean;
+                has_verified_domain: boolean;
+                has_provider: boolean;
+                has_api_key: boolean;
+                has_webhook: boolean;
+                has_sent_email: boolean;
+            };
+            latency_24h: components["schemas"]["LatencyStats"];
         };
         SMSConversationItem: {
             id: string;
@@ -8362,6 +9005,7 @@ export interface components {
             peer_number: string;
             suppressed: boolean;
             messages: components["schemas"]["SMSConversationItem"][];
+            next_cursor?: string | null;
         };
         PushSubscription: {
             /** @example pushsub_01J */
@@ -8846,6 +9490,14 @@ export interface components {
             events: string[];
             /** @description Extra inbound sections added to `inbound.*` deliveries under `data`; empty delivers the legacy payload unchanged. */
             inbound_include?: components["schemas"]["InboundInclude"][];
+            /**
+             * @description Connector payload format used for outgoing deliveries.
+             * @default herald
+             * @enum {string}
+             */
+            payload_format: "herald" | "slack" | "discord" | "teams" | "pagerduty";
+            /** @description Sorted names of configured custom headers. Values are write-only and never returned. */
+            custom_header_names?: string[];
             /** @enum {string} */
             status: "enabled" | "failing" | "disabled";
             /** Format: date-time */
@@ -9829,6 +10481,8 @@ export interface components {
             enabled?: boolean;
             from_number: string;
             credentials?: components["schemas"]["VoiceSenderCredentials"];
+            /** @description Reuse sealed credentials from an existing same-kind voice sender in this project. */
+            copy_credentials_from_sender_id?: string;
             config?: components["schemas"]["VoiceSenderConfig"];
         };
         UpdateVoiceSenderRequest: {
@@ -10426,6 +11080,107 @@ export interface operations {
                 };
             };
             default: components["responses"]["Error"];
+        };
+    };
+    oauthGetClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                clientId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthClient"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    oauthApprove: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OAuthApproveRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthApproveResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    oauthListGrants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthGrantListResponse"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    oauthRevokeGrant: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     listMySessions: {
@@ -11309,6 +12064,8 @@ export interface operations {
         parameters: {
             query?: {
                 range?: components["schemas"]["StatsRange"];
+                /** @description Filter email outcomes by traffic mode (`live` or `test`). */
+                mode?: "live" | "test";
                 /** @description Exact sender domain (the part after `@` in the sender mailbox), case-insensitive. The `received` count follows the inbound envelope sender domain instead. Combines with `tag` using AND. */
                 domain?: string;
                 /** @description Exact tag pair encoded as `key=value`; the first `=` separates the key from the value. Only email counts carry tags, so `received` is zero while a tag filter is set. */
@@ -11332,6 +12089,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Stats"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    exportStats: {
+        parameters: {
+            query?: {
+                range?: components["schemas"]["StatsRange"];
+                mode?: "live" | "test";
+                format?: "csv" | "json";
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Exported stats file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                    "application/json": Record<string, never>;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getDashboardBootstrap: {
+        parameters: {
+            query?: {
+                mode?: "live" | "test";
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardBootstrap"];
                 };
             };
             default: components["responses"]["Error"];
@@ -11957,6 +12769,7 @@ export interface operations {
                 limit?: components["parameters"]["Limit"];
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
+                mode?: "live" | "test";
                 subject_id?: string;
                 /** @description Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`). An exact type under a reserved system prefix (`email.`, `inbound.`, `domain.`, `webhook.`, `contact.`, `broadcast.`, `member.`, `apikey.`, `project.`, `inbound_source.`, `webhook_endpoint.`, `provider.`, `settings.`) that is not in the catalog is a 400 `invalid_filter`. */
                 type?: string;
@@ -12081,6 +12894,30 @@ export interface operations {
                 content: {
                     "application/x-ndjson": components["schemas"]["AuditRecord"];
                     "text/csv": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAuditCheckpoint: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Audit chain head checkpoint */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditCheckpoint"];
                 };
             };
             default: components["responses"]["Error"];
@@ -12383,6 +13220,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["InboundSource"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    startInboundSourceOAuth: {
+        parameters: {
+            query: {
+                provider: "gmail" | "graph";
+                source_id: string;
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to OAuth provider consent page */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    callbackInboundSourceOAuth: {
+        parameters: {
+            query: {
+                code: string;
+                state: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect back to Providers page */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -15688,10 +16570,12 @@ export interface operations {
     listSMSConversations: {
         parameters: {
             query?: {
-                /** @description Substring filter on peer phone number or latest message body. */
+                /** @description Substring or normalized phone-digit filter on peer number or latest message body. */
                 q?: string;
                 /** @description Only conversations touching this SMS sender. */
                 sender_id?: string;
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
             };
             header?: {
@@ -15718,6 +16602,8 @@ export interface operations {
     getSMSConversation: {
         parameters: {
             query?: {
+                /** @description Cursor returning older messages before this instant. */
+                before?: string;
                 limit?: components["parameters"]["Limit"];
             };
             header?: {
@@ -15739,6 +16625,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SMSConversationDetail"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    markSMSConversationRead: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                number: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        peer_number: string;
+                        unread_count: number;
+                        updated: boolean;
+                    };
                 };
             };
             default: components["responses"]["Error"];
@@ -16151,6 +17067,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    snsSMSInbound: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sns SMS sender id */
+                sender_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Subscription confirmed, notification ignored, or inbound SMS stored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        status?: string;
+                        id?: string;
+                        action?: string;
+                    };
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -16836,6 +17784,7 @@ export interface operations {
     listVoiceCalls: {
         parameters: {
             query?: {
+                mode?: "live" | "test";
                 status?: components["schemas"]["VoiceCallStatus"];
                 sender_id?: string;
                 to?: string;
@@ -17979,6 +18928,36 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    syncDomainCloudflareDNS: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudflareDNSSyncRequest"];
+            };
+        };
+        responses: {
+            /** @description DNS sync completed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudflareDNSSyncResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getDomainMtaStsPolicy: {
         parameters: {
             query?: never;
@@ -18030,6 +19009,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DomainHealthCheckList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getWellKnownWebhookKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookPublicKeySet"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listWebhookPublicKeys: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookPublicKeySet"];
                 };
             };
             default: components["responses"]["Error"];
@@ -20239,6 +21263,184 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRecord"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSettingsSchema: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceSettingsSchema"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getInstanceSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceSettingsSnapshot"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateInstanceSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstanceSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceSettingsUpdateResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    syncInstanceSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceSettingsSyncResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    unsetInstanceSetting: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceSettingsUnsetResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSecuritySettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecuritySettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateSecuritySettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecuritySettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecuritySettings"];
                 };
             };
             default: components["responses"]["Error"];

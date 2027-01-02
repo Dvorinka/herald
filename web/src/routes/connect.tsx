@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 
 import { useApiKeys } from "@/api/queries/api-keys";
 import { useMe } from "@/api/queries/auth";
+import { useOAuthGrants, useRevokeOAuthGrant } from "@/api/queries/oauth";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Status } from "@/components/brand/marks";
 import { Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
@@ -114,6 +115,8 @@ export default function Connect() {
   const project = useProject();
   const me = useMe();
   const keys = useApiKeys();
+  const oauthGrants = useOAuthGrants();
+  const revokeGrant = useRevokeOAuthGrant();
   const [creating, setCreating] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   const [client, setClient] = useState<ClientKey>("claude");
@@ -174,6 +177,23 @@ export default function Connect() {
           </div>
         </div>
       </div>
+
+      <section className="section min-w-0" aria-labelledby="connect-oauth-heading" data-testid="connect-oauth-section">
+        <div className="section-head min-w-0 flex-wrap">
+          <h2 id="connect-oauth-heading">{t("One-URL OAuth MCP")}</h2>
+          <span className="meta">{t("OAuth 2.1 + PKCE + DCR")}</span>
+        </div>
+        <p className="text-sm text-fg-muted">
+          {t("Modern MCP clients can connect with a single URL and sign in through your browser without copying an API key.")}
+        </p>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface-muted px-3 py-2">
+          <code className="mono min-w-0 break-all text-xs" data-testid="connect-mcp-oauth-url">{origin}/mcp</code>
+          <CopyButton value={`${origin}/mcp`} label={t("Copy MCP URL")} />
+        </div>
+        <div className="mt-2 text-xs text-fg-subtle">
+          {t("Discovery metadata:")} <span className="mono">{origin}/.well-known/oauth-protected-resource</span>
+        </div>
+      </section>
 
       <section className="section min-w-0" aria-labelledby="connect-token-heading">
         <div className="section-head">
@@ -320,6 +340,62 @@ export default function Connect() {
                   </td>
                   <td className="num subtle" data-testid="agent-last-connected" title={key.last_mcp_at ?? t("Never used")}>
                     {key.last_mcp_at ? formatRelative(key.last_mcp_at) : t("Never")}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <section className="section min-w-0" aria-labelledby="connect-oauth-grants-heading" data-testid="connect-oauth-grants">
+        <div className="section-head">
+          <h2 id="connect-oauth-grants-heading">{t("Active OAuth grants")}</h2>
+          <span className="meta">
+            {oauthGrants.data ? formatNumber(oauthGrants.data.data.length) : "0"}
+          </span>
+        </div>
+        {oauthGrants.isError ? (
+          <ErrorState error={oauthGrants.error} retry={() => void oauthGrants.refetch()} />
+        ) : !oauthGrants.data || oauthGrants.data.data.length === 0 ? (
+          <p className="text-sm text-fg-muted">{t("No active OAuth grants yet. Authorize an MCP client via the URL above to manage it here.")}</p>
+        ) : (
+          <table className="table table-stack" aria-label={t("Active OAuth grants")} data-testid="oauth-grants-table">
+            <thead>
+              <tr>
+                <th scope="col">{t("Client")}</th>
+                <th scope="col">{t("Workspace")}</th>
+                <th scope="col" data-sm="hide">{t("Scopes")}</th>
+                <th scope="col" className="num">{t("Last used")}</th>
+                <th scope="col" className="num">{t("Actions")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {oauthGrants.data.data.map((grant) => (
+                <tr key={grant.id} data-testid="oauth-grant-row">
+                  <td>
+                    <div className="two">
+                      <span>{grant.client_name}</span>
+                      <span className="s mono">{grant.client_id}</span>
+                    </div>
+                  </td>
+                  <td className="mono">{grant.project_slug}</td>
+                  <td data-sm="hide">
+                    <span className="flex flex-wrap gap-1.5">
+                      {grant.scopes.map((s) => <span key={s} className="tag">{s}</span>)}
+                    </span>
+                  </td>
+                  <td className="num subtle">{grant.last_used_at ? formatRelative(grant.last_used_at) : t("Never")}</td>
+                  <td className="num">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={revokeGrant.isPending}
+                      onClick={() => revokeGrant.mutate(grant.id)}
+                      data-testid={`revoke-oauth-grant-${grant.id}`}
+                    >
+                      {t("Revoke")}
+                    </Button>
                   </td>
                 </tr>
               ))}

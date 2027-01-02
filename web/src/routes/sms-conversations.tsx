@@ -3,10 +3,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Plus, Search, Send } from "lucide-react";
 import { m } from "motion/react";
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 
-import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { CurlButton, Empty, ErrorState, Loading, PageHead, TestModeEmpty } from "@/components/common";
 import { Arms, Status } from "@/components/brand/marks";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,8 +14,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime, formatRelative, isToday } from "@/lib/format";
 import { t, tn, useLocale } from "@/lib/i18n";
 import { springLayout } from "@/lib/motion";
+import { useMode } from "@/lib/mode";
 import { useProject } from "@/lib/project";
-import { createSmsMessage, getSmsConversation, listSmsConversations, measureSmsBody, type SmsConversationItem, type SmsConversationSummary } from "@/lib/sms";
+import { createSmsMessage, getSmsConversation, listSmsConversations, listSmsTemplates, markSmsConversationRead, measureSmsBody, type SmsConversationItem, type SmsConversationSummary } from "@/lib/sms";
 import { SendSmsDialog, SmsInboundActionWord, SmsStatusWord, canSendSms, errorText, senderName, useProjectRole, useSmsSenders } from "./sms-shared";
 
 function SegmentCounter({ body }: { body: string }) {
@@ -87,6 +88,8 @@ function Thread({ messages, project, senders }: { messages: SmsConversationItem[
 export default function SmsConversations() {
   useLocale();
   const project = useProject();
+  const mode = useMode();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const role = useProjectRole();
   const canSend = canSendSms(role);
@@ -104,6 +107,15 @@ export default function SmsConversations() {
   const [replySenderId, setReplySenderId] = useState("");
   const [sending, setSending] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
+  const [olderMessages, setOlderMessages] = useState<SmsConversationItem[]>([]);
+  const [olderCursor, setOlderCursor] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+
+  const templatesQuery = useQuery({
+    queryKey: ["sms-templates", project],
+    queryFn: () => listSmsTemplates(project),
+    staleTime: 30_000,
+  });
 
   const listQuery = useQuery({
     queryKey: ["sms-conversations", project, senderFilter, search],
@@ -121,6 +133,38 @@ export default function SmsConversations() {
   });
 
   const activeSummary = conversations.find((c) => c.peer_number === activePeer) ?? null;
+  const activeUnread = activeSummary?.unread_count ?? 0;
+
+  useEffect(() => {
+    if (!activePeer || activeUnread <= 0 || mode === "test") return;
+    void markSmsConversationRead(project, activePeer)
+      .then(() => {
+        void qc.invalidateQueries({ queryKey: ["sms-conversations", project] });
+        void qc.invalidateQueries({ queryKey: [project, "dashboard-bootstrap"] });
+      })
+      .catch(() => undefined);
+  }, [activePeer, activeUnread, project, qc, mode]);
+
+  const loadOlder = async () => {
+    const cursor = olderCursor ?? detailQuery.data?.next_cursor ?? null;
+    if (!activePeer || !cursor || loadingOlder) return;
+    setLoadingOlder(true);
+    try {
+      const more = await getSmsConversation(project, activePeer, 100, cursor);
+      setOlderMessages((prev) => [...more.messages, ...prev]);
+      setOlderCursor(more.next_cursor ?? null);
+    } catch {
+      toast.error(t("Could not load older messages."));
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+
+  const selectPeer = (peer: string) => {
+    setSelectedPeer(peer);
+    setOlderMessages([]);
+    setOlderCursor(null);
+  };
   const suppressed = detailQuery.data?.suppressed ?? activeSummary?.suppressed ?? false;
   const stats = measureSmsBody(replyBody);
   const defaultReplySender =
@@ -151,6 +195,15 @@ export default function SmsConversations() {
       setSending(false);
     }
   };
+
+  if (mode === "test") {
+    return (
+      <div className="grid gap-5">
+        <PageHead title={t("SMS conversations")} sub={t("Two-way SMS threads grouped by phone number, with suppression status and inline reply.")} />
+        <TestModeEmpty channel={t("SMS conversations")} onSwitchLive={() => void navigate(`/p/${project}/sms/conversations`)} />
+      </div>
+    );
+  }
 
   return (
     <div className="grid gap-5">
@@ -223,11 +276,22 @@ export default function SmsConversations() {
               const active = conv.peer_number === activePeer;
               return (
                 <li key={conv.peer_number}>
-                  <button type="button" className="convo-row" onClick={() => setSelectedPeer(conv.peer_number)} aria-current={active ? "true" : undefined} data-testid="sms-conv-row">
+                  <button type="button" className="convo-row" onClick={() => selectPeer(conv.peer_number)} aria-current={active ? "true" : undefined} data-testid="sms-conv-row">
                     {active && <m.span layoutId="convo-thumb" className="thumb" transition={springLayout} />}
-                    <Arms name={conv.peer_number} />
+                    <Arms name={conv.contact_name || conv.peer_number} />
                     <span className="grid min-w-0 gap-0.5">
-                      <span className="top"><b>{conv.peer_number}</b><time dateTime={conv.last_at}>{formatRelative(conv.last_at)}</time></span>
+                      <span className="top">
+                        <b className="truncate">{conv.contact_name || conv.peer_number}</b>
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          {(conv.unread_count ?? 0) > 0 && (
+                            <span className="rounded-full bg-fg px-1.5 py-0.5 text-[10px] font-semibold text-fg-inverse" data-testid="sms-conv-unread">
+                              {conv.unread_count}
+                            </span>
+                          )}
+                          <time dateTime={conv.last_at}>{formatRelative(conv.last_at)}</time>
+                        </span>
+                      </span>
+                      {conv.contact_name && <span className="mono text-[11px] text-fg-subtle">{conv.peer_number}</span>}
                       <span className="last">{conv.last_direction === "outbound" && <span className="text-fg-subtle">{t("You")}: </span>}{conv.last_body}</span>
                       <span className="sub">{conv.suppressed ? <Status status="suppressed">{t("Opted out")}</Status> : `${senderName(senderRows, conv.sender_id)}, ${tn(conv.message_count, "{count} message")}`}</span>
                     </span>
@@ -242,10 +306,10 @@ export default function SmsConversations() {
               <>
                 <div className="convo-head">
                   <Button variant="ghost" size="icon-sm" className="lg:hidden" aria-label={t("Back")} onClick={() => setSelectedPeer(null)} data-testid="sms-conv-back"><ArrowLeft /></Button>
-                  <Arms name={activePeer} />
+                  <Arms name={activeSummary?.contact_name || activePeer} />
                   <div className="min-w-0">
-                    <h2>{activePeer}</h2>
-                    <p>{activeSummary ? `${tn(activeSummary.message_count, "{count} message")}, ${senderName(senderRows, activeSummary.sender_id)}` : ""}</p>
+                    <h2>{activeSummary?.contact_name || activePeer}</h2>
+                    <p>{activeSummary ? `${activeSummary.contact_name ? `${activePeer} · ` : ""}${tn(activeSummary.message_count, "{count} message")}, ${senderName(senderRows, activeSummary.sender_id)}` : ""}</p>
                   </div>
                   <span className="ms-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-sm">
                     {suppressed && <Status status="suppressed">{t("Opted out")}</Status>}
@@ -258,7 +322,16 @@ export default function SmsConversations() {
                 ) : detailQuery.isPending ? (
                   <div className="p-6"><Loading rows={4} /></div>
                 ) : (
-                  <Thread messages={detailQuery.data.messages} project={project} senders={senders.data} />
+                  <div className="grid min-h-0 flex-1">
+                    {(olderCursor ?? detailQuery.data.next_cursor) && (
+                      <div className="flex justify-center pt-2">
+                        <Button variant="secondary" size="sm" disabled={loadingOlder} onClick={() => void loadOlder()} data-testid="sms-conv-load-older">
+                          {loadingOlder ? t("Loading…") : t("Load older messages")}
+                        </Button>
+                      </div>
+                    )}
+                    <Thread messages={[...olderMessages, ...detailQuery.data.messages]} project={project} senders={senders.data} />
+                  </div>
                 )}
 
                 <div className="pt-3">
@@ -282,6 +355,22 @@ export default function SmsConversations() {
                       <Select value={defaultReplySender} onChange={(e) => setReplySenderId(e.target.value)} aria-label={t("Reply sender")} disabled={!canSend || enabledSenders.length === 0} data-testid="sms-conv-reply-sender">
                         {enabledSenders.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                       </Select>
+                      {(templatesQuery.data?.data.length ?? 0) > 0 && (
+                        <Select
+                          value=""
+                          aria-label={t("Insert SMS template")}
+                          onChange={(e) => {
+                            const tpl = templatesQuery.data?.data.find((x) => x.id === e.target.value);
+                            if (tpl) setReplyBody(tpl.body);
+                          }}
+                          data-testid="sms-conv-template-picker"
+                        >
+                          <option value="">{t("Template...")}</option>
+                          {templatesQuery.data?.data.map((tpl) => (
+                            <option key={tpl.id} value={tpl.id}>{tpl.name}</option>
+                          ))}
+                        </Select>
+                      )}
                       {replyBody !== "" && <SegmentCounter body={replyBody} />}
                       <Button type="submit" size="sm" className="ms-auto" disabled={!canSend || sending || !replyBody.trim() || stats.overLimit || enabledSenders.length === 0} data-testid="sms-conv-reply-send">
                         <Send className="size-4" /> {sending ? t("Sending…") : t("Send reply")}

@@ -24,6 +24,7 @@ import (
 	"github.com/Dvorinka/herald/internal/dnscheck"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/oidc"
+	"github.com/Dvorinka/herald/internal/pqc"
 	"github.com/Dvorinka/herald/internal/pushprovider"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
@@ -126,42 +127,66 @@ type Deps struct {
 	// provider webhook/inbound/SMS callback whose row has no signing key,
 	// public key, Basic Auth pair, or callback secret configured.
 	StrictCallbackAuth bool
+	// WebhookPQKeys lists active (first) and previous ML-DSA-65 signing keys
+	// published by /.well-known/herald-webhook-keys.json and /v1/webhook-endpoints/public-keys.
+	WebhookPQKeys []*pqc.MLDSAKeypair
+	// AuditPQKey optionally signs audit chain checkpoints with ML-DSA-65.
+	AuditPQKey *pqc.MLDSAKeypair
+	// EncryptBodiesAtRestDefault reflects HERALD_ENCRYPT_BODIES_AT_REST.
+	EncryptBodiesAtRestDefault bool
+	// EnvFilePath is HERALD_ENV_FILE for atomic managed ENV file writeback.
+	EnvFilePath string
+	// InstanceEnvLookup reads bootstrap/process env for settings resolution (defaults to os.Getenv).
+	InstanceEnvLookup func(string) string
+	// CloudflareAPIBase overrides https://api.cloudflare.com/client/v4 for tests.
+	CloudflareAPIBase string
+	// MailboxOAuthAuthURL and MailboxOAuthTokenURL override Google/Microsoft OAuth endpoints for tests.
+	MailboxOAuthAuthURL  string
+	MailboxOAuthTokenURL string
 }
 
 type handlers struct {
-	log                 *slog.Logger
-	store               *store.Store
-	secretKey           secret.Key
-	secretKeyring       *secret.Keyring
-	inboundMaxBytes     int64
-	webhookGuard        *netguard.Guard
-	attachmentGuard     *netguard.Guard
-	outboundProvider    string
-	lookupTXT           func(context.Context, string) ([]string, error)
-	lookupMX            func(context.Context, string) ([]*net.MX, error)
-	lookupCNAME         func(context.Context, string) (string, error)
-	lookupCAA           func(context.Context, string) ([]string, error)
-	sesTopicARN         string
-	softBounceThreshold int
-	bounceDomain        string
-	feedbackClient      *http.Client
-	sesS3Endpoint       string
-	secureCookies       bool
-	version             string
-	workersRunning      int
-	workersTotal        int
-	publicURL           string
-	oidcCfg             oidc.Config
-	oidcClient          *oidc.Client
-	vapid               pushprovider.Config
-	pushHTTPClient      *http.Client
-	posture             PostureConfig
-	allowedDestPrefixes []string
-	smsDailyCap         int
-	voiceDailyCap       int
-	strictCallbackAuth  bool
-	sessionLimit        store.RateLimit
-	metrics             *Metrics
+	log                  *slog.Logger
+	store                *store.Store
+	secretKey            secret.Key
+	secretKeyring        *secret.Keyring
+	inboundMaxBytes      int64
+	webhookGuard         *netguard.Guard
+	attachmentGuard      *netguard.Guard
+	outboundProvider     string
+	lookupTXT            func(context.Context, string) ([]string, error)
+	lookupMX             func(context.Context, string) ([]*net.MX, error)
+	lookupCNAME          func(context.Context, string) (string, error)
+	lookupCAA            func(context.Context, string) ([]string, error)
+	sesTopicARN          string
+	softBounceThreshold  int
+	bounceDomain         string
+	feedbackClient       *http.Client
+	sesS3Endpoint        string
+	secureCookies        bool
+	version              string
+	workersRunning       int
+	workersTotal         int
+	publicURL            string
+	oidcCfg              oidc.Config
+	oidcClient           *oidc.Client
+	vapid                pushprovider.Config
+	pushHTTPClient       *http.Client
+	posture              PostureConfig
+	allowedDestPrefixes  []string
+	smsDailyCap          int
+	voiceDailyCap        int
+	strictCallbackAuth   bool
+	webhookPQKeys        []*pqc.MLDSAKeypair
+	auditPQKey           *pqc.MLDSAKeypair
+	encryptBodiesDefault bool
+	envFilePath          string
+	envLookup            func(string) string
+	sessionLimit         store.RateLimit
+	cloudflareAPIBase    string
+	mailboxOAuthAuthURL  string
+	mailboxOAuthTokenURL string
+	metrics              *Metrics
 }
 
 const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
@@ -209,10 +234,14 @@ func New(d Deps) *gin.Engine {
 
 	// The public API. Every route here is in api/openapi.yaml and backed by
 	// the store; TestRoutesAreInTheSpec keeps the contract honest.
+	secFlag := ""
+	if d.SecureCookies {
+		secFlag = "secure"
+	}
 	authMW := authenticateWithMetrics(d.Log, d.Store, store.RateLimit{
 		KeyPerMinute:     d.RateLimitKeyPerMinute,
 		ProjectPerMinute: d.RateLimitProjectPerMinute,
-	}, fail, true, m)
+	}, fail, true, m, d.PublicURL, secFlag)
 	inboundMaxBytes := d.InboundMaxBytes
 	if inboundMaxBytes <= 0 {
 		inboundMaxBytes = defaultInboundMaxBytes
@@ -243,17 +272,19 @@ func New(d Deps) *gin.Engine {
 	if attachmentGuard == nil {
 		attachmentGuard = webhookGuard
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, secretKeyring: d.SecretKeyring, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupMX: lookupMX, lookupCNAME: lookupCNAME, lookupCAA: lookupCAA, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC, vapid: d.VAPID, pushHTTPClient: d.PushHTTPClient, posture: d.Posture, allowedDestPrefixes: d.AllowedDestinationPrefixes, smsDailyCap: d.SMSDailyCap, voiceDailyCap: d.VoiceDailyCap, strictCallbackAuth: d.StrictCallbackAuth, sessionLimit: store.RateLimit{KeyPerMinute: d.RateLimitKeyPerMinute}, metrics: m}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, secretKeyring: d.SecretKeyring, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupMX: lookupMX, lookupCNAME: lookupCNAME, lookupCAA: lookupCAA, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC, vapid: d.VAPID, pushHTTPClient: d.PushHTTPClient, posture: d.Posture, allowedDestPrefixes: d.AllowedDestinationPrefixes, smsDailyCap: d.SMSDailyCap, voiceDailyCap: d.VoiceDailyCap, strictCallbackAuth: d.StrictCallbackAuth, webhookPQKeys: d.WebhookPQKeys, auditPQKey: d.AuditPQKey, encryptBodiesDefault: d.EncryptBodiesAtRestDefault, envFilePath: d.EnvFilePath, envLookup: d.InstanceEnvLookup, cloudflareAPIBase: d.CloudflareAPIBase, mailboxOAuthAuthURL: d.MailboxOAuthAuthURL, mailboxOAuthTokenURL: d.MailboxOAuthTokenURL, sessionLimit: store.RateLimit{KeyPerMinute: d.RateLimitKeyPerMinute}, metrics: m}
 	if d.OIDC.Enabled() {
 		h.oidcClient = oidc.New(d.OIDC)
 	}
 	h.registerPublicRoutes(r)
+	h.registerWellKnownWebhookKeysRoute(r)
 	h.registerEmailRoutes(v1)
 	h.registerInstanceRoutes(v1)
 	h.registerEventRoutes(v1)
 	h.registerAuditRoutes(v1)
 	h.registerOperatorAuditRoutes(r)
 	h.registerStatsRoutes(v1)
+	h.registerBootstrapRoutes(v1)
 	h.registerCostRoutes(v1)
 	h.registerDmarcRoutes(v1)
 	h.registerTlsrptRoutes(v1)
@@ -279,6 +310,7 @@ func New(d Deps) *gin.Engine {
 	// SMS inbound/status, token push) share one per-IP limiter.
 	cb := r.Group("/", callbackRateLimitWithMetrics(d.Log, d.Store, d.CallbackRateLimitPerMinute, m))
 	h.registerInboundSourceRoutes(v1, cb)
+	h.registerInboundSourceOAuthRoutes(r)
 	h.registerSESInboundRoute(cb)
 	h.registerSendGridInboundRoute(cb)
 	h.registerProviderInboundRoutes(cb)
@@ -291,6 +323,8 @@ func New(d Deps) *gin.Engine {
 	h.registerVerificationRoutes(v1)
 	h.registerVoiceRoutes(v1, cb)
 	h.registerRetentionRoutes(v1)
+	h.registerInstanceSettingsRoutes(v1)
+	h.registerSecuritySettingsRoutes(v1)
 	h.registerThresholdRoutes(v1)
 	h.registerCampaignRoutes(v1)
 	h.registerUsageLimitRoutes(v1)
@@ -300,6 +334,7 @@ func New(d Deps) *gin.Engine {
 	h.registerProjectRateLimitRoutes(v1)
 	h.registerAuthRoutes(r)
 	h.registerOIDCRoutes(r)
+	h.registerOAuthMCPRoutes(r, cb)
 	h.registerMemberRoutes(r, v1)
 	h.registerMCPRoutes(r, authMW)
 

@@ -57,7 +57,7 @@ export function useDeleteVoiceSender() {
 export function useVoiceCalls(filters: VoiceCallFilters = {}) {
   const p = useProject();
   return useInfiniteQuery({
-    queryKey: [p, "voice-calls", filters.status ?? "", filters.sender_id ?? "", filters.to ?? ""],
+    queryKey: [p, "voice-calls", filters.status ?? "", filters.sender_id ?? "", filters.to ?? "", filters.mode ?? "live"],
     queryFn: ({ pageParam }) =>
       listVoiceCalls(p, {
         ...filters,

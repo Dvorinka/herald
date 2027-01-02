@@ -5,7 +5,7 @@ import type { Schemas } from "@/api/client";
 import { useUpdateUsageLimits, useUsageLimits } from "@/api/queries/settings";
 import { ErrorState, Loading, errorText } from "@/components/common";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { NumberField } from "@/components/ui/number-field";
 import { Label } from "@/components/ui/label";
 import { t, useLocale } from "@/lib/i18n";
 
@@ -53,9 +53,8 @@ function UsageLimitsForm({ cur }: { cur: Limits }) {
       <fieldset className="twin-main justify-items-start [&>.field]:w-full" disabled={update.isPending}>
         <div className="field">
           <Label htmlFor="limits-monthly">{t("Monthly message limit")}</Label>
-          <Input
+          <NumberField
             id="limits-monthly"
-            type="number"
             min={0}
             max={100000000}
             step={1}
@@ -67,9 +66,8 @@ function UsageLimitsForm({ cur }: { cur: Limits }) {
         </div>
         <div className="field">
           <Label htmlFor="limits-sms">{t("SMS daily limit")}</Label>
-          <Input
+          <NumberField
             id="limits-sms"
-            type="number"
             min={0}
             max={100000}
             step={1}
@@ -81,9 +79,8 @@ function UsageLimitsForm({ cur }: { cur: Limits }) {
         </div>
         <div className="field">
           <Label htmlFor="limits-voice">{t("Voice daily limit")}</Label>
-          <Input
+          <NumberField
             id="limits-voice"
-            type="number"
             min={0}
             max={100000}
             step={1}
@@ -95,9 +92,8 @@ function UsageLimitsForm({ cur }: { cur: Limits }) {
         </div>
         <div className="field">
           <Label htmlFor="limits-alert">{t("Usage alert (%)")}</Label>
-          <Input
+          <NumberField
             id="limits-alert"
-            type="number"
             min={0}
             max={100}
             step={1}

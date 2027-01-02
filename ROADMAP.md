@@ -693,39 +693,52 @@ Exit criteria: every API operation has a generated, CI-enforced CLI/MCP/exclusio
 - [x] Onboarding: `herald mcp install claude|codex|cursor|opencode|vscode` previews a masked diff, atomically merges existing JSON/TOML configs (mode `0600`), `--dry-run`/`--json`; Connect page at `/connect` creates a scoped token (default read), copies five client configs and shows last agent connection (`last_mcp_at`) and key list; verified at 1440x900 and 390x844 in light/dark with zero overflow, DOM/a11y checks on desktop and mobile (including Connect at 390px in light/dark) plus manual screenshot inspection of the Connect desktop/mobile captures; generated `docs/cli.md`, `docs/mcp.md`, `docs/api-coverage.md`, `llms.txt`, docs site pages; README/dependencies refreshed.
 - [x] Real E2E proofs (`cmd/herald/phase2_e2e_test.go`) against scratch Postgres + loopback SMTP sink using only CLI, only streamable HTTP MCP and only stdio MCP: verify domain, send test-mode email, trace event chain, check audit; sink connection count asserted zero. Metrics: MCP advertised tools 71 -> 32; serialized tools/list 34,252 B (~8,563 tokens) -> 33,827 B (~8,457 tokens); surface decisions before ~66/328 (~20.1%) -> 261/328 non-excluded (79.6%) with 261 CLI decisions / 212 unique CLI commands, 248 MCP decisions / 201 unique tool/action pairs, 13 MCP-excluded, 67 explicit exclusions, shared Resend aliases not counted as distinct operations, and a checked-in decision map + CI gate.
 
-### v1.11 - Dashboard 2: ten pages, one-press connections *(next)*
+### v1.11.0 - v1.16.1 - Shipped release history *(shipped)*
+
+Tagged releases on `main` recorded in [CHANGELOG.md](CHANGELOG.md); the
+Dashboard 2 (`H1`-`H16`) and Settings sovereignty (`S11.1`-`S11.5`)
+workstreams remain tracked separately below.
+
+- [x] `v1.11.0`-`v1.11.1`: Campaign compliance (`/v1/settings/campaigns`, preflight, insights, pacing, reputation guard), dashboard cell-based restyle, hub navigation, project usage guardrails (`/v1/settings/usage-limits`), SES inbound source probe, SMS `q` search/pagination, and Resend custom `Message-ID` compatibility.
+- [x] `v1.12.0`-`v1.12.1`: Integrated Costs view with automatic provider usage and manual recurring monthly costs, verified project-owned sender domain gates, global domain uniqueness, shared batch idempotency namespace, single-use double opt-in tokens, and TOTP session revocation.
+- [x] `v1.13.0`: Privacy-first engagement tracking across email/SMS/push (`contact_consents`, `tracking_links`, domain tracking overrides), deliverability snapshots + Google Postmaster Tools API v2 poller, and security hardening across netguard, mailproto, auth, key separation, strict callback auth, OIDC, and security telemetry.
+- [x] `v1.14.0`: Mailgun Inbox Placement runner, unified machine-open flags, multi-sender identities (`/v1/senders`), alert minimum sample size + SES simulator exclusion, built-in SMTP MX posture & `herald doctor mx` & TLS hot-reload, Spend snapshot on Overview, Connect client marks, and in-dashboard changelog viewer.
+- [x] `v1.15.0`: FSL-1.1-ALv2 licensing transition and initial SMS spending monitoring release.
+- [x] `v1.16.0`-`v1.16.1`: Per-message overviews on Sent/Received lists, dashboard feedback polish, and removal of paid AWS CloudWatch/SNS/SES monitoring calls and polling (monitoring endpoints return `410 monitoring_disabled`; local-data Costs view).
+
+### v1.11 - Dashboard 2: ten pages, one-press connections *(complete)*
 
 From the 2026-12-27 examination of every page. Evidence, screens, page map and
 acceptance checks are in the [Dashboard 2 plan](docs/dashboard-2-plan.md).
 
-- [ ] [H1](docs/dashboard-2-plan.md#h1-correct-the-active-menu-entry-and-the-trail) Correct the active menu entry and the trail
-- [ ] [H2](docs/dashboard-2-plan.md#h2-messages-that-can-be-found-and-read) Messages that can be found and read
-- [ ] [H3](docs/dashboard-2-plan.md#h3-conversations) Conversations
-- [ ] [H4](docs/dashboard-2-plan.md#h4-menu-and-shell) Menu and shell
-- [ ] [H5](docs/dashboard-2-plan.md#h5-overview) Overview
-- [ ] [H6](docs/dashboard-2-plan.md#h6-spacing-that-can-be-seen) Spacing that can be seen
-- [ ] [H7](docs/dashboard-2-plan.md#h7-test-mode-that-means-it) Test mode that means it
-- [ ] [H8](docs/dashboard-2-plan.md#h8-connections-from-one-field) Connections from one field
-- [ ] [H9](docs/dashboard-2-plan.md#h9-agents-sign-in-through-the-browser) Agents sign in through the browser
-- [ ] [H10](docs/dashboard-2-plan.md#h10-own-controls) Own controls
-- [ ] [H11](docs/dashboard-2-plan.md#h11-the-landing-pages-character-inside) The landing page's character inside
-- [ ] [H12](docs/dashboard-2-plan.md#h12-fewer-and-lighter-requests) Fewer and lighter requests
-- [ ] [H13](docs/dashboard-2-plan.md#h13-page-by-page-repairs) Page-by-page repairs
-- [ ] [H14](docs/dashboard-2-plan.md#h14-czech-everywhere) Czech everywhere
-- [ ] [H15](docs/dashboard-2-plan.md#h15-make-it-yours) Make it yours
-- [ ] [H16](docs/dashboard-2-plan.md#h16-first-message-in-five-minutes) First message in five minutes
+- [x] [H1](docs/dashboard-2-plan.md#h1-correct-the-active-menu-entry-and-the-trail) Correct the active menu entry and the trail
+- [x] [H2](docs/dashboard-2-plan.md#h2-messages-that-can-be-found-and-read) Messages that can be found and read
+- [x] [H3](docs/dashboard-2-plan.md#h3-conversations) Conversations
+- [x] [H4](docs/dashboard-2-plan.md#h4-menu-and-shell) Menu and shell
+- [x] [H5](docs/dashboard-2-plan.md#h5-overview) Overview
+- [x] [H6](docs/dashboard-2-plan.md#h6-spacing-that-can-be-seen) Spacing that can be seen
+- [x] [H7](docs/dashboard-2-plan.md#h7-test-mode-that-means-it) Test mode that means it
+- [x] [H8](docs/dashboard-2-plan.md#h8-connections-from-one-field) Connections from one field
+- [x] [H9](docs/dashboard-2-plan.md#h9-agents-sign-in-through-the-browser) Agents sign in through the browser
+- [x] [H10](docs/dashboard-2-plan.md#h10-own-controls) Own controls
+- [x] [H11](docs/dashboard-2-plan.md#h11-the-landing-pages-character-inside) The landing page's character inside
+- [x] [H12](docs/dashboard-2-plan.md#h12-fewer-and-lighter-requests) Fewer and lighter requests
+- [x] [H13](docs/dashboard-2-plan.md#h13-page-by-page-repairs) Page-by-page repairs
+- [x] [H14](docs/dashboard-2-plan.md#h14-czech-everywhere) Czech everywhere
+- [x] [H15](docs/dashboard-2-plan.md#h15-make-it-yours) Make it yours
+- [x] [H16](docs/dashboard-2-plan.md#h16-first-message-in-five-minutes) First message in five minutes
 
 **Exit criteria:** every acceptance line in the plan has a test or a recorded
 run; no old address is broken; the public API stays compatible; both languages
 and both themes pass browser QA at 390 and 1440 px.
 
-### v1.12 - Settings sovereignty: app, CLI and MCP over ENV *(planned)*
+### v1.12 - Settings sovereignty: app, CLI and MCP over ENV *(complete)*
 
 Contract: [settings contract](docs/settings-contract.md). Every runtime setup
 option must work from Settings, `herald` CLI, and MCP; persisted settings win
 over ENV and update the managed ENV file. Bootstrap-only values stay ENV-only.
 
-- [ ] **S11.1 Instance settings registry and schema.** Map every non-bootstrap
+- [x] **S11.1 Instance settings registry and schema.** Map every non-bootstrap
   `HERALD_*` setting in `cmd/herald/config.go` to one typed registry entry
   (type, default, ENV variable, secret flag, scope, validation, hot/restart,
   bootstrap-only) and expose it through `GET /v1/settings/schema`. Cover SMTP,
@@ -733,14 +746,14 @@ over ENV and update the managed ENV file. Bootstrap-only values stay ENV-only.
   tracking defaults, operator tokens, and observability. Done when registry
   parity tests fail on any missing or unknown `HERALD_*` setting and reject
   writes to bootstrap-only keys.
-- [ ] **S11.2 Database overrides and effective resolver.** Add the next
+- [x] **S11.2 Database overrides and effective resolver.** Add the next
   timestamped migration after `migrations/20261226000000_api_key_last_mcp.sql` for
   instance setting overrides (sealed secrets, revision, updated_by, audit) and
   resolve effective values as persisted override > ENV > default. Refactor
   `cmd/herald/config.go` and runtime consumers to read effective settings.
   Done when precedence, secret sealing, drift, unset, hot-reload, and
   restart-required tests pass.
-- [ ] **S11.3 Instance settings API, ENV writeback, and dashboard.** Add
+- [x] **S11.3 Instance settings API, ENV writeback, and dashboard.** Add
   instance settings GET/PATCH/reset/sync routes and atomic `HERALD_ENV_FILE`
   writeback (default `/etc/herald/herald.env`, mode 0600, comments/order
   preserved, lock, backup, drift repair, explicit `env_sync` status). Extend
@@ -748,18 +761,44 @@ over ENV and update the managed ENV file. Bootstrap-only values stay ENV-only.
   exposing source badges, reset, sync, restart markers, and write-only secrets.
   Done when browser E2E configures SMTP/S3/OIDC/provider setup without ENV
   edits and existing project settings tabs share the same source semantics.
-- [ ] **S11.4 CLI and MCP parity.** Extend the `herald settings` noun to
+- [x] **S11.4 CLI and MCP parity.** Extend the `herald settings` noun to
   `list|get|set|unset|sync|diff|schema` and add MCP read/write settings tools
   (preview first, explicit confirm, same scopes/RBAC/redaction/audit). Generate
   CLI/MCP docs and keep `instance` posture read-only where appropriate. Done
   when CLI, MCP, and UI complete the same setup flow with identical audit and
   managed ENV state and read-only tokens cannot write.
-- [ ] **S11.5 End-to-end proof and docs.** Remove hand-edited env steps from
+- [x] **S11.5 End-to-end proof and docs.** Remove hand-edited env steps from
   deployment/provider docs for all non-bootstrap setup, leave only bootstrap
   and topology env in runbooks, and add an E2E for UI + CLI + MCP setup,
   restart persistence, ENV drift/sync, unset fallback, and secret redaction.
   Done when the settings contract acceptance gates pass in CI and the Helm,
   Compose, Fly/Railway, and systemd docs name the managed ENV path.
+
+> **Release note:** the `v1.17`, `v1.18` and `v1.19` tracks below shipped
+> together as the single `v1.19.0` release.
+
+### v1.17 - Post-Quantum Security & Enterprise Hardening *(complete)*
+
+- [x] Hybrid post-quantum TLS (`HERALD_TLS_PQ_MODE=hybrid|strict|classic`, Go 1.27 stdlib `X25519MLKEM768` / `SecP256r1MLKEM768` / `SecP384r1MLKEM1024`) across all HTTP/SMTP/IMAP/netguard clients and listeners, PQ handshake Prometheus metrics (`herald_tls_handshakes_total`), and `herald doctor pq`.
+- [x] RFC 5869 HKDF per-tenant/per-purpose key separation (`v2:` keyring format with AAD binding and legacy/`v1:` fallback) and hybrid PQ HPKE (`MLKEM768X25519`) offline backup seal/open (`herald secrets pq-keygen`, `herald backup seal|open`).
+- [x] FIPS 204 ML-DSA-65 dual-signed webhooks (`webhook-signature-pq`, `webhook-signature-pq-key-id`, `GET /v1/webhook-endpoints/public-keys`, `GET /.well-known/herald-webhook-keys.json`) plus Go/TS/Python SDK verification helpers.
+- [x] ML-DSA-65 signed audit log checkpoints (`GET /v1/audit-log/checkpoint`, `herald audit verify-checkpoint`) and checkpoint check in `GET /v1/audit-log/verify`.
+- [x] Opt-in application-level encryption at rest (`hbenc1:`) for inbound raw MIME (bytea and S3) and outbound email bodies (`HERALD_ENCRYPT_BODIES_AT_REST`, per-project `encrypt_bodies_at_rest`).
+- [x] Project security policy (`GET/PATCH /v1/settings/security`): `require_totp` enforcement on project routes (keeping `/v1/me*` open for enrollment), background SIEM audit forwarder via `netguard`, and clean `sessionRateLimit` wiring through `Deps`.
+
+### v1.18 - Scale, Unified Conversations, OAuth 2.1 MCP & Deeper Analytics *(complete)*
+
+- [x] Materialized `conversations` table with transactional upserts, unread count, `POST /v1/sms/conversations/{number}/read`, normalized phone search (`"777 000"` matches `+420777000123`), contact names, bidirectional cursor pagination, and shared mock/real contract suite (`H2` + `H3`).
+- [x] Rollup-backed fast `EmailStats` for `7d`/`30d`/`90d` windows, `mode=live|test` on events/voice/stats (`H7`), delivery latency percentiles (`p50`/`p95`/`p99`), mailbox-provider breakdown, and `GET /v1/stats/export` (CSV/JSON).
+- [x] Consolidated `GET /v1/dashboard/bootstrap` endpoint with true server counts plus shared SSE-first React Query cache sync with automatic polling fallback (`H5` + `H12`).
+- [x] MCP OAuth 2.1 + PKCE (S256) + RFC 7591 Dynamic Client Registration + RFC 9728 protected-resource metadata + consent screen + active grants revocation (`H9`).
+- [x] Dashboard 2 completion: real system-wide density tokens & Appearance tab (`H6`), persistent `ui_prefs` customization (`H15`), zero raw native controls with static guard (`H10`), exhaustive route & Czech i18n parity audits (`H1` + `H14`), mobile bottom bar & nav pin/hide (`H4`), smart one-field connections + QR pairing + OAuth mailbox consent (`H8`), page-by-page polish + inbound `status_counts` + keyboard route reordering + font preloads (`H11` + `H13` + `H16`).
+
+### v1.19 - Agent-Grade CLI, Connectors & One-Click Deployments *(complete)*
+
+- [x] Agent-grade CLI: `--output json|jsonl|table|yaml`, `--fields` dot-path projection, `--quiet`, `--all`/`--max-pages` auto-pagination, `herald schema [noun] [verb]`, `herald status`, `herald setup`, and `herald webhooks listen --forward`.
+- [x] Connectors: AWS SNS two-way inbound SMS (`POST /v1/sms-gateway/sns/:sender_id`), native webhook payload formatters (`herald|slack|discord|teams|pagerduty`) with sealed write-only custom headers, expanded `integrations/n8n-nodes-herald` and zero-MPL `integrations/terraform-provider-herald` resources, and Go/TS/Python SDK parity.
+- [x] One-click deployments: `docker-compose.prod.yml` with optional Caddy PQ TLS 1.3 profile, `deploy/caddy/Caddyfile`, `deploy/nginx/herald.conf`, `render.yaml`, `deploy/railway/railway.json`, `deploy/coolify/docker-compose.yml`, `deploy/dokploy/docker-compose.yml`, `deploy/digitalocean/app.yaml`, Helm `NetworkPolicy`/env-file/PQ defaults, and upgraded `scripts/install-app.sh` (`--image`, `--build`, `--caddy --domain`, `--ha`).
 
 ### Beyond 1.x (v2.0 - do not start until explicitly opened)
 

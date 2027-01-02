@@ -8,11 +8,12 @@ import { useTemplates } from "@/api/queries/templates";
 import { Meter, Swatch, type MeterPart } from "@/components/brand/devices";
 import { Status } from "@/components/brand/marks";
 import { Rings, type Ring } from "@/components/brand/rings";
-import { CurlButton, Empty, ErrorState, Loading, PageHead, useListKeys } from "@/components/common";
+import { CurlButton, Empty, ErrorState, Loading, PageHead, TestModeEmpty, useListKeys } from "@/components/common";
 import { templateName, topicName } from "@/components/pickers";
 import { Button } from "@/components/ui/button";
 import { formatNumber, formatPercent, formatRelative } from "@/lib/format";
 import { t, tn, tText, useLocale } from "@/lib/i18n";
+import { useMode } from "@/lib/mode";
 import { useProject } from "@/lib/project";
 import type { Tincture } from "@/lib/status";
 
@@ -83,6 +84,7 @@ export function broadcastAudienceLine(
 export default function Broadcasts() {
   useLocale();
   const project = useProject();
+  const mode = useMode();
   const navigate = useNavigate();
   const broadcastsQ = useBroadcasts();
   const templatesQ = useTemplates();
@@ -97,6 +99,15 @@ export default function Broadcasts() {
     const b = shown[i];
     if (b) void navigate(`/p/${project}/broadcasts/${b.id}`);
   }, search);
+
+  if (mode === "test") {
+    return (
+      <>
+        <PageHead title={t("Broadcasts")} sub={t("One-off campaigns sent to a segment and consent topic.")} />
+        <TestModeEmpty channel={t("broadcast")} onSwitchLive={() => void navigate(`/p/${project}/broadcasts`)} />
+      </>
+    );
+  }
 
   if (broadcastsQ.isError) return <ErrorState error={broadcastsQ.error} retry={() => void broadcastsQ.refetch()} />;
   if (!broadcastsQ.data) return <Loading rows={4} />;

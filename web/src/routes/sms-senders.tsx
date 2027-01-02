@@ -11,6 +11,7 @@ import { UnitCard } from "@/components/unit-card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { NumberField } from "@/components/ui/number-field";
 import { Label } from "@/components/ui/label";
 import { SwitchButton } from "@/components/ui/switch";
 import { formatRelative } from "@/lib/format";
@@ -109,7 +110,7 @@ function EditSenderDialog({
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="field">
               <Label htmlFor="sms-edit-min-interval">{t("Throughput pacing (min seconds between sends)")}</Label>
-              <Input id="sms-edit-min-interval" type="number" min={0} value={minIntervalSeconds} onChange={(e) => setMinIntervalSeconds(e.target.value)} data-testid="sms-edit-min-interval" />
+              <NumberField id="sms-edit-min-interval" min={0} value={minIntervalSeconds} onChange={(e) => setMinIntervalSeconds(e.target.value)} data-testid="sms-edit-min-interval" />
             </div>
             <div className="field">
               <Label htmlFor="sms-edit-quiet-tz">{t("Quiet hours timezone (IANA)")}</Label>

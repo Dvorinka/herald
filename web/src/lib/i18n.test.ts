@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { ALL_NAV, NAV } from "../shell/nav";
 import { formatNumber, formatRelative, formatRetention } from "./format";
 import { ensureLocaleLoaded, getLocale, pluralCategory, setLocale, t, tn } from "./i18n";
 import { en } from "./messages";
@@ -35,10 +36,11 @@ describe("message catalogue", () => {
     }
   });
 
-  it("covers every static t() and tn() literal in src/ inside the Czech catalogue", () => {
+  it("covers every static t(), tText(), and tn() literal plus nav/role labels inside the Czech catalogue", () => {
     const srcRoot = path.resolve(import.meta.dirname, "..");
     const missing: string[] = [];
     const tCall = /\bt\(\s*"((?:[^"\\]|\\.)*)"/g;
+    const tTextCall = /\btText\(\s*"((?:[^"\\]|\\.)*)"/g;
     const tnCall = /\btn\(\s*[^,]+,\s*"((?:[^"\\]|\\.)*)"/g;
     for (const file of collectSourceFiles(srcRoot)) {
       const text = readFileSync(file, "utf8");
@@ -46,12 +48,25 @@ describe("message catalogue", () => {
         const key = String(JSON.parse(`"${m[1]}"`));
         if (!Object.hasOwn(cs, key)) missing.push(`${path.basename(file)}: t("${key}")`);
       }
+      for (const m of text.matchAll(tTextCall)) {
+        const key = String(JSON.parse(`"${m[1]}"`));
+        if (!Object.hasOwn(cs, key)) missing.push(`${path.basename(file)}: tText("${key}")`);
+      }
       for (const m of text.matchAll(tnCall)) {
         const base = String(JSON.parse(`"${m[1]}"`));
         if (!Object.hasOwn(cs, `${base}#one`)) missing.push(`${path.basename(file)}: tn("${base}")`);
       }
     }
-    expect(missing).toEqual([]);
+    for (const nav of [...ALL_NAV, ...NAV.flatMap((g) => g.items)]) {
+      if (!Object.hasOwn(cs, nav.label)) missing.push(`nav: "${nav.label}"`);
+    }
+    for (const g of NAV) {
+      if (g.label && !Object.hasOwn(cs, g.label)) missing.push(`nav-group: "${g.label}"`);
+    }
+    for (const role of ["owner", "admin", "developer", "viewer"]) {
+      if (!Object.hasOwn(cs, role)) missing.push(`role: "${role}"`);
+    }
+    expect([...new Set(missing)]).toEqual([]);
   });
 
   it("gives every plural base one/few/other forms in both locales", () => {

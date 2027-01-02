@@ -13,6 +13,7 @@ import { Status } from "@/components/brand/marks";
 import { Empty, ErrorState, Loading, Seg } from "@/components/common";
 import { UnitCard } from "@/components/unit-card";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -232,6 +233,7 @@ function InboundSourceDialog({
   onToken: (token: string, source: InboundSource) => void;
 }) {
   useLocale();
+  const project = useProject();
   const create = useCreateInboundSource();
   const update = useUpdateInboundSource();
   const editing = source !== null;
@@ -405,7 +407,7 @@ function InboundSourceDialog({
                     </Field>
                   </div>
                   <label className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" className="size-4 accent-current" checked={form.deleteAfter} onChange={(e) => set({ deleteAfter: e.target.checked })} data-testid="inbound-source-delete-after" />
+                    <Checkbox id="inbound-source-delete-after" checked={form.deleteAfter} onCheckedChange={(v) => set({ deleteAfter: v })} data-testid="inbound-source-delete-after" />
                     {t("Delete messages after storing them")}
                   </label>
                 </>
@@ -422,6 +424,15 @@ function InboundSourceDialog({
                   <Field id="inbound-source-access-token" label={t("Access token")} help={credHelp}>
                     <Input id="inbound-source-access-token" type="password" autoComplete="new-password" value={form.accessToken} onChange={(e) => set({ accessToken: e.target.value })} data-testid="inbound-source-access-token" />
                   </Field>
+                  {(type === "gmail" || type === "graph") && source && (
+                    <a
+                      href={`/v1/inbound-sources/oauth/start?provider=${type}&source_id=${encodeURIComponent(source.id)}&project=${encodeURIComponent(project)}`}
+                      className="link inline-flex w-fit items-center gap-1 text-xs font-medium"
+                      data-testid="inbound-source-oauth-connect"
+                    >
+                      {type === "gmail" ? t("Connect with Google OAuth") : t("Connect with Microsoft OAuth")}
+                    </a>
+                  )}
                   {type === "jmap" && (
                     <Field id="inbound-source-password" label={t("Password (Basic auth alternative)")} help={credHelp}>
                       <Input id="inbound-source-password" type="password" autoComplete="new-password" value={form.password} onChange={(e) => set({ password: e.target.value })} data-testid="inbound-source-password" />

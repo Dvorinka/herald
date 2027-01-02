@@ -182,6 +182,19 @@ export function errorText(err: unknown): string {
   return err instanceof ApiError ? `${err.message} (${err.code})` : t("The request failed.");
 }
 
+/** Honest empty state for live-only views when Test traffic mode is selected. */
+export function TestModeEmpty({ channel, onSwitchLive }: { channel: string; onSwitchLive: () => void }) {
+  useLocale();
+  return (
+    <Empty
+      title={t("Test mode has no {channel} data", { channel })}
+      action={<Button variant="secondary" onClick={onSwitchLive} data-testid="switch-to-live">{t("Switch to Live mode")}</Button>}
+    >
+      <p>{t("Herald keeps live and test traffic strictly separated. Switch back to Live mode to view real {channel} activity.", { channel })}</p>
+    </Empty>
+  );
+}
+
 /** J/K/Enter// for a list screen (ui.md section 1.5); returns the selected row index. */
 export function useListKeys(count: number, onEnter: (index: number) => void, searchRef?: RefObject<HTMLInputElement | null>) {
   const [sel, setSel] = useState(0);

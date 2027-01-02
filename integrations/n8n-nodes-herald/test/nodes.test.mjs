@@ -425,6 +425,46 @@ test('HeraldTrigger description registers a POST webhook and events parameter', 
   assert.equal(node.description.name, 'herald');
   assert.deepEqual(
     node.description.properties.find((prop) => prop.name === 'resource').options.map((option) => option.value),
-    ['email', 'sms', 'push'],
+    ['email', 'sms', 'push', 'webhook', 'security'],
   );
+  assert.ok(node.description.properties.some((prop) => prop.name === 'webhookPayloadFormat'));
+  assert.ok(node.description.properties.some((prop) => prop.name === 'securityOperation'));
+});
+
+test('Herald node creates formatted webhook and reads security settings', async () => {
+  const calls = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, method: init.method, body: init.body ? JSON.parse(init.body) : undefined });
+    return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+  };
+  try {
+    const node = new Herald();
+    const makeCtx = (params) => ({
+      getInputData: () => [{ json: {} }],
+      getCredentials: async () => ({ baseUrl: 'https://herald.example.com', apiKey: 'hk_test' }),
+      getNodeParameter: (name, _i, fallback) => (name in params ? params[name] : fallback),
+    });
+    await node.execute.call(makeCtx({
+      resource: 'webhook',
+      webhookOperation: 'create',
+      webhookUrl: 'https://hooks.slack.com/services/T0/B0/X',
+      webhookEvents: 'email.failed, email.bounced',
+      webhookPayloadFormat: 'slack',
+      webhookDescription: 'Ops alerts',
+    }));
+    await node.execute.call(makeCtx({
+      resource: 'security',
+      securityOperation: 'get',
+    }));
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].method, 'POST');
+    assert.equal(calls[0].url, 'https://herald.example.com/v1/webhook-endpoints');
+    assert.equal(calls[0].body.payload_format, 'slack');
+    assert.deepEqual(calls[0].body.events, ['email.failed', 'email.bounced']);
+    assert.equal(calls[1].method, 'GET');
+    assert.equal(calls[1].url, 'https://herald.example.com/v1/settings/security');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

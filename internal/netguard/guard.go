@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Dvorinka/herald/internal/egress"
+	"github.com/Dvorinka/herald/internal/pqc"
 	"net"
 	"net/http"
 	"net/netip"
@@ -240,6 +241,7 @@ func (g *Guard) HTTPClientWithMaxRedirects(timeout time.Duration, maxRedirects i
 		Transport: &http.Transport{
 			Proxy:                 nil,
 			DialContext:           g.dialContext,
+			TLSClientConfig:       pqc.ClientTLSConfig("", nil),
 			ForceAttemptHTTP2:     true,
 			MaxIdleConns:          100,
 			IdleConnTimeout:       90 * time.Second,
@@ -369,15 +371,9 @@ func (g *Guard) DialTLSContext(ctx context.Context, network, addr string, tlsCon
 	if err != nil {
 		return nil, err
 	}
-	cfg := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host}
-	if tlsConfig != nil {
-		cfg = tlsConfig.Clone()
-		if cfg.ServerName == "" {
-			cfg.ServerName = host
-		}
-		if cfg.MinVersion == 0 {
-			cfg.MinVersion = tls.VersionTLS12
-		}
+	cfg := pqc.ClientTLSConfig("", tlsConfig)
+	if cfg.ServerName == "" {
+		cfg.ServerName = host
 	}
 	// Dial TCP through the guard first, then wrap in TLS pinned to
 	// the intended hostname.
@@ -396,6 +392,7 @@ func (g *Guard) DialTLSContext(ctx context.Context, network, addr string, tlsCon
 		_ = raw.Close()
 		return nil, err
 	}
+	pqc.RecordHandshake(tlsConn.ConnectionState())
 	_ = raw.SetDeadline(time.Time{})
 	return tlsConn, nil
 }
