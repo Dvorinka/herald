@@ -226,6 +226,9 @@ export interface SmsConversationSummary {
   message_count: number;
   outbound_count: number;
   inbound_count: number;
+  unread_count?: number;
+  contact_id?: string | null;
+  contact_name?: string | null;
   suppressed: boolean;
 }
 
@@ -598,8 +601,14 @@ export async function listSmsConversations(project: string, filters: { sender_id
   return request<{ data: SmsConversationSummary[] }>(project, "GET", `/v1/sms/conversations${query ? `?${query}` : ""}`);
 }
 
-export async function getSmsConversation(project: string, peerNumber: string, limit = 100): Promise<SmsConversationDetail> {
-  return request<SmsConversationDetail>(project, "GET", `/v1/sms/conversations/${encodeURIComponent(peerNumber)}?limit=${limit}`);
+export async function getSmsConversation(project: string, peerNumber: string, limit = 100, before?: string): Promise<SmsConversationDetail & { next_cursor?: string | null }> {
+  const qs = new URLSearchParams({ limit: String(limit) });
+  if (before) qs.set("before", before);
+  return request<SmsConversationDetail & { next_cursor?: string | null }>(project, "GET", `/v1/sms/conversations/${encodeURIComponent(peerNumber)}?${qs.toString()}`);
+}
+
+export async function markSmsConversationRead(project: string, peerNumber: string): Promise<void> {
+  await request<{ ok: boolean }>(project, "POST", `/v1/sms/conversations/${encodeURIComponent(peerNumber)}/read`, {});
 }
 
 

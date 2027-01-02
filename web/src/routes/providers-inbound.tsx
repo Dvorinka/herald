@@ -233,6 +233,7 @@ function InboundSourceDialog({
   onToken: (token: string, source: InboundSource) => void;
 }) {
   useLocale();
+  const project = useProject();
   const create = useCreateInboundSource();
   const update = useUpdateInboundSource();
   const editing = source !== null;
@@ -423,6 +424,15 @@ function InboundSourceDialog({
                   <Field id="inbound-source-access-token" label={t("Access token")} help={credHelp}>
                     <Input id="inbound-source-access-token" type="password" autoComplete="new-password" value={form.accessToken} onChange={(e) => set({ accessToken: e.target.value })} data-testid="inbound-source-access-token" />
                   </Field>
+                  {(type === "gmail" || type === "graph") && source && (
+                    <a
+                      href={`/v1/inbound-sources/oauth/start?provider=${type}&source_id=${encodeURIComponent(source.id)}&project=${encodeURIComponent(project)}`}
+                      className="link inline-flex w-fit items-center gap-1 text-xs font-medium"
+                      data-testid="inbound-source-oauth-connect"
+                    >
+                      {type === "gmail" ? t("Connect with Google OAuth") : t("Connect with Microsoft OAuth")}
+                    </a>
+                  )}
                   {type === "jmap" && (
                     <Field id="inbound-source-password" label={t("Password (Basic auth alternative)")} help={credHelp}>
                       <Input id="inbound-source-password" type="password" autoComplete="new-password" value={form.password} onChange={(e) => set({ password: e.target.value })} data-testid="inbound-source-password" />

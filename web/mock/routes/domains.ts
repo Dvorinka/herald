@@ -25,6 +25,22 @@ function enrichSender(s: ReturnType<typeof storeFor>, si: S["SenderIdentity"]): 
 }
 
 export const routes: Route[] = [
+  ["POST", /^\/v1\/domains\/([^/]+)\/dns-sync\/cloudflare$/, (m, req) => {
+    const s = storeFor(req);
+    const id = decodeURIComponent(m[1] ?? "");
+    const d = s.domains.find((x) => x.id === id);
+    if (!d) throw new HttpError(404, "not_found", "There is no domain with that id in this project.");
+    return [200, {
+      zone_id: "zone_mock_1",
+      created: 2,
+      updated: 1,
+      records: [
+        { purpose: "SPF", type: "TXT", host: d.name, action: "updated" },
+        { purpose: "DKIM", type: "TXT", host: `herald._domainkey.${d.name}`, action: "created" },
+        { purpose: "DMARC", type: "TXT", host: `_dmarc.${d.name}`, action: "created" },
+      ],
+    }];
+  }],
   ["GET", /^\/v1\/senders$/, (_m, req) => {
     const s = storeFor(req);
     const enriched = s.senders.map((si) => enrichSender(s, si));

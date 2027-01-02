@@ -1299,6 +1299,40 @@ export interface paths {
         patch: operations["updateInboundSource"];
         trace?: never;
     };
+    "/v1/inbound-sources/oauth/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Start browser OAuth PKCE consent for a Gmail or Microsoft Graph inbound source */
+        get: operations["startInboundSourceOAuth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound-sources/oauth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Complete browser OAuth PKCE consent and seal tokens on the inbound source */
+        get: operations["callbackInboundSourceOAuth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inbound-sources/{id}/test": {
         parameters: {
             query?: never;
@@ -4445,6 +4479,23 @@ export interface paths {
         put?: never;
         /** Check DNS now */
         post: operations["verifyDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/domains/{id}/dns-sync/cloudflare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upsert required DNS records in Cloudflare using a one-shot API token */
+        post: operations["syncDomainCloudflareDNS"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8444,6 +8495,24 @@ export interface components {
         SMSSenderList: {
             data: components["schemas"]["SMSSender"][];
         };
+        CloudflareDNSSyncRequest: {
+            /** @description One-shot Cloudflare DNS Edit API token (never stored or logged) */
+            api_token: string;
+            /** @description Optional Cloudflare zone ID override */
+            zone_id?: string;
+        };
+        CloudflareDNSSyncResponse: {
+            zone_id: string;
+            created: number;
+            updated: number;
+            records: {
+                purpose: string;
+                type: string;
+                host: string;
+                /** @enum {string} */
+                action: "created" | "updated";
+            }[];
+        };
         CreateSMSSenderRequest: {
             name: string;
             kind: components["schemas"]["SMSSenderKind"];
@@ -8452,6 +8521,8 @@ export interface components {
             /** @description Required for twilio, http, sns and vonage. E.164, or an alphanumeric Sender ID per kind (twilio/sns/vonage 1–11 characters; http up to 32). For android, E.164 only when set. */
             from_number?: string;
             credentials?: components["schemas"]["SMSSenderCredentials"];
+            /** @description Reuse sealed credentials from an existing same-kind SMS sender in this project. */
+            copy_credentials_from_sender_id?: string;
             config?: components["schemas"]["SMSConfig"];
         };
         UpdateSMSSenderRequest: {
@@ -10363,6 +10434,8 @@ export interface components {
             enabled?: boolean;
             from_number: string;
             credentials?: components["schemas"]["VoiceSenderCredentials"];
+            /** @description Reuse sealed credentials from an existing same-kind voice sender in this project. */
+            copy_credentials_from_sender_id?: string;
             config?: components["schemas"]["VoiceSenderConfig"];
         };
         UpdateVoiceSenderRequest: {
@@ -13100,6 +13173,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["InboundSource"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    startInboundSourceOAuth: {
+        parameters: {
+            query: {
+                provider: "gmail" | "graph";
+                source_id: string;
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to OAuth provider consent page */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    callbackInboundSourceOAuth: {
+        parameters: {
+            query: {
+                code: string;
+                state: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect back to Providers page */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -18726,6 +18844,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DomainRecords"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    syncDomainCloudflareDNS: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. Omitting it with several open projects fails as `400 project_required`; with one open project, that project is selected automatically. A session naming a project it cannot open fails as `404 project_not_found` before the operation; an inaccessible `:slug` path parameter instead uses the operation's ordinary `404 not_found`. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudflareDNSSyncRequest"];
+            };
+        };
+        responses: {
+            /** @description DNS sync completed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudflareDNSSyncResponse"];
                 };
             };
             default: components["responses"]["Error"];

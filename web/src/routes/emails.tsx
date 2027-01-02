@@ -18,6 +18,7 @@ import { formatDateTime, formatFacetCount, formatHour, formatNumber, formatRelat
 import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { estimatedEmailCost } from "@/lib/message-overview";
 import { modeSuffix, useMode } from "@/lib/mode";
+import { useUIPrefs } from "@/lib/theme";
 import { EMAIL_QUERY_KEYS, paramsToTokens } from "@/lib/query-syntax";
 import { statusOf } from "@/lib/status";
 import { useNow } from "@/lib/now";
@@ -75,6 +76,8 @@ export default function Emails() {
   const before = tokenParam("before");
   const mode = useMode();
   const isTest = mode === "test";
+  const { prefs, update: updatePrefs } = useUIPrefs();
+  const savedFilters = prefs.saved_email_filters ?? [];
   const search = useRef<HTMLInputElement>(null);
   const emails = useEmails({
     status,
@@ -192,6 +195,37 @@ export default function Emails() {
       />
       {!isTest && <Pulse />}
       <div className="filterbar">
+        {hasFilters && (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              const name = q || status || "Filter";
+              const queryStr = params.toString();
+              if (!savedFilters.some((f) => f.query === queryStr)) {
+                updatePrefs({ saved_email_filters: [...savedFilters.slice(-9), { name, query: queryStr }] });
+              }
+            }}
+            data-testid="save-email-filter"
+          >
+            {t("Save filter")}
+          </Button>
+        )}
+        {savedFilters.map((f) => (
+          <span key={f.query} className="inline-flex items-center gap-1 rounded-full border border-border bg-bg-sunken px-2.5 py-1 text-xs">
+            <button type="button" className="hover:underline" onClick={() => setParams(new URLSearchParams(f.query), { replace: true })}>
+              {f.name}
+            </button>
+            <button
+              type="button"
+              className="text-fg-subtle hover:text-fg"
+              aria-label={t("Remove saved filter")}
+              onClick={() => updatePrefs({ saved_email_filters: savedFilters.filter((x) => x.query !== f.query) })}
+            >
+              x
+            </button>
+          </span>
+        ))}
         <QueryInput
           key={q}
           keys={EMAIL_QUERY_KEYS}

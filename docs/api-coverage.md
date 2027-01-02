@@ -4,12 +4,12 @@
 
 Every operation in [api/openapi.yaml](../api/openapi.yaml) has a decision: a CLI command, an MCP task tool and action, or an explicit reason it is deliberately excluded from agent surfaces. [internal/surface/coverage.yaml](../internal/surface/coverage.yaml) is the source of truth; `TestAPICoverageComplete` and `go run ./scripts/surface_docs --check` fail CI when a new API operation lacks a decision.
 
-- API operations: **374**
-- Non-excluded operations: **301**
-- CLI decisions: **301** (mapping to **251** unique CLI commands)
+- API operations: **377**
+- Non-excluded operations: **302**
+- CLI decisions: **302** (mapping to **252** unique CLI commands)
 - MCP decisions: **275** (mapping to **227** unique tool/action pairs)
-- MCP-excluded operations: **26**
-- Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **73**
+- MCP-excluded operations: **27**
+- Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **75**
 
 Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with the native or compatibility capability where one exists; they are not additional distinct reachable operations. Three Resend-only operations (`resendGetDomain`, `resendUpdateBroadcast`, `resendUpdateEmail`) route through `/resend/*` with API-key auth only, so dashboard sessions cannot call them; `resendGetReceivedEmailAttachment` is CLI-shared with native `getInboundAttachment` and MCP-excluded because agent surfaces use the native binary attachment action. All other CLI/MCP traffic speaks the native `/v1` contract.
 
@@ -21,6 +21,7 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `assignOrganizationProject` | POST | `/v1/organizations/{orgId}/projects` | excluded | excluded | Organization management is session-only (API keys cannot call it); dashboard plumbing. |
 | `bootstrapAuth` | POST | `/v1/auth/bootstrap` | excluded | excluded | First-run dashboard account/session bootstrap. |
 | `bulkReprocessInbound` | POST | `/v1/inbound/reprocess` | `herald inbound bulk-reprocess` | `inbound` / `bulk_reprocess` |  |
+| `callbackInboundSourceOAuth` | GET | `/v1/inbound-sources/oauth/callback` | excluded | excluded | Browser OAuth redirect flow for mailbox consent. |
 | `cancelBroadcast` | POST | `/v1/broadcasts/{id}/cancel` | `herald broadcasts cancel` | `broadcasts` / `cancel` |  |
 | `cancelEmail` | POST | `/v1/emails/{id}/cancel` | `herald emails cancel` | `emails` / `cancel` |  |
 | `cancelPushMessage` | POST | `/v1/push/messages/{id}/cancel` | `herald push cancel` | `push` / `cancel` |  |
@@ -335,8 +336,10 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `simulateSandboxEmail` | POST | `/v1/sandbox/simulate` | `herald emails simulate-sandbox` | `emails` / `simulate_sandbox` |  |
 | `smsDeviceHeartbeat` | POST | `/v1/sms-gateway/heartbeat` | excluded | excluded | Provider/Android device webhook and polling protocol; not an agent API operation. |
 | `startBroadcast` | POST | `/v1/broadcasts/{id}/start` | `herald broadcasts start` | `broadcasts` / `start` |  |
+| `startInboundSourceOAuth` | GET | `/v1/inbound-sources/oauth/start` | excluded | excluded | Browser OAuth redirect flow for mailbox consent. |
 | `startOIDCLogin` | GET | `/v1/auth/oidc/login` | excluded | excluded | Browser OIDC redirect plumbing. |
 | `streamEvents` | GET | `/v1/events/stream` | `herald events tail` | excluded: Long-lived Server-Sent Events stream; MCP uses bounded events/trace polling and the CLI tails the SSE stream. |  |
+| `syncDomainCloudflareDNS` | POST | `/v1/domains/{id}/dns-sync/cloudflare` | `herald domains dns-sync-cloudflare` | excluded: Takes a one-shot Cloudflare API token; run via dashboard or CLI. |  |
 | `syncInstanceSettings` | POST | `/v1/settings/instance/sync` | `herald settings sync` | `settings` / `instance_sync` |  |
 | `telnyxSMSInboundWebhook` | POST | `/v1/sms-gateway/telnyx/{sender_id}` | excluded | excluded | Provider/Android device webhook and polling protocol; not an agent API operation. |
 | `telnyxSMSStatusWebhook` | POST | `/v1/sms-gateway/telnyx/{sender_id}/status` | excluded | excluded | Provider/Android device webhook and polling protocol; not an agent API operation. |

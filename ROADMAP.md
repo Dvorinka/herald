@@ -791,7 +791,7 @@ over ENV and update the managed ENV file. Bootstrap-only values stay ENV-only.
 - [x] Rollup-backed fast `EmailStats` for `7d`/`30d`/`90d` windows, `mode=live|test` on events/voice/stats (`H7`), delivery latency percentiles (`p50`/`p95`/`p99`), mailbox-provider breakdown, and `GET /v1/stats/export` (CSV/JSON).
 - [x] Consolidated `GET /v1/dashboard/bootstrap` endpoint with true server counts plus shared SSE-first React Query cache sync with automatic polling fallback (`H5` + `H12`).
 - [x] MCP OAuth 2.1 + PKCE (S256) + RFC 7591 Dynamic Client Registration + RFC 9728 protected-resource metadata + consent screen + active grants revocation (`H9`).
-- [ ] Dashboard 2 completion: real system-wide density tokens & Appearance tab (`H6`), persistent `ui_prefs` customization (`H15`), zero raw native controls with static guard (`H10`), exhaustive route & Czech i18n parity audits (`H1` + `H14`), mobile bottom bar & nav pin/hide (`H4`), smart one-field connections + QR pairing + OAuth mailbox consent (`H8`), page-by-page polish + inbound `status_counts` + keyboard route reordering + font preloads (`H11` + `H13` + `H16`).
+- [x] Dashboard 2 completion: real system-wide density tokens & Appearance tab (`H6`), persistent `ui_prefs` customization (`H15`), zero raw native controls with static guard (`H10`), exhaustive route & Czech i18n parity audits (`H1` + `H14`), mobile bottom bar & nav pin/hide (`H4`), smart one-field connections + QR pairing + OAuth mailbox consent (`H8`), page-by-page polish + inbound `status_counts` + keyboard route reordering + font preloads (`H11` + `H13` + `H16`).
 
 ### v1.19 - Agent-Grade CLI, Connectors & One-Click Deployments *(active)*
 

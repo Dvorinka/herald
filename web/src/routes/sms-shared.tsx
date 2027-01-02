@@ -8,6 +8,7 @@ import { useMe } from "@/api/queries/auth";
 import { CapCells } from "@/components/brand/devices";
 import { Status } from "@/components/brand/marks";
 import { Seg } from "@/components/common";
+import { AndroidPairingQr } from "@/components/smart-connect";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -377,6 +378,7 @@ export function SmsTokenDialog({
           <pre className="overflow-x-auto whitespace-pre-wrap rounded-md bg-bg-sunken p-3 font-mono text-xs" data-testid="sms-enrollment-snippet">
             {snippet}
           </pre>
+          <AndroidPairingQr url={typeof window !== "undefined" ? window.location.origin : "https://mail.example.com"} token={token} />
           <div className="flex items-center gap-2 text-sm">
             <Checkbox
               id="sms-token-stored"

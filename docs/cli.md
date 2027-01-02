@@ -159,6 +159,7 @@ Use `--yes` only after reviewing a risky call with `--dry-run`.
 | `herald deliverability tracking-links` | GET | `/v1/tracking/links` | Per-link click stats |
 | `herald domains create` | POST | `/v1/domains` | Add a sending domain |
 | `herald domains delete` | DELETE | `/v1/domains/{id}` | Delete a domain |
+| `herald domains dns-sync-cloudflare` | POST | `/v1/domains/{id}/dns-sync/cloudflare` | Upsert required DNS records in Cloudflare using a one-shot API token |
 | `herald domains get` | GET | `/resend/domains/{domain_id}` | Retrieve one domain with its DNS records (Resend shape) |
 | `herald domains health-history` | GET | `/v1/domains/{id}/health-history` | Daily DNS and blocklist check history for one domain |
 | `herald domains list` | GET | `/v1/domains` | Domains with their verification state |

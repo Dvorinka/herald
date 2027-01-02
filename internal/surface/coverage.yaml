@@ -506,6 +506,13 @@ operations:
     excluded: OAuth 2.1 MCP grant management is session-only; dashboard Connect page.
   oauthRevokeGrant:
     excluded: OAuth 2.1 MCP grant revocation is session-only; dashboard Connect page.
+  callbackInboundSourceOAuth:
+    excluded: Browser OAuth redirect flow for mailbox consent.
+  startInboundSourceOAuth:
+    excluded: Browser OAuth redirect flow for mailbox consent.
+  syncDomainCloudflareDNS:
+    cli: domains dns-sync-cloudflare
+    mcp_excluded: Takes a one-shot Cloudflare API token; run via dashboard or CLI.
   listProjects:
     cli: projects list
     mcp: projects/list

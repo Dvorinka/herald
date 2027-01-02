@@ -34,12 +34,13 @@ type smsCredentialsRequest struct {
 }
 
 type createSMSSenderRequest struct {
-	Name        string                 `json:"name"`
-	Kind        string                 `json:"kind"`
-	Enabled     *bool                  `json:"enabled"`
-	FromNumber  *string                `json:"from_number"`
-	Credentials *smsCredentialsRequest `json:"credentials"`
-	Config      map[string]any         `json:"config"`
+	Name                        string                 `json:"name"`
+	Kind                        string                 `json:"kind"`
+	Enabled                     *bool                  `json:"enabled"`
+	FromNumber                  *string                `json:"from_number"`
+	Credentials                 *smsCredentialsRequest `json:"credentials"`
+	CopyCredentialsFromSenderID string                 `json:"copy_credentials_from_sender_id"`
+	Config                      map[string]any         `json:"config"`
 }
 
 type updateSMSSenderRequest struct {
@@ -330,6 +331,27 @@ func (h *handlers) createSMSSender(c *gin.Context) {
 		return
 	}
 	creds := smsCredsFromRequest(req.Credentials)
+	if srcID := strings.TrimSpace(req.CopyCredentialsFromSenderID); srcID != "" {
+		src, err := h.store.GetSMSSender(c.Request.Context(), keyOf(c).ProjectID, srcID)
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "copy_credentials_from_sender_id was not found in this project.")
+			return
+		}
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load source SMS sender.")
+			return
+		}
+		if src.Kind != kind {
+			fail(c, http.StatusBadRequest, "invalid_request", "Source sender kind ("+src.Kind+") does not match "+kind+".")
+			return
+		}
+		copied, err := h.openSMSCreds(src)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not decrypt source SMS sender credentials.")
+			return
+		}
+		creds = copied
+	}
 	cfgRaw = extractCallbackSecret(cfgRaw, &creds)
 	switch kind {
 	case "sns":

@@ -2515,6 +2515,51 @@ paths:
         "204": { description: Deleted }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/inbound-sources/oauth/start:
+    get:
+      tags: [inbound sources]
+      operationId: startInboundSourceOAuth
+      summary: Start browser OAuth PKCE consent for a Gmail or Microsoft Graph inbound source
+      x-herald-since: v1.18
+      security:
+        - session: []
+      parameters:
+        - name: provider
+          in: query
+          required: true
+          schema: { type: string, enum: [gmail, graph] }
+        - name: source_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: project
+          in: query
+          schema: { type: string }
+      responses:
+        "302": { description: Redirect to OAuth provider consent page }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-sources/oauth/callback:
+    get:
+      tags: [inbound sources]
+      operationId: callbackInboundSourceOAuth
+      summary: Complete browser OAuth PKCE consent and seal tokens on the inbound source
+      x-herald-since: v1.18
+      security:
+        - session: []
+      parameters:
+        - name: code
+          in: query
+          required: true
+          schema: { type: string }
+        - name: state
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "302": { description: Redirect back to Providers page }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/inbound-sources/{id}/test:
     post:
       tags: [inbound sources]
@@ -7625,6 +7670,28 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DomainRecords" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/domains/{id}/dns-sync/cloudflare:
+    post:
+      tags: [domains]
+      operationId: syncDomainCloudflareDNS
+      summary: Upsert required DNS records in Cloudflare using a one-shot API token
+      x-herald-since: v1.18
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CloudflareDNSSyncRequest" }
+      responses:
+        "200":
+          description: DNS sync completed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CloudflareDNSSyncResponse" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/domains/{id}/mta-sts.txt:
@@ -14023,6 +14090,31 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/SMSSender" } }
 
+    CloudflareDNSSyncRequest:
+      type: object
+      required: [api_token]
+      properties:
+        api_token: { type: string, description: One-shot Cloudflare DNS Edit API token (never stored or logged) }
+        zone_id: { type: string, description: Optional Cloudflare zone ID override }
+
+    CloudflareDNSSyncResponse:
+      type: object
+      required: [zone_id, created, updated, records]
+      properties:
+        zone_id: { type: string }
+        created: { type: integer }
+        updated: { type: integer }
+        records:
+          type: array
+          items:
+            type: object
+            required: [purpose, type, host, action]
+            properties:
+              purpose: { type: string }
+              type: { type: string }
+              host: { type: string }
+              action: { type: string, enum: [created, updated] }
+
     CreateSMSSenderRequest:
       type: object
       required: [name, kind]
@@ -14037,6 +14129,10 @@ components:
             alphanumeric Sender ID per kind (twilio/sns/vonage 1–11
             characters; http up to 32). For android, E.164 only when set.
         credentials: { $ref: "#/components/schemas/SMSSenderCredentials" }
+        copy_credentials_from_sender_id:
+          type: string
+          description: Reuse sealed credentials from an existing same-kind SMS sender in this project.
+          x-herald-since: v1.18
         config: { $ref: "#/components/schemas/SMSConfig" }
 
     UpdateSMSSenderRequest:
@@ -16383,6 +16479,10 @@ components:
         enabled: { type: boolean }
         from_number: { type: string }
         credentials: { $ref: "#/components/schemas/VoiceSenderCredentials" }
+        copy_credentials_from_sender_id:
+          type: string
+          description: Reuse sealed credentials from an existing same-kind voice sender in this project.
+          x-herald-since: v1.18
         config: { $ref: "#/components/schemas/VoiceSenderConfig" }
 
     UpdateVoiceSenderRequest:
