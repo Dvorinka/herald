@@ -4,12 +4,12 @@
 
 Every operation in [api/openapi.yaml](../api/openapi.yaml) has a decision: a CLI command, an MCP task tool and action, or an explicit reason it is deliberately excluded from agent surfaces. [internal/surface/coverage.yaml](../internal/surface/coverage.yaml) is the source of truth; `TestAPICoverageComplete` and `go run ./scripts/surface_docs --check` fail CI when a new API operation lacks a decision.
 
-- API operations: **370**
+- API operations: **374**
 - Non-excluded operations: **301**
 - CLI decisions: **301** (mapping to **251** unique CLI commands)
 - MCP decisions: **275** (mapping to **227** unique tool/action pairs)
 - MCP-excluded operations: **26**
-- Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **69**
+- Deliberately excluded (session plumbing, webhook receivers, ingest endpoints, device/agent protocol): **73**
 
 Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with the native or compatibility capability where one exists; they are not additional distinct reachable operations. Three Resend-only operations (`resendGetDomain`, `resendUpdateBroadcast`, `resendUpdateEmail`) route through `/resend/*` with API-key auth only, so dashboard sessions cannot call them; `resendGetReceivedEmailAttachment` is CLI-shared with native `getInboundAttachment` and MCP-excluded because agent surfaces use the native binary attachment action. All other CLI/MCP traffic speaks the native `/v1` contract.
 
@@ -223,6 +223,10 @@ Resend-compatibility endpoints (`/resend/*`) share their CLI/MCP decisions with 
 | `lookupSMSNumber` | POST | `/v1/sms/lookup` | `herald sms lookup` | `sms` / `lookup` |  |
 | `mailgunInbound` | POST | `/v1/inbound/mailgun/{token}` | excluded | excluded | Inbound provider webhook receiver authenticated by source token. |
 | `markSMSConversationRead` | POST | `/v1/sms/conversations/{number}/read` | `herald sms conversations-read` | excluded: Dashboard unread badge clearing action. |  |
+| `oauthApprove` | POST | `/v1/oauth/approve` | excluded | excluded | OAuth 2.1 MCP consent approval is session-only; browser consent flow. |
+| `oauthGetClient` | GET | `/v1/oauth/clients/{clientId}` | excluded | excluded | OAuth 2.1 MCP consent client metadata is session-only; browser consent flow. |
+| `oauthListGrants` | GET | `/v1/oauth/grants` | excluded | excluded | OAuth 2.1 MCP grant management is session-only; dashboard Connect page. |
+| `oauthRevokeGrant` | DELETE | `/v1/oauth/grants/{id}` | excluded | excluded | OAuth 2.1 MCP grant revocation is session-only; dashboard Connect page. |
 | `patchDomainTracking` | PATCH | `/v1/domains/{id}/tracking` | `herald domains tracking-update` | `domains` / `tracking_update` |  |
 | `patchTrackingSettings` | PATCH | `/v1/settings/tracking` | `herald settings tracking update` | `settings` / `tracking_update` |  |
 | `pauseBroadcast` | POST | `/v1/broadcasts/{id}/pause` | `herald broadcasts pause` | `broadcasts` / `pause` |  |

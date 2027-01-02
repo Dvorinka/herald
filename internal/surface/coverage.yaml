@@ -498,6 +498,14 @@ operations:
     excluded: Signed-in user profile, password, TOTP, sessions and preferences belong to dashboard session plumbing.
   listOrganizations:
     excluded: Organization management is session-only (API keys cannot call it); dashboard plumbing.
+  oauthApprove:
+    excluded: OAuth 2.1 MCP consent approval is session-only; browser consent flow.
+  oauthGetClient:
+    excluded: OAuth 2.1 MCP consent client metadata is session-only; browser consent flow.
+  oauthListGrants:
+    excluded: OAuth 2.1 MCP grant management is session-only; dashboard Connect page.
+  oauthRevokeGrant:
+    excluded: OAuth 2.1 MCP grant revocation is session-only; dashboard Connect page.
   listProjects:
     cli: projects list
     mcp: projects/list

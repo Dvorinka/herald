@@ -29,7 +29,7 @@ func allKnownCommandNames() []string {
 		"keys list", "keys create", "keys revoke",
 		"serve", "worker", "migrate up", "migrate down", "migrate status",
 		"init", "storage-migrate", "storage-gc", "import resend",
-		"backup verify", "secrets rotate",
+		"backup verify", "secrets rotate", "schema", "status", "setup", "webhooks listen",
 	} {
 		add(s)
 	}
@@ -48,7 +48,7 @@ func completionTokens() []string {
 			set[w] = true
 		}
 	}
-	for _, flag := range []string{"--help", "-h", "--version", "-V", "--json", "--project", "--profile", "--yes", "--dry-run", "--url"} {
+	for _, flag := range []string{"--help", "-h", "--version", "-V", "--json", "--output", "-o", "--fields", "--quiet", "-q", "--all", "--max-pages", "--project", "--profile", "--yes", "--dry-run", "--url"} {
 		set[flag] = true
 	}
 	out := make([]string, 0, len(set))

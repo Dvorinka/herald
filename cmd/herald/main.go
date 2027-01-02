@@ -116,6 +116,10 @@ const usage = `usage:
   herald doctor pq [--json] [--target host:port]           verify runtime PQ crypto, TLS mode, and optional peer handshake
   herald doctor direct [--json] [--offline] [--domain D] [--helo H] [--ip IP]   preflight checks for direct delivery (docs/transports.md)
   herald doctor mx [--json] [--domain D] [--mx-host H] [--addr host:port]       preflight checks for inbound SMTP MX (docs/transports.md)
+  herald schema [noun] [verb] [--output json|yaml|table]  dump machine-readable CLI schema (offline)
+  herald status [--project SLUG] [--output json|yaml|table]  combined health, queue, bootstrap, and PQ posture snapshot
+  herald setup --url URL [--profile NAME] [--project SLUG] [--key-stdin] [--non-interactive]  guided CLI setup
+  herald webhooks listen --forward <local-url> [--secret S] [--type T] [--once]  forward live SSE events locally
   herald login [--url URL] [--profile NAME]   save a server profile (token from HERALD_API_KEY or stdin)
   herald profiles list|use NAME|remove NAME [--yes]   manage saved server profiles
   herald emails|domains|inbound|events|webhooks|templates|contacts|segments|topics|broadcasts|triggers|sms|push|verifications|voice|providers|warmup|suppressions|audit|instance|settings|analytics|deliverability|projects|keys|search <verb> ...   API commands (see herald <noun> <verb> --help)
@@ -195,6 +199,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return mcpCLI(ctx, args[1:], getenv, stdout)
 	case "doctor":
 		return doctorCLI(ctx, args[1:], getenv, stdout)
+	case "schema":
+		return schemaCLI(args[1:], stdout)
+	case "status":
+		return statusCLI(ctx, args[1:], getenv, stdout, nil)
+	case "setup":
+		return setupCLI(ctx, args[1:], getenv, stdout, nil)
 	case "secrets":
 		if len(args) >= 2 && args[1] == "pq-keygen" {
 			return pqKeygenCLI(args[2:], stdout)

@@ -29,6 +29,10 @@ func trailingHelpRequested(args []string) bool {
 
 var legacyHelpText = map[string]string{
 	"version":         "usage: herald version",
+	"schema":          "usage: herald schema [noun] [verb] [--output json|yaml|table]",
+	"status":          "usage: herald status [--project SLUG] [--output json|yaml|table]",
+	"setup":           "usage: herald setup --url URL [--profile NAME] [--project SLUG] [--key-stdin] [--non-interactive] [--json]",
+	"webhooks listen": "usage: herald webhooks listen --forward <local-url> [--secret S] [--type T] [--once] [--allow-remote] [--project SLUG]",
 	"login":           "usage: herald login [--url URL] [--profile NAME] [--project SLUG] [--json]  (token from HERALD_API_KEY or stdin)",
 	"profiles":        "usage: herald profiles list | use <name> | remove <name> [--yes] [--json]",
 	"profiles list":   "usage: herald profiles list [--json]",

@@ -73,6 +73,7 @@ type parsedFlags struct {
 	yes      bool
 	dryRun   bool
 	jsonOut  bool
+	outOpts  outputOptions
 	project  string
 	data     any
 	dataSet  bool
@@ -87,7 +88,7 @@ type fieldFlag struct {
 }
 
 func parseGenericArgs(op *surface.Operation, args []string) (*parsedFlags, error) {
-	p := &parsedFlags{values: map[string]any{}, raw: map[string]string{}, flags: map[string]fieldFlag{}}
+	p := &parsedFlags{values: map[string]any{}, raw: map[string]string{}, flags: map[string]fieldFlag{}, outOpts: outputOptions{maxPages: 20}}
 	for _, f := range op.AllFields() {
 		for _, name := range flagAliases(f) {
 			p.flags[name] = fieldFlag{field: f, flag: name}
@@ -108,13 +109,29 @@ func parseGenericArgs(op *surface.Operation, args []string) (*parsedFlags, error
 			p.help = true
 			continue
 		}
+		if a == "-q" {
+			p.outOpts.quiet = true
+			continue
+		}
+		if a == "-o" {
+			if i+1 >= len(args) {
+				return nil, exitErr(exitUsage, errors.New("-o needs a value (json|jsonl|table|yaml)"))
+			}
+			i++
+			if !validOutputFormat(args[i]) {
+				return nil, exitErr(exitUsage, fmt.Errorf("invalid output format %q: use json, jsonl, table, or yaml", args[i]))
+			}
+			p.outOpts.format = strings.ToLower(args[i])
+			p.jsonOut = p.outOpts.format == "json"
+			continue
+		}
 		if !strings.HasPrefix(a, "--") {
 			p.position = append(p.position, a)
 			continue
 		}
 		name, val, hasVal := strings.Cut(strings.TrimPrefix(a, "--"), "=")
 		switch name {
-		case "yes", "json", "dry-run":
+		case "yes", "json", "dry-run", "quiet", "all":
 			b := true
 			if hasVal {
 				parsed, err := parseBoolFlag(val)
@@ -128,9 +145,54 @@ func parseGenericArgs(op *surface.Operation, args []string) (*parsedFlags, error
 				p.yes = b
 			case "json":
 				p.jsonOut = b
+				if b && p.outOpts.format == "" {
+					p.outOpts.format = "json"
+				}
 			case "dry-run":
 				p.dryRun = b
+			case "quiet":
+				p.outOpts.quiet = b
+			case "all":
+				p.outOpts.all = b
 			}
+			continue
+		case "output":
+			if !hasVal {
+				if i+1 >= len(args) {
+					return nil, exitErr(exitUsage, errors.New("--output needs a value (json|jsonl|table|yaml)"))
+				}
+				i++
+				val = args[i]
+			}
+			if !validOutputFormat(val) {
+				return nil, exitErr(exitUsage, fmt.Errorf("invalid output format %q: use json, jsonl, table, or yaml", val))
+			}
+			p.outOpts.format = strings.ToLower(val)
+			p.jsonOut = p.outOpts.format == "json"
+			continue
+		case "fields":
+			if !hasVal {
+				if i+1 >= len(args) {
+					return nil, exitErr(exitUsage, errors.New("--fields needs a comma-separated list"))
+				}
+				i++
+				val = args[i]
+			}
+			p.outOpts.fields = parseFieldsCSV(val)
+			continue
+		case "max-pages":
+			if !hasVal {
+				if i+1 >= len(args) {
+					return nil, exitErr(exitUsage, errors.New("--max-pages needs an integer"))
+				}
+				i++
+				val = args[i]
+			}
+			n, err := strconv.Atoi(val)
+			if err != nil || n < 1 || n > 500 {
+				return nil, exitErr(exitUsage, errors.New("--max-pages must be between 1 and 500"))
+			}
+			p.outOpts.maxPages = n
 			continue
 		case "project", "profile":
 			if !hasVal {
@@ -498,7 +560,100 @@ func runGenericPlan(ctx context.Context, c apiClient, op *surface.Operation, p *
 	if err != nil {
 		return exitErr(exitGeneral, err)
 	}
+	if p.outOpts.all && op.Method == http.MethodGet {
+		body, err = fetchRemainingPages(ctx, c, path, query, extra, body, p.outOpts.maxPages)
+		if err != nil {
+			return err
+		}
+	}
+	if p.outOpts.format != "" || len(p.outOpts.fields) > 0 || p.outOpts.quiet {
+		// Preserve exact raw API JSON bytes when plain --json is used without projection.
+		if p.outOpts.format == "json" && len(p.outOpts.fields) == 0 && !p.outOpts.quiet {
+			return printGenericResult(stdout, true, body, resp.StatusCode, op)
+		}
+		trimmed := strings.TrimSpace(string(body))
+		if trimmed == "" {
+			fmt.Fprintln(stdout, "{}")
+			return nil
+		}
+		v, decErr := parseJSONBody([]byte(trimmed))
+		if decErr != nil {
+			fmt.Fprintln(stdout, trimmed)
+			return nil
+		}
+		if err := writeFormattedOutput(stdout, v, p.outOpts); err != nil {
+			return exitErr(exitGeneral, err)
+		}
+		return nil
+	}
 	return printGenericResult(stdout, p.jsonOut, body, resp.StatusCode, op)
+}
+
+func fetchRemainingPages(ctx context.Context, c apiClient, path string, baseQuery url.Values, extra map[string]string, firstBody []byte, maxPages int) ([]byte, error) {
+	v, err := parseJSONBody(firstBody)
+	if err != nil {
+		return firstBody, nil
+	}
+	root, ok := v.(map[string]any)
+	if !ok {
+		return firstBody, nil
+	}
+	items, ok := root["data"].([]any)
+	if !ok {
+		return firstBody, nil
+	}
+	cursor, _ := root["next_cursor"].(string)
+	pages := 1
+	for cursor != "" && pages < maxPages {
+		pages++
+		q := make(url.Values, len(baseQuery)+1)
+		for k, vals := range baseQuery {
+			q[k] = append([]string(nil), vals...)
+		}
+		q.Set("cursor", cursor)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path+"?"+q.Encode(), nil)
+		if err != nil {
+			return nil, exitErr(exitGeneral, err)
+		}
+		for k, val := range extra {
+			req.Header.Set(k, val)
+		}
+		resp, err := c.open(req)
+		if err != nil {
+			return nil, exitErr(exitGeneral, err)
+		}
+		pageBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+		if readErr != nil {
+			return nil, exitErr(exitGeneral, readErr)
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, exitErr(statusExitCode(resp.StatusCode), fmt.Errorf("%v (HTTP %d)", failBody(pageBody), resp.StatusCode))
+		}
+		pv, err := parseJSONBody(pageBody)
+		if err != nil {
+			break
+		}
+		pm, ok := pv.(map[string]any)
+		if !ok {
+			break
+		}
+		if more, ok := pm["data"].([]any); ok {
+			items = append(items, more...)
+		}
+		cursor, _ = pm["next_cursor"].(string)
+	}
+	root["data"] = items
+	if cursor == "" {
+		delete(root, "next_cursor")
+	} else {
+		root["next_cursor"] = cursor
+	}
+	merged, err := json.Marshal(root)
+	if err != nil {
+		return firstBody, nil
+	}
+	return merged, nil
 }
 
 var streamOnlyOps = map[string]bool{
@@ -926,6 +1081,10 @@ func printCommandHelp(stdout io.Writer, cmd surface.Command, p *parsedFlags) {
 	}
 	fmt.Fprintln(stdout, "  --project <slug>      project header override")
 	fmt.Fprintln(stdout, "  --json                print raw API JSON")
+	fmt.Fprintln(stdout, "  --output, -o <fmt>    json, jsonl, table, or yaml")
+	fmt.Fprintln(stdout, "  --fields <a,b.c>      project comma-separated dot-path fields")
+	fmt.Fprintln(stdout, "  --quiet, -q           print IDs only")
+	fmt.Fprintln(stdout, "  --all                 follow next_cursor pagination (up to --max-pages, default 20)")
 	if surface.IsRisky(op) {
 		fmt.Fprintln(stdout, "  --yes                 confirm this destructive/risky action")
 		fmt.Fprintln(stdout, "  --dry-run             show a preview without executing")

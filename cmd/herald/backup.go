@@ -68,6 +68,7 @@ var coreTables = []string{
 	"sender_identities",
 	"instance_settings",
 	"conversations",
+	"oauth_clients", "oauth_auth_codes", "oauth_tokens",
 }
 
 // backupCheck is one named PASS/FAIL line of a verify report.

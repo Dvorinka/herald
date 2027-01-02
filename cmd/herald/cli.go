@@ -413,7 +413,10 @@ func webhooksCLI(ctx context.Context, args []string, getenv func(string) string,
 	if helpFlagRequested(args) {
 		return printCLIHelp(append([]string{"webhooks"}, args...), stdout)
 	}
-	const useReplay = "usage: herald webhooks replay <endpoint-id> [--status failed|delivered|retrying|pending] [--after <RFC3339>] [--before <RFC3339>] [--dry-run]"
+	const useReplay = "usage: herald webhooks replay <endpoint-id> [--status failed|delivered|retrying|pending] [--after <RFC3339>] [--before <RFC3339>] [--dry-run] | herald webhooks listen --forward <local-url> [--secret S] [--type T] [--once]"
+	if len(args) > 0 && args[0] == "listen" {
+		return webhooksListenCLI(ctx, args[1:], getenv, stdout, hc)
+	}
 	if len(args) == 0 || args[0] != "replay" {
 		if len(args) > 0 {
 			return fmt.Errorf("unknown webhooks command %q\n%s", args[0], useReplay)

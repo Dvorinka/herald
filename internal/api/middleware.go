@@ -221,30 +221,72 @@ func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, fa
 	return authenticateWithMetrics(log, st, lim, failFn, allowSession, nil)
 }
 
-func authenticateWithMetrics(log *slog.Logger, st *store.Store, lim store.RateLimit, failFn failFunc, allowSession bool, m *Metrics) gin.HandlerFunc {
+func mcpResourceMetadataHeader(c *gin.Context, publicURL string, secureCookies bool, errCode string) string {
+	base := strings.TrimRight(strings.TrimSpace(publicURL), "/")
+	if base == "" {
+		scheme := "http"
+		if c.Request.TLS != nil || secureCookies {
+			scheme = "https"
+		}
+		host := c.Request.Host
+		if host == "" {
+			host = "localhost:8080"
+		}
+		base = scheme + "://" + host
+	}
+	h := `Bearer realm="herald"`
+	if errCode != "" {
+		h += `, error="` + errCode + `"`
+	}
+	if c.Request.URL.Path == "/mcp" {
+		h += `, resource_metadata="` + base + `/.well-known/oauth-protected-resource"`
+	}
+	return h
+}
+
+func authenticateWithMetrics(log *slog.Logger, st *store.Store, lim store.RateLimit, failFn failFunc, allowSession bool, m *Metrics, opts ...string) gin.HandlerFunc {
+	publicURL := ""
+	if len(opts) > 0 {
+		publicURL = opts[0]
+	}
+	secureCookies := len(opts) > 1 && opts[1] == "secure"
 	return func(c *gin.Context) {
 		if auth := c.GetHeader("Authorization"); auth != "" {
 			token, ok := strings.CutPrefix(auth, "Bearer ")
-			if !ok || !apikey.Plausible(token) {
+			isOAuth := ok && strings.HasPrefix(token, "hmoa_") && len(token) <= 128
+			if !ok || (!apikey.Plausible(token) && !isOAuth) {
 				m.RecordAuthFailure("invalid_key")
-				c.Header("WWW-Authenticate", `Bearer realm="herald"`)
+				c.Header("WWW-Authenticate", mcpResourceMetadataHeader(c, publicURL, secureCookies, ""))
 				msg := "Send an API key as `Authorization: Bearer hk_...`."
 				if allowSession {
-					msg = "Send an API key as `Authorization: Bearer hk_...`, or sign in to the dashboard."
+					msg = "Send an API key as `Authorization: Bearer hk_...`, an OAuth token as `Bearer hmoa_...`, or sign in to the dashboard."
 				}
 				failFn(c, http.StatusUnauthorized, "unauthorized", msg)
 				return
 			}
-			key, err := st.Authenticate(c.Request.Context(), apikey.Hash(token))
+			var (
+				key store.APIKey
+				err error
+			)
+			if isOAuth {
+				sum := sha256.Sum256([]byte(token))
+				key, err = st.AuthenticateOAuthAccessToken(c.Request.Context(), sum[:])
+			} else {
+				key, err = st.Authenticate(c.Request.Context(), apikey.Hash(token))
+			}
 			if errors.Is(err, store.ErrNotFound) {
 				m.RecordAuthFailure("invalid_key")
-				c.Header("WWW-Authenticate", `Bearer realm="herald", error="invalid_token"`)
-				failFn(c, http.StatusUnauthorized, "unauthorized", "That API key is not valid, or it was revoked.")
+				c.Header("WWW-Authenticate", mcpResourceMetadataHeader(c, publicURL, secureCookies, "invalid_token"))
+				if isOAuth {
+					failFn(c, http.StatusUnauthorized, "unauthorized", "That OAuth access token is not valid, expired, or revoked.")
+				} else {
+					failFn(c, http.StatusUnauthorized, "unauthorized", "That API key is not valid, or it was revoked.")
+				}
 				return
 			}
 			if err != nil {
 				log.ErrorContext(c.Request.Context(), "authenticate", "error", err, "request_id", c.GetString(ctxRequestID))
-				failFn(c, http.StatusServiceUnavailable, "unavailable", "Could not check the API key. Try again shortly.")
+				failFn(c, http.StatusServiceUnavailable, "unavailable", "Could not check the credentials. Try again shortly.")
 				return
 			}
 			if len(key.AllowedCIDRs) > 0 {
@@ -256,14 +298,20 @@ func authenticateWithMetrics(log *slog.Logger, st *store.Store, lim store.RateLi
 				}
 			}
 			if p := c.GetHeader("Herald-Project"); p != "" && p != key.ProjectSlug {
-				failFn(c, http.StatusForbidden, "project_mismatch", "This API key belongs to project "+key.ProjectSlug+", not the one in Herald-Project.")
+				failFn(c, http.StatusForbidden, "project_mismatch", "This credential belongs to project "+key.ProjectSlug+", not the one in Herald-Project.")
 				return
 			}
 			c.Set(ctxKey, key)
 			c.Request = c.Request.WithContext(egress.WithScope(c.Request.Context(), key.ProjectID))
 			internal := isInternalMCP(c.Request.Context())
 			if !internal {
-				if client := strings.TrimSpace(c.GetHeader("X-Herald-Client")); strings.HasPrefix(client, "herald-mcp/") || strings.HasPrefix(client, "herald-cli/") {
+				if tokID, oauth := strings.CutPrefix(key.ID, "oauth:"); oauth {
+					if err := st.TouchOAuthToken(c.Request.Context(), tokID); err != nil {
+						log.WarnContext(c.Request.Context(), "touch oauth token", "error", err, "request_id", c.GetString(ctxRequestID))
+					} else {
+						c.Set(ctxMCPTouched, true)
+					}
+				} else if client := strings.TrimSpace(c.GetHeader("X-Herald-Client")); strings.HasPrefix(client, "herald-mcp/") || strings.HasPrefix(client, "herald-cli/") {
 					if err := st.TouchAPIKeyMCP(c.Request.Context(), key.ID); err != nil {
 						log.WarnContext(c.Request.Context(), "touch agent key", "error", err, "request_id", c.GetString(ctxRequestID))
 					} else {
@@ -311,13 +359,16 @@ func authenticateWithMetrics(log *slog.Logger, st *store.Store, lim store.RateLi
 		}
 		if _, err := c.Cookie(sessionCookieName); err != nil {
 			m.RecordAuthFailure("missing_credentials")
-			c.Header("WWW-Authenticate", `Bearer realm="herald"`)
-			fail(c, http.StatusUnauthorized, "unauthorized", "Send an API key as `Authorization: Bearer hk_...`, or sign in to the dashboard.")
+			c.Header("WWW-Authenticate", mcpResourceMetadataHeader(c, publicURL, secureCookies, ""))
+			fail(c, http.StatusUnauthorized, "unauthorized", "Send an API key as `Authorization: Bearer hk_...`, an OAuth token as `Bearer hmoa_...`, or sign in to the dashboard.")
 			return
 		}
 		sess, u, err := sessionFromCookie(c, st)
 		if errors.Is(err, store.ErrNotFound) {
 			m.RecordAuthFailure("invalid_session")
+			if c.Request.URL.Path == "/mcp" {
+				c.Header("WWW-Authenticate", mcpResourceMetadataHeader(c, publicURL, secureCookies, "invalid_token"))
+			}
 			fail(c, http.StatusUnauthorized, "unauthorized", "That session is not valid or has expired.")
 			return
 		}

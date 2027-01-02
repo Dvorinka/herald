@@ -226,10 +226,14 @@ func New(d Deps) *gin.Engine {
 
 	// The public API. Every route here is in api/openapi.yaml and backed by
 	// the store; TestRoutesAreInTheSpec keeps the contract honest.
+	secFlag := ""
+	if d.SecureCookies {
+		secFlag = "secure"
+	}
 	authMW := authenticateWithMetrics(d.Log, d.Store, store.RateLimit{
 		KeyPerMinute:     d.RateLimitKeyPerMinute,
 		ProjectPerMinute: d.RateLimitProjectPerMinute,
-	}, fail, true, m)
+	}, fail, true, m, d.PublicURL, secFlag)
 	inboundMaxBytes := d.InboundMaxBytes
 	if inboundMaxBytes <= 0 {
 		inboundMaxBytes = defaultInboundMaxBytes
@@ -321,6 +325,7 @@ func New(d Deps) *gin.Engine {
 	h.registerProjectRateLimitRoutes(v1)
 	h.registerAuthRoutes(r)
 	h.registerOIDCRoutes(r)
+	h.registerOAuthMCPRoutes(r, cb)
 	h.registerMemberRoutes(r, v1)
 	h.registerMCPRoutes(r, authMW)
 

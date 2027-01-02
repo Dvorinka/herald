@@ -495,6 +495,89 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/oauth/clients/{clientId}:
+    get:
+      tags: [session]
+      operationId: oauthGetClient
+      summary: Read public display metadata for an OAuth MCP client
+      x-herald-since: v1.18
+      security:
+        - session: []
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OAuthClient" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/oauth/approve:
+    post:
+      tags: [session]
+      operationId: oauthApprove
+      summary: Approve an OAuth 2.1 PKCE MCP authorization request
+      x-herald-since: v1.18
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OAuthApproveRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OAuthApproveResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/oauth/grants:
+    get:
+      tags: [session]
+      operationId: oauthListGrants
+      summary: List active MCP OAuth grants for the signed-in user
+      x-herald-since: v1.18
+      security:
+        - session: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OAuthGrantListResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/oauth/grants/{id}:
+    delete:
+      tags: [session]
+      operationId: oauthRevokeGrant
+      summary: Revoke an active MCP OAuth grant
+      x-herald-since: v1.18
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Revoked }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /v1/me/sessions:
     get:
       tags: [session]
@@ -10344,6 +10427,66 @@ components:
           description: >-
             Current six-digit authenticator code, or one unused recovery code,
             required when the account has TOTP enabled.
+
+    OAuthClient:
+      type: object
+      required: [client_id, client_name, redirect_uris, grant_types, token_endpoint_auth_method, created_at]
+      properties:
+        client_id: { type: string }
+        client_name: { type: string }
+        redirect_uris:
+          type: array
+          items: { type: string }
+        grant_types:
+          type: array
+          items: { type: string }
+        token_endpoint_auth_method: { type: string }
+        created_at: { type: string, format: date-time }
+
+    OAuthApproveRequest:
+      type: object
+      required: [client_id, redirect_uri, project_slug, scopes, code_challenge, code_challenge_method]
+      properties:
+        client_id: { type: string }
+        redirect_uri: { type: string }
+        project_slug: { type: string }
+        scopes:
+          type: array
+          items: { type: string }
+        code_challenge: { type: string }
+        code_challenge_method: { type: string, enum: [S256] }
+        state: { type: string }
+
+    OAuthApproveResponse:
+      type: object
+      required: [redirect_to]
+      properties:
+        redirect_to: { type: string }
+
+    OAuthGrant:
+      type: object
+      required: [id, client_id, client_name, project_id, project_slug, project_name, scopes, expires_at, created_at]
+      properties:
+        id: { type: string }
+        client_id: { type: string }
+        client_name: { type: string }
+        project_id: { type: string }
+        project_slug: { type: string }
+        project_name: { type: string }
+        scopes:
+          type: array
+          items: { type: string }
+        expires_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    OAuthGrantListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/OAuthGrant" }
 
     OIDCConfig:
       type: object
