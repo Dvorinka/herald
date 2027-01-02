@@ -6,6 +6,12 @@ follows the additive-only compatibility policy in
 
 ## [Unreleased]
 
+## [v1.19.0] - 2027-01-02
+
+Single release covering the v1.17, v1.18 and v1.19 workstreams (enterprise
+post-quantum hardening, settings sovereignty, scale and conversations, OAuth
+2.1 MCP, Dashboard 2, agent-grade CLI, connectors and one-click deployments).
+
 ### Added
 - **v1.17 Post-quantum security & enterprise hardening**:
   - Go 1.27 stdlib-only post-quantum cryptography (`internal/pqc/`): hybrid PQ TLS (`HERALD_TLS_PQ_MODE=hybrid|strict|classic`), `herald_tls_handshakes_total` Prometheus metric, `herald secrets pq-keygen`, `herald backup seal|open` (`MLKEM768X25519` HPKE), and `herald doctor pq`.
@@ -32,7 +38,9 @@ follows the additive-only compatibility policy in
 ### Fixed
 - Fixed `.pick` CSS selectors for custom `Checkbox` (`[aria-checked="true"]` and stacking above stretched `label::before`), WCAG 24px minimum target heights on `Customize` and `Inspect posture`, scroll-free sidebar height at `1440x900`, `aria-label` on the Mailbox providers table, `data-testid="ops-latency"` on the horizontal Live Ops Pulse bar, and `?project=` handling on mock `GET /v1/events/stream`.
 - Fixed SDK `UpdateInstanceSetting` contract mismatch to call `PATCH /v1/settings/instance` with `{"values": {key: value}}`.
-- Note: Paid AWS CloudWatch/SNS/SES monitoring calls removed in `v1.16.1` remain permanently absent.
+
+### Changed
+- Paid AWS CloudWatch/SNS/SES monitoring calls removed in `v1.16.1` remain permanently absent.
 
 ## [v1.16.0] - 2027-01-01
 

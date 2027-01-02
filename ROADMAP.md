@@ -774,6 +774,9 @@ over ENV and update the managed ENV file. Bootstrap-only values stay ENV-only.
   Done when the settings contract acceptance gates pass in CI and the Helm,
   Compose, Fly/Railway, and systemd docs name the managed ENV path.
 
+> **Release note:** the `v1.17`, `v1.18` and `v1.19` tracks below shipped
+> together as the single `v1.19.0` release.
+
 ### v1.17 - Post-Quantum Security & Enterprise Hardening *(complete)*
 
 - [x] Hybrid post-quantum TLS (`HERALD_TLS_PQ_MODE=hybrid|strict|classic`, Go 1.27 stdlib `X25519MLKEM768` / `SecP256r1MLKEM768` / `SecP384r1MLKEM1024`) across all HTTP/SMTP/IMAP/netguard clients and listeners, PQ handshake Prometheus metrics (`herald_tls_handshakes_total`), and `herald doctor pq`.
