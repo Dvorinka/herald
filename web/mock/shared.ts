@@ -146,8 +146,14 @@ export function forbidTestMode(req: IncomingMessage): void {
 }
 
 export function storeFor(req: IncomingMessage): ProjectStore {
-  const slug = req.headers["herald-project"];
-  if (typeof slug === "string") {
+  let slug = typeof req.headers["herald-project"] === "string" ? req.headers["herald-project"] : "";
+  if (!slug && req.method === "GET" && req.url) {
+    const parsed = new URL(req.url, "http://localhost");
+    if (parsed.pathname === "/v1/events/stream") {
+      slug = parsed.searchParams.get("project") ?? "";
+    }
+  }
+  if (slug) {
     const s = stores.get(slug);
     if (!s || !canOpenProject(req, slug)) throw new HttpError(404, "project_not_found", `There is no project called ${slug} that you can open.`);
     return s;

@@ -16,12 +16,12 @@ import (
 )
 
 type snsInboundSMSMessage struct {
-	OriginationNumber  string `json:"originationNumber"`
-	DestinationNumber  string `json:"destinationNumber"`
-	MessageBody        string `json:"messageBody"`
-	InboundMessageID   string `json:"inboundMessageId"`
-	MessageKeyword     string `json:"messageKeyword"`
-	PreviousPublished  string `json:"previousPublishedMessageId"`
+	OriginationNumber string `json:"originationNumber"`
+	DestinationNumber string `json:"destinationNumber"`
+	MessageBody       string `json:"messageBody"`
+	InboundMessageID  string `json:"inboundMessageId"`
+	MessageKeyword    string `json:"messageKeyword"`
+	PreviousPublished string `json:"previousPublishedMessageId"`
 }
 
 // smsSNSInbound handles AWS SNS two-way inbound SMS notifications for an SNS

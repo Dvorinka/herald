@@ -318,12 +318,12 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           </div>
           );
         })}
-        <div className="mt-1 flex items-center gap-2 px-3 pb-1 text-2xs text-fg-subtle">
-          <button type="button" className="hover:text-fg" onClick={() => setCustomizingNav((v) => !v)} data-testid="sidebar-customize">
+        <div className="flex items-center gap-2 px-3 text-2xs text-fg-subtle">
+          <button type="button" className="inline-flex min-h-6 items-center px-1 hover:text-fg" onClick={() => setCustomizingNav((v) => !v)} data-testid="sidebar-customize">
             {customizingNav ? t("Done") : t("Customize")}
           </button>
           {hiddenKeys.length > 0 && !customizingNav && (
-            <button type="button" className="hover:text-fg" onClick={() => setShowHiddenNav((v) => !v)}>
+            <button type="button" className="inline-flex min-h-6 items-center px-1 hover:text-fg" onClick={() => setShowHiddenNav((v) => !v)}>
               {showHiddenNav ? t("Hide hidden") : t("Show hidden ({count})", { count: formatNumber(hiddenKeys.length) })}
             </button>
           )}

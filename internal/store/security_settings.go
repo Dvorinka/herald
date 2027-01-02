@@ -11,12 +11,12 @@ import (
 
 // SecuritySettings reports non-secret project security policy flags.
 type SecuritySettings struct {
-	RequireTOTP                  bool  `json:"require_totp"`
-	EncryptBodiesAtRest          bool  `json:"encrypt_bodies_at_rest"`
-	InstanceEncryptBodiesAtRest  bool  `json:"instance_encrypt_bodies_at_rest"`
-	SIEMEnabled                  bool  `json:"siem_enabled"`
-	SIEMWebhookSet               bool  `json:"siem_webhook_set"`
-	SIEMLastSeq                  int64 `json:"siem_last_seq"`
+	RequireTOTP                 bool  `json:"require_totp"`
+	EncryptBodiesAtRest         bool  `json:"encrypt_bodies_at_rest"`
+	InstanceEncryptBodiesAtRest bool  `json:"instance_encrypt_bodies_at_rest"`
+	SIEMEnabled                 bool  `json:"siem_enabled"`
+	SIEMWebhookSet              bool  `json:"siem_webhook_set"`
+	SIEMLastSeq                 int64 `json:"siem_last_seq"`
 }
 
 // SecuritySettingsUpdate applies a partial update to a project's security
@@ -32,9 +32,9 @@ type SecuritySettingsUpdate struct {
 
 // SIEMProjectTarget is one project with SIEM audit forwarding enabled.
 type SIEMProjectTarget struct {
-	ProjectID        string
-	WebhookURLEnc    []byte
-	LastSeq          int64
+	ProjectID     string
+	WebhookURLEnc []byte
+	LastSeq       int64
 }
 
 // GetSecuritySettings reads a project's security policy without exposing the

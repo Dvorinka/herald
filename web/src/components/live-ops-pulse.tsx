@@ -91,7 +91,7 @@ export function LiveOpsPulse() {
           <span className="mono font-medium">{formatNumber(Math.round(oldestSec))} s</span>
         </div>
 
-        <div className="flex items-baseline gap-1.5 text-sm">
+        <div className="flex items-baseline gap-1.5 text-sm" data-testid="ops-latency">
           <span className="text-fg-subtle">{t("24h p95")}</span>
           <span className="mono font-medium">{sampleSize > 0 ? formatLatency(p95) : "-"}</span>
         </div>
@@ -114,7 +114,7 @@ export function LiveOpsPulse() {
           <Activity size={13} aria-hidden="true" />
           {h ? formatVersion(h.version) : t("Loading")}
         </span>
-        <Link to={`/p/${project}/settings?tab=sovereignty`} className="link inline-flex items-center gap-1">
+        <Link to={`/p/${project}/settings?tab=sovereignty`} className="link inline-flex min-h-6 items-center gap-1">
           {t("Inspect posture")} <ArrowRight size={13} aria-hidden="true" />
         </Link>
       </div>

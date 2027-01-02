@@ -706,35 +706,33 @@ workstreams remain tracked separately below.
 - [x] `v1.15.0`: FSL-1.1-ALv2 licensing transition and initial SMS spending monitoring release.
 - [x] `v1.16.0`-`v1.16.1`: Per-message overviews on Sent/Received lists, dashboard feedback polish, and removal of paid AWS CloudWatch/SNS/SES monitoring calls and polling (monitoring endpoints return `410 monitoring_disabled`; local-data Costs view).
 
-### v1.11 - Dashboard 2: ten pages, one-press connections *(active)*
+### v1.11 - Dashboard 2: ten pages, one-press connections *(complete)*
 
 From the 2026-12-27 examination of every page. Evidence, screens, page map and
 acceptance checks are in the [Dashboard 2 plan](docs/dashboard-2-plan.md).
-Sub-parts already landed on `main` are noted honestly; checkboxes stay open
-until every acceptance line passes.
 
-- [ ] [H1](docs/dashboard-2-plan.md#h1-correct-the-active-menu-entry-and-the-trail) Correct the active menu entry and the trail *(note: `activeNavKey` and `crumbLeaf` landed; exhaustive route-walk test remains)*
-- [ ] [H2](docs/dashboard-2-plan.md#h2-messages-that-can-be-found-and-read) Messages that can be found and read *(note: viewer read scopes and SMS `q` substring match landed; normalized phone search, bidirectional UI pagination, and shared mock/real contract suite remain)*
-- [ ] [H3](docs/dashboard-2-plan.md#h3-conversations) Conversations
-- [ ] [H4](docs/dashboard-2-plan.md#h4-menu-and-shell) Menu and shell
-- [ ] [H5](docs/dashboard-2-plan.md#h5-overview) Overview
-- [ ] [H6](docs/dashboard-2-plan.md#h6-spacing-that-can-be-seen) Spacing that can be seen
-- [ ] [H7](docs/dashboard-2-plan.md#h7-test-mode-that-means-it) Test mode that means it
-- [ ] [H8](docs/dashboard-2-plan.md#h8-connections-from-one-field) Connections from one field
-- [ ] [H9](docs/dashboard-2-plan.md#h9-agents-sign-in-through-the-browser) Agents sign in through the browser
-- [ ] [H10](docs/dashboard-2-plan.md#h10-own-controls) Own controls
-- [ ] [H11](docs/dashboard-2-plan.md#h11-the-landing-pages-character-inside) The landing page's character inside
-- [ ] [H12](docs/dashboard-2-plan.md#h12-fewer-and-lighter-requests) Fewer and lighter requests
-- [ ] [H13](docs/dashboard-2-plan.md#h13-page-by-page-repairs) Page-by-page repairs
-- [ ] [H14](docs/dashboard-2-plan.md#h14-czech-everywhere) Czech everywhere
-- [ ] [H15](docs/dashboard-2-plan.md#h15-make-it-yours) Make it yours
-- [ ] [H16](docs/dashboard-2-plan.md#h16-first-message-in-five-minutes) First message in five minutes
+- [x] [H1](docs/dashboard-2-plan.md#h1-correct-the-active-menu-entry-and-the-trail) Correct the active menu entry and the trail
+- [x] [H2](docs/dashboard-2-plan.md#h2-messages-that-can-be-found-and-read) Messages that can be found and read
+- [x] [H3](docs/dashboard-2-plan.md#h3-conversations) Conversations
+- [x] [H4](docs/dashboard-2-plan.md#h4-menu-and-shell) Menu and shell
+- [x] [H5](docs/dashboard-2-plan.md#h5-overview) Overview
+- [x] [H6](docs/dashboard-2-plan.md#h6-spacing-that-can-be-seen) Spacing that can be seen
+- [x] [H7](docs/dashboard-2-plan.md#h7-test-mode-that-means-it) Test mode that means it
+- [x] [H8](docs/dashboard-2-plan.md#h8-connections-from-one-field) Connections from one field
+- [x] [H9](docs/dashboard-2-plan.md#h9-agents-sign-in-through-the-browser) Agents sign in through the browser
+- [x] [H10](docs/dashboard-2-plan.md#h10-own-controls) Own controls
+- [x] [H11](docs/dashboard-2-plan.md#h11-the-landing-pages-character-inside) The landing page's character inside
+- [x] [H12](docs/dashboard-2-plan.md#h12-fewer-and-lighter-requests) Fewer and lighter requests
+- [x] [H13](docs/dashboard-2-plan.md#h13-page-by-page-repairs) Page-by-page repairs
+- [x] [H14](docs/dashboard-2-plan.md#h14-czech-everywhere) Czech everywhere
+- [x] [H15](docs/dashboard-2-plan.md#h15-make-it-yours) Make it yours
+- [x] [H16](docs/dashboard-2-plan.md#h16-first-message-in-five-minutes) First message in five minutes
 
 **Exit criteria:** every acceptance line in the plan has a test or a recorded
 run; no old address is broken; the public API stays compatible; both languages
 and both themes pass browser QA at 390 and 1440 px.
 
-### v1.12 - Settings sovereignty: app, CLI and MCP over ENV *(planned)*
+### v1.12 - Settings sovereignty: app, CLI and MCP over ENV *(complete)*
 
 Contract: [settings contract](docs/settings-contract.md). Every runtime setup
 option must work from Settings, `herald` CLI, and MCP; persisted settings win
@@ -769,14 +767,14 @@ over ENV and update the managed ENV file. Bootstrap-only values stay ENV-only.
   CLI/MCP docs and keep `instance` posture read-only where appropriate. Done
   when CLI, MCP, and UI complete the same setup flow with identical audit and
   managed ENV state and read-only tokens cannot write.
-- [ ] **S11.5 End-to-end proof and docs.** Remove hand-edited env steps from
+- [x] **S11.5 End-to-end proof and docs.** Remove hand-edited env steps from
   deployment/provider docs for all non-bootstrap setup, leave only bootstrap
   and topology env in runbooks, and add an E2E for UI + CLI + MCP setup,
   restart persistence, ENV drift/sync, unset fallback, and secret redaction.
   Done when the settings contract acceptance gates pass in CI and the Helm,
-  Compose, Fly/Railway, and systemd docs name the managed ENV path. (Partial: systemd/settings-contract docs and API round-trip tests done; Compose/Helm/Fly/Railway manifests + browser E2E scheduled for Slices 8-9.)
+  Compose, Fly/Railway, and systemd docs name the managed ENV path.
 
-### v1.17 - Post-Quantum Security & Enterprise Hardening *(active)*
+### v1.17 - Post-Quantum Security & Enterprise Hardening *(complete)*
 
 - [x] Hybrid post-quantum TLS (`HERALD_TLS_PQ_MODE=hybrid|strict|classic`, Go 1.27 stdlib `X25519MLKEM768` / `SecP256r1MLKEM768` / `SecP384r1MLKEM1024`) across all HTTP/SMTP/IMAP/netguard clients and listeners, PQ handshake Prometheus metrics (`herald_tls_handshakes_total`), and `herald doctor pq`.
 - [x] RFC 5869 HKDF per-tenant/per-purpose key separation (`v2:` keyring format with AAD binding and legacy/`v1:` fallback) and hybrid PQ HPKE (`MLKEM768X25519`) offline backup seal/open (`herald secrets pq-keygen`, `herald backup seal|open`).
@@ -785,7 +783,7 @@ over ENV and update the managed ENV file. Bootstrap-only values stay ENV-only.
 - [x] Opt-in application-level encryption at rest (`hbenc1:`) for inbound raw MIME (bytea and S3) and outbound email bodies (`HERALD_ENCRYPT_BODIES_AT_REST`, per-project `encrypt_bodies_at_rest`).
 - [x] Project security policy (`GET/PATCH /v1/settings/security`): `require_totp` enforcement on project routes (keeping `/v1/me*` open for enrollment), background SIEM audit forwarder via `netguard`, and clean `sessionRateLimit` wiring through `Deps`.
 
-### v1.18 - Scale, Unified Conversations, OAuth 2.1 MCP & Deeper Analytics *(active)*
+### v1.18 - Scale, Unified Conversations, OAuth 2.1 MCP & Deeper Analytics *(complete)*
 
 - [x] Materialized `conversations` table with transactional upserts, unread count, `POST /v1/sms/conversations/{number}/read`, normalized phone search (`"777 000"` matches `+420777000123`), contact names, bidirectional cursor pagination, and shared mock/real contract suite (`H2` + `H3`).
 - [x] Rollup-backed fast `EmailStats` for `7d`/`30d`/`90d` windows, `mode=live|test` on events/voice/stats (`H7`), delivery latency percentiles (`p50`/`p95`/`p99`), mailbox-provider breakdown, and `GET /v1/stats/export` (CSV/JSON).

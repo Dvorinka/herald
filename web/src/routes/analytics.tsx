@@ -508,7 +508,7 @@ export default function Analytics() {
           {stats.data.mailbox_providers && stats.data.mailbox_providers.length > 0 && (
             <section className="card grid gap-3" style={{ padding: "var(--card-pad)" }} data-testid="analytics-mailbox-providers">
               <h2 className="text-lg font-medium">{t("Mailbox providers")}</h2>
-              <table className="table table-compact">
+              <table className="table table-compact" aria-label={t("Mailbox providers")}>
                 <thead>
                   <tr>
                     <th scope="col">{t("Provider")}</th>

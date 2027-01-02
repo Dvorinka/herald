@@ -146,39 +146,39 @@ type Deps struct {
 }
 
 type handlers struct {
-	log                 *slog.Logger
-	store               *store.Store
-	secretKey           secret.Key
-	secretKeyring       *secret.Keyring
-	inboundMaxBytes     int64
-	webhookGuard        *netguard.Guard
-	attachmentGuard     *netguard.Guard
-	outboundProvider    string
-	lookupTXT           func(context.Context, string) ([]string, error)
-	lookupMX            func(context.Context, string) ([]*net.MX, error)
-	lookupCNAME         func(context.Context, string) (string, error)
-	lookupCAA           func(context.Context, string) ([]string, error)
-	sesTopicARN         string
-	softBounceThreshold int
-	bounceDomain        string
-	feedbackClient      *http.Client
-	sesS3Endpoint       string
-	secureCookies       bool
-	version             string
-	workersRunning      int
-	workersTotal        int
-	publicURL           string
-	oidcCfg             oidc.Config
-	oidcClient          *oidc.Client
-	vapid               pushprovider.Config
-	pushHTTPClient      *http.Client
-	posture             PostureConfig
-	allowedDestPrefixes []string
-	smsDailyCap         int
-	voiceDailyCap       int
-	strictCallbackAuth  bool
-	webhookPQKeys       []*pqc.MLDSAKeypair
-	auditPQKey          *pqc.MLDSAKeypair
+	log                  *slog.Logger
+	store                *store.Store
+	secretKey            secret.Key
+	secretKeyring        *secret.Keyring
+	inboundMaxBytes      int64
+	webhookGuard         *netguard.Guard
+	attachmentGuard      *netguard.Guard
+	outboundProvider     string
+	lookupTXT            func(context.Context, string) ([]string, error)
+	lookupMX             func(context.Context, string) ([]*net.MX, error)
+	lookupCNAME          func(context.Context, string) (string, error)
+	lookupCAA            func(context.Context, string) ([]string, error)
+	sesTopicARN          string
+	softBounceThreshold  int
+	bounceDomain         string
+	feedbackClient       *http.Client
+	sesS3Endpoint        string
+	secureCookies        bool
+	version              string
+	workersRunning       int
+	workersTotal         int
+	publicURL            string
+	oidcCfg              oidc.Config
+	oidcClient           *oidc.Client
+	vapid                pushprovider.Config
+	pushHTTPClient       *http.Client
+	posture              PostureConfig
+	allowedDestPrefixes  []string
+	smsDailyCap          int
+	voiceDailyCap        int
+	strictCallbackAuth   bool
+	webhookPQKeys        []*pqc.MLDSAKeypair
+	auditPQKey           *pqc.MLDSAKeypair
 	encryptBodiesDefault bool
 	envFilePath          string
 	envLookup            func(string) string

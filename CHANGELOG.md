@@ -6,6 +6,34 @@ follows the additive-only compatibility policy in
 
 ## [Unreleased]
 
+### Added
+- **v1.17 Post-quantum security & enterprise hardening**:
+  - Go 1.27 stdlib-only post-quantum cryptography (`internal/pqc/`): hybrid PQ TLS (`HERALD_TLS_PQ_MODE=hybrid|strict|classic`), `herald_tls_handshakes_total` Prometheus metric, `herald secrets pq-keygen`, `herald backup seal|open` (`MLKEM768X25519` HPKE), and `herald doctor pq`.
+  - RFC 5869 HKDF per-tenant/per-purpose `v2:` keyring sealing with `v1:`/legacy fallback.
+  - FIPS 204 ML-DSA-65 dual-signed webhooks (`webhook-signature-pq`, `webhook-signature-pq-key-id`, `GET /v1/webhook-endpoints/public-keys`, `GET /.well-known/herald-webhook-keys.json`) with Go, TypeScript, and Python SDK verifiers.
+  - ML-DSA-65 signed audit log checkpoints (`GET /v1/audit-log/checkpoint`, `herald audit verify-checkpoint`) and checkpoint validation in `GET /v1/audit-log/verify`.
+  - Opt-in `hbenc1:` body encryption at rest for inbound raw MIME (bytea and S3) and outbound email bodies (`HERALD_ENCRYPT_BODIES_AT_REST`, per-project `encrypt_bodies_at_rest`).
+  - Project security policy (`GET/PATCH /v1/settings/security`): `require_totp` enforcement (leaving `/v1/me*` open for enrollment) and background SIEM audit webhook forwarder (`internal/auditforwarder/`) via `netguard`.
+- **Settings Sovereignty (`S11.1`-`S11.5`)**:
+  - Typed 91-setting instance registry (`internal/settings/`), `instance_settings` migration, precedence resolver (`override > env > default`), atomic mode-`0600` `HERALD_ENV_FILE` writeback with flock and backups, hot reload (`tls_pq_mode`, `encrypt_bodies_at_rest`), REST endpoints (`/v1/settings/{schema,instance,instance/:key,instance/sync}`), `herald settings` CLI parity, MCP `settings` actions + `herald://settings/schema`, Settings **Instance** & **Security** tabs, and deployment runbooks naming the managed ENV path.
+- **v1.18 Scale, unified conversations, OAuth 2.1 MCP & Dashboard 2**:
+  - Materialized `conversations` table with transactional upserts, unread counts, `POST /v1/sms/conversations/{number}/read`, normalized phone search, contact names, bidirectional cursor pagination, and template picker.
+  - Rollup-backed `90d` analytics stats, delivery latency percentiles (`p50`/`p95`/`p99`), mailbox-provider breakdown, `GET /v1/stats/export` (CSV/JSON), and `mode=live|test` filtering across stats/events/voice.
+  - Consolidated `GET /v1/dashboard/bootstrap` endpoint and shared SSE-first React Query cache sync with polling fallback.
+  - MCP OAuth 2.1 with PKCE (S256), RFC 7591 dynamic client registration, RFC 9728/8414 metadata, `/oauth/consent` UI, and active grant revocation.
+  - Dashboard 2 completion (`H1`-`H16`): persistent `ui_prefs`, Overview customization, honest Test mode guards, sidebar pin/hide + mobile bottom tab bar, compact density tokens + Appearance tab, own accessible `Checkbox`/`NumberField`/`Disclosure` controls with static guard, Cloudflare DNS sync, mailbox OAuth PKCE consent, sender credential reuse, clean-room Android QR pairing, Emails saved filters, route/Czech i18n audits, and `aria-label`/WCAG target-size polish.
+- **v1.19 Agent-grade CLI, connectors & one-click deployments**:
+  - Agent-grade CLI output/control flags (`--output json|jsonl|table|yaml`, `--fields`, `--quiet`, `--all`/`--max-pages`), `herald schema`, `herald status`, `herald setup`, and `herald webhooks listen --forward`.
+  - AWS SNS two-way inbound SMS webhook (`POST /v1/sms-gateway/sns/{sender_id}`) with signature verification, `topic_arn` pinning, `SubscriptionConfirmation`, and persist-before-200 keyword opt-out/in.
+  - Native webhook payload formatters (`herald|slack|discord|teams|pagerduty`) signed over formatted bytes, plus sealed write-only custom headers (max 20, reserved-header rejection) across backend, OpenAPI, UI, mock, and Czech i18n.
+  - Go, TypeScript, and Python SDK helpers for security settings, instance settings (`PATCH /v1/settings/instance` with `{"values": ...}`), and SMS conversation read-state; expanded `integrations/n8n-nodes-herald` and clean-room zero-MPL `integrations/terraform-provider-herald` (`herald_security_settings` + webhook connector attributes).
+  - One-click production manifests (`docker-compose.prod.yml` with optional Caddy TLS 1.3 profile, `deploy/caddy/Caddyfile`, `deploy/nginx/herald.conf`, `render.yaml`, `deploy/railway/railway.json`, `deploy/coolify/docker-compose.yml`, `deploy/dokploy/docker-compose.yml`, `deploy/digitalocean/app.yaml`), Helm `NetworkPolicy`/env-file/`HERALD_TLS_PQ_MODE: hybrid`, and upgraded `scripts/install-app.sh` (`--image`, `--build`, `--caddy --domain`, `--ha`).
+
+### Fixed
+- Fixed `.pick` CSS selectors for custom `Checkbox` (`[aria-checked="true"]` and stacking above stretched `label::before`), WCAG 24px minimum target heights on `Customize` and `Inspect posture`, scroll-free sidebar height at `1440x900`, `aria-label` on the Mailbox providers table, `data-testid="ops-latency"` on the horizontal Live Ops Pulse bar, and `?project=` handling on mock `GET /v1/events/stream`.
+- Fixed SDK `UpdateInstanceSetting` contract mismatch to call `PATCH /v1/settings/instance` with `{"values": {key: value}}`.
+- Note: Paid AWS CloudWatch/SNS/SES monitoring calls removed in `v1.16.1` remain permanently absent.
+
 ## [v1.16.0] - 2027-01-01
 
 ### Added
